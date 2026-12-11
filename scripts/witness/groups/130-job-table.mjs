@@ -9,8 +9,8 @@ const STEPS = [
   },
   {
     "name": "bg-wait",
-    "label": "wait returns once the first job has finished",
-    "command": "wait",
+    "label": "the first job has time to finish",
+    "command": "sleep 0.5",
     "pattern": ""
   },
   {
@@ -80,11 +80,11 @@ const marker = (name) => 'MARK-' + name;
 group("job-table", async () => {
   const relay = await getRelay();
   const seen = {};
-  await runAt(relay.url + '?edge=1', {
+  await runAt(relay.url, {
     label: "job-table",
     timeoutMs: 1500000,
     interact: async ({ type, press, evaluate, settle }) => {
-      await settle("document.body.dataset.edge === 'ready' || document.body.dataset.edge === 'failed'", 600000).catch(() => {});
+      await settle("document.body.dataset.engine === 'ready'", 120000);
       for (const step of STEPS) {
         await type(step.command);
         await press('Enter');

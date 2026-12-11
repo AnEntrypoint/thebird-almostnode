@@ -21,23 +21,22 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { createSplash } from './splash.js';
-import { interruptFxTui, runFxTui } from './fx-tui.js';
+import { feedPiTui, runPiTui } from './pi-tui.js';
 import './webserver-autostart.js';
-import { createPageHostTools, hostToolExecutor, pageWorkspace } from './fx-host-tools.js';
-import { createPageAsk } from './fx-ask.js';
-import { THEBIRD_FX_CAPABILITIES, THEBIRD_FX_SYSTEM_PROMPT, assertNoHostRefusal } from './fx-capabilities.js';
+import { createPiHost } from './pi-host.js';
+import { handlePiRequest } from './pi-page.js';
+import { createPageAsk } from './pi-ask.js';
+import { THEBIRD_PI_CAPABILITIES, THEBIRD_PI_SYSTEM_PROMPT, assertNoHostRefusal } from './pi-prompt.js';
+import { createPiHostTools } from './pi-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
 import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
-import { startEdge } from './edge-in-page.js';
-import { backgroundRequest, hasBackground, startBackground } from './edge-server.js';
-import { prewarmEdge } from './npm-edge.js';
-import { mountSettings, restoreFx } from './settings-panel.js';
-restoreFx();
+import { piSettings } from './pi-model.js';
+import { mountSettings, restorePi } from './settings-panel.js';
+restorePi();
 mountSettings(document);
-import { registerFxProgressStatus } from './fx-program-status.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -70,44 +69,40 @@ const mountSession = ({ box, primary }) => {
   fit.fit();
   if (primary) document.body.dataset.renderer = 'dom';
 
-  const edgePrewarm = primary ? prewarmEdge().then((marks) => {
-    document.body.dataset.edgePrewarmMs = String(marks.bash);
-    return marks;
-  }).catch(() => null) : null;
   const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
   const client = observed.client;
-  const fxBash = (command) => client.tool(command);
-  const fxTools = createPageHostTools({
-    bash: fxBash,
+  const piHost = createPiHost({
+    client,
     ask: createPageAsk(),
-    publish: (payload) => client.publish(payload),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
-  const fxWorkspace = pageWorkspace(fxBash);
-  const fxHostToolExecutor = hostToolExecutor(fxTools);
+  const piTools = createPiHostTools(piHost);
+  client.onPageRequest((payload, options) => {
+    if (payload.name === 'pi') return handlePiRequest(payload, piHost, options);
+    throw new Error(`the page does not handle ${payload.name}`);
+  });
   if (primary) {
-    globalThis.THEBIRD_FX_CAPABILITIES = THEBIRD_FX_CAPABILITIES;
-    globalThis.THEBIRD_FX_SYSTEM_PROMPT = THEBIRD_FX_SYSTEM_PROMPT;
-    globalThis.THEBIRD_FX_TOOLS = fxTools;
-    globalThis.THEBIRD_FX_WORKSPACE = fxWorkspace;
+    globalThis.THEBIRD_PI_CAPABILITIES = THEBIRD_PI_CAPABILITIES;
+    globalThis.THEBIRD_PI_SYSTEM_PROMPT = THEBIRD_PI_SYSTEM_PROMPT;
+    globalThis.THEBIRD_PI_TOOLS = piTools;
+    globalThis.THEBIRD_PI_HOST = piHost;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
-    document.body.dataset.fxTools = 'wired';
-    document.body.dataset.fxPrompt = 'normal-computer';
-    document.body.dataset.fxRefusals = assertNoHostRefusal(THEBIRD_FX_SYSTEM_PROMPT).length ? 'present' : 'none';
+    document.body.dataset.piTools = 'wired';
+    document.body.dataset.piPrompt = 'normal-computer';
+    document.body.dataset.piRefusals = assertNoHostRefusal(THEBIRD_PI_SYSTEM_PROMPT).length ? 'present' : 'none';
     navigator.serviceWorker?.addEventListener('message', async (event) => {
       const [port] = event.ports;
       if (!event.data?.bridge || !port) return;
       try {
         const { port: servedPort, method, path, headers } = event.data.bridge;
-        const response = hasBackground(servedPort) ? await backgroundRequest(servedPort, { method, path, headers }) : await client.bridge(event.data.bridge);
+        const response = await client.bridge({ port: servedPort, method, path, headers });
         port.postMessage({ ok: true, response });
       } catch (error) {
         port.postMessage({ ok: false, error: error.message });
       }
     });
-    globalThis.thebird_serveBridgeStub = (port) => client.serve(port);
-    globalThis.thebird_startBackground = (port, files) => startBackground(port, files);
+    globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
     client.onFeature(async ({ id, payload }) => {
       try {
         const result = plainValue(await applyFeatureRequest(payload));
@@ -127,7 +122,6 @@ const mountSession = ({ box, primary }) => {
     },
   });
   if (primary) {
-    registerFxProgressStatus(term);
     globalThis.thebird = { term, pty, text: screenText, features: globalThis.THEBIRD_FEATURES, applyFeatureRequest, loadFeatureRequests };
     startThebirdState({ term, current: observed.current });
     globalThis.THEBIRD_FEATURE_READY = loadFeatureRequests();
@@ -148,14 +142,14 @@ const mountSession = ({ box, primary }) => {
   });
 
   let takingOver = false;
-  client.onTakeover(async ({ id, fx }) => {
+  client.onTakeover(async ({ id, pi, resume, initial }) => {
     takingOver = true;
-    if (primary) document.body.dataset.tui = 'fx';
+    if (primary) document.body.dataset.tui = 'pi';
     let code = 0;
     try {
-      code = await runFxTui(term, fx, { tools: fxTools, hostToolExecutor: fxHostToolExecutor, workspace: fxWorkspace });
+      code = await runPiTui(term, { settings: piSettings(pi), resume, initial }, piHost);
     } catch (error) {
-      term.write('fx: ' + error.message + '\r\n');
+      term.write('pi: ' + error.message + '\r\n');
       code = 1;
     }
     takingOver = false;
@@ -164,7 +158,7 @@ const mountSession = ({ box, primary }) => {
   });
   term.onData((data) => {
     if (!takingOver) pty.onData(data);
-    else if (data === '\x03') interruptFxTui();
+    else feedPiTui(data);
   });
   term.onResize(({ cols }) => pty.resize(cols));
   new ResizeObserver(() => fit.fit()).observe(box);
@@ -204,7 +198,6 @@ const mountSession = ({ box, primary }) => {
       await pty.refreshPrompt();
       if (primary) {
         document.body.dataset.shellMs = String(Math.round(performance.now()));
-        edgePrewarm.then(() => { document.body.dataset.edgeReadyMs = String(Math.round(performance.now())); });
       }
     } catch (err) {
       if (primary) splash.failed(err.message);

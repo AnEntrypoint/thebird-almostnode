@@ -3,7 +3,7 @@ import { check, getRelay, group, runAt } from '../shared.mjs';
 const STEPS = [
   {
     "name": "seed",
-    "label": "touch: the sandbox writes a file and sets both times to 2020",
+    "label": "touch: node writes a file and sets both times to 2020",
     "command": "node -e \"require('fs').writeFileSync('t11', 'x'); require('fs').utimesSync('t11', 1600000000, 1600000000)\"",
     "pattern": ""
   },
@@ -32,11 +32,11 @@ const marker = (name) => 'MARK-' + name;
 group("shell-touch-times", async () => {
   const relay = await getRelay();
   const seen = {};
-  await runAt(relay.url + '?edge=1', {
+  await runAt(relay.url, {
     label: "shell-touch-times",
     timeoutMs: 1500000,
     interact: async ({ type, press, evaluate, settle }) => {
-      await settle("document.body.dataset.edge === 'ready' || document.body.dataset.edge === 'failed'", 600000).catch(() => {});
+      await settle("document.body.dataset.engine === 'ready'", 120000);
       for (const step of STEPS) {
         await type(step.command);
         await press('Enter');

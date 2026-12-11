@@ -3,21 +3,17 @@ import { connect, createServer as createNetServer } from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { startNpmMirror } from '../npm-mirror.mjs';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startRelay } from '../../src/relay.js';
 import { closeBrowserTree, closeBrowserTrees, currentWait, runTerminal, startBrowser, takeMissedWaits, withTimeout } from '../browser-driver.mjs';
-import { vendorFx } from '../vendor-fx.mjs';
 import { vendorFloosie } from '../vendor-floosie.mjs';
 import { buildPages } from '../build-pages.mjs';
-import { startFxStubGateway, FX_STUB_KEY } from '../fx-stub-gateway.mjs';
-import { PAGE_HOST_TOOL_NAMES } from '../../web/fx-host-tools.js';
+import { PI_TOOL_NAMES } from '../../web/pi-host-tools.js';
 
-export const PAGE_TOOLS = [...PAGE_HOST_TOOL_NAMES].sort();
-export const FX_TUI_TOOLS = [...PAGE_TOOLS, 'shell'].sort();
+export const PAGE_TOOLS = [...PI_TOOL_NAMES].sort();
 
 export const reapBrowserTrees = (reason) => {
   const closed = closeBrowserTrees();
@@ -48,7 +44,6 @@ export const shared = (name, make) => {
   return services.get(name);
 };
 export const getRelay = () => shared('relay', () => startRelay({ port: Number(process.env.THEBIRD_WITNESS_RELAY_PORT ?? 0) }));
-export const getMirror = () => shared('npm-mirror', () => startNpmMirror());
 export const scratchDirs = new Set();
 export const scratchDir = (prefix) => {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -136,9 +131,6 @@ export const liveRun = async (names) => {
   }
   return { ...live, model: verdict.model };
 };
-const EDGE_CACHE_DEFAULT = '/data/workspace/tools/cache/thebird/edge';
-if (!process.env.THEBIRD_EDGE_CACHE && existsSync(join(EDGE_CACHE_DEFAULT, 'manifest.json'))) process.env.THEBIRD_EDGE_CACHE = EDGE_CACHE_DEFAULT;
-
 export const LIVE_BUDGET_MS = 900000;
 export const LIVE_TURN_STEPS = 180;
 export let sharedProfile = null;
@@ -149,7 +141,7 @@ export const profileDir = () => {
   }
   return sharedProfile;
 };
-export const DEFAULT_CONTEXT_GROUPS = new Set(['pip', 'edge-ready-time']);
+export const DEFAULT_CONTEXT_GROUPS = new Set(['pip']);
 export let sharedBrowserStart = null;
 export const sharedBrowserFor = () => {
   sharedBrowserStart ??= startBrowser({ chrome, profile: profileDir() });

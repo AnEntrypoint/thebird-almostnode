@@ -1,4 +1,3 @@
-import { startBackground } from './edge-server.js';
 import { endpoint } from './thebird-base.js';
 
 const started = new Set();
@@ -6,8 +5,7 @@ const started = new Set();
 export const autostartBackground = async ({ id, port, files }) => {
   if (!port || !files || started.has(id)) return false;
   started.add(id);
-  await globalThis.THEBIRD_EDGE?.ready;
-  await startBackground(port, files);
+  await globalThis.thebird_startBackground(port, files);
   return true;
 };
 

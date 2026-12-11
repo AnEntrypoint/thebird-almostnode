@@ -1,16 +1,20 @@
-
 ## Flow
 
 ```
 web/terminal.js -> web/pty-adapter.js -> web/shell-client.js -> postMessage -> web/shell-worker.js
-       -> custom builtins (git, sqlite3, python3, pip, curl, wget)
+       -> web/bash-shell.js -> web/node-engine.js (just-bash over almostnode, one WorkspaceFS)
+       -> node, qjs, npm, npx, and the page builtins (git, sqlite3, python3, pip, curl, wget, pi, playwriter, feature)
 ```
 
-The worker posts each streamed output chunk as `{ output }`, and each reply as `{ id, ok, result }` or `{ id, ok: false, error }`. The page appends streamed chunks as they arrive. The final result carries only notes and cancel text, so output is not printed twice.
+The shell is just-bash, a bash written in JavaScript, built in `web/node-engine.js` over `web/node-fs.js`. `WorkspaceFS` extends almostnode's `VirtualFS` and delegates every method to `web/shims/fs.js`, so the shell, `node`, `npm` and the page builtins read and write one OPFS-backed tree with nothing mirrored or synced. almostnode 0.2.14 supplies the Node 20 emulation that `node`, `qjs`, `npm` and `npx` run on. The builtins are registered as just-bash custom commands, so they work in pipes and redirects.
 
-Lines typed while a command runs wait in a queue and run in order. Ctrl-C while busy drops the queue and aborts the run's `AbortController`, which `curl` and `wget` pass to `fetch`, so a pending response is abandoned. `python3` and `pip` run in `web/python-worker.js`, a nested worker that holds Pyodide. Ctrl-C terminates that worker, which stops a busy script and abandons pip's requests. A cancel loses Python's in-memory state: globals, imports, packages installed by earlier `pip` runs, and files outside `/workspace`. Files a cancelled script wrote to `/workspace` are not kept, because the shell takes Python's writes only when a run finishes. The next `python3` starts Pyodide again.
+State carries across lines through a trailer command, `__thebird_state $?`, that records the working directory, the environment and the exit status. The next line is prefixed with `(exit N)` when the previous status was not zero, so `$?` carries from one line to the next. Functions and aliases do not persist across lines.
 
-The prompt shows the working directory, read back from the session file after each run. Each run starts with `(exit N);` for the previous status, so `$?` carries from one line to the next.
+The worker posts each reply as `{ id, ok, result }` or `{ id, ok: false, error }`. The result carries the output, the notes and the cancel text. A command's output is delivered when the command ends; there is no streaming from inside a long command.
+
+Lines typed while a command runs wait in a queue and run in order. Ctrl-C while busy drops the queue and aborts the run's `AbortController`, which `curl`, `wget`, `sqlite3`, `node` and `pi` honour. `python3` and `pip` run in `web/python-worker.js`, a nested worker that holds Pyodide. Ctrl-C terminates that worker, which stops a busy script and abandons pip's requests. A cancel loses Python's in-memory state: globals, imports, packages installed by earlier `pip` runs, and files outside `/workspace`. Files a cancelled script wrote to `/workspace` are not kept, because the shell takes Python's writes only when a run finishes. The next `python3` starts Pyodide again.
+
+The prompt shows the working directory, read back from the engine after each run.
 
 ## Component map
 
@@ -19,20 +23,34 @@ The prompt shows the working directory, read back from the session file after ea
 | `bin/thebird-relay.js` | Node entry point; reads `--port` and `--host`, starts the server. |
 | `src/relay.js` | Node static server on 127.0.0.1 (see Relay). |
 | `web/terminal.html` | Page markup: the full-window `#terminal` element, the xterm stylesheet and an empty favicon. |
-| `web/terminal.js` | Page logic: creates the xterm.js terminal with its fit addon and the DOM renderer (the WebGL addon paints black on some GPU stacks), connects it to the adapter, handles `?run`, and sets `data-engine`, `data-busy`, `data-done` and `data-renderer` on the body. |
+| `web/terminal.js` | Page logic: creates the xterm.js terminal with its fit addon and the DOM renderer (the WebGL addon paints black on some GPU stacks), connects it to the adapter, handles `?run`, wires the pi host, and sets `data-engine`, `data-busy`, `data-done` and `data-renderer` on the body. |
 | `web/pty-adapter.js` | PTY-style adapter: keystrokes and paste in, output bytes out. Keeps the input line, cursor, history, Tab, the Ctrl keys and the run queue; `resize` sends the column and row count to the shell as the COLUMNS and LINES shell variables. |
-| `web/shell-client.js` | Page-side client for the worker: `run`, `complete`, `cwd`, `cancel`, `onOutput`, `ready`. Its `cancel` sets the shared cancel word on an isolated page and replaces the worker if a cancelled run does not answer within 1.5 s. |
-| `web/shell-worker.js` | Web Worker: hydrates OPFS, creates the shell, refuses background jobs, flushes OPFS. |
-| `sqlite3` | sqlite/sqlite package in the edge sandbox (registry fixture in `web/edge-registry`, webc in `scripts/edge-pin.json`), run by `sqliteBuiltin` in `web/edge-builtin.js` with the working directory synced in and out. |
+| `web/shell-client.js` | Page-side client for the worker: `run`, `complete`, `cwd`, `cancel`, `onOutput`, `ready`, plus `fsOp`, `tool`, `bridge`, `background` and `hasServer` for the pi host and the site bridge. Its `cancel` sets the shared cancel word on an isolated page and replaces the worker if a cancelled run does not answer within 1.5 s. |
+| `web/shell-worker.js` | Web Worker: hydrates OPFS, creates the shell and the engine, answers the page's requests, flushes OPFS. |
+| `web/bash-shell.js` | The shell: heredoc and quote continuation, the job table for `&`, `jobs` and `wait`, a `cd` fast path, and one `engine.exec` per line. |
+| `web/node-engine.js` | `createEngine`: just-bash with `VirtualFSAdapter(WorkspaceFS)`, the custom commands, `fork` for background jobs, `request` for the loopback bridge to servers. |
+| `web/node-fs.js` | `WorkspaceFS`, a `VirtualFS` that delegates to `web/shims/fs.js`. |
+| `web/node-run.js` | `node` and `qjs`: script files, `-e`, `-p`, `-v` and stdin scripts run on almostnode's `Runtime`. A run ends after two quiet 30 ms ticks with no pending timers or fetches (`web/node-activity.js`); `process.exit` ends it with that code; an unhandled rejection prints `Uncaught ...` and exits 1. |
+| `web/node-activity.js` | Patches `setTimeout`, `clearTimeout` and `fetch` and attributes pending work to per-run scopes. |
+| `web/node-npm.js` | `npm` and `npx` over almostnode's `PackageManager`: `init`, `install`, `ci`, `uninstall`, `ls`, `run`, `start`, `test`, `view`, `pkg` and `exec`. `npx` caches packages under `/workspace/.thebird/npx/`. Installs fetch from registry.npmjs.org. |
+| `web/node-server.js` | `startBackgroundServer`: writes the files of a hosted site and runs its entry in a forked engine so the server outlives the call. |
+| `web/local-servers.js` | Registry of servers listening inside the engine, so `curl` reaches `http://localhost:<port>/`. |
+| `web/sqlite-in-page.js` | `sqlite3` over sql.js. |
 | `web/python-in-page.js` | `python3` and `pip` builtins: they forward to the Python worker, sync `/workspace` with it, and terminate it on cancel. |
 | `web/python-worker.js` | Web Worker that holds Pyodide, runs `python3` scripts and installs pure packages with micropip. |
-| `web/fx-in-page.js` | `fx` builtin over `web/vendor/fx/fx-core.wasm`. `fx ask` reads `globalThis.THEBIRD_FX` in the shell worker: the page sends its `apiKey`, `model` and `gatewayChatUrl` with each run message (`fxConfig` in `web/shell-client.js`), and `web/shell-worker.js` sets them before the command. The key is held in memory only. A bare `fx` asks the page to take over the terminal through `web/takeover.js`: the worker posts a `takeover` message, the page runs the TUI, and the page answers with `takeoverDone` carrying the exit status. |
-| `web/fx-tui.js` | Page side of the bare `fx` takeover: runs `web/vendor/fx/fx-term.wasm` through the libfx terminal (`web/vendor/fx/wasm-terminal.js`). Its output goes to `web/ghostty-screen.js` as the VT, not to xterm.js directly. Keys and resize still go through the xterm adapter (`web/vendor/fx/xterm.js`). The credential and prompt-history hooks are in-memory stores, so nothing is persisted; a reload clears them. |
-| `web/ghostty-screen.js` | Feeds the fx term's bytes into `web/vendor/ghostty/ghostty-vt.wasm` and redraws each frame into the xterm.js buffer, cell by cell, with a full frame per flush (`ghosttyAdapter`). A 16-byte viewport cell gives codepoint, fg and bg RGB, flags, width and grapheme length. The alternate-screen state is mirrored to `?1049h` and `?1049l`, and the cursor is placed from ghostty's render state. |
-| `web/takeover.js` | Worker side of the takeover: `requestTakeover` posts the request and waits; `settleTakeover` resolves it when the page replies. The shell worker routes replies around its command queue. |
-| `web/edge-builtin.js` | `npm` and `npx` builtins. The worker snapshots the working directory and posts `{name, argv, cwd, files}` to the page (`web/npm-request.js`, `web/shell-client.js`). The page's `web/npm-edge.js` runs the real npm CLI (`npm-cli.js` or `npx-cli.js`, unpacked from `web/vendor/npm-cli` into the sandbox) on the edge engine through the page-backed route, syncing the tree in and out. The worker applies the changed files to OPFS. |
-| `web/vendor/npm/` | Generated by `scripts/vendor-npm.mjs`: `npm-libs.js` (esbuild iife of fflate 0.8.3, @noble/hashes 2.4.0, semver 7.8.6 and acorn 8.18.0, pinned by tarball integrity), `manifest.json`, and `web/vendor/npm/licenses/` with each package's LICENSE notice. The manifest records the bundle SHA-256 and the esbuild version. |
-| `web/vendor/floosie/browser.js` | Bare JS browser build of floosie: chunks, codecs, processors and the browser stdio factory, which routes `rpc` chunks to named apps or the `*` default. No page module imports it since d7f31b5 removed the gm page module, its only consumer (gm attach and its attach API), so the Pages artifact leaves it out. |
+| `web/pi-in-page.js` | `pi` builtin in the shell worker: `--version`, `--help`, `check`, `sessions`, `-p <prompt>`, `-c`, `--resume`, and a bare `pi`, which asks the page to take over the terminal through `web/takeover.js`. |
+| `web/pi-page.js` | Page side of the `pi` requests that need the page: `check`, `sessions` and `prompt`. |
+| `web/pi-agent.js` | `createPiSession`: a pi-agent-core `Agent` with the host tools, a model from `web/pi-model.js`, and a session saved after each turn through `web/pi-session.js`. |
+| `web/pi-host-tools.js` | The agent's tools: `read`, `write`, `edit`, `ls`, `bash`, `ask`, `thebird_pane`, `thebird_run`, `thebird_ports`, `thebird_register` and `thebird_unregister`. |
+| `web/pi-host.js` | The host the tools call: `bash` through a second tool shell in the worker, file operations through `web/pi-fs-ops.js`. |
+| `web/pi-tui.js` | The inline terminal UI of a bare `pi`: line editor, history in `thebird.pi.history`, slash commands `/help`, `/exit`, `/model`, `/thinking`, `/new`, `/sessions`, `/resume`, `/session`, `/tools` and `/clear`. |
+| `web/pi-model.js`, `web/pi-prompt.js`, `web/pi-session.js`, `web/pi-status.js`, `web/pi-headless.js`, `web/pi-ask.js` | Model resolution from `window.THEBIRD_PI`, the system prompt, session storage, the status snapshot, the one-shot runner, and the `ask` tool's page prompt. |
+| `web/takeover.js` | Worker side of the takeover: `requestTakeover` posts the request and waits; `settleTakeover` resolves it when the page replies. |
+| `web/page-request.js` | `requestPage`: a worker request the page answers, with cancel. |
+| `web/vendor/almostnode/` | Generated by `scripts/vendor-almostnode.mjs`: almostnode 0.2.14 and just-bash 2.14.5 in one ES module, with `manifest.json`. |
+| `web/vendor/pi/` | Generated by `scripts/vendor-pi.mjs`: pi-agent-core 0.73.1 and pi-ai 0.73.1 in one ES module, with `manifest.json`. |
+| `web/vendor/sqlite/` | Generated by `scripts/vendor-sqlite.mjs`: sql.js 1.17.0 and its wasm, with `manifest.json`. |
+| `web/vendor/floosie/browser.js` | Bare JS browser build of floosie. No page module imports it, so the Pages artifact leaves it out. |
 | `web/shims/fs.js` | Synchronous in-memory tree hydrated from and flushed to OPFS. |
 | `web/shims/fs-promises.js` | Promise wrappers over `fs.js`. |
 | `web/shims/path.js` | `posix` path functions. |
@@ -44,7 +62,7 @@ The prompt shows the working directory, read back from the session file after ea
 
 ## Command timeout
 
-`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000 (900 s). It is passed as `timeoutMs` to the page builtins (`runBuiltin`). The sandbox runs of a line have no separate limit in `web/bash-shell.js`.
+`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000 (900 s). `createShell` defaults `commandTimeoutMs` to it and passes it to the engine as `timeoutMs`, and the page builtins receive the same window. A line's run in the engine has no separate limit in `web/bash-shell.js`.
 
 The earlier shell's default was 30 s, which was too short. In one of seven recorded witness runs a cold `pip install` of tabulate failed with `execution timeout (30s)`. The first cold `python3` or `pip` call on the public site, on this link, took about 290 s to idle (5 MB stripped bundle at about 80 KB/s, then Pyodide start and the micropip wheel). With the former 300 s limit that call was cut: `pip --version` printed `error: resource limit exceeded: execution timeout (300s)`. Under contention the cold call took longer than 600 s: the architecture lint's live `python3 -c` probe, run while the witness ran, started at 03:42:04 and was cut at 03:52:04 with `error: resource limit exceeded: execution timeout (600s)`. Run alone, the same cold probe took 210 s, and run beside the witness it took 546 s. 900 s is about 1.5 times the slowest measured cold call. With 900 s, a cold tabulate install completes in about 19-28 s in the in-page shell, and `sleep 40` completes.
 
@@ -56,18 +74,21 @@ Decision: the live 900 s cut is not witnessed. A single browser session would ne
 
 | Builtin | Backing | Scope and limits |
 | --- | --- | --- |
+| `node`, `qjs` | almostnode 0.2.14, a Node 20 emulator in JavaScript (`web/node-run.js`) | `node <script>`, `node -e`, `node -p`, `node -v` and stdin scripts, with CommonJS and ES modules over the workspace. `node` with no arguments (the REPL) is unavailable. `qjs -e <code>` evaluates the code and prints its last value, and reports an exception as `name: message` with exit 1. No native addons and no real child processes. A script that starts a server returns at once and the server stays up. |
+| `npm`, `npx` | almostnode's `PackageManager` (`web/node-npm.js`) | `init`, `install`, `ci`, `uninstall`, `ls`, `run`, `start`, `test`, `view`, `pkg get` and `pkg set`; `npx <package>` caches under `/workspace/.thebird/npx/`. Packages come from registry.npmjs.org. Lifecycle scripts do not run and native packages cannot load. |
+| `sqlite3` | sql.js 1.17.0 over the vendored wasm (`web/sqlite-in-page.js`) | `sqlite3 [options] FILE [SQL...]`, with `-header`, `-csv`, `-json`, `-line`, `-column`, `-separator`, `-cmd`, and the dot commands `.tables`, `.schema`, `.headers`, `.mode`, `.dump` and `.read`. The first positional argument is always the database file; use `:memory:` for none. The file is written back only when the database changed. |
 | `git` | isomorphic-git 1.44.11 (`web/vendor/isomorphic-git.mjs`), run in the page through `web/git-program.js` on `web/git-native.js` | `init`, `status` (porcelain v1 after a `## <branch>` line), `log [-n N]`, `diff` (working tree against HEAD, no hunk headers), `add`, `commit -m`, local `branch`, `checkout` and `checkout -b`. `--version` reports the library version. No remotes, `push`, `fetch`, `pull`, stash or path checkout. `.thebird/` is excluded from the index. |
-| `python3` | Pyodide 314.0.7 core, unpacked in the page from the stripped bundle `pyodide-minimal.br` (`web/python-bundle.js`, brotli decoder `web/vendor/brotli/`) | `-c <code>` or `<file>`. The bundle is fetched and decoded on the first call, behind a tte-js splash (`web/splash.js`, `web/vendor/tte-js/`) that falls back to plain text. Each file's SHA-256 is checked against the bundle manifest and the core files against pins. Pyodide starts in `web/python-worker.js`. `/workspace` is mirrored into Pyodide's memory filesystem in that worker: before a call the shell sends the paths and the files whose revision (`revisionOf` in `web/shims/fs.js`) changed; after it the worker compares every Pyodide file with its mirror and returns the changed, new and deleted files, which the shell writes back. Errors show the output and summary with URLs removed. |
+| `python3` | Pyodide 314.0.7 core, unpacked in the page from the stripped bundle `pyodide-minimal.br` (`web/python-bundle.js`, brotli decoder `web/vendor/brotli/`) | `-c <code>` or `<file>`. The bundle is fetched and decoded on the first call, behind a splash (`web/splash.js`) that falls back to plain text. Each file's SHA-256 is checked against the bundle manifest and the core files against pins. Pyodide starts in `web/python-worker.js`. `/workspace` is mirrored into Pyodide's memory filesystem in that worker: before a call the shell sends the paths and the files whose revision (`revisionOf` in `web/shims/fs.js`) changed; after it the worker compares every Pyodide file with its mirror and returns the changed, new and deleted files, which the shell writes back. Errors show the output and summary with URLs removed. |
 | `pip` | micropip 0.11.1 from the jsDelivr CDN, pinned to `v314.0.7` | `pip install <name>...`. Plain names only; version specifiers and URLs are refused. Names in the lock inside the bundle (`pyodide-lock.json`) are refused with `is part of the Pyodide package set`, because the bundle has no wheels for them. Pure wheels come from PyPI. Installed packages live in the Python worker's memory and are not written to OPFS. A cancel terminates that worker, so they are gone until installed again. |
-| `curl`, `wget` | a node script run on the edge sandbox (`web/curl-in-page.js` through `runOnEdge` in `web/edge-builtin.js`) | `parseFetchArgs` in `web/curl-in-page.js` reads short clusters and long forms: `curl` takes `-s`, `-S`, `-f`, `-L`, `-k`, `-O`, `-o file` (`-o -` or `-o-` is stdout); `wget` takes `-q`, `-O file` (`-O-` or `-O -` is stdout) and fails with exit 8 on an HTTP error. A flag the page cannot honour is refused with the command to use instead. Only hosts that send CORS headers to the page, and localhost ports through the proxy, are reachable. |
-| `fx` | fx core WebAssembly (`web/vendor/fx/fx-core.wasm`), libfx browser SDK, and `web/fx-in-page.js` | `fx` with no arguments opens the fx TUI in the page (`web/fx-tui.js`, `fx-term.wasm`, xterm.js as the VT), `fx --version` reads the generated manifest, `fx --help` prints the command surface, `fx check` verifies the WASM asset and JSPI, and `fx ask <prompt>` streams one libfx turn. `ask` reads `window.THEBIRD_FX` for `apiKey`, optional `model`, and optional `gatewayChatUrl`; no credential is committed or written to OPFS. The WASM core needs WebAssembly JSPI. |
-| `web/vendor/ghostty/` | `ghostty-vt.wasm` 0.4.0 from the npm package `ghostty-web` (MIT), unmodified. The package's LICENSE and NOTICE sit beside it. The SHA-256 and size are in NOTICE. | Terminal emulation for `web/ghostty-screen.js`. Only the wasm is shipped; no JavaScript from the package is used. |
+| `curl`, `wget` | `fetch` in the shell worker (`web/curl-in-page.js`), with `web/local-servers.js` for loopback ports | `parseFetchArgs` in `web/curl-in-page.js` reads short clusters and long forms: `curl` takes `-s`, `-S`, `-f`, `-L`, `-k`, `-O`, `-o file` (`-o -` or `-o-` is stdout); `wget` takes `-q`, `-O file` (`-O-` or `-O -` is stdout) and fails with exit 8 on an HTTP error. A flag the page cannot honour is refused with the command to use instead. Only hosts that send CORS headers to the page, and servers listening inside the engine, are reachable. |
+| `pi` | pi-agent-core 0.73.1 and pi-ai 0.73.1 (`web/vendor/pi/`), with `web/pi-agent.js` | `pi` with no arguments opens the agent TUI in the page, `pi -p <prompt>` runs one turn and prints the answer, `pi -c` and `pi --resume <id>` continue a session, `pi sessions` lists them, `pi check` verifies the settings, and `pi --version` and `pi --help` print the surface. The model comes from `window.THEBIRD_PI` (`apiKey`, `model`, `provider`, `baseUrl`, `thinking`); the default provider is the Vercel AI gateway. A provider not in pi-ai's table is used as an OpenAI-compatible endpoint at `baseUrl`. No credential is committed or written to OPFS. Sessions are JSON files under `/workspace/.thebird/pi/sessions/`. |
+| `playwriter`, `feature` | `web/playwriter-in-page.js`, `web/features.js` | `playwriter` drives other tabs through the Birdman extension over CDP; `feature '<json>'` applies a visible-feature request to `window.THEBIRD_FEATURES`. |
 
-The page's shell functions `which`, `command -v` and `type` (`web/shell-split.js`, `lookupAnswer`) answer for page builtins, and each in-page builtin reports as a builtin, and `which` prints the name for it. Other names go to the sandbox bash.
+`which`, `command -v` and `type` agree for every command the engine registers, the page builtins included: `which` is a custom command in `web/node-engine.js` that prints a registered name as `/usr/bin/<name>` and exits 1 for any other, and just-bash's `command -v` and `type` read the same registry. They report each in-page builtin as a command at `/usr/bin/<name>`. The shell is just-bash, not GNU bash: `ls -l` prints fixed permissions, owner and times and no symlink targets (`ls -F` marks links with `@`), output of a command appears when it ends, and `type -t` reports `file` for builtins.
 
-The terminal dispatches each line to the page builtins or to sandbox bash, and the shell keeps a job table for background `&` lines.
+The shell keeps a job table for background `&` lines.
 
-Background jobs run in the page shell. `cmd &` runs the line in the dispatcher without waiting and prints its job number; `jobs` lists the job table and `wait` waits for the named jobs, or for all of them. Witnessed by group 130 (job-table). Commands the page does not have run in the sandbox, and a host binary that is not in the page, such as `ruby`, exits 127.
+Background jobs run in the page shell. `cmd &` runs the line on a forked engine without waiting and prints its job number; `jobs` lists the job table and `wait` waits for the named jobs, or for all of them. Witnessed by group 130 (job-table). A command the engine does not have, such as `ruby` (a host binary that is not in the page), exits 127.
 
 ## Commit gate
 
@@ -100,18 +121,18 @@ Every response carries `Cross-Origin-Opener-Policy: same-origin` and `Cross-Orig
 
 ## Vendored and generated files
 
-- Committed bundles: `web/vendor/acorn.mjs`, `web/vendor/isomorphic-git.mjs` and the libfx modules in `web/vendor/fx/`. They keep their upstream comments and are not edited.
+- Committed bundles: `web/vendor/acorn.mjs` and `web/vendor/isomorphic-git.mjs`. They keep their upstream comments and are not edited.
 - Pyodide is not vendored or generated: the page fetches the stripped bundle at run time, and the witness reads the Pyodide 314.0.7 lock from its pinned jsDelivr URL (`https://cdn.jsdelivr.net/pyodide/v314.0.7/full/pyodide-lock.json`) and checks its SHA-256 before it reads micropip from it.
-- Committed and generated: `web/vendor/fx/` from `scripts/vendor-fx.mjs` (the libfx SDK modules and the two WASM files, from a clean export of fx's main branch named by `FX_REPO`; `manifest.json` records each file's SHA-256 and the fx commit). The WASM is rebuilt with Zig 0.17.1 only when it is missing or `FX_REBUILD=1`. Pages verifies the committed files against the manifest and rebuilds from gmfx only when a read token secret is set.
-- Committed and generated: `web/vendor/floosie/` from `scripts/vendor-floosie.mjs`, a bare JS browser bundle from floosie `main` with no `node:` imports. No page module imports it since the gm builtin was removed; the bundle and its build step are kept. `manifest.json` records the floosie commit and the bundle SHA-256. Pages rebuilds it from floosie `main` on each deploy.
-- Committed third-party, unmodified: `web/vendor/brotli/` holds `brotli-dec-wasm` 2.3.2 from npm (`brotli_dec_wasm.js` and `brotli_dec_wasm_bg.wasm`, byte-identical to the package's pkg directory). `web/vendor/tte-js/` is the tte-js project from github.com/flaviocopes at commit `9b120c2f65d48f996a027ef061712bb87ad467bb`. The `laseretch` effect was used by the earlier boot splash. `web/splash.js` no longer imports tte-js: the splash is an ASCII `thebird` logo in a centred `<pre>`, animated by a frame timer. `web/vendor/tte-js/` is kept, unimported, and flagged for the owner's removal decision.
+- Committed and generated: `web/vendor/almostnode/`, `web/vendor/pi/` and `web/vendor/sqlite/` by `scripts/engine-bundle.mjs` (driven by `scripts/vendor-almostnode.mjs`, `scripts/vendor-pi.mjs` and `scripts/vendor-sqlite.mjs`). The inputs are `scripts/engine-pin/package.json` and its lockfile; the build runs `npm ci --ignore-scripts` in a temporary directory, bundles with the pinned esbuild into one minified ES module, aliases `node:zlib` to a pako shim, and fails on a static `node:` import or a `require` of a Node built-in. `manifest.json` records each file's SHA-256 and the lockfile integrity of every package; `--verify` rebuilds nothing and checks the committed files against it. The almostnode entry imports from the package's TypeScript sources and not its dist build, because the two builds hold separate http server registries.
+- Committed and generated: `web/vendor/floosie/` from `scripts/vendor-floosie.mjs`, a bare JS browser bundle from floosie `main` with no `node:` imports. No page module imports it. `manifest.json` records the floosie commit and the bundle SHA-256. Pages rebuilds it from floosie `main` on each deploy.
+- Committed third-party, unmodified: `web/vendor/brotli/` holds `brotli-dec-wasm` 2.3.2 from npm (`brotli_dec_wasm.js` and `brotli_dec_wasm_bg.wasm`, byte-identical to the package's pkg directory). `web/vendor/tte-js/` is the tte-js project from github.com/flaviocopes at commit `9b120c2f65d48f996a027ef061712bb87ad467bb`. `web/splash.js` no longer imports tte-js: the splash is an ASCII `thebird` logo in a centred `<pre>`, animated by a frame timer. `web/vendor/tte-js/` is kept, unimported, and flagged for the owner's removal decision.
 - pip fetches micropip at run time from the CDN. Nothing is vendored beyond the Pyodide core. Wheels are not added to `web/vendor/` without owner approval.
 
 ## Checks
 
 - `npm run check` runs `node --check` on the server, the scripts and the web files.
 - `npm run lint:comments` (`scripts/lint-comments.mjs`) lists each comment in repo-owned tracked files with its file and line, and exits non-zero when there are any. Vendored bundles with comments are reported as VENDORED when their upstream is recorded. A tracked file of an unknown type fails.
-- `npm run lint:architecture` (`scripts/lint-architecture.mjs`) checks the claims in `ARCHITECTURE.md` and `AGENTS.md` against the code and records the `cc242f5` check. Its live checks need `web/vendor/edge/` present, because the lint does not generate it.
+- `npm run lint:architecture` (`scripts/lint-architecture.mjs`) checks the claims in `ARCHITECTURE.md` and `AGENTS.md` against the code and records the `cc242f5` check. Its live checks start headless Chromium on the local relay.
 - `npm run witness` (`scripts/witness.mjs`) drives headless Chromium through `scripts/browser-driver.mjs`, using `CHROME_BIN`, and checks the in-page shell end to end.
 - The witness groups are one file each in `scripts/witness/groups/`. The helpers they share are in `scripts/witness/shared.mjs`, and `scripts/witness.mjs` keeps the runner.
 
@@ -119,18 +140,6 @@ Every response carries `Cross-Origin-Opener-Policy: same-origin` and `Cross-Orig
 
 - A tree from `git archive` has no `.git`. The lints call git, so they cannot run there.
 - The `cc242f5` record (the owner commit) reports PASS when the object resolves to a commit. It reports UNVERIFIED (no history) only when the object does not resolve and the tree has one commit. It FAILs when the object does not resolve on a tree with more history.
-
-
-
-
-
-
-The gate counts as passing only when the wasm links with zero undefined symbols. Node stays only as the static server.
-
-
-`tjs -e` evaluates its code as an ES module, so `import { Database } from 'tjs:sqlite'` works. A module that rejects, and a promise that rejects with no handler, reports `Uncaught ...` and exits non-zero.
-
-The earlier gm-backed CLI and library were removed at `0538b2c`. The later gm builtin, a stdio MCP server over a C++ WebAssembly core, was removed too; fx covers its role in the page.
 
 ## Hosted webserver system
 
@@ -141,8 +150,7 @@ The earlier gm-backed CLI and library were removed at `0538b2c`. The later gm bu
 
 GridCraft, WordCraft and PDFCraft are lazy native Node CLI adapters registered as live webservers. Use `node bin/thebird-craft.js ensure`, `sample`, `status`, `intent`, `open`, `descriptor`, and `stop`; MCP endpoints are `/__thebird/mcp/<gridcraft|wordcraft|pdfcraft>`. Sheet/doc/PDF intent selects the app, native processes start only per task, and document cards appear live through `window.THEBIRD_FEATURES`/SSE. See `docs/CRAFT_APPS.md`.
 
+## The pi agent in the page
 
-## In-browser fx normal-computer semantics
-
-fx is configured with a user-wide capability prompt: bash, node, npm, npx, tjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-in-page.js` uses runtime-wired host tools and normal-computer help text. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+`window.THEBIRD_PI_CAPABILITIES` and `window.THEBIRD_PI_SYSTEM_PROMPT` (`web/pi-prompt.js`) tell the agent that it has a normal computer: bash, node, npm, npx, qjs, curl and wget, git, python3, pip, sqlite3, `/workspace` files, the MCP and webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES`. `assertNoHostRefusal` rejects a system prompt that says terminal tools are unavailable or that the browser is a crippled JavaScript host. The tools are in `web/pi-host-tools.js` and are wired at page start (`document.body.dataset.piTools = 'wired'`).
 

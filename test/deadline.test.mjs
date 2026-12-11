@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { withDeadline } from '../web/deadline.js';
-import { connectPage, requestPage, settlePage } from '../web/npm-request.js';
+import { connectPage, requestPage, settlePage } from '../web/page-request.js';
 
 test('a deadline rejects a promise that never settles, with the label and the time', async () => {
   await assert.rejects(withDeadline(new Promise(() => {}), 20, 'bash'), /bash did not answer within 0 s/);

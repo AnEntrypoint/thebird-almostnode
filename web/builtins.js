@@ -1,27 +1,23 @@
 import { gitBuiltin } from './git-in-page.js';
 import { pythonBuiltin, pipBuiltin } from './python-in-page.js';
 import { curlBuiltin } from './curl-in-page.js';
-import { fxBuiltin } from './fx-in-page.js';
+import { piBuiltin } from './pi-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
-import { nodeBuiltin, npmBuiltin, npxBuiltin, qjsBuiltin, sqliteBuiltin } from './edge-builtin.js';
+import { sqliteBuiltin } from './sqlite-in-page.js';
 import { applyFeatureRequest } from './features-bridge.js';
 
-export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'fx', 'playwriter', 'feature'];
+export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'pi', 'playwriter', 'feature'];
 
 const RUNNERS = {
   git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
-  sqlite3: ({ argv, cwd }) => sqliteBuiltin(argv, cwd),
+  sqlite3: ({ argv, cwd, stdin, signal }) => sqliteBuiltin(argv, { cwd, stdin, signal }),
   python3: ({ argv, signal }) => pythonBuiltin(argv, signal),
   pip: ({ argv, signal }) => pipBuiltin(argv, signal),
-  qjs: ({ argv, cwd }) => qjsBuiltin(argv, cwd),
-  node: ({ argv, cwd, signal }) => nodeBuiltin(argv, cwd, { signal }),
-  npm: ({ argv, cwd, signal, timeoutMs }) => npmBuiltin(argv, cwd, { signal, timeoutMs }),
-  npx: ({ argv, cwd, signal, timeoutMs }) => npxBuiltin(argv, cwd, { signal, timeoutMs }),
   curl: ({ argv, cwd, signal }) => curlBuiltin('curl', argv, cwd, signal),
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
-  fx: ({ argv, signal, exec }) => fxBuiltin(argv, { signal, exec }),
+  pi: ({ argv, signal, stdin }) => piBuiltin(argv, { signal, stdin }),
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
   feature: async ({ argv }) => JSON.stringify(await applyFeatureRequest(JSON.parse(argv[0]))),
 };
 
-export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, exec } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, exec });
+export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin });

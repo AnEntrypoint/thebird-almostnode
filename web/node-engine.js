@@ -1,0 +1,147 @@
+import { Bash, defineCommand, getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './vendor/almostnode/almostnode.js';
+import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
+import { runNode } from './node-run.js';
+import { runNpm, runNpx } from './node-npm.js';
+import { posix } from './shims/path.js';
+import { registerLocalServers } from './local-servers.js';
+
+const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
+const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
+const STATE_COMMAND = '__thebird_state';
+const LIST_COMMAND = '__thebird_commands';
+
+const envObject = (ctx) => Object.fromEntries(ctx.env);
+
+const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
+
+export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {} } = {}) => {
+  const bound = { signal: undefined, stdout: undefined };
+  const state = { cwd, env: { ...env }, status: 0 };
+  const servers = new Set();
+
+  setServerListenCallback((port) => servers.add(port));
+  setServerCloseCallback((port) => servers.delete(port));
+
+  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0 });
+  const nodeOptions = (ctx) => ({ vfs, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: bound.signal, keepAlive: () => false });
+
+  const builtinCommand = (name) => defineCommand(name, async (args, ctx) => {
+    try {
+      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: bound.signal });
+      return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
+    } catch (error) {
+      if (error?.stdout !== undefined) return result({ stdout: error.stdout, exitCode: error?.exitCode ?? 1 });
+      const message = String(error?.message ?? error);
+      const own = name === 'sqlite3' || message.startsWith(`${name}:`) || message.startsWith(`${name} `);
+      return result({ stderr: `${own ? '' : `${name}: `}${message}\n`, exitCode: error?.exitCode ?? 1 });
+    }
+  });
+
+  const commands = [
+    defineCommand('node', async (args, ctx) => result(await runNode({ ...nodeOptions(ctx), argv: args }))),
+    defineCommand('qjs', async (args, ctx) => {
+      if (args.length !== 2 || args[0] !== '-e') return result({ stderr: 'usage: qjs -e <code>\n', exitCode: 1 });
+      return result(await runNode({ ...nodeOptions(ctx), argv: ['-e', qjsSource(args[1])] }));
+    }),
+    defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs, argv: args, cwd: ctx.cwd, context: ctx }))),
+    defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs, argv: args, cwd: ctx.cwd, context: ctx, signal: bound.signal }))),
+    defineCommand(STATE_COMMAND, async (args, ctx) => {
+      state.cwd = ctx.cwd;
+      state.env = envObject(ctx);
+      return result({ exitCode: Number(args[0]) || 0 });
+    }),
+    defineCommand('which', async (args, ctx) => {
+      const registered = new Set(ctx.getRegisteredCommands?.() ?? []);
+      const found = args.filter((arg) => !arg.startsWith('-')).map((name) => (registered.has(name) ? `/usr/bin/${name}` : null));
+      const missing = found.some((entry) => entry === null);
+      return result({ stdout: found.filter(Boolean).map((entry) => `${entry}\n`).join(''), exitCode: missing || found.length === 0 ? 1 : 0 });
+    }),
+    defineCommand('touch', async (args, ctx) => {
+      let setAccess = true;
+      let setModify = true;
+      let create = true;
+      const files = [];
+      for (const arg of args) {
+        if (/^-[acm]+$/.test(arg)) {
+          if (arg.includes('a') && !arg.includes('m')) setModify = false;
+          if (arg.includes('m') && !arg.includes('a')) setAccess = false;
+          if (arg.includes('c')) create = false;
+        } else if (arg === '--') continue;
+        else files.push(arg);
+      }
+      if (files.length === 0) return result({ stderr: 'touch: missing file operand\n', exitCode: 1 });
+      const now = new Date();
+      let stderr = '';
+      for (const file of files) {
+        const path = posix.resolve(ctx.cwd, file);
+        if (!(await ctx.fs.exists(path))) {
+          if (!create) continue;
+          try {
+            await ctx.fs.writeFile(path, '');
+          } catch {
+            stderr += `touch: cannot touch '${file}': No such file or directory\n`;
+            continue;
+          }
+        }
+        const info = await ctx.fs.stat(path);
+        await ctx.fs.utimes(path, setAccess ? now : new Date(info.atime ?? info.mtime), setModify ? now : info.mtime);
+      }
+      return result({ stderr, exitCode: stderr ? 1 : 0 });
+    }),
+    defineCommand(LIST_COMMAND, async (args, ctx) => result({ stdout: `${(ctx.getRegisteredCommands?.() ?? []).join('\n')}\n` })),
+    ...Object.keys(builtins).map(builtinCommand),
+  ];
+
+  const bash = new Bash({
+    fs: new WorkspaceAdapter(vfs),
+    cwd,
+    env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
+    customCommands: commands,
+    executionLimits: LIMITS,
+  });
+
+  let names = [];
+  let self = null;
+  const loadNames = async () => {
+    const listed = await bash.exec(LIST_COMMAND);
+    names = listed.stdout.split('\n').filter((name) => name && !name.startsWith('__thebird_'));
+  };
+
+  const pathFor = (dir) => `${dir}/node_modules/.bin:${BASE_PATH}`;
+
+  self = {
+    vfs,
+    async ready() {
+      await loadNames();
+    },
+    async exec(line, { signal, env = {}, status = state.status } = {}) {
+      bound.signal = signal;
+      const prefix = status === 0 ? '' : `(exit ${status})\n`;
+      const response = await bash.exec(`${prefix}${line}\n${STATE_COMMAND} $?`, {
+        cwd: state.cwd,
+        env: { ...state.env, ...env, PATH: pathFor(state.cwd) },
+        signal,
+      });
+      return { exitCode: response.exitCode, stdout: response.stdout, stderr: response.stderr, cwd: state.cwd };
+    },
+    cwd: () => state.cwd,
+    fork: () => createEngine({ cwd: state.cwd, builtins, extraNames, vfs, env: state.env }),
+    setCwd(next) {
+      state.cwd = next;
+    },
+    setEnv(next) {
+      Object.assign(state.env, next);
+    },
+    commands: () => [...new Set([...names, ...extraNames])].sort(),
+    servers: () => [...getAllServers().keys()],
+    async request(port, { method = 'GET', path = '/', headers = {}, body = '' } = {}) {
+      const server = getServer(port);
+      if (!server) throw new Error(`nothing is listening on port ${port}`);
+      const reply = await server.handleRequest(method, path, headers, body);
+      const bytes = reply.body instanceof Uint8Array ? reply.body : new TextEncoder().encode(String(reply.body ?? ''));
+      return { status: reply.statusCode, headers: reply.headers, body: new TextDecoder().decode(bytes) };
+    },
+  };
+  registerLocalServers(self);
+  return self;
+};

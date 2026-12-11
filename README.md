@@ -1,6 +1,6 @@
 # thebird
 
-A bash terminal that runs in the browser. Commands run in bashkit, a WebAssembly bash, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and fx's WebAssembly core. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page.
+A bash terminal that runs in the browser. Commands run in just-bash, a bash written in JavaScript, with almostnode as the Node 20 emulator behind `node`, `qjs`, `npm` and `npx`, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and `pi`, a coding agent built on pi-agent-core and pi-ai. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page and hosts the registered sites.
 
 The earlier gm-backed CLI and library were removed.
 
@@ -11,14 +11,16 @@ Live: https://anentrypoint.github.io/thebird/ (GitHub Pages, deployed from `main
 - Node >= 22, for the static server.
 - Chromium, for the witness. Set `CHROME_BIN`; the default is `/usr/bin/chromium-browser`.
 
-After a fresh clone, generate the vendored runtime (needs network):
+The engine bundles are committed. To regenerate them after changing `scripts/engine-pin/` (needs network):
 
 ```bash
-node scripts/vendor-fx.mjs
+node scripts/vendor-almostnode.mjs
+node scripts/vendor-pi.mjs
+node scripts/vendor-sqlite.mjs
 node scripts/vendor-floosie.mjs
 ```
 
-`vendor-fx.mjs` reads the sibling `../fx/fx` checkout, or `FX_REPO`, and uses Zig 0.17.1 from `ZIG` or its local paths. The Pages workflow sets `FX_REPO` to the latest `main` checkout of `AnEntrypoint/gmfx` and rebuilds it on every deployment. `vendor-gm.mjs` reads the sibling `../gm` checkout, or `GM_REPO`, and builds `gm-core.wasm` from gm's portable C++ JSON, SHA-256 and compaction sources with the same Zig toolchain. `vendor-floosie.mjs` builds floosie's bare JS browser bundle from `../floosie`, or `FLOOSIE_REPO`. The Pages workflow checks out the gm and floosie repositories at `main` and rebuilds both on every deployment.
+The first three run `npm ci --ignore-scripts` on the pinned lockfile in a temporary directory and bundle with esbuild; each accepts `--verify` to check the committed files against `manifest.json`. `vendor-floosie.mjs` builds floosie's bare JS browser bundle from `../floosie`, or `FLOOSIE_REPO`, and the Pages workflow rebuilds it from floosie `main` on every deployment.
 
 ## Run
 
@@ -31,18 +33,18 @@ Open the URL the server prints. `--port` defaults to an OS-assigned port and `--
 
 ## Canonical local web host
 
-The canonical serving path is the built site served with cross-origin isolation; **the edge.js sandbox in the browser is the runtime**, not a Node-side application server. Build and start it on a known localhost port:
+The canonical serving path is the built site served with cross-origin isolation; **the almostnode engine in the browser is the runtime**, not a Node-side application server. Build and start it on a known localhost port:
 
 ```bash
 node scripts/build-pages.mjs
 npm run host
 ```
 
-Open `http://127.0.0.1:4173/`. `npm run host` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, so OPFS/worker paths, cancellation and the vendored fx core work in a normal browser URL. `npm run host:status`, `npm run host:check` and `npm run host:stop` manage that exact host; `npm run host:serve` runs the same host in the foreground. `npm start` remains the source-tree development relay, not the canonical built-site host.
+Open `http://127.0.0.1:4173/`. `npm run host` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, so OPFS/worker paths, and cancellation work in a normal browser URL. `npm run host:status`, `npm run host:check` and `npm run host:stop` manage that exact host; `npm run host:serve` runs the same host in the foreground. `npm start` remains the source-tree development relay, not the canonical built-site host.
 
-fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` (`web/features.js`), with `register`, `update`, `remove`, `list` and `clear`. `web/features.json` registers a demo card at boot. See `docs/WEB_HOSTS.md` for the API and runbook.
+pi and page scripts can program visible cards through `window.THEBIRD_FEATURES` (`web/features.js`), with `register`, `update`, `remove`, `list` and `clear`. `web/features.json` registers a demo card at boot. See `docs/WEB_HOSTS.md` for the API and runbook.
 
-`npm run host:check` verifies the pinned edge wasm, HTTP 200, content types, COOP/COEP headers, the terminal title/engine, and headless Chromium DOM showing both the fx-programmed and edge-programmed feature cards.
+`npm run host:check` verifies HTTP 200, content types, COOP/COEP headers, the terminal title/engine, and headless Chromium DOM showing the pi-programmed feature cards.
 
 ## Query parameters
 
@@ -51,22 +53,24 @@ fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 
 ## What works
 
-- Bash syntax and common commands from bashkit: pipelines, variables, loops, functions, redirects, sed, awk, grep, find, jq, sha256sum and others.
+- Bash syntax and common commands from just-bash: pipelines, variables, loops, functions within a line, redirects, heredocs, sed, awk, grep, find, jq, sha256sum and others. Variables, the working directory and `$?` carry from one line to the next.
+- `node <script>`, `node -e`, `node -p` and `node -v` on almostnode, with CommonJS and ES modules over the workspace. A script that starts an `http` server returns while the server stays up; `curl http://localhost:<port>/` reaches it.
+- `npm init`, `install`, `uninstall`, `ls`, `run`, `start`, `test` and `view`, and `npx <package>`, against registry.npmjs.org.
 - `git init`, `status`, `log`, `diff`, `add`, `commit -m`, and local `branch` and `checkout`. `commit` runs the in-page gate.
-- `sqlite3 <database> <sql>`, with the database kept as a file in OPFS. It runs through the edge.js sandbox's sqlite package.
+- `sqlite3 <database> <sql>` over sql.js, with the database kept as a file in OPFS; `-csv`, `-json`, `-header`, `.tables`, `.schema` and `.dump` work, and SQL can come from a pipe.
 - `python3 -c <code>` and `python3 <file>`, run by Pyodide.
 - `pip install <package>...` for pure-Python packages from PyPI.
-- `curl` and `wget`, for hosts that send CORS headers to the page.
-- `fx --version`, `fx --help` and `fx check` from fx's browser WebAssembly core. `fx ask <prompt>` needs `window.THEBIRD_FX = { apiKey, model }` and WebAssembly JSPI. fx and page scripts can also register visible DOM cards through `window.THEBIRD_FEATURES`.
+- `curl` and `wget`, for hosts that send CORS headers to the page and for servers running in the page.
+- `pi` opens the agent in the terminal; `pi -p <prompt>` runs one turn. It needs `window.THEBIRD_PI = { apiKey, model }` (the settings panel sets it), reads and edits files and runs bash in the workspace, keeps sessions (`pi sessions`, `pi -c`, `pi --resume <id>`), and accepts any provider pi-ai knows or an OpenAI-compatible `baseUrl`. pi and page scripts can also register visible DOM cards through `window.THEBIRD_FEATURES`.
 - `feature '<json>'` applies a visible-feature request through the same API.
-- `playwriter --version`, `playwriter status`, `playwriter execute <code>` and `playwriter stdio '<json-rpc>'`. Load the Birdman extension, grant the toolbar button on the thebird tab, then `playwriter execute <code>` controls other tabs over CDP. Execute bodies run in the edge.js sandbox with `browser`, `context`, `state` and `console` in scope; no Node playwriter server or upstream browser extension is used.
+- `playwriter --version`, `playwriter status`, `playwriter execute <code>` and `playwriter stdio '<json-rpc>'`. Load the Birdman extension, grant the toolbar button on the thebird tab, then `playwriter execute <code>` controls other tabs over CDP. No Node playwriter server or upstream browser extension is used.
 - `which`, `type` and `command -v` give the same answer for each name.
 
 ## Limits
 
-- `run_shell` bodies, git remotes, MCP client processes, auto-update, browser automation and the wiki, review and row verbs are not ported to the in-page wasm core; `run_shell` is refused.
-- No background jobs. A bare `&` is refused.
-- No host binaries; they exit 127. `node` is the in-page builtin, run by the edge.js sandbox, so it is not Node.js itself.
+- Functions and aliases defined on one line are gone on the next. Output of a command appears when it ends, not as it runs. `ls -l` prints fixed permissions, owner and times and no symlink targets (`ls -F` marks links with `@`). `type` and `command -v` report in-page builtins as `/usr/bin/<name>`.
+- almostnode is a Node 20 emulator: no native addons, no real child processes, no `node` REPL, and npm lifecycle scripts do not run. `node -e "while(true){}"` is stopped by Ctrl-C only by restarting the shell worker, which loses shell variables.
+- No host binaries; they exit 127.
 - No git remotes. `push`, `fetch` and `pull` are refused.
 - pip takes plain names only. Version specifiers, URLs and packages in the Pyodide set are refused. Installed packages last for the page session.
 - Each command line has a 900 s limit. See `ARCHITECTURE.md`.
@@ -92,7 +96,7 @@ npm run lint:architecture
 npm run witness
 ```
 
-`npm run witness` drives headless Chromium through `scripts/browser-driver.mjs` and checks the in-page shell end to end. `npm run host:check` drives headless Chromium against the canonical isolated host and checks the edge wasm pin, HTTP status/content types/COOP+COEP, the rendered terminal title and fx/edge visible-feature DOM.
+`npm run witness` drives headless Chromium through `scripts/browser-driver.mjs` and checks the in-page shell end to end. `npm run host:check` drives headless Chromium against the canonical isolated host and checks HTTP status/content types/COOP+COEP, the rendered terminal title and the pi visible-feature DOM.
 
 ## Hosted webservers
 
@@ -113,6 +117,6 @@ Each registered server gets a normal folder scaffold and live standard routes un
 GridCraft, WordCraft and PDFCraft are lazy native Node CLI adapters registered as live webservers. Use `node bin/thebird-craft.js ensure`, `sample`, `status`, `intent`, `open`, `descriptor`, and `stop`; MCP endpoints are `/__thebird/mcp/<gridcraft|wordcraft|pdfcraft>`. Sheet/doc/PDF intent selects the app, native processes start only per task, and document cards appear live through `window.THEBIRD_FEATURES`/SSE. See `docs/CRAFT_APPS.md`.
 
 
-## In-browser fx normal-computer semantics
+## The pi agent in the page
 
-fx is configured with a user-wide capability prompt: bash, node, npm, npx, tjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-in-page.js` uses runtime-wired host tools and normal-computer help text. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+pi is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/pi-prompt.js` supplies the prompt and refusal detector, and `web/pi-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.

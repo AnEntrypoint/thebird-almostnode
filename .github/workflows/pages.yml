@@ -12,9 +12,6 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
-env:
-  GMFX_TOKEN: ${{ secrets.GMFX_TOKEN }}
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,14 +19,6 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Check out private gmfx when a token is set
-        if: env.GMFX_TOKEN != ''
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: AnEntrypoint/gmfx
-          ref: main
-          path: gmfx
-          token: ${{ env.GMFX_TOKEN }}
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: AnEntrypoint/floosie
@@ -45,26 +34,11 @@ jobs:
           key: pages-cache-${{ hashFiles('web/**', 'sdk/**', 'scripts/build-pages.mjs', 'scripts/pack-site-brotli.mjs') }}
           restore-keys: |
             pages-cache-
-      - name: Install zig 0.17.1
+      - name: Check committed engine bundles against their manifests
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-          sudo mkdir -p /workspace/tools
-          sudo chown "$(id -u):$(id -g)" /workspace/tools
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C /workspace/tools
-      - name: Rebuild fx from gmfx when a token is set
-        if: env.GMFX_TOKEN != ''
-        env:
-          ZIG: /workspace/tools/zig-x86_64-linux-0.17.1/zig
-          FX_REPO: ${{ github.workspace }}/gmfx
-          FX_REBUILD: '1'
-          TMPDIR: /tmp
-        run: |
-          node scripts/vendor-fx.mjs
-          test -s web/vendor/fx/fx-core.wasm
-          node -e "const m=require('./web/vendor/fx/manifest.json'); if (m.wasm.name !== 'fx-core.wasm' || !/^[0-9a-f]{64}$/.test(m.wasm.sha256)) process.exit(1)"
-      - name: Check committed fx against its manifest
-        run: node scripts/vendor-fx.mjs --verify
+          node scripts/vendor-almostnode.mjs --verify
+          node scripts/vendor-pi.mjs --verify
+          node scripts/vendor-sqlite.mjs --verify
       - name: Build floosie browser bundle from latest floosie main
         env:
           FLOOSIE_REPO: ${{ github.workspace }}/floosie

@@ -93,11 +93,11 @@ test('before any snapshot the pane is stale and empty, and the run is stale', as
   }
 });
 
-test('thebird_run merges the run snapshot and includes fx when present', async () => {
+test('thebird_run merges the run snapshot and includes pi when present', async () => {
   const { base, close } = await serve({ now: () => 1000 });
   try {
-    await post(base, '/__thebird/state', { run: { busy: false, cwd: '/workspace', lastExitCode: 0 }, fx: { state: 'running', model: 'm1' } });
-    assert.deepEqual(toolValue(await call(base, 'thebird_run')), { busy: false, cwd: '/workspace', lastExitCode: 0, updatedAt: 1000, current: true, ageMs: 0, stale: false, fx: { state: 'running', model: 'm1' } });
+    await post(base, '/__thebird/state', { run: { busy: false, cwd: '/workspace', lastExitCode: 0 }, pi: { state: 'running', model: 'm1' } });
+    assert.deepEqual(toolValue(await call(base, 'thebird_run')), { busy: false, cwd: '/workspace', lastExitCode: 0, updatedAt: 1000, current: true, ageMs: 0, stale: false, pi: { state: 'running', model: 'm1' } });
   } finally {
     await close();
   }
@@ -107,27 +107,27 @@ test('the reply says whether the snapshot is current, with its age, and a fresh 
   let clock = 1000;
   const { base, close } = await serve({ now: () => clock, staleMs: 5000 });
   try {
-    await post(base, '/__thebird/state', { run: { busy: true, command: 'fx' } });
+    await post(base, '/__thebird/state', { run: { busy: true, command: 'pi' } });
     assert.deepEqual(pick(toolValue(await call(base, 'thebird_run'))), { current: true, ageMs: 0, stale: false });
     clock = 5000;
     assert.deepEqual(pick(toolValue(await call(base, 'thebird_run'))), { current: true, ageMs: 4000, stale: false });
     clock = 6001;
     assert.deepEqual(pick(toolValue(await call(base, 'thebird_run'))), { current: false, ageMs: 5001, stale: true });
-    await post(base, '/__thebird/state', { run: { busy: true, command: 'fx' } });
+    await post(base, '/__thebird/state', { run: { busy: true, command: 'pi' } });
     assert.deepEqual(pick(toolValue(await call(base, 'thebird_run'))), { current: true, ageMs: 0, stale: false });
   } finally {
     await close();
   }
 });
 
-test('thebird_run passes the fx payload through unchanged, nulls included', async () => {
+test('thebird_run passes the pi payload through unchanged, nulls included', async () => {
   const { base, close } = await serve({ now: () => 1000 });
   try {
-    const fx = { bottomLine: null, activeRun: null, browser: null, updatedAt: '2026-11-15T10:00:00.000Z' };
-    await post(base, '/__thebird/state', { run: { busy: false }, fx });
-    assert.deepEqual(toolValue(await call(base, 'thebird_run')).fx, fx);
-    await post(base, '/__thebird/state', { run: { busy: false }, fx: null });
-    assert.equal(toolValue(await call(base, 'thebird_run')).fx, null);
+    const pi = { bottomLine: null, activeRun: null, browser: null, updatedAt: '2026-11-15T10:00:00.000Z' };
+    await post(base, '/__thebird/state', { run: { busy: false }, pi });
+    assert.deepEqual(toolValue(await call(base, 'thebird_run')).pi, pi);
+    await post(base, '/__thebird/state', { run: { busy: false }, pi: null });
+    assert.equal(toolValue(await call(base, 'thebird_run')).pi, null);
   } finally {
     await close();
   }

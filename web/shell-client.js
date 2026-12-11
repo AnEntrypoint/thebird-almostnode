@@ -1,15 +1,12 @@
-import { cancelEdgeRun, runBashLine, runNpmOnEdge } from './npm-edge.js';
 const CANCEL_GRACE_MS = 1500;
 
-const fxConfig = () => {
-  const value = globalThis.THEBIRD_FX;
+const piConfig = () => {
+  const value = globalThis.THEBIRD_PI;
   if (!value || typeof value !== 'object') return undefined;
-  return { apiKey: value.apiKey, model: value.model, permissionMode: value.permissionMode, gatewayChatUrl: value.gatewayChatUrl, provider: value.provider };
+  return { apiKey: value.apiKey, model: value.model, baseUrl: value.baseUrl, api: value.api, provider: value.provider };
 };
 
 export function shellClient({ url = new URL('./shell-worker.js', import.meta.url).href, commandTimeoutMs } = {}) {
-  const cancelFlag = globalThis.crossOriginIsolated ? new SharedArrayBuffer(4) : null;
-  const cancelWord = cancelFlag && new Int32Array(cancelFlag);
   const pending = new Map();
   let nextId = 1;
   let worker = null;
@@ -28,26 +25,34 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
   let phaseSink = () => {};
   let takeoverSink = () => {};
   let featureSink = () => {};
+  let pageSink = () => {
+    throw new Error('the page answers no requests');
+  };
 
-  function answerEdge({ id, payload }) {
+  const pageRuns = new Map();
+
+  function answerPage({ id, payload }) {
     if (payload.cancel !== undefined) {
-      cancelEdgeRun(payload.cancel);
+      pageRuns.get(payload.cancel)?.abort();
       return;
     }
-    (globalThis.THEBIRD_EDGE_SYNC ??= []).push({ name: payload.name, sent: Object.keys(payload.files ?? {}).length, known: payload.known ? Object.keys(payload.known).length : null });
-    (payload.name === 'bash-session' ? runBashLine({ command: payload.argv[0], cwd: payload.cwd, files: payload.files, keep: payload.keep, known: payload.known, deleted: payload.deleted, readBack: payload.readBack, status: payload.argv[1] === '' ? undefined : Number(payload.argv[1]) }) : runNpmOnEdge({ ...payload, id }))
-      .then((result) => worker.postMessage({ edgeDone: { id, ok: true, result } }), (error) => worker.postMessage({ edgeDone: { id, ok: false, error: String(error?.message ?? error) } }));
+    const controller = new AbortController();
+    pageRuns.set(id, controller);
+    Promise.resolve().then(() => pageSink(payload, { signal: controller.signal })).then(
+      (result) => worker.postMessage({ pageDone: { id, ok: true, result } }),
+      (error) => worker.postMessage({ pageDone: { id, ok: false, error: String(error?.message ?? error) } }),
+    ).finally(() => pageRuns.delete(id));
   }
 
   function onMessage({ data }) {
     if (data.journal !== undefined) {
-      const list = (globalThis.THEBIRD_FX_JOURNAL ??= []);
+      const list = (globalThis.THEBIRD_PI_JOURNAL ??= []);
       list.push(data.journal);
       if (list.length > 500) list.splice(0, list.length - 500);
       return;
     }
     if (data.stage !== undefined) {
-      (globalThis.THEBIRD_FX_JOURNAL ??= []).push({ type: 'bash.stage', stage: data.stage, id: data.id, at: data.at });
+      (globalThis.THEBIRD_PI_JOURNAL ??= []).push({ type: 'bash.stage', stage: data.stage, id: data.id, at: data.at });
       return;
     }
     if (data.output !== undefined) {
@@ -58,8 +63,8 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
       takeoverSink(data.takeover);
       return;
     }
-    if (data.edge !== undefined) {
-      answerEdge(data.edge);
+    if (data.page !== undefined) {
+      answerPage(data.page);
       return;
     }
     if (data.feature !== undefined) {
@@ -99,7 +104,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     online = new Promise((ok) => {
       markOnline = ok;
     });
-    online.then(() => target.postMessage({ init: { flag: cancelFlag } }));
   }
 
   function replaceWorker() {
@@ -132,15 +136,19 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
 
   return {
     ready,
-    run: (command) => request({ run: command, fx: fxConfig() }, true),
+    run: (command) => request({ run: command, pi: piConfig() }, true),
     tool: (command) => request({ toolRun: command }),
+    cancelTool() {
+      worker.postMessage({ cancelTool: true });
+    },
     bridge: (payload) => request({ bridge: payload }),
-    serve: (port) => request({ serve: port }),
+    fsOp: (payload) => request({ fsOp: payload }),
+    background: (payload) => request({ background: payload }),
+    hasServer: (port) => request({ hasServer: port }),
     publish: (payload) => request({ publish: payload }),
     complete: (prefix, { command = false } = {}) => request({ complete: prefix, command }),
     cwd: () => request({ query: 'cwd' }),
     cancel() {
-      if (cancelWord) Atomics.store(cancelWord, 0, 1);
       worker.postMessage({ cancel: true });
       if (runId !== null && grace === null) grace = setTimeout(replaceWorker, CANCEL_GRACE_MS);
     },
@@ -158,6 +166,9 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     },
     finishTakeover(id, code) {
       worker.postMessage({ takeoverDone: { id, code } });
+    },
+    onPageRequest(sink) {
+      pageSink = sink;
     },
     onFeature(sink) {
       featureSink = sink;

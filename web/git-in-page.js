@@ -7,6 +7,7 @@ const ACORN = new URL('./vendor/acorn.mjs', import.meta.url).href;
 const GATE = new URL('./commit-gate.js', import.meta.url).href;
 const BUFFER = new URL('./shims/buffer.js', import.meta.url).href;
 const DIR = '/workspace';
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const REMOTE_VERBS = new Set(['clone', 'fetch', 'pull', 'push']);
 
 let sources = null;
@@ -70,14 +71,15 @@ export async function gitBuiltin(argv, cwd = DIR) {
   if (REMOTE_VERBS.has(sub)) throw new Error(`git ${sub}: remote access is refused in the in-page shell before any request is made`);
   const dir = repositoryDirFor(sub, cwd, existsSync);
   const { program, isomorphic, acorn, gate, buffer } = await loadSources();
-  const runner = new Function('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
+  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
   let out = '';
   const capture = console.log;
   console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };
   try {
     await runner(nativeFs, null);
   } catch (err) {
-    throw new Error(failureText(String(err?.message ?? err)));
+    const text = failureText(String(err?.message ?? err));
+    throw new Error(text.startsWith('git') ? text : `git: ${text}`);
   } finally {
     console.log = capture;
   }

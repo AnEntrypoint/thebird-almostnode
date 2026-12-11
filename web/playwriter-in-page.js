@@ -1,5 +1,5 @@
 import { connect } from './vendor/birdman/client.js';
-import { runProgram, PROGRAM_CANCELLED as TJS_CANCELLED, PROGRAM_TIMED_OUT as TJS_TIMED_OUT } from './program-runner.js';
+import { runProgram, PROGRAM_CANCELLED as PROGRAM_CANCELLED_STATUS, PROGRAM_TIMED_OUT as PROGRAM_TIMED_OUT_STATUS } from './program-runner.js';
 
 const DEFAULT_TIMEOUT_MS = 10000;
 const NAVIGATION_TIMEOUT_MS = 10000;
@@ -253,8 +253,8 @@ const runExpression = async (code, { timeout = DEFAULT_TIMEOUT_MS, signal } = {}
   await connectBirdman();
   logs = [];
   const { output, status } = await runProgram(programSource(code, timeout), '/workspace', { signal, timeoutMs: timeout, builtin });
-  if (status === TJS_CANCELLED) throw new Error('cancelled');
-  if (status === TJS_TIMED_OUT) throw new Error(`code timed out after ${timeout} ms`);
+  if (status === PROGRAM_CANCELLED_STATUS) throw new Error('cancelled');
+  if (status === PROGRAM_TIMED_OUT_STATUS) throw new Error(`code timed out after ${timeout} ms`);
   const marker = output.lastIndexOf(MARKER);
   if (marker < 0) throw new Error(output.trimEnd() || `playwriter execution exited with status ${status}`);
   const parsed = JSON.parse(output.slice(marker + MARKER.length));

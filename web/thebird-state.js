@@ -1,9 +1,9 @@
-import { fxTuiStatus, onFxTuiStatus } from './fx-tui.js';
+import { onPiStatus, piStatus, piStatusText } from './pi-status.js';
 import { isPushDue } from './state-push.js';
 import { endpoint, serverReady } from './thebird-base.js';
 
 const PUSH_INTERVAL_MS = 2000;
-const FX_CARD_ID = 'fx-status';
+const PI_CARD_ID = 'pi-status';
 
 export function observeRuns(client, now = () => Date.now()) {
   const current = { command: null, startedAt: null, exitCode: null, cwd: null };
@@ -62,16 +62,10 @@ const runOf = (current, body) => ({
   },
 });
 
-const fxStatusText = (status) => {
-  if (status.state === 'running') return `fx: running, model ${status.model ?? 'default'}, ${status.cols}x${status.rows}`;
-  const lastExit = status.exitCode ?? null;
-  return lastExit === null ? 'fx: idle' : `fx: idle (last exit ${lastExit})`;
-};
-
-const fxPayload = () => {
-  const status = fxTuiStatus();
+const piPayload = () => {
+  const status = piStatus();
   return {
-    bottomLine: status.state === 'running' ? fxStatusText(status) : null,
+    bottomLine: status.state === 'running' ? piStatusText(status) : null,
     activeRun: null,
     browser: null,
     updatedAt: status.updatedAt,
@@ -79,7 +73,7 @@ const fxPayload = () => {
 };
 
 export function localThebirdSnapshot({ term, current, body = document.body }) {
-  return { pane: paneOf(term), run: runOf(current, body), fx: fxPayload() };
+  return { pane: paneOf(term), run: runOf(current, body), pi: piPayload() };
 }
 
 export function startThebirdState({ term, current, body = document.body }) {
@@ -108,15 +102,15 @@ export function startThebirdState({ term, current, body = document.body }) {
     }, stop).finally(() => { globalThis.__thebirdStatePosting = false; });
   };
 
-  const showFxStatus = (status) => {
+  const showPiStatus = (status) => {
     const features = globalThis.THEBIRD_FEATURES;
-    const spec = { title: 'fx', status: fxStatusText(status) };
-    if (features.list().some((feature) => feature.id === FX_CARD_ID)) features.update(FX_CARD_ID, spec);
-    else features.register(FX_CARD_ID, spec, { source: 'thebird' });
+    const spec = { title: 'pi', status: piStatusText(status) };
+    if (features.list().some((feature) => feature.id === PI_CARD_ID)) features.update(PI_CARD_ID, spec);
+    else features.register(PI_CARD_ID, spec, { source: 'thebird' });
   };
 
-  showFxStatus(fxTuiStatus());
-  onFxTuiStatus(showFxStatus);
+  showPiStatus(piStatus());
+  onPiStatus(showPiStatus);
   timer = setInterval(push, PUSH_INTERVAL_MS);
   push();
   return { push, stop };

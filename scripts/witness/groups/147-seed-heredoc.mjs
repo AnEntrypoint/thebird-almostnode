@@ -12,7 +12,7 @@ const APP = [
 group('seed-heredoc', async () => {
   const relay = await getRelay();
   const seen = {};
-  const result = await runAt(relay.url + '?edge=1', {
+  const result = await runAt(relay.url, {
     label: 'seed-heredoc',
     timeoutMs: 300000,
     interact: async ({ type, press, evaluate, settle }) => {
@@ -32,7 +32,7 @@ group('seed-heredoc', async () => {
       seen.screen = await evaluate('globalThis.thebird.text().slice(-900)');
     },
   });
-  const reread = await runAt(relay.url + '?edge=1', {
+  const reread = await runAt(relay.url, {
     label: 'seed-heredoc-read',
     timeoutMs: 200000,
     interact: async ({ evaluate, settle }) => {

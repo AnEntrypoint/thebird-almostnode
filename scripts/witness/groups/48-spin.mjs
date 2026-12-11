@@ -3,19 +3,15 @@ import { connect, createServer as createNetServer } from 'node:net';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { startNpmMirror } from '../../npm-mirror.mjs';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startRelay } from '../../../src/relay.js';
 import { closeBrowserTree, closeBrowserTrees, runTerminal, startBrowser, withTimeout } from '../../browser-driver.mjs';
-import { vendorFx } from '../../vendor-fx.mjs';
 import { vendorFloosie } from '../../vendor-floosie.mjs';
 import { buildPages } from '../../build-pages.mjs';
-import { startFxStubGateway, FX_STUB_KEY } from '../../fx-stub-gateway.mjs';
-import { PAGE_HOST_TOOL_NAMES } from '../../../web/fx-host-tools.js';
-import { COLD_START_MS, DEFAULT_CONTEXT_GROUPS, FX_TUI_TOOLS, GRAPHEMES, GROUP_BUDGET_MS, JOBS, LIVE_UNAVAILABLE, OPENROUTER_MODELS_URL, OPENROUTER_URL, PAGE_TOOLS, SITE_TYPES, TUI_PALETTE_RESIZE_SETTLED, TUI_RESIZE_SETTLED, TUI_SCREEN, TUI_STATE, TUI_TITLE, alive, binRunner, browserFor, check, chrome, craftCli, current, disposeContext, dotenvValue, fetchWithFallback, freeModels, freePort, getMirror, getRelay, group, groups, haveChrome, heavyTail, listening, liveCheck, liveProvider, liveRun, liveVerdict, loadAverage, pollAnswer, profileDir, providerVerdict, reapBrowserTrees, registryNet, root, runAt, runGroup, runHeavy, scope, scratchDir, scratchDirs, servePages, serveThenStop, services, shared, sharedBrowserFor, sharedBrowserStart, sharedPages, sharedProfile, skip, skipLive, spawnedPids, startChatStub, startProviderStub, stopPid, terminal, trackPid, webhostCli, webserverCli, within } from '../shared.mjs';
+import { COLD_START_MS, DEFAULT_CONTEXT_GROUPS, GRAPHEMES, GROUP_BUDGET_MS, JOBS, LIVE_UNAVAILABLE, OPENROUTER_MODELS_URL, OPENROUTER_URL, PAGE_TOOLS, SITE_TYPES, TUI_PALETTE_RESIZE_SETTLED, TUI_RESIZE_SETTLED, TUI_SCREEN, TUI_STATE, TUI_TITLE, alive, binRunner, browserFor, check, chrome, craftCli, current, disposeContext, dotenvValue, fetchWithFallback, freeModels, freePort, getRelay, group, groups, haveChrome, heavyTail, listening, liveCheck, liveProvider, liveRun, liveVerdict, loadAverage, pollAnswer, profileDir, providerVerdict, reapBrowserTrees, registryNet, root, runAt, runGroup, runHeavy, scope, scratchDir, scratchDirs, servePages, serveThenStop, services, shared, sharedBrowserFor, sharedBrowserStart, sharedPages, sharedProfile, skip, skipLive, spawnedPids, startChatStub, startProviderStub, stopPid, terminal, trackPid, webhostCli, webserverCli, within } from '../shared.mjs';
 
 group('spin', async () => {
   const spinning = {};
@@ -39,5 +35,5 @@ group('spin', async () => {
     },
   });
   check('Ctrl-C stops a node loop that never yields: the command reports cancelled, exits 130 and returns within 10 s', spun.out.includes('^C') && /^cancelled$/m.test(spun.out) && /^status=130$/m.test(spun.out) && spinning.elapsed < 10000, `cancel took ${spinning.elapsed} ms; ${spun.out.split('\n').slice(-4).join(' / ')}`);
-  check('after Ctrl-C on a cross-origin isolated page the shell keeps its directory; without isolation it restarts at /workspace', spinning.isolated ? /^\/workspace\/loop-check$/m.test(spun.out) : /^\/workspace$/m.test(spun.out), `isolated=${spinning.isolated}; ${spun.out.split('\n').slice(-2).join(' / ')}`);
+  check('after Ctrl-C on a loop that never yields the worker is replaced and the shell restarts at /workspace', /^\/workspace$/m.test(spun.out), `${spun.out.split('\n').slice(-2).join(' / ')}`);
 });

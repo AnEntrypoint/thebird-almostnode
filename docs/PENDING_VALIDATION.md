@@ -8270,3 +8270,11 @@ Window thebird-edge-warm4 (cold-measure on the existing profile), marks in ms fr
 - Fix: THEBIRD_FX_SYSTEM_PROMPT now states that there is no package named just-bash on this page and no shell export, that the shell_path value names the bash tool and not a package, and that a command is run with the bash tool.
 - Witness (no browser): node imports web/fx-capabilities.js, and fxPromptFor('probe') contains the rule (hasRule true) and the bash-tool pointer (hasBashTool true); npm run lint:comments: 0 comments.
 - Not witnessed live: the agent's first tool call on Pages needs a browser run (blocked, D21) and a deploy of this commit.
+
+## almostnode and pi replace edge.js and fx (2026-12-11)
+
+- The shell engine is almostnode 0.2.14 with just-bash 2.14.5, in the shell worker, over the OPFS tree through `web/node-fs.js`. `node`, `qjs`, `npm`, `npx` and `sqlite3` (sql.js 1.17.0) run in the page. `fx` is replaced by `pi`, built on pi-agent-core and pi-ai 0.73.1. The edge.js, libfx, ghostty and npm-cli vendors, their scripts and their witness groups are removed.
+- Witnessed one group at a time on this host: every group in `node scripts/witness.mjs --list` except the four that need a provider key or the live gateway; the new groups `npm` and `pi` pass 5 of 5 each. The pi group drives the agent against `scripts/pi-stub-openai.mjs`, an OpenAI-compatible stub; no live model was called.
+- Behaviour differences from edge.js that the witness now expects: `ls -l` prints fixed permissions and no link targets (`ls -F` marks links), output of a command appears when it ends, `type -t` reports `file` for builtins, a non-yielding loop is stopped by restarting the shell worker 1.5 s after Ctrl-C.
+- `npm run host:check` fails the Craft rows (no native Craft CLIs on this host) and the registered-server row; the readiness wait now needs five feature cards, not six and a `data-feature-program` attribute that nothing in `web/` sets.
+- Not witnessed live: the pi agent against a real provider, and the Pages deploy of this commit.

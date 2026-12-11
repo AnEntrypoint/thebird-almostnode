@@ -20,5 +20,5 @@ group('site-background', async () => {
     pages.close();
   }
   const response = JSON.parse(seen.response ?? '{}');
-  check('a background node server in the edge sandbox listens on its port and answers a request that crossed the service worker, the page and the sandbox', seen.started === true && seen.registered === 200 && response.status === 200 && response.body === 'background GET /hello?x=1', JSON.stringify({ shell: seen.shell, started: seen.started, registered: seen.registered, response }));
+  check('a background node server on the engine listens on its port and answers a request that crossed the service worker, the page and the shell worker', seen.started === true && seen.registered === 200 && response.status === 200 && response.body === 'background GET /hello?x=1', JSON.stringify({ shell: seen.shell, started: seen.started, registered: seen.registered, response }));
 });

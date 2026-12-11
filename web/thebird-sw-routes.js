@@ -140,7 +140,7 @@ const site = async (id, rest, request) => {
 
 const toolDescriptions = [
   { name: 'thebird_pane', description: 'Read the last lines of the thebird terminal screen from the latest page snapshot (read-only).', inputSchema: { type: 'object', properties: { lines: { type: 'number', minimum: 1, maximum: MAX_LINES } }, additionalProperties: false } },
-  { name: 'thebird_run', description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and fx status (read-only).', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'thebird_run', description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and pi status (read-only).', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'thebird_ports', description: 'List the apps and open ports that the Node app supervisor reports (read-only).', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
 ];
 
@@ -155,7 +155,7 @@ const paneTool = (args) => {
 
 const runTool = () => {
   if (latest === null) return { updatedAt: null, current: false, stale: true };
-  return { ...(latest.run ?? {}), updatedAt: latest.updatedAt, current: isFresh(), stale: !isFresh(), ...(latest.fx === undefined ? {} : { fx: latest.fx }) };
+  return { ...(latest.run ?? {}), updatedAt: latest.updatedAt, current: isFresh(), stale: !isFresh(), ...(latest.pi === undefined ? {} : { pi: latest.pi }) };
 };
 
 const portsTool = async () => ({ apps: await servers() });

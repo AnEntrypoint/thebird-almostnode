@@ -19,6 +19,7 @@ export const splitTop = (src, separators) => {
     else if (depth === 0) {
       const separator = separators.find((candidate) => src.startsWith(candidate, i));
       if (separator === undefined) continue;
+      if (separator === '&' && (/[<>|]/.test(src[i - 1] ?? '') || src[i + 1] === '>')) continue;
       parts.push({ op, text: src.slice(start, i) });
       op = separator;
       i += separator.length - 1;
@@ -104,13 +105,6 @@ export const takeRedirects = (text) => {
 };
 
 export const needsExpansion = (text) => /["'$*?\\`{~]/.test(text);
-
-export const lookupAnswer = (words, builtins) => {
-  const [command, ...rest] = words;
-  const name = command === 'which' || command === 'type' ? rest[0] : command === 'command' && rest[0] === '-v' ? rest[1] : undefined;
-  if (name === undefined || !builtins.has(name) || rest.length !== (command === 'command' ? 2 : 1)) return null;
-  return command === 'type' ? name + ' is a shell builtin\n' : name + '\n';
-};
 
 export const backgroundSplit = (line) => {
   const trimmed = line.trimEnd();

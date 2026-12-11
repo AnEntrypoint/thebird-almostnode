@@ -1,31 +1,31 @@
 {
   "version": 1,
   "api": "THEBIRD_FEATURES",
-  "runtime": "edge.js sandbox",
+  "runtime": "almostnode",
   "requests": [
     {
       "op": "register",
-      "id": "fx-visible-demo",
-      "source": "fx",
+      "id": "pi-visible-demo",
+      "source": "pi",
       "spec": {
-        "title": "fx-programmed feature",
-        "description": "Registered through the fx feature bridge and visible in a normal browser.",
-        "status": "fx feature bridge active",
+        "title": "pi-programmed feature",
+        "description": "Registered through the feature bridge and visible in a normal browser.",
+        "status": "feature bridge active",
         "body": [
           {
             "type": "p",
-            "text": "This card is programmed by fx."
+            "text": "This card is programmed by pi."
           },
           {
             "type": "button",
-            "id": "fx-demo-button",
+            "id": "pi-demo-button",
             "label": "Feature ready"
           },
           {
             "type": "canvas",
             "width": 180,
             "height": 48,
-            "text": "fx canvas"
+            "text": "pi canvas"
           }
         ]
       }
@@ -64,11 +64,11 @@
     },
     {
       "op": "register",
-      "id": "fx-normal-computer-prompt",
+      "id": "pi-normal-computer-prompt",
       "source": "system",
       "spec": {
-        "title": "fx works on a normal computer",
-        "description": "Bash, node, npm, tjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
+        "title": "pi works on a normal computer",
+        "description": "Bash, node, npm, qjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
         "status": "terminal tools are available",
         "body": [
           {

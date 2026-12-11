@@ -140,7 +140,7 @@ function architectureStatic() {
   record('Names in the lock inside the bundle', outcome(fileHas('web/python-worker.js', 'bundledNames') && fileHas('web/python-bundle.js', 'pyodide-lock.json'), 'python-worker.js refuses names listed in pyodide-lock.json'));
   record('`parseFetchArgs` in `web/curl-in-page.js` reads short clusters', outcome(fileHas('web/curl-in-page.js', 'export function parseFetchArgs') && fileHas('web/curl-in-page.js', 'Object.hasOwn(spec.shortFlags'), 'curl-in-page.js reads the flag table'));
   record('A flag the page cannot honour is refused with the command to use instead', outcome(fileHas('web/curl-in-page.js', 'const refuse') && fileHas('web/curl-in-page.js', 'ADVICE'), 'curl-in-page.js refuses with advice'));
-  record('The page\'s shell functions', outcome(fileHas('web/shell-split.js', 'lookupAnswer') && fileHas('web/shell-split.js', 'is a shell builtin'), 'shell-split.js answers which, command -v and type for page builtins'));
+  record('`which`, `command -v` and `type` agree for every command the engine registers', outcome(fileHas('web/node-engine.js', "defineCommand('which'") && fileHas('web/node-engine.js', 'getRegisteredCommands'), 'node-engine.js defines which over the registered commands'));
   record('Background jobs run in the page shell', outcome(!fileHas('web/shell-worker.js', 'background jobs are not supported'), 'shell-worker.js no longer refuses a background line'));
   record('Symlinks are link entries', outcome(fileHas('web/shims/fs.js', 'links.json') && fileHas('web/shims/fs.js', 'LINKS_FILE'), 'fs.js stores its link table in links.json'));
   record('`fs.watch` is a no-op', outcome(witness.includes('fs.watch returns an inert handle') && !fileHas('web/shims/fs.js', 'chmod') && !fileHas('web/shims/fs.js', 'lock'), 'the witness checks the inert handle, and fs.js has no file modes or locks'));
@@ -159,41 +159,46 @@ function architectureStatic() {
 
   cites('Lines typed while a command runs wait in a queue', ['in-page terminal runs lines typed during a command in order, not as busy errors', 'in-page terminal Ctrl-C drops lines queued behind the cancelled command']);
   cites('The prompt shows the working directory', ['in-page prompt shows the working directory after cd', 'in-page cd persists to the next command and Tab completes relative to it']);
-  cites('Each run starts with `(exit N);`', ['in-page bash keeps $? across terminal lines']);
-  cites('The worker posts each streamed output chunk', ['in-page terminal shows shell output while the command is still running', 'in-page terminal prints each streamed line once, in order']);
+  cites('The next line is prefixed with `(exit N)`', ['in-page bash keeps $? across terminal lines']);
+  cites('The worker posts each reply', ['in-page terminal shows the whole output of a command that ran for two seconds, with the prompt back']);
   cites('| `git` | isomorphic-git 1.44.11', ['in-page git inits and stages over OPFS', 'in-page git lists branches, creates one and switches to it', 'in-page git checkout restores the working tree of the branch it returns to']);
   cites('| `git` | isomorphic-git 1.44.11', ['in-page git --version names the in-page library, not a host git']);
   cites('The gate does not judge meaning', ['in-page git commit runs the gate and sets HEAD', 'in-page git commit refuses broken syntax and non-ASCII and names both']);
   cites('`git commit -m` runs `web/commit-gate.js`', ['in-page git commit without DESIGN.md is refused and names it', 'git commit with nothing staged is refused by the gate']);
-  cites('Symlinks are link entries', ['in-page ln -s makes a link that readlink reports, and a read and a stat follow it', 'in-page symlinks survive a browser restart, ls -l shows them, and rm removes only the link']);
+  cites('Symlinks are link entries', ['in-page ln -s makes a link that readlink reports, and a read and a stat follow it', 'in-page symlinks survive a browser restart, ls -F shows them, and rm removes only the link']);
   cites('`fs.watch` is a no-op', ['fs.watch returns an inert handle: close is a no-op and on/once return the handle']);
-  cites('| `sqlite3` | sqlite/sqlite package', ['sqlite3 creates a database and answers a query on the edge sandbox', 'node -e reads the same database through node:sqlite', 'in-page sqlite3 database survives a browser restart']);
+  cites('| `sqlite3` | sql.js 1.17.0', ['sqlite3 creates a database and answers a query over sql.js', 'in-page sqlite3 database survives a browser restart', 'in-page sqlite3 returns the rows and aggregates SQLite prints for the same statements']);
   cites('| `python3` | Pyodide 314.0.7', ['in-page python3 runs a one-line script through Pyodide', 'in-page python3 sees a shell rewrite made after its last call', 'in-page python3 removes a file it deletes and the shell sees it gone']);
   cites('Errors show the output and summary with URLs removed', ['in-page python3 error text keeps a readable link instead of bashkit cutting it at //', 'in-page python3 reports a traceback as an error']);
   cites('| `pip` | micropip 0.11.1', ['in-page pip installs a pure package from PyPI, and python3 imports it in the same page', 'in-page pip refuses version specifiers, Pyodide-bundled packages and unknown names with a message and no URL', 'the micropip wheel the page loads is the one pinned in the Pyodide lock']);
   cites('Installed packages live in the Python worker',['pip installs stay in Pyodide memory: no tabulate file reaches OPFS']);
-  cites('| `curl`, `wget` | a node script run on the edge sandbox', ['in-page curl and wget fetch from a host that sends CORS headers', 'in-page curl refuses a non-loopback host that sends no CORS headers, and the shell goes on', 'node -e fetches over http through the page, and the request goes out through the page']);
-  cites('The page\'s shell functions', ['which, command -v and type agree for every name Tab offers, path or builtin', 'in-page which drives an if: a found name passes and a missing one fails']);
-  cites('each in-page builtin reports as a builtin', ['in-page git is reported as a builtin by type, command -v and which']);
+  cites('| `curl`, `wget` | `fetch` in the shell worker', ['in-page curl and wget fetch from a host that sends CORS headers', 'in-page curl refuses a non-loopback host that sends no CORS headers, and the shell goes on']);
+  cites('`which`, `command -v` and `type` agree for every command the engine registers', ['which, command -v and type agree for every name Tab offers, path or builtin', 'in-page which drives an if: a found name passes and a missing one fails']);
+  cites('They report each in-page builtin as a command at `/usr/bin/<name>`', ['in-page git is reported as a command by type, command -v and which']);
   cites('Background jobs run in the page shell', ['in-page bash runs a background job and waits for it, and keeps &&, redirects and quoted ampersands']);
-  cites('a host binary that is not in the page, such as `ruby`', ['in-page bash reports host tools it lacks as exit 127']);
+  cites('such as `ruby` (a host binary that is not in the page)', ['in-page bash reports host tools it lacks as exit 127']);
   cites('Ctrl-C while busy drops the queue', ['in-page terminal Ctrl-C cancels a running command and the shell carries on']);
   cites('Every response carries', ['relay sends the cross-origin isolation headers']);
 
   record('`scripts/witness.mjs`', outcome(existsSync(repo('scripts/lint-architecture.mjs')) && existsSync(repo('scripts/lint-comments.mjs')) && existsSync(repo('scripts/witness.mjs')), 'the three scripts exist'));
-  record('Its live checks need', outcome(fileHas('scripts/lint-architecture.mjs', 'liveChecks') && fileHas('scripts/lint-architecture.mjs', 'staticOnly'), 'lint-architecture.mjs runs live probes unless --static is passed'));
+  record('Its live checks start headless Chromium', outcome(fileHas('scripts/lint-architecture.mjs', 'liveChecks') && fileHas('scripts/lint-architecture.mjs', 'staticOnly'), 'lint-architecture.mjs runs live probes unless --static is passed'));
   record('Pyodide is not vendored or generated', pyodideNotVendored());
-  record('- Committed and generated: `web/vendor/fx/`', outcome(!isIgnored('web/vendor/fx/') && fileHas('scripts/vendor-fx.mjs', 'sha256') && fileHas('scripts/build-pages.mjs', 'vendorFx') && fileHas('.github/workflows/pages.yml', 'scripts/vendor-fx.mjs'), 'web/vendor/fx/ is tracked, its generator records SHA-256 values, and the page build and Pages workflow generate it'));
-  record('| `web/edge-builtin.js`', all(
-    outcome(fileHas('web/builtins.js', "'npm', 'npx'") && fileHas('web/builtins.js', 'npmBuiltin') && fileHas('web/builtins.js', 'npxBuiltin'), 'builtins.js dispatches npm and npx'),
-    outcome(fileHas('web/edge-builtin.js', 'requestPage') && fileHas('web/npm-edge.js', 'runNpmOnEdge'), 'edge-builtin.js sends npm to the page, and npm-edge.js runs the real CLI on edge'),
-    outcome(fileHas('scripts/vendor-npm.mjs', 'fflate') && fileHas('scripts/vendor-npm.mjs', 'integrity') && fileHas('scripts/vendor-npm.mjs', 'LICENSE'), 'vendor-npm.mjs pins and checks fflate, @noble/hashes and semver, and keeps their licences'),
-    outcome(witness.includes("name: 'npm-install'"), 'witness: npm install and npm ls run in the stage 2 group'),
+  record('- Committed and generated: `web/vendor/almostnode/`', all(
+    ...['almostnode', 'pi', 'sqlite'].map((name) => outcome(!isIgnored(`web/vendor/${name}/`) && fileHas(`scripts/vendor-${name === 'pi' ? 'pi' : name}.mjs`, 'engine-bundle') && fileHas('scripts/engine-bundle.mjs', 'sha256') && fileHas('.github/workflows/pages.yml', `scripts/vendor-${name}.mjs`), `web/vendor/${name}/ is tracked, its generator uses engine-bundle.mjs, and pages.yml verifies it`)),
   ));
-  record('| `fx` | fx core WebAssembly', all(
-    outcome(fileHas('web/builtins.js', "'fx'") && fileHas('web/builtins.js', 'fxBuiltin'), 'builtins.js dispatches fx'),
-    outcome(fileHas('web/fx-in-page.js', 'createFxEngine') && fileHas('web/fx-in-page.js', 'fx-core.wasm'), 'fx-in-page.js loads the fx core WASM through the libfx engine'),
-    outcome(witness.includes('in-page fx reports its bundled WASM version and passes its offline check'), 'witness: fx version and check'),
+  record('| `node`, `qjs` | almostnode 0.2.14', all(
+    outcome(fileHas('web/builtins.js', "'node'") && fileHas('web/node-engine.js', 'runNode') && fileHas('web/node-run.js', 'export async function runNode') || fileHas('web/node-run.js', 'runNode'), 'node-engine.js and node-run.js define node and qjs'),
+    outcome(fileHas('scripts/engine-pin/package.json', '"almostnode": "0.2.14"'), 'the engine pin names almostnode 0.2.14'),
+    outcome(witness.includes('node -v and node -e answer at the prompt'), 'witness: node -v and node -e'),
+  ));
+  record('| `npm`, `npx` | almostnode', all(
+    outcome(fileHas('web/node-npm.js', 'PackageManager') && fileHas('web/node-npm.js', 'runNpx'), 'node-npm.js runs npm and npx over PackageManager'),
+    outcome(witness.includes('npm install'), 'witness: npm install runs'),
+  ));
+  record('| `pi` | pi-agent-core 0.73.1', all(
+    outcome(fileHas('web/builtins.js', "'pi'") && fileHas('web/pi-in-page.js', 'piBuiltin'), 'builtins.js dispatches pi'),
+    outcome(fileHas('scripts/engine-pin/package.json', '"@mariozechner/pi-agent-core": "0.73.1"') && fileHas('scripts/engine-pin/package.json', '"@mariozechner/pi-ai": "0.73.1"'), 'the engine pin names pi-agent-core and pi-ai 0.73.1'),
+    outcome(fileHas('web/pi-agent.js', 'createPiSession'), 'pi-agent.js creates the agent session'),
   ));
 }
 
@@ -210,12 +215,10 @@ function nodeReach(file, seen = new Set()) {
   });
 }
 
-const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/git-in-page.js', 'web/fx-in-page.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/edge-builtin.js', 'web/npm-edge.js', 'web/npm-request.js'];
+const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/pi-in-page.js', 'web/pi-agent.js', 'web/pi-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/page-request.js'];
 
 function agentsStatic() {
   record('Browser (page and worker)', outcome(BROWSER_FILES.every((file) => existsSync(repo(file)) && !nodeReach(repo(file))), 'none of the browser files reaches a Node module, directly or through a relative import'));
-  record('is generated by `scripts/vendor-npm.mjs`', outcome(fileHas('scripts/vendor-npm.mjs', 'npm-libs.js') && fileHas('scripts/lint-comments.mjs', 'web/vendor/npm/') && fileHas('scripts/vendor-npm.mjs', 'esbuild-pin'), 'vendor-npm.mjs writes npm-libs.js with the shared esbuild pin, and lint-comments lists its manifest'));
-  record('`npm` and `npx` run the real npm CLI', outcome(fileHas('web/npm-edge.js', 'npm-cli.js') && fileHas('web/npm-edge.js', 'runWithHttp') && fileHas('web/edge-builtin.js', 'requestPage') && !existsSync(repo('web/npm-program.js')), 'npm-edge.js runs the real CLI through the page-backed route, and npm-program.js is gone'));
   record('Node only: `bin/thebird-relay.js`', outcome(['bin/thebird-relay.js', 'src/relay.js'].every((file) => nodeReach(repo(file))), 'each Node-only file reaches a node: module, directly or through a relative import'));
   record('Everything under `web/` is browser-only', outcome(!walk(repo('web')).filter((file) => /\.m?js$|\.js$/.test(file) && !file.includes('/vendor/')).some((file) => /from 'node:/.test(readFileSync(file, 'utf8'))), 'no web file outside vendor imports a node: module'));
   const foreign = walk(repo('web/shims')).filter((file) => file.endsWith('.js')).flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/from '([^']+)'/g)]
@@ -236,10 +239,10 @@ function agentsStatic() {
   ));
   record('`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000 and is passed', outcome(fileHas('web/bash-shell.js', 'COMMAND_TIMEOUT_MS = 900000') && fileHas('web/bash-shell.js', 'timeoutMs: commandTimeoutMs'), 'bash-shell.js sets the value and passes it to Bash'));
   record('`web/commit-gate.js` is the in-page gate', outcome(fileHas('web/commit-gate.js', 'export function runCommitGate') || fileHas('web/commit-gate.js', 'export async function runCommitGate'), 'commit-gate.js exports runCommitGate'));
-  record('`which`, `command -v` and `type` are defined in `web/shell-split.js`', outcome(fileHas('web/shell-split.js', 'lookupAnswer'), 'shell-split.js answers which, command -v and type for page builtins'));
+  record('`which`, `command -v` and `type` must agree for every in-page builtin', outcome(fileHas('web/node-engine.js', "defineCommand('which'") && !fileHas('web/shell-split.js', 'lookupAnswer'), 'node-engine.js defines which over the registered commands'));
   record('It answers GET and HEAD for static files', outcome(fileHas('src/relay.js', 'HEAD') && fileHas('src/relay.js', 'GET'), 'relay.js names GET and HEAD'));
   cites('Ctrl-C ends a `curl`', ['in-page terminal Ctrl-C ends a curl waiting on a response, and the shell carries on']);
-  cites('`.github/workflows/pages.yml` builds `_site/`', ['the built GitHub Pages site runs bash and python3 without COOP/COEP headers', 'pages.yml rebuilds fx from gmfx only when GMFX_TOKEN is set, and always verifies the committed fx against its manifest']);
+  cites('`.github/workflows/pages.yml` builds `_site/`', ['the built GitHub Pages site runs bash and python3 without COOP/COEP headers', 'pages.yml verifies the committed almostnode, pi and sqlite bundles against their manifests, checks out no private repository, and needs no token secret']);
   cites('The build job has `contents: read` only', ['pages.yml gives the build job contents read only, and the deploy job only pages and id-token write']);
   record('The actions in `pages.yml` are pinned', all(
     outcome(['11d5960a326750d5838078e36cf38b85af677262', '49933ea5288caeca8642d1e84afbd3f7d6820020', '56afc609e74202658d3ffba0e8f6dda462b719fa', 'd6db90164ac5ed86f2b6aed7e0febac5b3c0c03e'].every((sha) => fileHas('.github/workflows/pages.yml', sha) && docLines.join('\n').includes(sha)), 'each SHA in the AGENTS.md mapping is the one pages.yml uses'),
@@ -318,13 +321,13 @@ function liveRecords(blocks) {
   const P = (id, pass, detail) => probe(blocks, id, pass, detail);
   record('| `sqlite3` | sqlite/sqlite package', P('sqlite', (t) => t.includes('1|two'), 'sqlite3 prints list mode'));
   record('| `python3` | Pyodide 314.0.7', P('python-c', (t) => /^42$/m.test(t), 'python3 -c runs'));
-  record('a host binary that is not in the page, such as `ruby`', P('host', (t) => /rc=127/.test(t), 'ruby exits 127'));
-  record('each in-page builtin reports as a builtin', P('type-t', (t) => t === 'builtin', '`type -t git` says builtin'));
-  record('The page\'s shell functions', P('type-fn', (t) => /function/.test(t), '`type which` says it is a function'));
+  record('such as `ruby` (a host binary that is not in the page)', P('host', (t) => /rc=127/.test(t), 'ruby exits 127'));
+  record('They report each in-page builtin as a command at `/usr/bin/<name>`', P('type-t', (t) => t === 'git is /usr/bin/git', '`type git` names /usr/bin/git'));
+  record('`which`, `command -v` and `type` agree for every command the engine registers', P('type-fn', (t) => t === '/usr/bin/git', '`which git` prints /usr/bin/git'));
   record('Background jobs run in the page shell', P('amp', (t) => /^x$/m.test(t), 'a bare & runs in the core shell, and the line after it prints'));
   record('`parseFetchArgs` in `web/curl-in-page.js` reads short clusters', P('curl-SL', (t) => !t.includes('not supported in the in-page shell'), 'combined -SL is accepted'));
   record('A flag the page cannot honour is refused with the command to use instead', P('curl-v', (t) => t.includes('prints the body only'), 'an unhonoured flag names what to use'));
-  record('| `curl`, `wget` | a node script run on the edge sandbox', P('curl-cors', (t) => t.includes('cors-host-hello'), 'curl succeeds on a CORS host'));
+  record('| `curl`, `wget` | `fetch` in the shell worker', P('curl-cors', (t) => t.includes('cors-host-hello'), 'curl succeeds on a CORS host'));
 }
 
 inDoc('ARCHITECTURE.md', () => {
