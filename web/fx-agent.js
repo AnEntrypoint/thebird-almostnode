@@ -80,6 +80,7 @@ export const createFxSession = async ({ host, settings = fxSettings(), resume = 
       return lastAssistantText(engine.messages.slice(before));
     },
     abort: () => active?.cancel(),
+    steer: (text) => active?.steer(text),
     reset() {
       id = store.newId();
       instructions = freshInstructions();

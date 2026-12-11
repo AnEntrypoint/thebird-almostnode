@@ -422,8 +422,33 @@ const lastLine = (text) => contentLines(text).at(-1) ?? '';
 
 const firstLine = (text) => contentLines(text)[0] ?? '';
 
-const failureDetail = (name, content) => {
+const parseEnvelope = (content) => {
   const text = String(content ?? '');
+  if (text[0] !== '{') return null;
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+const envelopeMessage = (envelope) => {
+  if (typeof envelope.error === 'string') return envelope.error;
+  if (envelope.error && typeof envelope.error.message === 'string') return envelope.error.message;
+  if (typeof envelope.output_delta === 'string' && envelope.output_delta.trim() !== '') return envelope.output_delta;
+  if (typeof envelope.message === 'string') return envelope.message;
+  return '';
+};
+
+const failureText = (content) => {
+  const envelope = parseEnvelope(content);
+  const message = envelope ? envelopeMessage(envelope) : '';
+  return message === '' ? String(content ?? '') : message;
+};
+
+const failureDetail = (name, content) => {
+  const text = failureText(content);
   const body = text.replace(EXIT_MARKER, '');
   const single = body.trim().split('\n').length === 1;
   const stripped = single && (name === 'write_file' || name === 'edit_file') ? body.replace(new RegExp(`^\\s*${name} failed:\\s*`), '') : body;
@@ -431,6 +456,9 @@ const failureDetail = (name, content) => {
 };
 
 const failureOutcome = (name, content) => {
+  const envelope = name === 'Bash' ? parseEnvelope(content) : null;
+  if (envelope && envelope.error === 'TimeoutExpired') return { outcome: 'timed_out', label: 'Timed out' };
+  if (envelope && Number.isInteger(envelope.exit_code)) return { outcome: 'failed', label: `Exited ${envelope.exit_code}` };
   const text = String(content ?? '');
   if (name === 'Bash' && /^Bash was abandoned after/.test(text)) return { outcome: 'timed_out', label: 'Timed out' };
   const exit = name === 'Bash' ? EXIT_MARKER.exec(text) : null;
