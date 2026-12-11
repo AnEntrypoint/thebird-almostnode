@@ -25,7 +25,7 @@ try {
   await send('Page.navigate', { url });
   await sleep(40000);
   const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;
-  console.log('STATE ' + await evaluate("JSON.stringify({ boot: document.body?.dataset?.boot ?? null, edge: document.body?.dataset?.edge ?? null, done: document.body?.dataset?.done ?? null, controlled: navigator.serviceWorker ? !!navigator.serviceWorker.controller : 'no-sw-api', hasTerminal: !!globalThis.thebird, bodyText: document.body?.innerText?.slice(0, 120) ?? null })"));
+  console.log('STATE ' + await evaluate("JSON.stringify({ boot: document.body?.dataset?.boot ?? null, engine: document.body?.dataset?.engine ?? null, done: document.body?.dataset?.done ?? null, controlled: navigator.serviceWorker ? !!navigator.serviceWorker.controller : 'no-sw-api', hasTerminal: !!globalThis.thebird, bodyText: document.body?.innerText?.slice(0, 120) ?? null })"));
   console.log('ERRS ' + await evaluate('JSON.stringify(window.__errs ?? [])'));
   console.log('SCREEN ' + JSON.stringify(await evaluate("(globalThis.thebird ? globalThis.thebird.text() : 'NO TERMINAL').slice(-200)")));
   for (const line of browser.sessions.get(sessionId)?.logs ?? []) if (/net-response|net-request/.test(line) && /__thebird|features|registry/.test(line)) console.log('NET ' + line.slice(0, 240));

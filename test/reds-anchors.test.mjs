@@ -26,7 +26,7 @@ test('a missing anchor and a repeated anchor are both reported, and the check ex
   const table = join(scratch, 'broken.json');
   writeFileSync(table, JSON.stringify([
     { name: 'gone', file: 'web/shell-split.js', anchor: 'no such text anywhere in this file zz', replace: 'x', command: ['true'] },
-    { name: 'twice', file: 'test/fx-host.test.mjs', anchor: 'test(', replace: 'x', command: ['true'] },
+    { name: 'twice', file: 'test/fx-host-tools.test.mjs', anchor: 'assert.', replace: 'x', command: ['true'] },
     { name: 'once', file: 'scripts/reds.mjs', anchor: 'const root = join(', replace: 'x', command: ['true'] },
   ]));
   const run = check({ REDS_TABLE: table });

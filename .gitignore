@@ -9,3 +9,4 @@ runs/
 _site/
 .playwriter/
 .gm/
+web/vendor/npm-cli/

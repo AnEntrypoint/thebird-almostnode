@@ -1,4 +1,4 @@
-import { fxTuiStatus, onFxTuiStatus } from './fx-tui.js';
+import { onFxStatus, fxStatus, fxStatusText } from './fx-status.js';
 import { isPushDue } from './state-push.js';
 import { endpoint, serverReady } from './thebird-base.js';
 
@@ -62,14 +62,8 @@ const runOf = (current, body) => ({
   },
 });
 
-const fxStatusText = (status) => {
-  if (status.state === 'running') return `fx: running, model ${status.model ?? 'default'}, ${status.cols}x${status.rows}`;
-  const lastExit = status.exitCode ?? null;
-  return lastExit === null ? 'fx: idle' : `fx: idle (last exit ${lastExit})`;
-};
-
 const fxPayload = () => {
-  const status = fxTuiStatus();
+  const status = fxStatus();
   return {
     bottomLine: status.state === 'running' ? fxStatusText(status) : null,
     activeRun: null,
@@ -115,8 +109,8 @@ export function startThebirdState({ term, current, body = document.body }) {
     else features.register(FX_CARD_ID, spec, { source: 'thebird' });
   };
 
-  showFxStatus(fxTuiStatus());
-  onFxTuiStatus(showFxStatus);
+  showFxStatus(fxStatus());
+  onFxStatus(showFxStatus);
   timer = setInterval(push, PUSH_INTERVAL_MS);
   push();
   return { push, stop };

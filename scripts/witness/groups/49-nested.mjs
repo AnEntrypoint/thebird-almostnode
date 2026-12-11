@@ -9,7 +9,7 @@ const STEPS = [
   },
   {
     "name": "bash-nested",
-    "label": "bash -c runs node inside the sandbox bash",
+    "label": "bash -c runs node inside the nested bash",
     "command": "bash -c 'node -p \"6 * 7\"'",
     "pattern": "^42$"
   },
@@ -32,11 +32,11 @@ const marker = (name) => 'MARK-' + name;
 group("nested", async () => {
   const relay = await getRelay();
   const seen = {};
-  await runAt(relay.url + '?edge=1', {
+  await runAt(relay.url, {
     label: "nested",
     timeoutMs: 1500000,
     interact: async ({ type, press, evaluate, settle }) => {
-      await settle("document.body.dataset.edge === 'ready' || document.body.dataset.edge === 'failed'", 600000).catch(() => {});
+      await settle("document.body.dataset.engine === 'ready'", 120000);
       for (const step of STEPS) {
         await type(step.command);
         await press('Enter');

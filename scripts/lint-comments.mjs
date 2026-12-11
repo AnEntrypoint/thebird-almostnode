@@ -77,13 +77,16 @@ function commentsOf(file) {
   if (HTML.test(file)) return htmlComments(text);
   if (MARKDOWN.test(file)) return markdownComments(text);
   if (C_SOURCE.test(file)) return cComments(text);
+  if (HOOK.test(file)) return hashComments(text).filter((entry) => !(entry.line === 1 && text.startsWith('#!')));
   if (basename(file) === DOTFILE_HASH || YAML.test(file)) return hashComments(text);
   return [];
 }
 
-const classified = (file) => CODE.test(file) || HTML.test(file) || MARKDOWN.test(file) || C_SOURCE.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
+const HOOK = /(^|\/)git-hooks\/[^/.]+$/;
 
-const GENERATED_MANIFESTS = { 'web/vendor/fx/': 'web/vendor/fx/manifest.json', 'web/vendor/floosie/': 'web/vendor/floosie/manifest.json', 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json', 'web/vendor/npm/': 'web/vendor/npm/manifest.json' };
+const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKDOWN.test(file) || C_SOURCE.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
+
+const GENERATED_MANIFESTS = { 'web/vendor/floosie/': 'web/vendor/floosie/manifest.json', 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json', 'web/vendor/almostnode/': 'web/vendor/almostnode/manifest.json', 'web/vendor/sqlite/': 'web/vendor/sqlite/manifest.json' };
 const manifestOf = (file) => Object.entries(GENERATED_MANIFESTS).find(([prefix]) => file.startsWith(prefix))?.[1];
 const listedNames = (manifest) => {
   const data = JSON.parse(readFileSync(join(root, manifest), 'utf8'));

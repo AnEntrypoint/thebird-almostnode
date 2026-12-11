@@ -2,8 +2,8 @@ const STORE = 'thebird.fx';
 const FIELDS = [
   { name: 'apiKey', label: 'API key', type: 'password' },
   { name: 'model', label: 'Model', type: 'text' },
-  { name: 'gatewayChatUrl', label: 'Gateway chat URL', type: 'url' },
-  { name: 'permissionMode', label: 'Permission mode', type: 'text' },
+  { name: 'provider', label: 'Provider (anthropic, openai, openrouter, ...)', type: 'text' },
+  { name: 'baseUrl', label: 'Base URL (OpenAI-compatible, optional)', type: 'url' },
 ];
 
 const readStored = () => {
@@ -15,11 +15,11 @@ const readStored = () => {
   }
 };
 
-const liveFx = () => ({ ...readStored(), ...(globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {}) });
+const livePi = () => ({ ...readStored(), ...(globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {}) });
 
 export const maskKey = (key) => (typeof key === 'string' && key ? '\u2022'.repeat(Math.max(0, key.length - 4)) + key.slice(-4) : 'not set');
 
-export const applyFx = (patch) => {
+export const applyPi = (patch) => {
   const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
   const stored = { ...readStored(), ...patch };
   for (const field of FIELDS) if (!stored[field.name]) delete stored[field.name];
@@ -32,10 +32,10 @@ export const applyFx = (patch) => {
   return globalThis.THEBIRD_FX;
 };
 
-export const restoreFx = () => {
+export const restorePi = () => {
   const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
-  globalThis.THEBIRD_FX = { apiKey: '', model: '', gatewayChatUrl: '', permissionMode: '', ...current };
-  return applyFx({});
+  globalThis.THEBIRD_FX = { apiKey: '', model: '', provider: '', baseUrl: '', ...current };
+  return applyPi({});
 };
 
 const STYLE = `
@@ -85,7 +85,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   const status = doc.createElement('div');
   status.dataset.role = 'status';
   const sync = () => {
-    const current = liveFx();
+    const current = livePi();
     for (const field of FIELDS) inputs[field.name].value = typeof current[field.name] === 'string' ? current[field.name] : '';
     status.textContent = `API key: ${maskKey(current.apiKey)}`;
   };
@@ -131,15 +131,15 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   });
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
-    const next = applyFx({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), gatewayChatUrl: inputs.gatewayChatUrl.value.trim(), permissionMode: inputs.permissionMode.value.trim() });
+    const next = applyPi({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim() });
     status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next fx call uses it.`;
     close();
   });
 
   doc.body.append(toggle, featuresToggle, panel);
   globalThis.THEBIRD_SETTINGS = {
-    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_FX?.apiKey), model: globalThis.THEBIRD_FX?.model ?? null, gatewayChatUrl: globalThis.THEBIRD_FX?.gatewayChatUrl ?? null }),
-    save: (patch) => applyFx(patch),
+    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_FX?.apiKey), model: globalThis.THEBIRD_FX?.model ?? null, provider: globalThis.THEBIRD_FX?.provider ?? null, baseUrl: globalThis.THEBIRD_FX?.baseUrl ?? null }),
+    save: (patch) => applyPi(patch),
   };
   return { panel, status };
 };

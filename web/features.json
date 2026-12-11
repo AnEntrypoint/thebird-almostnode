@@ -1,7 +1,7 @@
 {
   "version": 1,
   "api": "THEBIRD_FEATURES",
-  "runtime": "jz",
+  "runtime": "almostnode",
   "requests": [
     {
       "op": "register",
@@ -9,8 +9,8 @@
       "source": "fx",
       "spec": {
         "title": "fx-programmed feature",
-        "description": "Registered through the fx feature bridge and visible in a normal browser.",
-        "status": "fx feature bridge active",
+        "description": "Registered through the feature bridge and visible in a normal browser.",
+        "status": "feature bridge active",
         "body": [
           {
             "type": "p",
@@ -68,7 +68,7 @@
       "source": "system",
       "spec": {
         "title": "fx works on a normal computer",
-        "description": "Bash, node, npm, tjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
+        "description": "Bash, node, npm, qjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
         "status": "terminal tools are available",
         "body": [
           {

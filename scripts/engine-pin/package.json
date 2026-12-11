@@ -1,0 +1,13 @@
+{
+  "name": "thebird-engine-pin",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "almostnode": "0.2.14",
+    "just-bash": "2.14.5",
+    "sql.js": "1.17.0"
+  },
+  "overrides": {
+    "just-bash": "2.14.5"
+  }
+}

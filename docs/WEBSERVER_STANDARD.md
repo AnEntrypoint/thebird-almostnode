@@ -70,7 +70,7 @@ sdk.events((event) => console.log('live', event));
 
 ## MCP and fx
 
-MCP descriptors are ordinary JSON. fx and superagent discover them through `/__thebird/mcp` and call methods through `/__thebird/mcp/<id>`. The in-session fx bridge uses normal `fetch` through `THEBIRD_WEBSERVERS.mcp(...)`; adding/removing a registered webserver changes the live descriptor list immediately. No restart or out-of-band MCP process is required.
+MCP descriptors are ordinary JSON. fx and superagent discover them through `/__thebird/mcp` and call methods through `/__thebird/mcp/<id>`. The in-session fx host tools uses normal `fetch` through `THEBIRD_WEBSERVERS.mcp(...)`; adding/removing a registered webserver changes the live descriptor list immediately. No restart or out-of-band MCP process is required.
 
 ## Shell and HMR
 
@@ -88,6 +88,6 @@ SSE `/__thebird/events` drives live UI updates and HMR. The scaffold's `public/a
 GridCraft, WordCraft and PDFCraft are lazy native Node CLI adapters registered as live webservers. Use `node bin/thebird-craft.js ensure`, `sample`, `status`, `intent`, `open`, `descriptor`, and `stop`; MCP endpoints are `/__thebird/mcp/<gridcraft|wordcraft|pdfcraft>`. Sheet/doc/PDF intent selects the app, native processes start only per task, and document cards appear live through `window.THEBIRD_FEATURES`/SSE. See `docs/CRAFT_APPS.md`.
 
 
-## In-browser fx normal-computer semantics
+## The fx agent in the page
 
-fx is configured with a user-wide capability prompt: bash, node, npm, npx, tjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-in-page.js` uses runtime-wired host tools and normal-computer help text. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+fx is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.

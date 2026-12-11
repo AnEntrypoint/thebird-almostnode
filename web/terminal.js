@@ -21,19 +21,22 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { createSplash } from './splash.js';
-import { interruptFxTui, runFxTui } from './fx-tui.js';
-import { createPageHostTools, hostToolExecutor, pageWorkspace } from './fx-host-tools.js';
+import { feedFxTui, runFxTui } from './fx-tui.js';
+import './webserver-autostart.js';
+import { createFxHost } from './fx-host.js';
+import { handleFxRequest } from './fx-page.js';
 import { createPageAsk } from './fx-ask.js';
 import { THEBIRD_FX_CAPABILITIES, THEBIRD_FX_SYSTEM_PROMPT, assertNoHostRefusal } from './fx-capabilities.js';
+import { createFxHostTools } from './fx-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
 import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
-import { mountSettings, restoreFx } from './settings-panel.js';
-restoreFx();
+import { fxSettings } from './fx-provider.js';
+import { mountSettings, restorePi } from './settings-panel.js';
+restorePi();
 mountSettings(document);
-import { registerFxProgressStatus } from './fx-program-status.js';
 
 const params = new URLSearchParams(location.search);
 
@@ -68,20 +71,21 @@ const mountSession = ({ box, primary }) => {
 
   const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
   const client = observed.client;
-  const fxBash = (command) => client.tool(command);
-  const fxTools = createPageHostTools({
-    bash: fxBash,
+  const fxHost = createFxHost({
+    client,
     ask: createPageAsk(),
-    publish: (payload) => client.publish(payload),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
-  const fxWorkspace = pageWorkspace(fxBash);
-  const fxHostToolExecutor = hostToolExecutor(fxTools);
+  const fxTools = createFxHostTools(fxHost);
+  client.onPageRequest((payload, options) => {
+    if (payload.name === 'fx') return handleFxRequest(payload, fxHost, options);
+    throw new Error(`the page does not handle ${payload.name}`);
+  });
   if (primary) {
     globalThis.THEBIRD_FX_CAPABILITIES = THEBIRD_FX_CAPABILITIES;
     globalThis.THEBIRD_FX_SYSTEM_PROMPT = THEBIRD_FX_SYSTEM_PROMPT;
     globalThis.THEBIRD_FX_TOOLS = fxTools;
-    globalThis.THEBIRD_FX_WORKSPACE = fxWorkspace;
+    globalThis.THEBIRD_FX_HOST = fxHost;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
     document.body.dataset.fxTools = 'wired';
@@ -91,13 +95,14 @@ const mountSession = ({ box, primary }) => {
       const [port] = event.ports;
       if (!event.data?.bridge || !port) return;
       try {
-        const response = await client.bridge(event.data.bridge);
+        const { port: servedPort, method, path, headers } = event.data.bridge;
+        const response = await client.bridge({ port: servedPort, method, path, headers });
         port.postMessage({ ok: true, response });
       } catch (error) {
         port.postMessage({ ok: false, error: error.message });
       }
     });
-    globalThis.thebird_serveBridgeStub = (port) => client.serve(port);
+    globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
     client.onFeature(async ({ id, payload }) => {
       try {
         const result = plainValue(await applyFeatureRequest(payload));
@@ -117,7 +122,6 @@ const mountSession = ({ box, primary }) => {
     },
   });
   if (primary) {
-    registerFxProgressStatus(term);
     globalThis.thebird = { term, pty, text: screenText, features: globalThis.THEBIRD_FEATURES, applyFeatureRequest, loadFeatureRequests };
     startThebirdState({ term, current: observed.current });
     globalThis.THEBIRD_FEATURE_READY = loadFeatureRequests();
@@ -138,12 +142,12 @@ const mountSession = ({ box, primary }) => {
   });
 
   let takingOver = false;
-  client.onTakeover(async ({ id, fx }) => {
+  client.onTakeover(async ({ id, fx, resume, initial }) => {
     takingOver = true;
     if (primary) document.body.dataset.tui = 'fx';
     let code = 0;
     try {
-      code = await runFxTui(term, fx, { tools: fxTools, hostToolExecutor: fxHostToolExecutor, workspace: fxWorkspace });
+      code = await runFxTui(term, { settings: fxSettings(fx), resume, initial }, fxHost);
     } catch (error) {
       term.write('fx: ' + error.message + '\r\n');
       code = 1;
@@ -154,7 +158,7 @@ const mountSession = ({ box, primary }) => {
   });
   term.onData((data) => {
     if (!takingOver) pty.onData(data);
-    else if (data === '\x03') interruptFxTui();
+    else feedFxTui(data);
   });
   term.onResize(({ cols }) => pty.resize(cols));
   new ResizeObserver(() => fit.fit()).observe(box);

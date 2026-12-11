@@ -9,7 +9,6 @@ const parse = await import(web('shell-parse.js'));
 const split = await import(web('shell-split.js'));
 const sync = await import(web('sync-state.js'));
 
-const BUILTINS = new Set(['git', 'python3', 'feature']);
 const texts = (parts) => parts.map((part) => part.text.trim());
 const squash = (s) => s.trim().replace(/\s+/g, ' ');
 const threw = (fn) => { try { fn(); return null; } catch (err) { return err; } };
@@ -53,10 +52,6 @@ export const cases = [
   ['takeRedirects leaves a quoted greater-than alone', () => { const out = split.takeRedirects("echo '>'"); return out.targets.stdout === undefined && out.stripped.includes('>'); }],
   ['needsExpansion sees a variable', () => split.needsExpansion('$HOME') === true],
   ['needsExpansion passes a plain word', () => split.needsExpansion('plain') === false],
-  ['which names a page builtin', () => split.lookupAnswer(['which', 'git'], BUILTINS) === 'git\n'],
-  ['type reports a page builtin as a shell builtin', () => split.lookupAnswer(['type', 'git'], BUILTINS) === 'git is a shell builtin\n'],
-  ['command -v names a page builtin', () => split.lookupAnswer(['command', '-v', 'git'], BUILTINS) === 'git\n'],
-  ['which leaves a sandbox command to the sandbox', () => split.lookupAnswer(['which', 'ls'], BUILTINS) === null],
   ['a trailing single ampersand runs the whole line in the background', () => JSON.stringify(split.backgroundSplit('echo a; sleep 1 &')) === JSON.stringify({ foreground: '', background: 'echo a; sleep 1' })],
   ['a line without an ampersand has no background part', () => JSON.stringify(split.backgroundSplit('echo a && echo b')) === JSON.stringify({ foreground: 'echo a && echo b', background: null })],
   ['a trailing double ampersand is not a background job', () => split.backgroundSplit('a && b &&').background === null],

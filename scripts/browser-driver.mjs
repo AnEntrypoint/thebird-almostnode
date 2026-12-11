@@ -144,30 +144,15 @@ function renderNodeWritable() {
   });
 }
 
-const MIME_BY_EXTENSION = { '.wasm': 'application/wasm', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.br': 'application/octet-stream' };
-
 let liveRun = false;
 
 export function fetchInterception() {
-  return liveRun && process.env.THEBIRD_DRIVER_FETCH !== '0' && Boolean(proxyFromEnvironment() || process.env.THEBIRD_EDGE_CACHE);
-}
-
-export function localAssetFor(url) {
-  const dir = process.env.THEBIRD_EDGE_CACHE;
-  if (!dir || !url.includes('/vendor/edge/')) return null;
-  const rel = decodeURIComponent(new URL(url).pathname.split('/vendor/edge/')[1] ?? '');
-  if (!rel || rel.includes('..') || rel === 'manifest.json') return null;
-  const file = join(dir, rel);
-  return existsSync(file) ? file : null;
+  return liveRun && process.env.THEBIRD_DRIVER_FETCH !== '0' && Boolean(proxyFromEnvironment());
 }
 
 export function traceRequest(entry) {
   const path = process.env.THEBIRD_DRIVER_TRACE;
   if (path) appendFileSync(path, JSON.stringify(entry) + '\n');
-}
-
-export function mimeOf(file) {
-  return MIME_BY_EXTENSION[file.slice(file.lastIndexOf('.'))] ?? 'application/octet-stream';
 }
 
 export function proxyFromEnvironment() {
@@ -271,17 +256,9 @@ export async function startBrowser({ chrome, profile }) {
         return;
       }
       if (method === 'Fetch.requestPaused') {
-        const local = localAssetFor(params.request.url);
         const started = performance.now();
-        if (local) {
-          const body = readFileSync(local).toString('base64');
-          const encoded = performance.now();
-          send('Fetch.fulfillRequest', { requestId: params.requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: mimeOf(local) }, { name: 'access-control-allow-origin', value: '*' }], body }, from).catch(() => {});
-          traceRequest({ url: params.request.url, kind: 'local', bytes: body.length, readEncodeMs: Math.round(encoded - started), sentAtMs: Math.round(encoded) });
-        } else {
-          send('Fetch.continueRequest', { requestId: params.requestId }, from).catch(() => {});
-          traceRequest({ url: params.request.url, kind: 'continue', bytes: 0, readEncodeMs: 0, sentAtMs: Math.round(started) });
-        }
+        send('Fetch.continueRequest', { requestId: params.requestId }, from).catch(() => {});
+        traceRequest({ url: params.request.url, kind: 'continue', bytes: 0, readEncodeMs: 0, sentAtMs: Math.round(started) });
         return;
       }
       const owner = sessions.get(owners.has(from) ? owners.get(from) : from);

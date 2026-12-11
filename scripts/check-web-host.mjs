@@ -143,7 +143,7 @@ try {
   check('browser title is thebird terminal', dom.stdout.includes('<title>thebird</title>'), dom.stdout.match(/<title>[^<]*<\/title>/)?.[0] ?? 'missing');
   check('terminal engine is ready', dom.stdout.includes('data-engine="ready"'), 'data-engine="ready"');
   check('fx-programmed feature card is visible', dom.stdout.includes('data-feature-id="fx-visible-demo"') && dom.stdout.includes('fx-programmed feature'), 'fx-visible-demo');
-  check('feature mount has six cards', dom.stdout.includes('data-feature-count="6"'), 'data-feature-count="6"');
+  check('feature mount has five cards', dom.stdout.includes('data-feature-count="5"'), 'data-feature-count="5"');
   check('user-wide webserver prompt is visible', dom.stdout.includes('data-feature-id="agent-webserver-prompt"'), 'agent-webserver-prompt');
   check('fx normal-computer prompt is visible', dom.stdout.includes('data-feature-id="fx-normal-computer-prompt"') && dom.stdout.includes('terminal tools are available'), 'fx-normal-computer-prompt');
   check('fx host tools are wired in-session', dom.stdout.includes('data-fx-tools="wired"'), 'data-fx-tools="wired"');

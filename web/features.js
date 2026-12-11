@@ -33,7 +33,7 @@ const canvas = (spec) => {
     context.fillRect(0, 0, node.width, node.height);
     context.fillStyle = '#101820';
     context.font = '16px sans-serif';
-    context.fillText(spec.text ?? 'fx canvas', 12, 28);
+    context.fillText(spec.text ?? 'canvas', 12, 28);
   }
   return node;
 };

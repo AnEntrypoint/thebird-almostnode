@@ -6,7 +6,11 @@ import { onPythonPhase } from './python-in-page.js';
 import { settleTakeover } from './takeover.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
-import { requestServer, serveMailbox } from './http-mailbox.js';
+import { startBackgroundServer } from './node-server.js';
+import { fsOp } from './fx-fs-ops.js';
+import { connectPage, settlePage } from './page-request.js';
+
+connectPage((message) => postMessage({ page: message }));
 
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
@@ -90,18 +94,34 @@ try {
   };
   self.onmessage = ({ data }) => {
     if (data.init) return;
-    if (data.serve !== undefined) {
-      serveMailbox(data.serve, (request) => ({ status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: 'bridge ok ' + request.method + ' ' + request.url }));
-      postMessage({ id: data.id, ok: true, result: true });
+    if (data.bridge !== undefined) {
+      shell.engine.request(data.bridge.port, { method: data.bridge.method, path: data.bridge.path, headers: data.bridge.headers, body: data.bridge.body })
+        .then((response) => postMessage({ id: data.id, ok: true, result: response }), (err) => postMessage({ id: data.id, ok: false, error: err.message }));
       return;
     }
-    if (data.bridge !== undefined) {
-      requestServer(data.bridge.port, { method: data.bridge.method, path: data.bridge.path, headers: data.bridge.headers }, 15000)
-        .then((response) => postMessage({ id: data.id, ok: true, result: { status: response.status, headers: response.headers, body: response.body } }), (err) => postMessage({ id: data.id, ok: false, error: err.message }));
+    if (data.background !== undefined) {
+      startBackgroundServer(shell.engine, data.background)
+        .then((result) => postMessage({ id: data.id, ok: true, result }), (err) => postMessage({ id: data.id, ok: false, error: err.message }));
+      return;
+    }
+    if (data.fsOp !== undefined) {
+      try {
+        postMessage({ id: data.id, ok: true, result: fsOp(data.fsOp) });
+      } catch (err) {
+        postMessage({ id: data.id, ok: false, error: err.message });
+      }
+      return;
+    }
+    if (data.hasServer !== undefined) {
+      postMessage({ id: data.id, ok: true, result: shell.engine.servers().includes(data.hasServer) });
       return;
     }
     if (data.takeoverDone) {
       settleTakeover(data.takeoverDone);
+      return;
+    }
+    if (data.pageDone) {
+      settlePage(data.pageDone);
       return;
     }
     if (data.featureDone) {

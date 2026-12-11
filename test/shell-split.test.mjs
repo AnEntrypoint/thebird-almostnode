@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitTop, splitSegments, splitPipes, takeRedirects, lookupAnswer, backgroundSplit, needsExpansion } from '../web/shell-split.js';
+import { splitTop, splitSegments, splitPipes, takeRedirects, backgroundSplit, needsExpansion } from '../web/shell-split.js';
 
 const BACKSLASH = String.fromCharCode(92);
 
@@ -47,14 +47,6 @@ test('append, a descriptor and a duplicate are read as the redirect they are', (
   assert.equal(takeRedirects('echo x >').targets.stdout.target, '');
 });
 
-test('which, command -v and type answer for a builtin and only for one name', () => {
-  const builtins = new Set(['git']);
-  assert.equal(lookupAnswer(['which', 'git'], builtins), 'git\n');
-  assert.equal(lookupAnswer(['command', '-v', 'git'], builtins), 'git\n');
-  assert.equal(lookupAnswer(['type', 'git'], builtins), 'git is a shell builtin\n');
-  assert.equal(lookupAnswer(['which', 'nope'], builtins), null);
-});
-
 test('a trailing ampersand backgrounds the line and a double ampersand does not', () => {
   assert.deepEqual(backgroundSplit('sleep 3 &'), { foreground: '', background: 'sleep 3' });
   assert.deepEqual(backgroundSplit('a && b'), { foreground: 'a && b', background: null });
@@ -94,10 +86,6 @@ test('a duplicated descriptor leaves no residue in the line', () => {
 
 test('the text after a redirect target stays in the line', () => {
   assert.equal(takeRedirects('echo x > f g').stripped, 'echo x  g');
-});
-
-test('command with a flag other than -v answers nothing', () => {
-  assert.equal(lookupAnswer(['command', '-x', 'git'], new Set(['git'])), null);
 });
 
 test('a trailing double ampersand is a foreground line', () => {

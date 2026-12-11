@@ -1,5 +1,5 @@
 import * as fs from './shims/fs.js';
-import { hasServer, requestServer } from './http-mailbox.js';
+import { hasLocalServer, requestLocalServer } from './local-servers.js';
 import { posix } from './shims/path.js';
 
 const CORS_NOTE = 'the in-page shell reaches hosts that send CORS headers to this page, and localhost ports through the /__thebird/port/ proxy of this page';
@@ -102,23 +102,24 @@ const httpFailure = (name, status, host) => (name === 'wget'
 export async function curlBuiltin(name, argv, cwd, signal) {
   const opts = parseFetchArgs(name, argv);
   const target = new URL(opts.url);
-  if (LOCAL_HOSTS.has(target.hostname) && target.port !== '' && hasServer(Number(target.port))) {
-    const answer = await requestServer(Number(target.port), { method: 'GET', path: target.pathname + target.search });
-    const bytes = new TextEncoder().encode(answer.body);
-    if (opts.output === undefined || opts.output === '-') return new TextDecoder().decode(bytes);
-    if (opts.output === '/dev/null') return '';
-    fs.writeFileSync(posix.resolve(cwd, opts.output), bytes);
-    return '';
-  }
-  let response;
+  const local = LOCAL_HOSTS.has(target.hostname) && target.port !== '' && hasLocalServer(Number(target.port));
+  let status;
+  let bytes;
   try {
-    response = await fetch(opts.url, { method: 'GET', redirect: 'follow', signal });
+    if (local) {
+      const answer = await requestLocalServer(Number(target.port), { method: 'GET', path: target.pathname + target.search });
+      status = answer.status;
+      bytes = new TextEncoder().encode(answer.body);
+    } else {
+      const response = await fetch(opts.url, { signal, redirect: 'follow' });
+      status = response.status;
+      bytes = new Uint8Array(await response.arrayBuffer());
+    }
   } catch (error) {
     if (signal?.aborted) throw Object.assign(new Error('cancelled'), { exitCode: 130, stdout: 'cancelled\n' });
     throw failure(`could not fetch from ${target.host}: ${CORS_NOTE} (${error.message})`, 6);
   }
-  if (opts.fail && response.status >= 400) throw httpFailure(name, response.status, target.host);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (opts.fail && status >= 400) throw httpFailure(name, status, target.host);
   if (opts.output === undefined || opts.output === '-') return new TextDecoder().decode(bytes);
   if (opts.output === '/dev/null') return '';
   fs.writeFileSync(posix.resolve(cwd, opts.output), bytes);

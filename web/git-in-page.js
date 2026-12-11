@@ -7,9 +7,8 @@ const ACORN = new URL('./vendor/acorn.mjs', import.meta.url).href;
 const GATE = new URL('./commit-gate.js', import.meta.url).href;
 const BUFFER = new URL('./shims/buffer.js', import.meta.url).href;
 const DIR = '/workspace';
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const REMOTE_VERBS = new Set(['clone', 'fetch', 'pull', 'push']);
-
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
 let sources = null;
 
@@ -79,7 +78,8 @@ export async function gitBuiltin(argv, cwd = DIR) {
   try {
     await runner(nativeFs, null);
   } catch (err) {
-    throw new Error(failureText(String(err?.message ?? err)));
+    const text = failureText(String(err?.message ?? err));
+    throw new Error(text.startsWith('git') ? text : `git: ${text}`);
   } finally {
     console.log = capture;
   }

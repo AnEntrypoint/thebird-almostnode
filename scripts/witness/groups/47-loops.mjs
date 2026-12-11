@@ -20,11 +20,11 @@ const marker = (name) => 'MARK-' + name;
 group("loops", async () => {
   const relay = await getRelay();
   const seen = {};
-  await runAt(relay.url + '?edge=1', {
+  await runAt(relay.url, {
     label: "loops",
     timeoutMs: 1500000,
     interact: async ({ type, press, evaluate, settle }) => {
-      await settle("document.body.dataset.edge === 'ready' || document.body.dataset.edge === 'failed'", 600000).catch(() => {});
+      await settle("document.body.dataset.engine === 'ready'", 120000);
       for (const step of STEPS) {
         await type(step.command);
         await press('Enter');

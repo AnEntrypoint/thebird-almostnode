@@ -1,218 +1,291 @@
-import { ensureMaxTokens, repairHistoryBody } from './fx-tool-names.js';
-export const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
-const GATEWAY_PATHS = ['/v4/ai/language-model', '/v3/ai/language-model'];
-const CLI_MODEL_METADATA = {
-  'claude-hy4[1m]': { contextWindow: 1000000, maxOutputTokens: 64000, supportsToolUse: true, supportsVision: true },
+export const DEFAULT_MODEL = 'anthropic/claude-haiku-4.5';
+export const GATEWAY_CHAT_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions';
+export const GATEWAY_MODELS_URL = 'https://ai-gateway.vercel.sh/coding-agent/v1/models';
+export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
+
+const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
+const GATEWAY_HOSTS = new Set(['ai-gateway.vercel.sh']);
+const MAX_OUTPUT_TOKENS = 16384;
+const RETRY_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+const MAX_ATTEMPTS = 3;
+
+export const fxSettings = (value = globalThis.THEBIRD_FX) => {
+  const source = value && typeof value === 'object' ? value : {};
+  const text = (field) => (typeof source[field] === 'string' ? source[field] : '');
+  const provider = source.provider && typeof source.provider === 'object' ? source.provider : null;
+  return {
+    apiKey: text('apiKey'),
+    model: text('model'),
+    provider,
+    providerName: provider ? provider.name : text('provider'),
+    baseUrl: provider ? provider.baseUrl ?? '' : text('baseUrl') || text('gatewayChatUrl'),
+    protocol: provider?.protocol ?? (text('protocol') || 'openai-chat-completions'),
+    models: provider?.models ?? {},
+    effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
+    sessionDir: source.sessionDir,
+  };
 };
 
-export const providerOf = (options) => {
-  if (options.provider) return options.provider;
-  const url = options.gatewayChatUrl ? new URL(options.gatewayChatUrl) : null;
-  if (!url || url.hostname === 'ai-gateway.vercel.sh' || GATEWAY_PATHS.some((path) => url.pathname.endsWith(path))) return undefined;
-  const baseUrl = options.gatewayChatUrl.replace(/\/chat\/completions\/?$/, '');
-  const model = options.model ?? DEFAULT_MODEL;
-  return { name: 'gy4', baseUrl, models: { [model]: options.modelMetadata ?? CLI_MODEL_METADATA[model] ?? {} } };
+const isGatewayUrl = (url) => {
+  try {
+    const parsed = new URL(url);
+    return GATEWAY_HOSTS.has(parsed.hostname) || /\/v[34]\/ai\/language-model$/.test(parsed.pathname);
+  } catch {
+    return false;
+  }
 };
 
-const snakeCase = (key) => key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
-
-export const providerRegistry = (provider) => JSON.stringify({
-  [provider.name]: {
-    protocol: provider.protocol ?? 'openai-chat-completions',
-    base_url: provider.baseUrl,
-    auth: { type: 'none' },
-    model_metadata: Object.fromEntries(Object.entries(provider.models).map(([model, metadata]) => [
-      model,
-      Object.fromEntries(Object.entries(metadata).map(([key, value]) => [snakeCase(key), value])),
-    ])),
-  },
-});
-
-export const providerFetch = (provider, apiKey) => (url, rawInit = {}) => {
-  const init = typeof rawInit?.body === 'string' && /completions|responses/.test(String(url)) ? { ...rawInit, body: ensureMaxTokens(repairHistoryBody(rawInit.body)) } : rawInit;
-  if (apiKey === undefined || !String(url).startsWith(`${provider.baseUrl}/`)) return fetch(url, init);
-  const headers = new Headers(init.headers);
-  headers.set('authorization', `Bearer ${apiKey}`);
-  return fetch(url, { ...init, headers });
+export const resolveProvider = (settings = fxSettings()) => {
+  const custom = settings.baseUrl !== '' && !isGatewayUrl(settings.baseUrl);
+  const protocol = custom ? settings.protocol : 'openai-chat-completions';
+  if (!PROTOCOLS[protocol]) throw new Error(`fx: unknown provider protocol "${protocol}"; use openai-chat-completions or anthropic-messages`);
+  const model = settings.model || DEFAULT_MODEL;
+  if (!custom) return { name: 'gateway', protocol, endpoint: GATEWAY_CHAT_URL, model, models: {}, custom: false };
+  const base = settings.baseUrl.replace(/\/+$/, '').replace(/\/(chat\/completions|messages)$/, '');
+  let url;
+  try {
+    url = new URL(base);
+  } catch {
+    throw new Error('fx: the provider baseUrl must be an absolute URL');
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('fx: the provider baseUrl must use https, or http on localhost');
+  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model, models: settings.models, custom: true };
 };
 
-const redact = (text, apiKey) => (apiKey ? text.split(apiKey).join('[key]') : text);
+export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
 
-const STREAM_RETRIES = 2;
+export const requireApiKey = (settings, provider = resolveProvider(settings)) => {
+  if (!settings.apiKey && !provider.custom) throw new Error('fx needs an API key: open Settings and save one, or set window.THEBIRD_FX = { apiKey, model, baseUrl }');
+  return settings.apiKey;
+};
 
-const isStreamRequest = (response, init) => (response.headers.get('content-type') ?? '').includes('text/event-stream') || (typeof init?.body === 'string' && /"stream"\s*:\s*true/.test(init.body));
+const requestHeaders = (provider, apiKey) => {
+  const headers = { 'content-type': 'application/json' };
+  if (provider.protocol === 'anthropic-messages') {
+    if (apiKey) headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+    headers['anthropic-dangerous-direct-browser-access'] = 'true';
+  } else if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+  return headers;
+};
 
-const looksStreamed = (text) => /^\s*(data|event):/m.test(text);
+const toolsOf = (tools, protocol) => tools.map((tool) => (protocol === 'anthropic-messages'
+  ? { name: tool.name, description: tool.description, input_schema: tool.inputSchema }
+  : { type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }));
 
-const streamComplete = (text) => /data:\s*\[DONE\]/.test(text) && /"finish_reason"\s*:\s*"[a-z_]+"/.test(text);
+const argumentsOf = (text) => {
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { __invalid: text };
+  }
+};
 
-const escapeRawControls = (text) => {
-  let out = '';
-  let inString = false;
-  let escaped = false;
-  for (const char of text) {
-    if (inString) {
-      if (escaped) { out += char; escaped = false; continue; }
-      if (char === '\\') { out += char; escaped = true; continue; }
-      if (char === '"') { inString = false; out += char; continue; }
-      if (char === '\n') { out += '\\n'; continue; }
-      if (char === '\r') { out += '\\r'; continue; }
-      if (char === '\t') { out += '\\t'; continue; }
-      out += char;
-      continue;
-    }
-    if (char === '"') inString = true;
-    out += char;
+const chatMessages = (system, messages) => {
+  const out = system ? [{ role: 'system', content: system }] : [];
+  for (const message of messages) {
+    if (message.role === 'user') out.push({ role: 'user', content: message.content });
+    else if (message.role === 'assistant') {
+      const calls = message.toolCalls ?? [];
+      out.push({
+        role: 'assistant',
+        content: message.text || null,
+        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) } })) } : {}),
+      });
+    } else out.push({ role: 'tool', tool_call_id: message.id, content: message.content });
   }
   return out;
 };
 
-export const completeArguments = (text) => {
-  try {
-    JSON.parse(text);
-    return text;
-  } catch {}
-  const source = escapeRawControls(text.replace(/\s+$/, ''));
-  const stack = [];
-  let inString = false;
-  let escaped = false;
-  for (const char of source) {
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (char === '\\') escaped = true;
-      else if (char === '"') inString = false;
-      continue;
-    }
-    if (char === '"') inString = true;
-    else if (char === '{') stack.push('}');
-    else if (char === '[') stack.push(']');
-    else if (char === '}' || char === ']') stack.pop();
-  }
-  let candidate = source;
-  if (inString) candidate += escaped ? '' : '"';
-  candidate = candidate.replace(/,\s*$/, '');
-  if (/:\s*$/.test(candidate)) candidate += 'null';
-  candidate += stack.reverse().join('');
-  try {
-    JSON.parse(candidate);
-    return candidate;
-  } catch {
-    return null;
-  }
-};
-
-const payloadOf = (line) => {
-  if (!line.startsWith('data:')) return null;
-  const body = line.slice(5).trim();
-  if (!body || body === '[DONE]') return null;
-  try {
-    return JSON.parse(body);
-  } catch {
-    return null;
-  }
-};
-
-const isFinishChunk = (json) => (json?.choices ?? []).some((choice) => choice?.finish_reason);
-
-export const repairStreamText = (text) => {
-  const lines = text.split('\n');
-  const pieces = new Map();
-  for (const line of lines) {
-    const json = payloadOf(line);
-    for (const choice of json?.choices ?? []) {
-      for (const call of choice?.delta?.tool_calls ?? []) {
-        const index = call?.index ?? 0;
-        if (typeof call?.function?.arguments === 'string') pieces.set(index, (pieces.get(index) ?? '') + call.function.arguments);
-      }
-    }
-  }
-  const repaired = new Map();
-  for (const [index, value] of pieces) {
-    if (!value.trim()) continue;
-    const fixed = completeArguments(value);
-    if (fixed === null) return text;
-    if (fixed !== value) repaired.set(index, fixed);
-  }
-  if (repaired.size === 0) return text;
+const anthropicMessages = (messages) => {
   const out = [];
-  let inserted = false;
-  const insertion = () => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [...repaired].map(([index, args]) => ({ index, function: { arguments: args } })) } }] });
-  for (const line of lines) {
-    const json = payloadOf(line);
-    if (!inserted && json && isFinishChunk(json)) {
-      out.push(insertion());
-      inserted = true;
-    }
-    if (json?.choices) {
-      for (const choice of json.choices) {
-        for (const call of choice?.delta?.tool_calls ?? []) {
-          if (call && call.function && typeof call.function.arguments === 'string' && repaired.has(call.index ?? 0)) delete call.function.arguments;
-        }
-      }
-      out.push('data: ' + JSON.stringify(json));
-      continue;
-    }
-    out.push(line);
+  const push = (role, block) => {
+    const last = out.at(-1);
+    if (last && last.role === role) last.content.push(block);
+    else out.push({ role, content: [block] });
+  };
+  for (const message of messages) {
+    if (message.role === 'user') push('user', { type: 'text', text: message.content });
+    else if (message.role === 'assistant') {
+      if (message.text) push('assistant', { type: 'text', text: message.text });
+      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: call.id, name: call.name, input: call.input ?? {} });
+    } else push('user', { type: 'tool_result', tool_use_id: message.id, content: message.content, ...(message.isError ? { is_error: true } : {}) });
   }
-  if (!inserted) {
-    const done = out.lastIndexOf('data: [DONE]');
-    if (done >= 0) out.splice(done, 0, insertion());
-    else out.push(insertion());
-  }
-  return out.join('\n');
+  return out;
 };
 
-const bufferedResponse = (response, text) => new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
+const effortOf = (effort) => (effort && effort !== 'default' ? effort : null);
 
-export const recordingFetch = (inner, apiKey) => {
-  const failures = [];
-  const record = (entry) => {
-    failures.push(entry);
-    globalThis.THEBIRD_FX_GATEWAY_FAILURES = [...(globalThis.THEBIRD_FX_GATEWAY_FAILURES ?? []), entry];
-    console.error('[fx gateway]', JSON.stringify(entry));
+export const requestBody = ({ provider, system, messages, tools, effort }) => {
+  if (provider.protocol === 'anthropic-messages') {
+    const limit = provider.models[provider.model]?.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
+    return { model: provider.model, max_tokens: limit, system, messages: anthropicMessages(messages), ...(tools.length ? { tools: toolsOf(tools, provider.protocol) } : {}), stream: true };
+  }
+  const level = effortOf(effort);
+  return {
+    model: provider.model,
+    messages: chatMessages(system, messages),
+    ...(tools.length ? { tools: toolsOf(tools, provider.protocol), tool_choice: 'auto' } : {}),
+    max_tokens: provider.models[provider.model]?.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+    ...(level ? { reasoning_effort: level } : {}),
+    stream: true,
+    stream_options: { include_usage: true },
   };
-  const fetchRecorded = async (url, init) => {
-    console.error('[fx stage] gateway-request ' + Math.round(performance.now()) + ' ' + redact(String(url), apiKey));
+};
+
+async function* sseEvents(body, signal) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const onAbort = () => reader.cancel().catch(() => {});
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let at = buffer.search(/\r?\n\r?\n/);
+      while (at !== -1) {
+        const block = buffer.slice(0, at);
+        buffer = buffer.slice(at + (buffer[at] === '\r' ? 4 : 2));
+        const data = block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n');
+        if (data) yield data;
+        at = buffer.search(/\r?\n\r?\n/);
+      }
+    }
+    if (buffer.trim().startsWith('data:')) yield buffer.trim().slice(5).trimStart();
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+const FINISH = { stop: 'end_turn', tool_calls: 'end_turn', function_call: 'end_turn', length: 'max_output_tokens', content_filter: 'refused', end_turn: 'end_turn', tool_use: 'end_turn', max_tokens: 'max_output_tokens', refusal: 'refused', stop_sequence: 'end_turn' };
+
+const usageOf = (raw) => (raw ? {
+  inputTokens: raw.prompt_tokens ?? raw.input_tokens,
+  outputTokens: raw.completion_tokens ?? raw.output_tokens,
+  cacheReadTokens: raw.prompt_tokens_details?.cached_tokens ?? raw.cache_read_input_tokens,
+  cacheWriteTokens: raw.cache_creation_input_tokens,
+  reasoningTokens: raw.completion_tokens_details?.reasoning_tokens,
+} : {});
+
+const readChat = async (events, onDelta) => {
+  const out = { text: '', toolCalls: [], finishReason: null, usage: {} };
+  const partial = [];
+  for await (const data of events) {
+    if (data === '[DONE]') break;
+    let chunk;
+    try {
+      chunk = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    if (chunk.error) throw new Error(chunk.error.message ?? JSON.stringify(chunk.error));
+    if (chunk.usage) out.usage = usageOf(chunk.usage);
+    const choice = chunk.choices?.[0];
+    if (!choice) continue;
+    const delta = choice.delta ?? {};
+    const reasoning = delta.reasoning_content ?? delta.reasoning;
+    if (typeof reasoning === 'string' && reasoning) onDelta({ type: 'reasoning_delta', delta: reasoning });
+    if (typeof delta.content === 'string' && delta.content) {
+      out.text += delta.content;
+      onDelta({ type: 'text_delta', delta: delta.content });
+    }
+    for (const call of delta.tool_calls ?? []) {
+      const slot = partial[call.index ?? 0] ??= { id: '', name: '', arguments: '' };
+      if (call.id) slot.id = call.id;
+      if (call.function?.name) slot.name += call.function.name;
+      if (call.function?.arguments) slot.arguments += call.function.arguments;
+    }
+    if (choice.finish_reason) out.finishReason = choice.finish_reason;
+  }
+  out.toolCalls = partial.filter(Boolean).map((slot, index) => ({ id: slot.id || `call_${Date.now().toString(36)}_${index}`, name: slot.name, input: argumentsOf(slot.arguments) }));
+  return out;
+};
+
+const readMessages = async (events, onDelta) => {
+  const out = { text: '', toolCalls: [], finishReason: null, usage: {} };
+  const blocks = [];
+  for await (const data of events) {
+    let event;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    if (event.type === 'error') throw new Error(event.error?.message ?? 'the model request failed');
+    if (event.type === 'message_start') out.usage = usageOf(event.message?.usage);
+    else if (event.type === 'content_block_start') blocks[event.index] = { type: event.content_block.type, id: event.content_block.id, name: event.content_block.name, json: '' };
+    else if (event.type === 'content_block_delta') {
+      const delta = event.delta;
+      if (delta.type === 'text_delta') {
+        out.text += delta.text;
+        onDelta({ type: 'text_delta', delta: delta.text });
+      } else if (delta.type === 'thinking_delta') onDelta({ type: 'reasoning_delta', delta: delta.thinking });
+      else if (delta.type === 'input_json_delta' && blocks[event.index]) blocks[event.index].json += delta.partial_json;
+    } else if (event.type === 'message_delta') {
+      if (event.delta?.stop_reason) out.finishReason = event.delta.stop_reason;
+      out.usage = { ...out.usage, ...usageOf(event.usage) };
+    }
+  }
+  out.toolCalls = blocks.filter((block) => block?.type === 'tool_use').map((block) => ({ id: block.id, name: block.name, input: argumentsOf(block.json) }));
+  return out;
+};
+
+const redact = (text, apiKey) => (apiKey ? String(text).split(apiKey).join('[key]') : String(text));
+
+const sleep = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener('abort', () => {
+    clearTimeout(timer);
+    resolve();
+  }, { once: true });
+});
+
+export const callModel = async ({ provider, apiKey, system, messages, tools, effort, fetch: transport = globalThis.fetch.bind(globalThis), signal, onDelta = () => {}, onEvent = () => {} }) => {
+  const body = JSON.stringify(requestBody({ provider, system, messages, tools, effort }));
+  let failure = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const started = performance.now();
+    onEvent({ type: 'transport.start', attempt, method: 'POST', endpoint: provider.endpoint, model: provider.model, timestamp: started });
     let response;
     try {
-      response = await inner(url, init);
+      response = await transport(provider.endpoint, { method: 'POST', headers: requestHeaders(provider, apiKey), body, signal });
     } catch (error) {
-      record({ url: redact(String(url), apiKey), status: 0, body: redact(String(error?.message ?? error), apiKey).slice(0, 400) });
-      throw error;
-    }
-    if (response.ok && isStreamRequest(response, init)) {
-      for (let attempt = 1; ; attempt++) {
-        const text = await response.clone().text();
-        if (!looksStreamed(text)) return response;
-        if (streamComplete(text) || attempt > STREAM_RETRIES) return bufferedResponse(response, repairStreamText(text));
-        record({ url: redact(String(url), apiKey), status: 0, body: 'attempt ' + attempt + ': the stream ended before its finish chunk and [DONE]; retrying the request' });
-        try {
-          response = await inner(url, init);
-        } catch (error) {
-          record({ url: redact(String(url), apiKey), status: 0, body: redact(String(error?.message ?? error), apiKey).slice(0, 400) });
-          throw error;
-        }
-        if (!response.ok) break;
+      if (signal?.aborted) throw error;
+      failure = new Error(redact(error?.message ?? error, apiKey));
+      onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+      if (attempt < MAX_ATTEMPTS) {
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(400 * attempt, signal);
+        continue;
       }
+      throw failure;
     }
-    console.error('[fx stage] gateway-response ' + Math.round(performance.now()) + ' ' + response.status);
-    globalThis.THEBIRD_FX_GATEWAY_RESPONSES = [...(globalThis.THEBIRD_FX_GATEWAY_RESPONSES ?? []), { url: redact(String(url), apiKey), status: response.status }];
+    onEvent({ type: 'transport.response', attempt, status: response.status, elapsedMs: Math.round(performance.now() - started), requestId: response.headers.get('x-request-id'), generationId: null, model: provider.model, provider: provider.name, timestamp: performance.now() });
     if (!response.ok) {
-      const text = await response.clone().text().catch(() => '');
-      record({ url: redact(String(url), apiKey), status: response.status, body: redact(text, apiKey).slice(0, 400) });
+      const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
+      failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+      failure.status = response.status;
+      if (RETRY_STATUSES.has(response.status) && attempt < MAX_ATTEMPTS) {
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(600 * attempt, signal);
+        continue;
+      }
+      throw failure;
     }
-    return response;
-  };
-  return { fetch: fetchRecorded, failures };
+    if (!response.body) throw new Error(`${provider.name} sent no response body`);
+    const events = sseEvents(response.body, signal);
+    const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
+    return { ...result, stopReason: FINISH[result.finishReason] ?? 'end_turn' };
+  }
+  throw failure ?? new Error('the model request failed');
 };
 
-export const withGatewayFailure = (error, failures) => {
-  const failure = failures.at(-1);
-  if (!failure) return error;
-  return new Error(`${error.message}: gateway ${failure.status} ${failure.body}`, { cause: error });
-};
-
-export const repairingFetch = (url, rawInit = {}) => {
-  const init = typeof rawInit?.body === 'string' && /completions|responses/.test(String(url)) ? { ...rawInit, body: ensureMaxTokens(repairHistoryBody(rawInit.body)) } : rawInit;
-  return fetch(url, init);
+export const listModels = async ({ apiKey, fetch: transport = globalThis.fetch.bind(globalThis) } = {}) => {
+  const response = await transport(GATEWAY_MODELS_URL, { headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
+  if (!response.ok) throw new Error(`the model catalog answered HTTP ${response.status}`);
+  const reply = await response.json();
+  return Array.isArray(reply) ? reply : reply.data ?? [];
 };

@@ -1,120 +1,44 @@
-import { createFxEngine, supportsJspi } from './vendor/fx/engine.js';
-import { cleanedResponse, ensureMaxTokens, repairHistoryBody } from './fx-tool-names.js';
-import { wasmRuntimeFactory } from './vendor/fx/wasm-runtime.js';
+import { requestPage } from './page-request.js';
 import { requestTakeover } from './takeover.js';
-import { PAGE_HOST_TOOLS, createPageHostTools } from './fx-host-tools.js';
-import { THEBIRD_FX_SYSTEM_PROMPT, fxPromptFor } from './fx-capabilities.js';
-import { DEFAULT_MODEL, providerFetch, providerOf, recordingFetch, withGatewayFailure } from './fx-provider.js';
 
-const WASM_URL = new URL('./vendor/fx/fx-core.wasm', import.meta.url).href;
-const MANIFEST_URL = new URL('./vendor/fx/manifest.json', import.meta.url).href;
-const USAGE = 'usage: fx | fx --version | fx --help | fx check | fx ask <prompt>';
-const HELP = `${USAGE}\n\nfx runs libfx's WebAssembly core in the browser with live normal-computer tools. Bash, node, npm, tjs, curl/wget, git, python3, pip, sqlite3, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session. Set window.THEBIRD_FX to { apiKey, model, gatewayChatUrl } before fx ask, or { apiKey, model, provider: { name, baseUrl, models } } for a custom OpenAI-compatible provider. The key stays in this page and is never written to the workspace.`;
-let manifest = null;
+const USAGE = 'usage: fx | fx -c | fx -p <prompt> | fx ask <prompt> | fx sessions | fx --version | fx --help | fx check';
+const HELP = `${USAGE}\n\nfx is a coding agent that runs libfx's engine surface (createFxEngine, sessions, turns, tools) in the page, with read_file, write_file, edit_file, glob_files, grep_files, Bash and run_code tools over the /workspace files. fx opens an interactive session; fx -p <prompt> runs one prompt and prints the answer; fx -c continues the latest session; fx --resume <id> continues a named one. Set window.THEBIRD_FX to { apiKey, model, provider, baseUrl } (or save them in Settings) first; the default is AI Gateway, and baseUrl (with provider and an optional protocol of openai-chat-completions or anthropic-messages) points fx at a custom provider. The key stays in this page and is never written to /workspace.`;
 
-const loadManifest = async () => {
-  manifest ??= fetch(MANIFEST_URL).then((response) => {
-    if (!response.ok) throw new Error('fx vendor manifest is missing: run node scripts/vendor-fx.mjs');
-    return response.json();
-  }).catch((error) => {
-    manifest = null;
-    throw error;
-  });
-  return manifest;
-};
-
-const config = () => {
+const configOf = () => {
   const value = globalThis.THEBIRD_FX;
-  if (!value || typeof value !== 'object') throw new Error('fx ask needs window.THEBIRD_FX with apiKey and model');
-  if (typeof value.apiKey !== 'string' || !value.apiKey) throw new Error('fx ask needs window.THEBIRD_FX.apiKey');
-  return { ...value, systemPrompt: value.systemPrompt ?? THEBIRD_FX_SYSTEM_PROMPT, capabilities: value.capabilities ?? { tools: (globalThis.THEBIRD_FX_TOOLS ?? PAGE_HOST_TOOLS).map((tool) => tool.name) } };
+  return value && typeof value === 'object' ? { ...value } : {};
 };
 
-const textOf = (turn) => (async () => {
-  let text = '';
-  for await (const event of turn) {
-    if (event.type === 'text_delta') text += event.delta;
-  }
-  await turn.result;
-  return text.trimEnd();
-})();
-
-const customEngine = ({ provider, apiKey }) => ({ provider, credentials: () => ({ apiKey }) });
-const gatewayEngine = ({ apiKey, gatewayChatUrl }) => ({ apiKey, gatewayChatUrl });
-
-const askTools = (exec) => globalThis.THEBIRD_FX_TOOLS ?? (exec ? createPageHostTools({ bash: exec }) : PAGE_HOST_TOOLS);
-
-const journal = (type, detail = {}) => {
-  try {
-    globalThis.postMessage({ journal: { type, at: Math.round(performance.now()), ...detail } });
-  } catch {}
+const askPage = async (payload, signal) => {
+  const reply = await requestPage({ name: 'fx', ...payload }, { signal, timeoutMs: 900000 });
+  if (reply.exitCode !== 0) throw Object.assign(new Error(reply.stderr || `fx exited ${reply.exitCode}`), { exitCode: reply.exitCode, stdout: `${reply.stderr || `fx exited ${reply.exitCode}`}\n` });
+  return reply.stdout;
 };
 
-const ask = async (argv, signal, exec) => {
-  const prompt = argv.join(' ').trim();
-  if (!prompt) throw new Error(USAGE);
-  journal('ask.start', { promptChars: prompt.length });
-  if (!supportsJspi()) throw new Error('fx needs WebAssembly JSPI: open thebird in Chrome or Edge 137+');
-  const options = config();
-  console.error('[fx stage] ask-start ' + Math.round(performance.now()) + ' epoch=' + Date.now());
-  globalThis.__askStart = Math.round(performance.now());
-  const provider = providerOf(options);
-  const transport = recordingFetch(provider ? providerFetch(provider, options.apiKey) : globalThis.fetch.bind(globalThis), options.apiKey);
-  const journaledFetch = async (input, init) => {
-    journal('model.request', { method: init?.method ?? 'GET' });
-    const repaired = typeof init?.body === 'string' && /completions|responses/.test(String(input?.url ?? input)) ? { ...init, body: ensureMaxTokens(repairHistoryBody(init.body, (name, id) => journal('provider.history_drop', { name, id }))) } : init;
-    const response = await transport.fetch(input, repaired);
-    journal('model.response', { status: response.status });
-    if (response.body && /completions|responses/.test(String(input?.url ?? input))) return cleanedResponse(response, (from, to) => journal('provider.tool_name', { from: from.slice(0, 120), to }));
-    return response;
-  };
-  const engine = await createFxEngine({
-    wasm: WASM_URL,
-    fetch: journaledFetch,
-    ...(provider ? customEngine({ ...options, provider }) : gatewayEngine(options)),
-    model: options.model ?? DEFAULT_MODEL,
-    tools: askTools(exec),
-    workspace: globalThis.THEBIRD_FX_WORKSPACE,
-  }, (runtimeOptions) => wasmRuntimeFactory()({ ...runtimeOptions, fetch: journaledFetch }));
-  if (signal.aborted) {
-    await engine.close().catch(() => {});
-    throw new Error('cancelled');
-  }
-  const onAbort = () => engine.close().catch(() => {});
-  signal.addEventListener('abort', onAbort, { once: true });
-  try {
-    return await Promise.race([
-      textOf(engine.prompt(fxPromptFor(prompt))).then((text) => { console.error('[fx stage] prompt-done ' + Math.round(performance.now()) + ' ' + text.length); journal('ask.done', { textChars: text.length }); return text; }).catch((error) => { console.error('[fx stage] prompt-failed ' + Math.round(performance.now()) + ' ' + String(error?.message ?? error)); throw withGatewayFailure(error, transport.failures); }),
-      new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })),
-    ]);
-  } catch (error) {
-    if (signal.aborted || error?.message === 'cancelled') throw new Error('cancelled');
-    journal('ask.error', { message: String(error?.message ?? error).slice(0, 200) });
-    throw error;
-  } finally {
-    signal.removeEventListener('abort', onAbort);
-    await Promise.race([engine.close().catch(() => {}), new Promise((done) => setTimeout(done, 2000))]);
-  }
+const flagValue = (argv, names) => {
+  const index = argv.findIndex((arg) => names.includes(arg));
+  return index === -1 ? null : argv[index + 1] ?? null;
 };
 
-export async function fxBuiltin(argv, { signal, exec } = {}) {
+export async function fxBuiltin(argv, { signal, stdin } = {}) {
   const [command, ...rest] = argv;
-  if (argv.length === 0) {
-    const code = await requestTakeover('fx', { fx: globalThis.THEBIRD_FX ?? {} });
+  if (command === '--version' || command === '-v' || command === 'version') return 'fx (in-page engine, libfx surface)';
+  if (command === '--help' || command === '-h' || command === 'help') return HELP;
+  if (command === 'check') return askPage({ action: 'check' }, signal);
+  if (command === 'sessions' || command === '--sessions') return askPage({ action: 'sessions' }, signal);
+  const printIndex = argv.findIndex((arg) => arg === '-p' || arg === '--print' || arg === 'ask');
+  if (printIndex !== -1) {
+    const prompt = [...argv.slice(0, printIndex), ...argv.slice(printIndex + 1)].filter((arg) => arg !== '-c' && arg !== '--continue').join(' ').trim() || (stdin ?? '').trim();
+    if (!prompt) throw new Error(USAGE);
+    const resume = argv.includes('-c') || argv.includes('--continue') ? 'latest' : flagValue(argv, ['--resume', '-r']);
+    return askPage({ action: 'prompt', prompt, resume, trace: argv.includes('--trace') }, signal);
+  }
+  if (argv.length === 0 || argv.every((arg) => arg === '-c' || arg === '--continue' || arg === '--resume' || arg === '-r' || !arg.startsWith('-'))) {
+    const resume = argv.includes('-c') || argv.includes('--continue') ? 'latest' : flagValue(argv, ['--resume', '-r']);
+    const initial = argv.filter((arg) => !arg.startsWith('-') && arg !== resume).join(' ').trim();
+    const code = await requestTakeover('fx', { fx: configOf(), resume, initial });
     if (code !== 0) throw new Error(`fx exited with status ${code}`);
     return '';
   }
-  if (command === '--version' || command === '-V' || command === 'version') {
-    const info = await loadManifest();
-    return `fx-core.wasm ${info.wasm.sha256.slice(0, 12)} libfx SDK ${info.sdkApiVersion}`;
-  }
-  if (command === '--help' || command === '-h' || command === 'help') return HELP;
-  if (command === 'check') {
-    await loadManifest();
-    const wasm = await fetch(WASM_URL, { method: 'HEAD' }).catch(() => null);
-    if (!wasm?.ok) throw new Error('fx-core.wasm is missing: run node scripts/vendor-fx.mjs');
-    return `fx ready: JSPI ${supportsJspi() ? 'available' : 'missing'}; core ${wasm.headers.get('content-type') ?? 'unknown type'}`;
-  }
-  if (command === 'ask') return ask(rest, signal ?? new AbortController().signal, exec);
-  throw new Error(`fx: unknown command '${command}'\n${USAGE}`);
+  throw new Error(`fx: unknown option '${command}'\n${USAGE}`);
 }
