@@ -562,7 +562,6 @@ function categoryTab(label, active) {
 }
 
 const tabLabel = (category) => (category ? categoryLabel(category) : 'All');
-const categoryAt = (index) => (index === 0 ? null : CATEGORIES[index - 1]);
 
 function headerRow(count, category, cols) {
   const title = seg(`Commands ${count}`, 'selected');

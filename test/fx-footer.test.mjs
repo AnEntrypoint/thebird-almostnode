@@ -224,7 +224,7 @@ const rowOptions = { width: 80, model: 'openai/gpt-5' };
 
 test('hint row shows the status line on the left and notes on the right', () => {
   const row = composeHintRow({ ...rowOptions, workingNote: 'working', agentLabel: 'main' });
-  assert.equal(row, `${THEME_DARK.statusline}ask · gpt-5${RESET}\x1b[61G${THEME_DARK.dim}working · main${RESET}`);
+  assert.equal(row, `${THEME_DARK.statusline}ask · gpt-5${RESET}\x1b[67G${THEME_DARK.dim}working · main${RESET}`);
 });
 
 test('hint row replaces the status line while an exit is pending', () => {
@@ -235,7 +235,8 @@ test('hint row replaces the status line while an exit is pending', () => {
 test('hint row picks the longest interrupt hint that fits', () => {
   const plain = (width) => stripAnsi(composeHintRow({ ...rowOptions, width, escInterruptArmed: true }));
   assert.ok(plain(80).endsWith('esc again to interrupt'));
-  assert.ok(plain(25).endsWith('esc esc interrupt'));
+  assert.ok(plain(29).endsWith('esc esc interrupt'));
+  assert.ok(plain(25).endsWith('esc esc'));
   assert.ok(plain(19).endsWith('esc esc'));
   assert.equal(plain(12), 'esc esc to i');
   assert.equal(stripAnsi(composeHintRow({ ...rowOptions, escClearArmed: true })).endsWith('esc again to clear'), true);
@@ -254,7 +255,7 @@ test('hint row uses the question hint in the dim style and no right text', () =>
 
 test('hint row drops right text that does not fit', () => {
   const row = composeHintRow({ ...rowOptions, width: 14, workingNote: 'a very long note indeed' });
-  assert.ok(!row.includes('\x1b['.concat('1G')));
+  assert.ok(!/\x1b\[\d+G/.test(row));
   assert.ok(visibleWidthIgnoringAnsi(row) <= 14);
 });
 
@@ -379,17 +380,19 @@ test('menu hint rows pick the widest variant that fits', () => {
   assert.ok(visibleWidthIgnoringAnsi(composeSlashMenuHintRow(12)) <= 12);
   assert.equal(plain(composeHelpMenuHintRow(80)), '↑↓ navigate     tab category     enter open     esc close');
   assert.equal(plain(composeHelpMenuHintRow(30)), 'tab category  enter open  esc');
-  assert.equal(plain(composeHelpMenuHintRow(10)), 'tab enter esc');
+  assert.equal(plain(composeHelpMenuHintRow(13)), 'tab enter esc');
+  assert.equal(plain(composeHelpMenuHintRow(10)), 'tab enter ');
   assert.equal(composeHelpMenuHintRow(80, true), `${THEME_DARK.statusline}press ctrl+c again to exit${RESET}`);
 });
 
 test('inline picker budget leaves room for the transcript', () => {
   assert.equal(inlinePickerRowBudget(24), 8);
   assert.equal(inlinePickerRowBudget(40), 8);
-  assert.equal(inlinePickerRowBudget(14), 1);
-  assert.equal(inlinePickerRowBudget(18, 0, 0), 8);
-  assert.equal(inlinePickerRowBudget(16, 0, 0), 6);
-  assert.equal(inlinePickerRowBudget(16, 2, 1), 1);
+  assert.equal(inlinePickerRowBudget(10), 1);
+  assert.equal(inlinePickerRowBudget(14), 4);
+  assert.equal(inlinePickerRowBudget(18), 8);
+  assert.equal(inlinePickerRowBudget(16), 6);
+  assert.equal(inlinePickerRowBudget(16, 2, 1), 3);
 });
 
 const menuFor = (prefix, index = 0, windowStart = 0) => ({ prefix, items: slashCompletions(prefix), index, windowStart });
@@ -427,13 +430,13 @@ test('slash menu rows align descriptions and right-align the category', () => {
   const plain = stripAnsi(selected);
   assert.equal(plain.indexOf('choose what model'), 2 + widths.label + 3);
   assert.ok(plain.trimEnd().endsWith('Model'));
-  assert.equal(visibleWidthIgnoringAnsi(selected), 99 - ('Extensions'.length - 'Model'.length) - 0 + (0));
+  assert.equal(visibleWidthIgnoringAnsi(selected), 99 - 'Extensions'.length + 'Model'.length);
 });
 
 test('slash menu rows drop the category when the description would be cramped', () => {
   const items = slashCompletions('/mo');
   const widths = slashMenuColumnWidths(items, { start: 0, end: 4 });
-  const narrow = stripAnsi(composeSlashMenuRow(items[0], false, widths, 60));
+  const narrow = stripAnsi(composeSlashMenuRow(items[0], false, widths, 50));
   assert.ok(!narrow.includes('Model'));
   const bare = stripAnsi(composeSlashMenuRow(items[0], false, widths, 100, { categories: false }));
   assert.ok(!bare.trimEnd().endsWith('Model'));
@@ -447,8 +450,9 @@ test('slash menu renders header, gap and windowed rows', () => {
   assert.equal(rows[1], '');
   assert.ok(stripAnsi(rows[2]).startsWith('  /help'));
   assert.equal(layout.window.end, 6);
-  const compact = renderSlashMenu({ menu: menuFor('/', 0), cols: 80, terminalRows: 11 });
-  assert.equal(compact.rows.length, 6);
+  const compact = renderSlashMenu({ menu: menuFor('/', 0), cols: 80, terminalRows: 12 });
+  assert.equal(compact.rows.length, 2);
+  assert.equal(compact.layout.showHeader, false);
 });
 
 test('argument completions render without a header at the argument column', () => {
@@ -462,8 +466,8 @@ test('argument completions render without a header at the argument column', () =
 });
 
 test('help menu renders themed rows within the width', () => {
-  const rows = renderHelpMenu({ cols: 60, maxRows: 8 });
-  assert.equal(rows.length, 8);
+  const rows = renderHelpMenu({ cols: 60, maxRows: 20 });
+  assert.equal(rows.length, 20);
   assert.ok(rows[0].startsWith(`${THEME_DARK.selectedCompletion}Commands 70${RESET}`));
   assert.equal(rows[1], '');
   assert.ok(rows[2].includes(`${THEME_DARK.dim}Keyboard shortcuts${RESET}`));
@@ -537,7 +541,7 @@ test('thinking blink keeps the counter bright and dims only the token suffix', (
 });
 
 test('activity rows pick the turn label before the progress label', () => {
-  assert.equal(renderActivity({ stream: { active: true, turnStartedMs: 1000 }, nowMs: 6500 }), paintActivityLabel('• Thinking (5s)', true));
+  assert.equal(renderActivity({ stream: { active: true, turnStartedMs: 1000 }, nowMs: 6000 }), paintActivityLabel('• Thinking (5s)', true));
   assert.equal(renderActivity({ stream: { active: true, lastActivityKind: 'edit', editCount: 2 }, nowMs: 0 }), paintActivityLabel('editing | 2 files edited', true));
   assert.equal(renderActivity({ stream: { active: false, lastActivityKind: 'edit' }, nowMs: 0 }), null);
 });
@@ -625,5 +629,5 @@ test('frame without a menu is the input rows followed by the hint row', () => {
   editor.feed('hi');
   const frame = renderFrame({ cols: 40, model: 'openai/gpt-5', input: editor.render({ cols: 40 }), workingNote: 'working' });
   assert.equal(frame.rows.length, 2);
-  assert.equal(stripAnsi(frame.rows[1]).trimEnd(), 'ask · gpt-5                   working');
+  assert.equal(frame.rows[1], `${THEME_DARK.statusline}ask · gpt-5${RESET}\x1b[34G${THEME_DARK.dim}working${RESET}`);
 });

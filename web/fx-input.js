@@ -119,8 +119,9 @@ function consumeEmojiTail(text, index) {
   const next = text.codePointAt(end);
   if (next !== undefined && isEmojiModifier(next)) return end + 2;
   if (next === undefined || !isTagCodepoint(next)) return end;
-  while (isTagCodepoint(text.codePointAt(end) ?? 0)) end += 2;
-  return text.codePointAt(end) === 0xe007f ? end + 2 : end;
+  let tagEnd = end;
+  while (isTagCodepoint(text.codePointAt(tagEnd) ?? 0)) tagEnd += 2;
+  return text.codePointAt(tagEnd) === 0xe007f ? tagEnd + 2 : end;
 }
 
 function emojiSequenceEnd(text, start) {
@@ -138,8 +139,7 @@ function keycapEnd(text, index) {
   const first = text.charCodeAt(index);
   const isBase = first === 0x23 || first === 0x2a || (first >= 0x30 && first <= 0x39);
   if (!isBase) return index;
-  const afterSelector = text.charCodeAt(index + 1) === 0xfe0f ? index + 2 : index + 1;
-  return text.charCodeAt(afterSelector) === 0x20e3 ? afterSelector + 1 : index;
+  return text.charCodeAt(index + 1) === 0xfe0f && text.charCodeAt(index + 2) === 0x20e3 ? index + 3 : index;
 }
 
 export function displayUnitAt(text, index) {
