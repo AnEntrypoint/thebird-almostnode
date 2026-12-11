@@ -188,7 +188,6 @@ export function createPageHostTools(host = {}) {
         return attempt().then(answered, async (error) => {
           record(String(error?.message ?? error).slice(0, 60));
           globalThis.THEBIRD_KILL_LIVE?.();
-          await globalThis.THEBIRD_EDGE?.resetSandbox?.().catch(() => {});
           return attempt().then(answered, (retryError) => failure(retryError?.message ?? String(retryError)));
         });
       },

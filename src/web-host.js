@@ -29,8 +29,7 @@ export function resolveSiteRoot(root = DEFAULT_ROOT, cwd = process.cwd()) { retu
 function requestPath(url) { try { return decodeURIComponent(new URL(url, 'http://localhost').pathname); } catch { return null; } }
 function safePath(siteRoot, pathname) { const relative = normalize(pathname).replace(/^([/\\]|\.\.[/\\])+/, ''); const target = resolve(siteRoot, '.' + sep + relative); return target === siteRoot || target.startsWith(siteRoot + sep) ? target : null; }
 async function findFile(siteRoot, pathname) { let target = safePath(siteRoot, pathname); if (!target) return null; try { const info = await stat(target); if (info.isDirectory()) target = join(target, 'index.html'); const file = await stat(target); return file.isFile() ? target : null; } catch { return null; } }
-const IMMUTABLE_PATH = /\/vendor\/edge\/(engine\.[0-9a-f]{12}\.webc\.br|sdk-[0-9a-f]{12}\/)/;
-export const cacheControlFor = (pathname) => (IMMUTABLE_PATH.test(pathname) ? 'public, max-age=31536000, immutable' : 'no-store');
+export const cacheControlFor = () => 'no-store';
 export function contentType(file) { const name = file.endsWith('.js.br') || file.endsWith('.mjs.br') ? file.slice(0, -3) : file; return TYPES[extname(name)] ?? 'application/octet-stream'; }
 
 async function sendResolvedFile(req, res, file, isolated) {

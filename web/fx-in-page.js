@@ -2,8 +2,6 @@ import { createFxEngine, supportsJspi } from './vendor/fx/engine.js';
 import { cleanedResponse, ensureMaxTokens, repairHistoryBody } from './fx-tool-names.js';
 import { wasmRuntimeFactory } from './vendor/fx/wasm-runtime.js';
 import { requestTakeover } from './takeover.js';
-import { edgeBridge } from './edge-in-page.js';
-import { treeSyncedBridge } from './edge-builtin.js';
 import { PAGE_HOST_TOOLS, createPageHostTools } from './fx-host-tools.js';
 import { THEBIRD_FX_SYSTEM_PROMPT, fxPromptFor } from './fx-capabilities.js';
 import { DEFAULT_MODEL, providerFetch, providerOf, recordingFetch, withGatewayFailure } from './fx-provider.js';
@@ -72,7 +70,6 @@ const ask = async (argv, signal, exec) => {
   };
   const engine = await createFxEngine({
     wasm: WASM_URL,
-    edge: treeSyncedBridge(edgeBridge),
     fetch: journaledFetch,
     ...(provider ? customEngine({ ...options, provider }) : gatewayEngine(options)),
     model: options.model ?? DEFAULT_MODEL,

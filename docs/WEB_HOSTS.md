@@ -22,7 +22,7 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-These headers let SharedArrayBuffer, OPFS/worker paths, Ctrl-C cancellation and the edge sandbox WASM cancel path work in a normal browser tab. `--no-isolation` is a compatibility-only fallback for plain static asset inspection; do not use it for the terminal runtime.
+These headers let SharedArrayBuffer, OPFS/worker paths, Ctrl-C cancellation and the shell worker cancel path work in a normal browser tab. `--no-isolation` is a compatibility-only fallback for plain static asset inspection; do not use it for the terminal runtime.
 
 ## Commands
 
@@ -45,7 +45,7 @@ node bin/thebird-web-host.js stop --host 127.0.0.1 --port 4173 --root _site
 
 ## Browser runtime and vendor status
 
-The in-page runtime is the edge.js sandbox: `web/edge-in-page.js` loads the pinned engine from `web/vendor/edge/`, which `scripts/vendor-edge.mjs` builds from `scripts/edge-pin.json`. `web/builtins.js` routes `node`, `npm`, `npx`, `sqlite3`, `qjs` and `fx` to the sandbox or to the page, and the rest to their in-page implementations.
+The in-page runtime is a JS shell (`web/session.js`) with coreutils in `web/coreutils/`, and the jz compiler in `web/vendor/jz/`. `web/builtins.js` routes `node`, `qjs`, `jz`, `agent`, `git`, `python3`, `pip`, `curl`, `wget`, `fx`, `playwriter` and `feature` to their in-page implementations.
 
 ## Visible feature API
 

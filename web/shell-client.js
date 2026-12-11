@@ -1,4 +1,3 @@
-import { cancelEdgeRun, runBashLine, runNpmOnEdge } from './npm-edge.js';
 const CANCEL_GRACE_MS = 1500;
 
 const fxConfig = () => {
@@ -29,16 +28,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
   let takeoverSink = () => {};
   let featureSink = () => {};
 
-  function answerEdge({ id, payload }) {
-    if (payload.cancel !== undefined) {
-      cancelEdgeRun(payload.cancel);
-      return;
-    }
-    (globalThis.THEBIRD_EDGE_SYNC ??= []).push({ name: payload.name, sent: Object.keys(payload.files ?? {}).length, known: payload.known ? Object.keys(payload.known).length : null });
-    (payload.name === 'bash-session' ? runBashLine({ command: payload.argv[0], cwd: payload.cwd, files: payload.files, keep: payload.keep, known: payload.known, deleted: payload.deleted, readBack: payload.readBack, status: payload.argv[1] === '' ? undefined : Number(payload.argv[1]) }) : runNpmOnEdge({ ...payload, id }))
-      .then((result) => worker.postMessage({ edgeDone: { id, ok: true, result } }), (error) => worker.postMessage({ edgeDone: { id, ok: false, error: String(error?.message ?? error) } }));
-  }
-
   function onMessage({ data }) {
     if (data.journal !== undefined) {
       const list = (globalThis.THEBIRD_FX_JOURNAL ??= []);
@@ -56,10 +45,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     }
     if (data.takeover !== undefined) {
       takeoverSink(data.takeover);
-      return;
-    }
-    if (data.edge !== undefined) {
-      answerEdge(data.edge);
       return;
     }
     if (data.feature !== undefined) {

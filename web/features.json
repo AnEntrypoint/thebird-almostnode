@@ -1,7 +1,7 @@
 {
   "version": 1,
   "api": "THEBIRD_FEATURES",
-  "runtime": "edge.js sandbox",
+  "runtime": "jz",
   "requests": [
     {
       "op": "register",

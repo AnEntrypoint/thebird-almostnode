@@ -6,9 +6,9 @@ thebird is a bash terminal that runs in the browser. The page does the work, and
 
 - Browser-only execution. Commands run in a Web Worker (`web/shell-worker.js`) over the OPFS tree. No host process runs commands.
 - bashkit is the shell (`web/bash-shell.js`), a WebAssembly bash that gives bash semantics without a host.
-- In-page builtins cover what bashkit lacks: git over isomorphic-git, sqlite3 over the edge.js sandbox's sqlite package, python3 and pip over Pyodide, curl and wget over the edge.js sandbox fetch.
+- In-page builtins cover what the JS shell lacks: git over isomorphic-git, node, qjs and jz over the jz compiler, python3 and pip over Pyodide, curl and wget over the page's fetch, and the code-mode agent.
 - The page has no call path to the host. The static server answers GET and HEAD only and binds 127.0.0.1 by default.
-- The edge.js sandbox runs in the browser through `@wasmer/sdk`. An earlier in-browser runtime has been removed.
+- The jz compiler runs in the browser from a vendored bundle (`web/vendor/jz/`). edge.js and its WebAssembly bash have been removed.
 - No external execution engine. The earlier CLI, library, REPL, verb passthrough and relay POST endpoints are gone, so the page runs every command itself.
 - No library API and no CLI. The package exports nothing; the product is the page.
 - Browser code uses the modules in `web/shims/` in place of `node:` imports.

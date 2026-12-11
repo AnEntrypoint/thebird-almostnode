@@ -1,7 +1,6 @@
 import * as fs from './shims/fs.js';
 import { hasServer, requestServer } from './http-mailbox.js';
 import { posix } from './shims/path.js';
-import { runOnEdge } from './edge-builtin.js';
 
 const CORS_NOTE = 'the in-page shell reaches hosts that send CORS headers to this page, and localhost ports through the /__thebird/port/ proxy of this page';
 const MARKER = '@@thebird-fetch ';
@@ -92,24 +91,6 @@ export function parseFetchArgs(name, argv) {
   return { url: opts.url, output: opts.output ?? (opts.remoteName ? remoteName : undefined), fail: opts.fail === true };
 }
 
-const scriptFor = (opts, name) => {
-  const writes = opts.output === '/dev/null' ? '' : opts.output && opts.output !== '-' ? `require('fs').writeFileSync(${JSON.stringify(opts.output)}, body);` : 'process.stdout.write(body);';
-  const failOnHttp = opts.fail ? `if (res.statusCode >= 400) { process.stderr.write(${JSON.stringify(name)} + ': HTTP ' + res.statusCode + '\\n'); process.exit(22); }` : '';
-  return `const url = new URL(${JSON.stringify(opts.url)});
-const mod = url.protocol === 'https:' ? require('https') : require('http');
-const req = mod.request(url, { method: 'GET' }, (res) => {
-  const chunks = [];
-  res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-  res.on('end', () => {
-    const body = Buffer.concat(chunks);
-    ${writes}
-    ${failOnHttp}
-  });
-});
-req.on('error', (error) => { process.stderr.write('could not fetch from ' + url.host + ': ' + ${JSON.stringify(CORS_NOTE)} + ' (' + error.message + ')\\n'); process.exit(6); });
-req.end();`;
-};
-
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
 
 const failure = (message, exitCode = 1) => Object.assign(new Error(message), { exitCode, stdout: `${message}\n` });
@@ -129,5 +110,17 @@ export async function curlBuiltin(name, argv, cwd, signal) {
     fs.writeFileSync(posix.resolve(cwd, opts.output), bytes);
     return '';
   }
-  return runOnEdge('node', ['-e', scriptFor(opts, name)], cwd);
+  let response;
+  try {
+    response = await fetch(opts.url, { method: 'GET', redirect: 'follow', signal });
+  } catch (error) {
+    if (signal?.aborted) throw Object.assign(new Error('cancelled'), { exitCode: 130, stdout: 'cancelled\n' });
+    throw failure(`could not fetch from ${target.host}: ${CORS_NOTE} (${error.message})`, 6);
+  }
+  if (opts.fail && response.status >= 400) throw httpFailure(name, response.status, target.host);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (opts.output === undefined || opts.output === '-') return new TextDecoder().decode(bytes);
+  if (opts.output === '/dev/null') return '';
+  fs.writeFileSync(posix.resolve(cwd, opts.output), bytes);
+  return '';
 }
