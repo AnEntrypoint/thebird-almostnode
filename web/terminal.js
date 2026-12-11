@@ -22,7 +22,6 @@ import { shellClient } from './shell-client.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { createSplash } from './splash.js';
 import { interruptFxTui, runFxTui } from './fx-tui.js';
-import './webserver-autostart.js';
 import { createPageHostTools, hostToolExecutor, pageWorkspace } from './fx-host-tools.js';
 import { createPageAsk } from './fx-ask.js';
 import { THEBIRD_FX_CAPABILITIES, THEBIRD_FX_SYSTEM_PROMPT, assertNoHostRefusal } from './fx-capabilities.js';
@@ -31,9 +30,6 @@ import './features.js';
 import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
-import { startEdge } from './edge-in-page.js';
-import { backgroundRequest, hasBackground, startBackground } from './edge-server.js';
-import { prewarmEdge } from './npm-edge.js';
 import { mountSettings, restoreFx } from './settings-panel.js';
 restoreFx();
 mountSettings(document);
@@ -70,10 +66,6 @@ const mountSession = ({ box, primary }) => {
   fit.fit();
   if (primary) document.body.dataset.renderer = 'dom';
 
-  const edgePrewarm = primary ? prewarmEdge().then((marks) => {
-    document.body.dataset.edgePrewarmMs = String(marks.bash);
-    return marks;
-  }).catch(() => null) : null;
   const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
   const client = observed.client;
   const fxBash = (command) => client.tool(command);
@@ -99,15 +91,13 @@ const mountSession = ({ box, primary }) => {
       const [port] = event.ports;
       if (!event.data?.bridge || !port) return;
       try {
-        const { port: servedPort, method, path, headers } = event.data.bridge;
-        const response = hasBackground(servedPort) ? await backgroundRequest(servedPort, { method, path, headers }) : await client.bridge(event.data.bridge);
+        const response = await client.bridge(event.data.bridge);
         port.postMessage({ ok: true, response });
       } catch (error) {
         port.postMessage({ ok: false, error: error.message });
       }
     });
     globalThis.thebird_serveBridgeStub = (port) => client.serve(port);
-    globalThis.thebird_startBackground = (port, files) => startBackground(port, files);
     client.onFeature(async ({ id, payload }) => {
       try {
         const result = plainValue(await applyFeatureRequest(payload));
@@ -204,7 +194,6 @@ const mountSession = ({ box, primary }) => {
       await pty.refreshPrompt();
       if (primary) {
         document.body.dataset.shellMs = String(Math.round(performance.now()));
-        edgePrewarm.then(() => { document.body.dataset.edgeReadyMs = String(Math.round(performance.now())); });
       }
     } catch (err) {
       if (primary) splash.failed(err.message);

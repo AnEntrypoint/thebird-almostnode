@@ -9,5 +9,3 @@ runs/
 _site/
 .playwriter/
 .gm/
-web/vendor/edge/
-web/vendor/npm-cli/

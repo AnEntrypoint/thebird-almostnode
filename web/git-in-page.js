@@ -9,6 +9,8 @@ const BUFFER = new URL('./shims/buffer.js', import.meta.url).href;
 const DIR = '/workspace';
 const REMOTE_VERBS = new Set(['clone', 'fetch', 'pull', 'push']);
 
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+
 let sources = null;
 
 const textOf = async (url) => {
@@ -70,7 +72,7 @@ export async function gitBuiltin(argv, cwd = DIR) {
   if (REMOTE_VERBS.has(sub)) throw new Error(`git ${sub}: remote access is refused in the in-page shell before any request is made`);
   const dir = repositoryDirFor(sub, cwd, existsSync);
   const { program, isomorphic, acorn, gate, buffer } = await loadSources();
-  const runner = new Function('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
+  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
   let out = '';
   const capture = console.log;
   console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };

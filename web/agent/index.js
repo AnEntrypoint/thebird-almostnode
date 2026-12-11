@@ -12,7 +12,11 @@ export const VERSION = '0.1.0';
 export const USAGE = 'usage: agent <prompt...> | agent --continue [prompt...] | agent --session <id> [prompt...] | agent --max-steps <n> <prompt...> | agent --version | agent --help';
 const HELP = `${USAGE}\n\nagent is a small coding agent. Each step the model writes one JavaScript program that calls read, write, edit, ls, grep, bash and done; only the program's output goes back to the model. Sessions are kept under /workspace/.thebird/agent/. Configure the model with window.THEBIRD_FX, as for fx.`;
 
-export const jzSandbox = (runJz) => ({ run: ({ source, tools, cwd, signal }) => runJz({ source, argv: [], cwd, imports: tools, signal }) });
+const MODULE_NAME = 'tools';
+
+export const jzProgram = (source, names) => `import { ${names.join(', ')} } from '${MODULE_NAME}';\nexport const main = async () => {\n${source}\n};\n`;
+
+export const jzSandbox = (runJz) => ({ run: ({ source, tools, cwd, signal }) => runJz({ source: jzProgram(source, Object.keys(tools)), argv: [], cwd, imports: { [MODULE_NAME]: tools }, signal }) });
 
 export const runAgent = async ({ prompt, cwd = '/workspace', signal, onEvent, sandbox = asyncFunctionSandbox, provider, tools, session, fs, exec, ...options }) => {
   const files = fs ?? (exec ? execFs(exec) : undefined);

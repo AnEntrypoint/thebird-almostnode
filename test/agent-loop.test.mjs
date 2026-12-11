@@ -4,7 +4,7 @@ import { asyncFunctionSandbox, extractCode, runLoop } from '../web/agent/loop.js
 import { buildPrompt } from '../web/agent/prompt.js';
 import { compact, createSession, latestSessionId, loadSession } from '../web/agent/session.js';
 import { createProvider } from '../web/agent/provider.js';
-import { agentBuiltin, jzSandbox, runAgent } from '../web/agent/index.js';
+import { agentBuiltin, jzProgram, jzSandbox, runAgent } from '../web/agent/index.js';
 import { createTools } from '../web/agent/tools.js';
 
 const fence = (code) => `Working on it.\n\`\`\`js\n${code}\n\`\`\``;
@@ -151,12 +151,13 @@ test('a sandbox that throws is reported to the model instead of ending the run',
   assert.match(provider.seen[1].at(-1).content, /sandbox: jz: unsupported syntax/);
 });
 
-test('jzSandbox passes the host functions as imports to runJz', async () => {
+test('jzSandbox wraps the program in an async main that imports the tools and passes them to runJz', async () => {
   const seen = [];
   const sandbox = jzSandbox(async (options) => { seen.push(options); return { stdout: 'x', stderr: '', exitCode: 0 }; });
   const tools = { read: async () => '' };
   await sandbox.run({ source: 's', tools, cwd: '/w', signal: undefined });
-  assert.deepEqual(seen[0], { source: 's', argv: [], cwd: '/w', imports: tools, signal: undefined });
+  assert.deepEqual(seen[0], { source: jzProgram('s', ['read']), argv: [], cwd: '/w', imports: { tools }, signal: undefined });
+  assert.match(seen[0].source, /^import \{ read \} from 'tools';\nexport const main = async \(\) => \{\ns\n\};/);
 });
 
 test('the system prompt documents every tool and the working directory', () => {

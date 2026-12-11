@@ -1,6 +1,6 @@
 # thebird
 
-A bash terminal that runs in the browser. Commands run in bashkit, a WebAssembly bash, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and fx's WebAssembly core. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page.
+A bash terminal that runs in the browser. Commands run in a JavaScript shell with built-in coreutils (`web/session.js`, `web/sh-interp.js`, `web/coreutils/`), over files kept in the browser's OPFS storage. `node`, `qjs` and `jz` compile scripts to WebAssembly with the jz compiler. In-page builtins provide `git`, `python3`, `pip`, `curl`, `wget`, `agent` (a small code-mode agent) and fx's WebAssembly core. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page.
 
 The earlier gm-backed CLI and library were removed.
 
@@ -31,7 +31,7 @@ Open the URL the server prints. `--port` defaults to an OS-assigned port and `--
 
 ## Canonical local web host
 
-The canonical serving path is the built site served with cross-origin isolation; **the edge.js sandbox in the browser is the runtime**, not a Node-side application server. Build and start it on a known localhost port:
+The canonical serving path is the built site served with cross-origin isolation. Build and start it on a known localhost port:
 
 ```bash
 node scripts/build-pages.mjs
@@ -42,7 +42,7 @@ Open `http://127.0.0.1:4173/`. `npm run host` sends `Cross-Origin-Opener-Policy:
 
 fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` (`web/features.js`), with `register`, `update`, `remove`, `list` and `clear`. `web/features.json` registers a demo card at boot. See `docs/WEB_HOSTS.md` for the API and runbook.
 
-`npm run host:check` verifies the pinned edge wasm, HTTP 200, content types, COOP/COEP headers, the terminal title/engine, and headless Chromium DOM showing both the fx-programmed and edge-programmed feature cards.
+`npm run host:check` verifies HTTP 200, content types, COOP/COEP headers, the terminal title/engine, and headless Chromium DOM showing the fx-programmed visible feature cards.
 
 ## Query parameters
 
@@ -51,10 +51,10 @@ fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 
 ## What works
 
-- Bash syntax and common commands from bashkit: pipelines, variables, loops, functions, redirects, sed, awk, grep, find, jq, sha256sum and others.
+- Bash syntax and common commands from the in-page shell: pipelines, variables, loops, functions, redirects, sed, awk, grep, find, jq, sha256sum and others.
 - `git init`, `status`, `log`, `diff`, `add`, `commit -m`, and local `branch` and `checkout`. `commit` runs the in-page gate.
-- `sqlite3 <database> <sql>`, with the database kept as a file in OPFS. It runs through the edge.js sandbox's sqlite package.
-- `python3 -c <code>` and `python3 <file>`, run by Pyodide.
+- `node <file>`, `node -e <code>`, `qjs -e <code>`, `jz <file> [-o out.wasm | --wat]`: scripts compiled to WebAssembly by jz; see `docs/JZ_RUNTIME.md` for the supported subset. `npm`, `npx` and `sqlite3` are not available.
+- `agent <prompt>`, `agent --continue`, `agent --session <id> [prompt]`: a code-mode agent that writes one JS program per step against `read`, `write`, `edit`, `ls`, `grep` and `bash`. Set `window.THEBIRD_FX` for the provider first.
 - `pip install <package>...` for pure-Python packages from PyPI.
 - `curl` and `wget`, for hosts that send CORS headers to the page.
 - `fx --version`, `fx --help` and `fx check` from fx's browser WebAssembly core. `fx ask <prompt>` needs `window.THEBIRD_FX = { apiKey, model }` and WebAssembly JSPI. fx and page scripts can also register visible DOM cards through `window.THEBIRD_FEATURES`.
@@ -66,7 +66,7 @@ fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 
 - `run_shell` bodies, git remotes, MCP client processes, auto-update, browser automation and the wiki, review and row verbs are not ported to the in-page wasm core; `run_shell` is refused.
 - No background jobs. A bare `&` is refused.
-- No host binaries; they exit 127. `node` is the in-page builtin, run by the edge.js sandbox, so it is not Node.js itself.
+- No host binaries; they exit 127. `node` is the in-page builtin that compiles scripts with jz, so it is not Node.js itself.
 - No git remotes. `push`, `fetch` and `pull` are refused.
 - pip takes plain names only. Version specifiers, URLs and packages in the Pyodide set are refused. Installed packages last for the page session.
 - Each command line has a 900 s limit. See `ARCHITECTURE.md`.
@@ -96,7 +96,7 @@ npm run witness
 
 ## Hosted webservers
 
-thebird has a standardized, live hosted-site system. Agents use normal Node, npm and bash commands:
+thebird has a standardized, live hosted-site system. Agents use bash commands and Node apps served by the Node host:
 
 ```bash
 node bin/thebird-webserver.js register my-app --title 'My App'
@@ -115,4 +115,4 @@ GridCraft, WordCraft and PDFCraft are lazy native Node CLI adapters registered a
 
 ## In-browser fx normal-computer semantics
 
-fx is configured with a user-wide capability prompt: bash, node, npm, npx, tjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-in-page.js` uses runtime-wired host tools and normal-computer help text. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+fx is configured with a user-wide capability prompt: bash, node (jz), curl/wget, git, python3, pip, agent, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-in-page.js` uses runtime-wired host tools and normal-computer help text. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.

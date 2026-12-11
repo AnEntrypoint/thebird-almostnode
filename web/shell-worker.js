@@ -6,10 +6,7 @@ import { onPythonPhase } from './python-in-page.js';
 import { settleTakeover } from './takeover.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
-import { connectPage, settlePage } from './npm-request.js';
 import { requestServer, serveMailbox } from './http-mailbox.js';
-
-connectPage((message) => postMessage({ edge: message }));
 
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
@@ -105,10 +102,6 @@ try {
     }
     if (data.takeoverDone) {
       settleTakeover(data.takeoverDone);
-      return;
-    }
-    if (data.edgeDone) {
-      settlePage(data.edgeDone);
       return;
     }
     if (data.featureDone) {
