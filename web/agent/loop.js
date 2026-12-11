@@ -1,22 +1,15 @@
-import { buildPrompt } from './prompt.js';
+import { buildPrompt, runCodeTool } from './prompt.js';
 import { createSession } from './session.js';
+import { verbAliases, verbCatalog } from './verbs.js';
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-const FENCE_OPEN = /```(?:js|javascript)[^\n]*\n/;
-
-export const extractCode = (text) => {
-  const open = FENCE_OPEN.exec(text);
-  if (!open) return { code: null };
-  const start = open.index + open[0].length;
-  const end = text.indexOf('```', start);
-  if (end < 0) return { code: null, error: 'the ```js block was never closed; send the whole program again inside one closed block' };
-  return { code: text.slice(start, end) };
-};
+const DEFAULT_DEADLINE_MS = 120000;
+const MAX_DEADLINE_MS = 3600000;
 
 const show = (value) => {
   if (typeof value === 'string') return value;
   try {
-    return JSON.stringify(value, null, 2) ?? String(value);
+    return JSON.stringify(value) ?? String(value);
   } catch {
     return String(value);
   }
@@ -24,8 +17,29 @@ const show = (value) => {
 
 const cancelled = () => Object.assign(new Error('cancelled'), { name: 'AbortError' });
 
+export const createFx = (call, catalog = verbCatalog(), aliases = verbAliases()) => {
+  const fx = {};
+  const invoke = (name) => async (args) => {
+    const reply = JSON.parse(await call(name, JSON.stringify(args ?? {})));
+    if (reply.ok === false) throw new Error(reply.error ?? `${name} failed`);
+    return reply.text;
+  };
+  for (const verb of catalog) fx[verb.name] = invoke(verb.name);
+  for (const [alias, name] of Object.entries(aliases)) if (fx[name]) fx[alias] = fx[name];
+  fx.verbs = (args) => {
+    if (args?.names) return catalog.map((verb) => verb.name);
+    if (args?.name !== undefined) {
+      const found = catalog.find((verb) => verb.name === args.name);
+      if (!found) throw new Error(`unknown verb: ${args.name}`);
+      return found;
+    }
+    return catalog;
+  };
+  return fx;
+};
+
 export const asyncFunctionSandbox = {
-  async run({ source, tools, signal }) {
+  async run({ body, call, catalog, aliases, signal }) {
     const out = [];
     const err = [];
     const line = (sink) => (...args) => sink.push(args.map(show).join(' '));
@@ -33,7 +47,7 @@ export const asyncFunctionSandbox = {
     const finish = (exitCode, result) => ({ stdout: out.join('\n'), stderr: err.join('\n'), exitCode, result });
     let program;
     try {
-      program = new AsyncFunction('console', ...Object.keys(tools), source);
+      program = new AsyncFunction('console', 'fx', body);
     } catch (error) {
       err.push(`SyntaxError: ${error.message}`);
       return finish(1);
@@ -45,7 +59,7 @@ export const asyncFunctionSandbox = {
       signal?.addEventListener('abort', onAbort, { once: true });
     });
     try {
-      return finish(0, await Promise.race([program(console, ...Object.values(tools)), aborted]));
+      return finish(0, await Promise.race([program(console, createFx(call, catalog, aliases)), aborted]));
     } catch (error) {
       if (signal?.aborted) throw error;
       err.push(`${error?.name ?? 'Error'}: ${error?.message ?? error}`);
@@ -56,45 +70,85 @@ export const asyncFunctionSandbox = {
   },
 };
 
-export const observe = ({ stdout, stderr, exitCode, result }, cap) => {
-  const parts = [];
-  if (stdout) parts.push(stdout);
-  if (result !== undefined && result !== null) parts.push(`return: ${show(result)}`);
-  if (stderr) parts.push(`stderr:\n${stderr}`);
-  if (exitCode) parts.push(`exit ${exitCode}`);
-  const text = parts.join('\n') || '(no output)';
-  return text.length > cap ? `${text.slice(0, cap)}\n[output cut: ${text.length - cap} more chars]` : text;
+const lines = (text) => (text ? text.split('\n') : []);
+
+export const runCodeResult = ({ stdout, stderr, exitCode, result }) => {
+  const console = lines(stdout);
+  if (exitCode) return { ok: false, error: stderr || `exit ${exitCode}`, console, console_dropped: 0 };
+  return { ok: true, value: result === undefined ? null : result, console: [...console, ...lines(stderr)], console_dropped: 0 };
 };
 
-export const runLoop = async ({ prompt, cwd = '/workspace', signal, onEvent = () => {}, sandbox = asyncFunctionSandbox, provider, tools, session = createSession(), maxSteps = 20, maxOutput = 8000, systemPrompt = buildPrompt({ cwd }) }) => {
-  let summary = null;
-  const sandboxTools = { ...tools, done: async (text) => { summary = String(text ?? ''); return 'ok'; } };
+export const capResult = (result, cap) => {
+  const text = JSON.stringify(result);
+  if (text.length <= cap) return text;
+  return JSON.stringify({ ok: result.ok, truncated: true, dropped_chars: text.length - cap, preview: text.slice(0, cap) });
+};
+
+const withDeadline = (promise, ms, abort) => {
+  let timer;
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      abort();
+      reject(new Error(`run_code exceeded its deadline of ${ms} ms`));
+    }, ms);
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+};
+
+const execute = async ({ toolCall, sandbox, call, catalog, aliases, cwd, signal, maxOutput }) => {
+  if (toolCall.name !== 'run_code') return { ok: false, error: `unknown tool: ${toolCall.name}; the only tool is run_code`, console: [], console_dropped: 0 };
+  let args;
+  try {
+    args = JSON.parse(toolCall.arguments || '{}');
+  } catch {
+    return { ok: false, error: 'the arguments of run_code are not valid JSON; send {"body": "..."}', console: [], console_dropped: 0 };
+  }
+  if (typeof args.body !== 'string') return { ok: false, error: 'run_code needs a string body', console: [], console_dropped: 0 };
+  const deadline = Math.min(Math.max(Number(args.deadline_ms) || DEFAULT_DEADLINE_MS, 1), MAX_DEADLINE_MS);
+  const own = new AbortController();
+  const onAbort = () => own.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const raw = await withDeadline(sandbox.run({ body: args.body, call, catalog, aliases, cwd, signal: own.signal }), deadline, () => own.abort());
+    return runCodeResult(raw);
+  } catch (failure) {
+    if (signal?.aborted) throw failure;
+    return { ok: false, error: String(failure?.message ?? failure), console: [], console_dropped: 0 };
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+};
+
+export const runLoop = async ({ prompt, cwd = '/workspace', signal, onEvent = () => {}, sandbox = asyncFunctionSandbox, provider, call, catalog = verbCatalog(), aliases = verbAliases(), session = createSession(), maxSteps = 20, maxOutput = 8000, systemPrompt = buildPrompt({ cwd }) }) => {
+  const tools = [runCodeTool(catalog)];
   await session.append({ role: 'user', content: prompt });
   try {
     for (let step = 1; step <= maxSteps; step++) {
       if (signal?.aborted) throw cancelled();
       onEvent({ type: 'step', step });
       const messages = [{ role: 'system', content: systemPrompt }, ...session.view()];
-      const reply = await provider.complete({ messages, signal, onDelta: (delta) => onEvent({ type: 'text_delta', step, delta }) });
-      await session.append({ role: 'assistant', content: reply });
-      onEvent({ type: 'assistant', step, text: reply });
-      const { code, error } = extractCode(reply);
-      let output = error;
-      if (code === null && !error) return { status: 'done', text: reply.trim(), steps: step, sessionId: session.id };
-      if (code !== null) {
-        onEvent({ type: 'code', step, code });
-        let result;
+      const reply = await provider.complete({ messages, tools, signal, onDelta: (delta) => onEvent({ type: 'text_delta', step, delta }) });
+      const toolCalls = reply.toolCalls ?? [];
+      await session.append({
+        role: 'assistant',
+        content: reply.text ?? '',
+        ...(toolCalls.length ? { tool_calls: toolCalls.map((item) => ({ id: item.id, type: 'function', function: { name: item.name, arguments: item.arguments } })) } : {}),
+      });
+      onEvent({ type: 'assistant', step, text: reply.text ?? '' });
+      if (!toolCalls.length) return { status: 'done', text: (reply.text ?? '').trim(), steps: step, sessionId: session.id };
+      for (const toolCall of toolCalls) {
+        let body = '';
         try {
-          result = await sandbox.run({ source: code, tools: sandboxTools, cwd, signal });
-        } catch (failure) {
-          if (signal?.aborted) throw failure;
-          result = { stderr: `sandbox: ${failure?.message ?? failure}`, exitCode: 1 };
+          body = JSON.parse(toolCall.arguments || '{}').body ?? '';
+        } catch {
+          body = '';
         }
-        output = observe(result, maxOutput);
+        onEvent({ type: 'code', step, code: body });
+        const result = await execute({ toolCall, sandbox, call, catalog, aliases, cwd, signal, maxOutput });
+        const output = capResult(result, maxOutput);
+        await session.append({ role: 'tool', tool_call_id: toolCall.id, content: output, observation: true });
+        onEvent({ type: 'observation', step, output });
       }
-      await session.append({ role: 'user', content: output, observation: true });
-      onEvent({ type: 'observation', step, output });
-      if (summary !== null) return { status: 'done', text: summary, steps: step, sessionId: session.id };
     }
     return { status: 'max_steps', text: `stopped after ${maxSteps} steps`, steps: maxSteps, sessionId: session.id };
   } catch (error) {

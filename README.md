@@ -54,7 +54,7 @@ fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 - Bash syntax and common commands from the in-page shell: pipelines, variables, loops, functions, redirects, sed, awk, grep, find, jq, sha256sum and others.
 - `git init`, `status`, `log`, `diff`, `add`, `commit -m`, and local `branch` and `checkout`. `commit` runs the in-page gate.
 - `node <file>`, `node -e <code>`, `qjs -e <code>`, `jz <file> [-o out.wasm | --wat]`: scripts compiled to WebAssembly by jz; see `docs/JZ_RUNTIME.md` for the supported subset. `npm`, `npx` and `sqlite3` are not available.
-- `agent <prompt>`, `agent --continue`, `agent --session <id> [prompt]`: a code-mode agent that writes one JS program per step against `read`, `write`, `edit`, `ls`, `grep` and `bash`. Set `window.THEBIRD_FX` for the provider first.
+- `agent <prompt>`, `agent --continue`, `agent --session <id> [prompt]`: a code-mode agent in the gmfx `run_code` style: one `run_code` tool whose body calls `fx.read_file`, `fx.write_file`, `fx.edit_file`, `fx.glob_files`, `fx.grep_files`, `fx.shell` and `fx.fetch`. Set `window.THEBIRD_FX` for the provider first.
 - `pip install <package>...` for pure-Python packages from PyPI.
 - `curl` and `wget`, for hosts that send CORS headers to the page.
 - `fx --version`, `fx --help` and `fx check` from fx's browser WebAssembly core. `fx ask <prompt>` needs `window.THEBIRD_FX = { apiKey, model }` and WebAssembly JSPI. fx and page scripts can also register visible DOM cards through `window.THEBIRD_FEATURES`.

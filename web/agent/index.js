@@ -1,24 +1,69 @@
 import { asyncFunctionSandbox, runLoop } from './loop.js';
 import { createProvider } from './provider.js';
 import { createSession, latestSessionId, loadSession } from './session.js';
-import { createTools, execFs } from './tools.js';
+import { execFs } from './tools.js';
+import { createVerbs, hostCall, verbAliases, verbCatalog } from './verbs.js';
 
 export { asyncFunctionSandbox } from './loop.js';
 export { createProvider } from './provider.js';
 export { createSession, loadSession } from './session.js';
-export { createTools, execFs } from './tools.js';
+export { execFs } from './tools.js';
+export { createVerbs, hostCall, verbCatalog } from './verbs.js';
+export { createFx } from './loop.js';
 
 export const VERSION = '0.1.0';
 export const USAGE = 'usage: agent <prompt...> | agent --continue [prompt...] | agent --session <id> [prompt...] | agent --max-steps <n> <prompt...> | agent --version | agent --help';
-const HELP = `${USAGE}\n\nagent is a small coding agent. Each step the model writes one JavaScript program that calls read, write, edit, ls, grep, bash and done; only the program's output goes back to the model. Sessions are kept under /workspace/.thebird/agent/. Configure the model with window.THEBIRD_FX, as for fx.`;
+const HELP = `${USAGE}\n\nagent is a small coding agent. The model has one tool, run_code, whose body calls the fx verbs read_file, write_file, edit_file, glob_files, grep_files, shell and fetch; the body's return value and console output go back to the model as {ok, value, console}. Sessions are kept under /workspace/.thebird/agent/. Configure the model with window.THEBIRD_FX, as for fx.`;
 
-const MODULE_NAME = 'tools';
+const MODULE_NAME = 'fx_host';
 
-export const jzProgram = (source, names) => `import { ${names.join(', ')} } from '${MODULE_NAME}';\nexport const main = async () => {\n${source}\n};\n`;
+export const jzProgram = (body, catalog = verbCatalog(), aliases = verbAliases()) => {
+  const names = catalog.map((verb) => verb.name);
+  const entries = [...names.map((name) => [name, name]), ...Object.entries(aliases).filter(([, target]) => names.includes(target))];
+  return [
+    `import { call } from '${MODULE_NAME}';`,
+    `const __catalog = JSON.parse(${JSON.stringify(JSON.stringify(catalog))});`,
+    'const __invoke = async (name, args) => {',
+    '  const reply = JSON.parse(await call(name, JSON.stringify(args === undefined ? {} : args)));',
+    '  if (reply.ok === false) throw new Error(reply.error);',
+    '  return reply.text;',
+    '};',
+    'const fx = {',
+    ...entries.map(([alias, name]) => `  ${alias}: (args) => __invoke('${name}', args),`),
+    '  verbs: (args) => {',
+    '    if (args && args.names) return __catalog.map((verb) => verb.name);',
+    '    if (args && args.name !== undefined) {',
+    '      const found = __catalog.find((verb) => verb.name === args.name);',
+    "      if (!found) throw new Error('unknown verb: ' + args.name);",
+    '      return found;',
+    '    }',
+    '    return __catalog;',
+    '  },',
+    '};',
+    'export const main = async () => {',
+    '  const __value = await (async () => {',
+    body,
+    '  })();',
+    "  return __value === undefined ? 'null' : JSON.stringify(__value);",
+    '};',
+    '',
+  ].join('\n');
+};
 
-export const jzSandbox = (runJz) => ({ run: ({ source, tools, cwd, signal }) => runJz({ source: jzProgram(source, Object.keys(tools)), argv: [], cwd, imports: { [MODULE_NAME]: tools }, signal }) });
+export const jzSandbox = (runJz) => ({
+  async run({ body, call, catalog, aliases, cwd, signal }) {
+    const raw = await runJz({ source: jzProgram(body, catalog, aliases), argv: [], cwd, imports: { [MODULE_NAME]: { call } }, signal });
+    let result;
+    try {
+      result = typeof raw.result === 'string' ? JSON.parse(raw.result) : raw.result;
+    } catch {
+      result = raw.result;
+    }
+    return { ...raw, result };
+  },
+});
 
-export const runAgent = async ({ prompt, cwd = '/workspace', signal, onEvent, sandbox = asyncFunctionSandbox, provider, tools, session, fs, exec, ...options }) => {
+export const runAgent = async ({ prompt, cwd = '/workspace', signal, onEvent, sandbox = asyncFunctionSandbox, provider, verbs, session, fs, exec, ...options }) => {
   const files = fs ?? (exec ? execFs(exec) : undefined);
   return runLoop({
     ...options,
@@ -28,7 +73,7 @@ export const runAgent = async ({ prompt, cwd = '/workspace', signal, onEvent, sa
     onEvent,
     sandbox,
     provider: provider ?? createProvider(),
-    tools: tools ?? createTools({ fs: files, exec, cwd }),
+    call: hostCall(verbs ?? createVerbs({ fs: files, exec, cwd })),
     session: session ?? createSession({ fs: files }),
   });
 };

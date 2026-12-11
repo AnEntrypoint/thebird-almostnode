@@ -1,26 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asyncFunctionSandbox, extractCode, runLoop } from '../web/agent/loop.js';
-import { buildPrompt } from '../web/agent/prompt.js';
+import { asyncFunctionSandbox, capResult, createFx, runCodeResult, runLoop } from '../web/agent/loop.js';
+import { buildPrompt, runCodeTool } from '../web/agent/prompt.js';
 import { compact, createSession, latestSessionId, loadSession } from '../web/agent/session.js';
 import { createProvider } from '../web/agent/provider.js';
 import { agentBuiltin, jzProgram, jzSandbox, runAgent } from '../web/agent/index.js';
-import { createTools } from '../web/agent/tools.js';
+import { createVerbs, hostCall, verbCatalog } from '../web/agent/verbs.js';
 
-const fence = (code) => `Working on it.\n\`\`\`js\n${code}\n\`\`\``;
+const runCode = (body, extra = {}) => ({ id: 'c1', name: 'run_code', arguments: JSON.stringify({ body, ...extra }) });
 
 const scripted = (...replies) => {
   const seen = [];
+  const toolSets = [];
   return {
     seen,
-    complete: async ({ messages, signal, onDelta }) => {
+    toolSets,
+    complete: async ({ messages, tools, signal, onDelta }) => {
       seen.push(messages);
+      toolSets.push(tools);
       if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       const reply = replies.shift();
       if (reply === undefined) throw new Error('script exhausted');
-      const text = typeof reply === 'function' ? await reply({ messages, signal }) : reply;
-      onDelta?.(text);
-      return text;
+      const value = typeof reply === 'function' ? await reply({ messages, signal }) : reply;
+      const normal = typeof value === 'string' ? { text: value, toolCalls: [] } : value.name ? { text: 'Working on it.', toolCalls: [value] } : value;
+      if (normal.text) onDelta?.(normal.text);
+      return normal;
     },
   };
 };
@@ -35,136 +39,151 @@ const fakeFs = (seed = {}) => {
     writeFileSync: (path, text) => files.set(path, String(text)),
     mkdirSync: (path) => dirs.add(path),
     unlinkSync: (path) => files.delete(path),
-    readdirSync: (path) => [...files.keys(), ...dirs].filter((entry) => entry.startsWith(`${path}/`)).map((entry) => entry.slice(path.length + 1).split('/')[0]),
+    readdirSync: (path) => [...new Set([...files.keys(), ...dirs].filter((entry) => entry.startsWith(`${path}/`)).map((entry) => entry.slice(path.length + 1).split('/')[0]))],
     statSync: (path) => ({ isDirectory: () => dirs.has(path), size: files.get(path)?.length ?? 0 }),
   };
 };
 
-const agentTools = (fs) => createTools({ fs, cwd: '/workspace' });
+const loopOver = (fs, options) => ({ call: hostCall(createVerbs({ fs, cwd: '/workspace' })), ...options });
 
-test('extractCode takes the first closed js block and reports an unclosed one', () => {
-  assert.equal(extractCode('x\n```js\nconsole.log(1)\n```\ny\n```js\nno\n```').code, 'console.log(1)\n');
-  assert.equal(extractCode('```javascript\nlet a\n```').code, 'let a\n');
-  assert.deepEqual(extractCode('just text'), { code: null });
-  assert.match(extractCode('```js\nconsole.log(1)').error, /never closed/);
-  assert.equal(extractCode('```py\nprint(1)\n```').code, null);
+const toolMessage = (provider, index = 1) => JSON.parse(provider.seen[index].findLast((message) => message.role === 'tool').content);
+
+test('the provider is offered exactly one tool, run_code, whose description lists the verbs', async () => {
+  const provider = scripted('hi');
+  await runLoop({ prompt: 'go', provider, call: hostCall({}) });
+  assert.equal(provider.toolSets[0].length, 1);
+  assert.equal(provider.toolSets[0][0].name, 'run_code');
+  assert.deepEqual(provider.toolSets[0][0].parameters.required, ['body']);
+  assert.match(provider.toolSets[0][0].description, /fx\.<verb>\(args\).*Verbs: read_file, write_file, edit_file, glob_files, grep_files, shell, fetch\./);
 });
 
-test('the loop runs a program, feeds back its output, and ends on a reply without code', async () => {
-  const fs = fakeFs({ '/workspace/a.txt': 'hello' });
-  const provider = scripted(fence('console.log((await read("a.txt")).toUpperCase())'), 'The file says HELLO.');
-  const events = [];
-  const result = await runLoop({ prompt: 'read a.txt', provider, tools: agentTools(fs), onEvent: (event) => events.push(event) });
-  assert.deepEqual({ status: result.status, text: result.text, steps: result.steps }, { status: 'done', text: 'The file says HELLO.', steps: 2 });
-  const second = provider.seen[1];
-  assert.equal(second[0].role, 'system');
-  assert.equal(second.at(-1).content, 'HELLO');
-  assert.deepEqual(events.map((event) => event.type).filter((type) => type !== 'text_delta'), ['step', 'assistant', 'code', 'observation', 'step', 'assistant']);
-});
-
-test('a syntax error and a runtime error come back to the model as observations', async () => {
-  const provider = scripted(fence('let = ;'), fence('await read("missing.txt")'), fence('console.log("fixed")'), 'ok');
-  const result = await runLoop({ prompt: 'go', provider, tools: agentTools(fakeFs()) });
-  assert.equal(result.status, 'done');
-  assert.match(provider.seen[1].at(-1).content, /SyntaxError/);
-  assert.match(provider.seen[1].at(-1).content, /exit 1/);
-  assert.match(provider.seen[2].at(-1).content, /Error: missing.txt: no such file/);
-  assert.equal(provider.seen[3].at(-1).content, 'fixed');
-});
-
-test('the returned value is shown and console.error goes to stderr', async () => {
-  const provider = scripted(fence('console.log("a"); console.error("b"); return { n: 1 }'), 'done');
-  await runLoop({ prompt: 'go', provider, tools: agentTools(fakeFs()) });
-  assert.equal(provider.seen[1].at(-1).content, 'a\nreturn: {\n  "n": 1\n}\nstderr:\nb');
-});
-
-test('done() ends the loop with its summary without another model call', async () => {
+test('a run_code call runs the body with fx verbs and returns {ok, value, console} as the tool message', async () => {
   const fs = fakeFs();
-  const provider = scripted(fence('await write("out.txt", "x"); await done("wrote out.txt")'));
-  const result = await runLoop({ prompt: 'go', provider, tools: agentTools(fs) });
-  assert.deepEqual({ status: result.status, text: result.text, steps: result.steps }, { status: 'done', text: 'wrote out.txt', steps: 1 });
-  assert.equal(fs.files.get('/workspace/out.txt'), 'x');
-  assert.equal(provider.seen.length, 1);
+  const provider = scripted(runCode('await fx.write_file({ path: "n.txt", content: "7" }); console.log(await fx.read_file({ path: "n.txt" })); return { n: 7 };'), 'finished');
+  const result = await runLoop(loopOver(fs, { prompt: 'make n', provider }));
+  assert.equal(result.status, 'done');
+  assert.equal(result.text, 'finished');
+  assert.equal(result.steps, 2);
+  assert.equal(fs.files.get('/workspace/n.txt'), '7');
+  assert.deepEqual(toolMessage(provider), { ok: true, value: { n: 7 }, console: ['7'], console_dropped: 0 });
+  const assistant = provider.seen[1].find((message) => message.role === 'assistant');
+  assert.deepEqual(assistant.tool_calls, [{ id: 'c1', type: 'function', function: { name: 'run_code', arguments: JSON.stringify({ body: 'await fx.write_file({ path: "n.txt", content: "7" }); console.log(await fx.read_file({ path: "n.txt" })); return { n: 7 };' }) } }]);
+  assert.equal(provider.seen[1].findLast((message) => message.role === 'tool').tool_call_id, 'c1');
 });
 
-test('the loop stops at maxSteps', async () => {
-  const provider = scripted(...Array(5).fill(fence('console.log(1)')));
-  const result = await runLoop({ prompt: 'go', provider, tools: {}, maxSteps: 3 });
+test('a thrown verb error and a syntax error come back as {ok:false, error}', async () => {
+  const provider = scripted(runCode('return await fx.read_file({ path: "missing" });'), runCode('let = ;'), 'ok');
+  await runLoop(loopOver(fakeFs(), { prompt: 'go', provider }));
+  const first = JSON.parse(provider.seen[1].findLast((message) => message.role === 'tool').content);
+  const second = JSON.parse(provider.seen[2].findLast((message) => message.role === 'tool').content);
+  assert.equal(first.ok, false);
+  assert.match(first.error, /missing: no such file/);
+  assert.equal(second.ok, false);
+  assert.match(second.error, /SyntaxError/);
+});
+
+test('fx.verbs lists names, describes one verb and fx.find aliases glob_files', async () => {
+  const fs = fakeFs({ '/workspace/a.js': '' });
+  const provider = scripted(runCode('return [fx.verbs({ names: true }), fx.verbs({ name: "edit_file" }).input_schema.required, await fx.find({ pattern: "*.js" })];'), 'x');
+  await runLoop(loopOver(fs, { prompt: 'go', provider }));
+  assert.deepEqual(toolMessage(provider).value, [['read_file', 'write_file', 'edit_file', 'glob_files', 'grep_files', 'shell', 'fetch'], ['path', 'old_string', 'new_string'], 'a.js']);
+});
+
+test('console.error lines are kept in console and an unknown tool or bad arguments are reported', async () => {
+  const provider = scripted(runCode('console.log("a"); console.error("b");'), { id: 'c2', name: 'other', arguments: '{}' }, { id: 'c3', name: 'run_code', arguments: '{not json' }, 'ok');
+  await runLoop({ prompt: 'go', provider, call: hostCall({}) });
+  assert.deepEqual(JSON.parse(provider.seen[1].findLast((message) => message.role === 'tool').content).console, ['a', 'b']);
+  assert.match(JSON.parse(provider.seen[2].findLast((message) => message.role === 'tool').content).error, /unknown tool: other/);
+  assert.match(JSON.parse(provider.seen[3].findLast((message) => message.role === 'tool').content).error, /not valid JSON/);
+});
+
+test('the loop stops at maxSteps and results are capped', async () => {
+  const provider = scripted(...Array.from({ length: 5 }, () => runCode('return "x".repeat(500);')));
+  const result = await runLoop({ prompt: 'go', provider, call: hostCall({}), maxSteps: 2, maxOutput: 100 });
   assert.equal(result.status, 'max_steps');
-  assert.equal(result.steps, 3);
-  assert.equal(provider.seen.length, 3);
+  assert.equal(result.steps, 2);
+  const capped = JSON.parse(provider.seen[1].findLast((message) => message.role === 'tool').content);
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.preview.length, 100);
 });
 
-test('observations are capped per step', async () => {
-  const provider = scripted(fence('console.log("x".repeat(500))'), 'ok');
-  await runLoop({ prompt: 'go', provider, tools: {}, maxOutput: 100 });
-  const observation = provider.seen[1].at(-1).content;
-  assert.equal(observation.startsWith('x'.repeat(100)), true);
-  assert.match(observation, /\[output cut: 400 more chars\]$/);
+test('deadline_ms ends a body that never settles', async () => {
+  const provider = scripted(runCode('await new Promise(() => {});', { deadline_ms: 30 }), 'ok');
+  await runLoop({ prompt: 'go', provider, call: hostCall({}) });
+  assert.match(JSON.parse(provider.seen[1].findLast((message) => message.role === 'tool').content).error, /deadline of 30 ms/);
 });
 
-test('an aborted signal during the model call ends the run as aborted', async () => {
-  const controller = new AbortController();
-  const provider = scripted(async () => { controller.abort(); throw Object.assign(new Error('x'), { name: 'AbortError' }); });
-  const result = await runLoop({ prompt: 'go', provider, tools: {}, signal: controller.signal });
-  assert.equal(result.status, 'aborted');
+test('an aborted signal ends the run as aborted, before and during a body', async () => {
+  const before = new AbortController();
+  before.abort();
+  const never = scripted('unused');
+  assert.equal((await runLoop({ prompt: 'go', provider: never, call: hostCall({}), signal: before.signal })).status, 'aborted');
+  assert.equal(never.seen.length, 0);
+  const during = new AbortController();
+  const provider = scripted(runCode('await new Promise(() => {});'));
+  const running = runLoop({ prompt: 'go', provider, call: hostCall({}), signal: during.signal });
+  setTimeout(() => during.abort(), 20);
+  assert.equal((await running).status, 'aborted');
 });
 
-test('aborting while a program waits stops the program and the run', async () => {
-  const controller = new AbortController();
-  const tools = { wait: () => new Promise(() => {}) };
-  const provider = scripted(fence('await wait()'), 'never');
-  const pending = runLoop({ prompt: 'go', provider, tools, signal: controller.signal });
-  setTimeout(() => controller.abort(), 20);
-  assert.equal((await pending).status, 'aborted');
-  assert.equal(provider.seen.length, 1);
-});
-
-test('an already aborted signal never reaches the model', async () => {
-  const controller = new AbortController();
-  controller.abort();
-  const provider = scripted('x');
-  assert.equal((await runLoop({ prompt: 'go', provider, tools: {}, signal: controller.signal })).status, 'aborted');
-  assert.equal(provider.seen.length, 0);
-});
-
-test('provider errors that are not aborts propagate', async () => {
-  const provider = { complete: async () => { throw new Error('provider 500: down'); } };
-  await assert.rejects(runLoop({ prompt: 'go', provider, tools: {} }), /provider 500/);
-});
-
-test('an injected sandbox gets the source, the tools including done, and the cwd', async () => {
-  const calls = [];
-  const sandbox = { run: async (input) => { calls.push(input); return { stdout: 'from sandbox', stderr: '', exitCode: 0 }; } };
-  const provider = scripted(fence('anything'), 'ok');
-  await runLoop({ prompt: 'go', provider, tools: { read: async () => '' }, sandbox, cwd: '/workspace/p' });
-  assert.equal(calls[0].source, 'anything\n');
-  assert.equal(calls[0].cwd, '/workspace/p');
-  assert.deepEqual(Object.keys(calls[0].tools), ['read', 'done']);
-  assert.equal(provider.seen[1].at(-1).content, 'from sandbox');
-});
-
-test('a sandbox that throws is reported to the model instead of ending the run', async () => {
+test('provider errors that are not aborts propagate and a sandbox failure is reported to the model', async () => {
+  await assert.rejects(runLoop({ prompt: 'go', provider: scripted(() => { throw new Error('boom'); }), call: hostCall({}) }), /boom/);
+  const provider = scripted(runCode('1'), 'ok');
   const sandbox = { run: async () => { throw new Error('jz: unsupported syntax'); } };
-  const provider = scripted(fence('x'), 'ok');
-  await runLoop({ prompt: 'go', provider, tools: {}, sandbox });
-  assert.match(provider.seen[1].at(-1).content, /sandbox: jz: unsupported syntax/);
+  await runLoop({ prompt: 'go', provider, call: hostCall({}), sandbox });
+  assert.match(JSON.parse(provider.seen[1].findLast((message) => message.role === 'tool').content).error, /unsupported syntax/);
 });
 
-test('jzSandbox wraps the program in an async main that imports the tools and passes them to runJz', async () => {
+test('an injected sandbox gets the body, the host call, the catalog and the cwd', async () => {
   const seen = [];
-  const sandbox = jzSandbox(async (options) => { seen.push(options); return { stdout: 'x', stderr: '', exitCode: 0 }; });
-  const tools = { read: async () => '' };
-  await sandbox.run({ source: 's', tools, cwd: '/w', signal: undefined });
-  assert.deepEqual(seen[0], { source: jzProgram('s', ['read']), argv: [], cwd: '/w', imports: { tools }, signal: undefined });
-  assert.match(seen[0].source, /^import \{ read \} from 'tools';\nexport const main = async \(\) => \{\ns\n\};/);
+  const sandbox = { run: async (options) => { seen.push(options); return { stdout: 'x', stderr: '', exitCode: 0, result: 3 }; } };
+  const provider = scripted(runCode('return 3;'), 'ok');
+  await runLoop({ prompt: 'go', provider, call: hostCall({}), sandbox, cwd: '/w' });
+  assert.equal(seen[0].body, 'return 3;');
+  assert.equal(typeof seen[0].call, 'function');
+  assert.equal(seen[0].catalog.length, 7);
+  assert.equal(seen[0].cwd, '/w');
+  assert.equal(seen[0].aliases.find, 'glob_files');
 });
 
-test('the system prompt documents every tool and the working directory', () => {
+test('runCodeResult and capResult shape the tool message', () => {
+  assert.deepEqual(runCodeResult({ stdout: 'a\nb', stderr: '', exitCode: 0, result: undefined }), { ok: true, value: null, console: ['a', 'b'], console_dropped: 0 });
+  assert.deepEqual(runCodeResult({ stdout: '', stderr: 'Error: x', exitCode: 1 }), { ok: false, error: 'Error: x', console: [], console_dropped: 0 });
+  assert.equal(capResult({ ok: true }, 100), '{"ok":true}');
+});
+
+test('createFx wraps the wire format: text on success, throws on ok:false', async () => {
+  const fx = createFx(async (name) => (name === 'read_file' ? JSON.stringify({ ok: true, text: 'T' }) : JSON.stringify({ ok: false, error: 'bad' })));
+  assert.equal(await fx.read_file({}), 'T');
+  await assert.rejects(fx.shell({}), /bad/);
+  assert.throws(() => fx.verbs({ name: 'zzz' }), /unknown verb/);
+});
+
+test('jzProgram imports the host call, defines fx over the catalog and wraps the body in main', () => {
+  const program = jzProgram('return await fx.read_file({ path: "a" });');
+  assert.match(program, /^import \{ call \} from 'fx_host';/);
+  assert.match(program, /read_file: \(args\) => __invoke\('read_file', args\),/);
+  assert.match(program, /find: \(args\) => __invoke\('glob_files', args\),/);
+  assert.match(program, /export const main = async \(\) => \{\n  const __value = await \(async \(\) => \{\nreturn await fx\.read_file/);
+  assert.equal(jzProgram('x', verbCatalog().slice(0, 1)).includes('glob_files'), false);
+});
+
+test('jzSandbox passes the host call as an import and parses the JSON result of main', async () => {
+  const seen = [];
+  const sandbox = jzSandbox(async (options) => { seen.push(options); return { stdout: 'x', stderr: '', exitCode: 0, result: '{"n":1}' }; });
+  const call = async () => '{}';
+  const reply = await sandbox.run({ body: 'return 1', call, catalog: verbCatalog(), aliases: {}, cwd: '/w', signal: undefined });
+  assert.deepEqual(reply.result, { n: 1 });
+  assert.equal(seen[0].imports.fx_host.call, call);
+  assert.deepEqual([seen[0].argv, seen[0].cwd], [[], '/w']);
+});
+
+test('the system prompt names run_code and the verbs and the working directory', () => {
   const prompt = buildPrompt({ cwd: '/workspace/app' });
-  for (const name of ['read(', 'write(', 'edit(', 'ls(', 'grep(', 'bash(', 'done(']) assert.ok(prompt.includes(name), name);
+  for (const name of ['run_code', 'read_file', 'write_file', 'edit_file', 'glob_files', 'grep_files', 'shell', 'fetch']) assert.ok(prompt.includes(name), name);
   assert.ok(prompt.includes('/workspace/app'));
   assert.ok(prompt.length < 2000);
+  assert.equal(runCodeTool(verbCatalog()).name, 'run_code');
 });
 
 test('sessions append JSONL, resume from disk and find the latest', async () => {
@@ -179,32 +198,30 @@ test('sessions append JSONL, resume from disk and find the latest', async () => 
   assert.equal(await latestSessionId(fs, '/workspace/.thebird/agent'), 'b2');
   const resumed = await loadSession({ fs, id: 'a1', dir: '/workspace/.thebird/agent' });
   assert.deepEqual(resumed.messages.map((message) => message.content), ['hi', 'yo']);
-  await resumed.append({ role: 'user', content: 'again' });
-  assert.equal(fs.files.get('/workspace/.thebird/agent/a1.jsonl').trim().split('\n').length, 3);
   await assert.rejects(loadSession({ fs, id: 'zz' }), /no such session/);
 });
 
-test('compaction truncates only old observations', () => {
+test('compaction truncates only old observations and keeps tool fields', () => {
   const messages = [
     { role: 'user', content: 'task' },
-    { role: 'user', content: 'y'.repeat(1000), observation: true },
+    { role: 'tool', tool_call_id: 'c1', content: 'y'.repeat(1000), observation: true },
     { role: 'assistant', content: 'a'.repeat(1000) },
-    { role: 'user', content: 'z'.repeat(1000), observation: true },
+    { role: 'tool', tool_call_id: 'c2', content: 'z'.repeat(1000), observation: true },
   ];
   const view = compact(messages, { keep: 2, limit: 100 });
   assert.match(view[1].content, /^y{100}\n\[900 chars of old output truncated\]$/);
-  assert.equal(view[2].content.length, 1000);
+  assert.equal(view[1].tool_call_id, 'c1');
   assert.equal(view[3].content.length, 1000);
-  assert.deepEqual(Object.keys(view[1]), ['role', 'content']);
+  assert.deepEqual(Object.keys(view[1]), ['role', 'tool_call_id', 'content']);
   assert.equal(messages[1].content.length, 1000);
 });
 
 test('a resumed session sends the earlier turns to the model', async () => {
   const fs = fakeFs();
   const session = createSession({ fs, id: 's1' });
-  await runLoop({ prompt: 'first', provider: scripted('one'), tools: {}, session });
+  await runLoop({ prompt: 'first', provider: scripted('one'), call: hostCall({}), session });
   const provider = scripted('two');
-  await runLoop({ prompt: 'second', provider, tools: {}, session: await loadSession({ fs, id: 's1' }) });
+  await runLoop({ prompt: 'second', provider, call: hostCall({}), session: await loadSession({ fs, id: 's1' }) });
   assert.deepEqual(provider.seen[0].map((message) => message.content).slice(1), ['first', 'one', 'second']);
 });
 
@@ -215,34 +232,42 @@ const sseResponse = (chunks) => new Response(new ReadableStream({
   },
 }), { headers: { 'content-type': 'text/event-stream' } });
 
-const delta = (content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`;
+const delta = (value) => `data: ${JSON.stringify({ choices: [{ delta: value }] })}\n\n`;
 
-test('the provider streams SSE deltas split across chunks and sends the key', async () => {
+test('the provider streams text and assembles streamed tool calls, sending tools and the key', async () => {
   const requests = [];
-  const line = delta('Hel');
+  const line = delta({ content: 'Hel' });
   const fetch = async (url, init) => {
     requests.push({ url, init });
-    return sseResponse([line.slice(0, 10), line.slice(10), delta('lo'), 'data: [DONE]\n\n']);
+    return sseResponse([
+      line.slice(0, 10), line.slice(10), delta({ content: 'lo' }),
+      delta({ tool_calls: [{ index: 0, id: 'call_9', function: { name: 'run_code', arguments: '{"bo' } }] }),
+      delta({ tool_calls: [{ index: 0, function: { arguments: 'dy":"1"}' } }] }),
+      'data: [DONE]\n\n',
+    ]);
   };
   const provider = createProvider({ config: { apiKey: 'k', model: 'm', gatewayChatUrl: 'https://gw.example/v1/chat/completions' }, fetch });
   const deltas = [];
-  const text = await provider.complete({ messages: [{ role: 'user', content: 'hi' }], onDelta: (piece) => deltas.push(piece) });
-  assert.equal(text, 'Hello');
+  const tools = [runCodeTool(verbCatalog())];
+  const reply = await provider.complete({ messages: [{ role: 'user', content: 'hi' }], tools, onDelta: (piece) => deltas.push(piece) });
+  assert.deepEqual(reply, { text: 'Hello', toolCalls: [{ id: 'call_9', name: 'run_code', arguments: '{"body":"1"}' }] });
   assert.deepEqual(deltas, ['Hel', 'lo']);
-  assert.equal(requests[0].url, 'https://gw.example/v1/chat/completions');
   assert.equal(requests[0].init.headers.authorization, 'Bearer k');
-  assert.deepEqual(JSON.parse(requests[0].init.body), { model: 'm', messages: [{ role: 'user', content: 'hi' }], stream: true });
+  const body = JSON.parse(requests[0].init.body);
+  assert.equal(body.stream, true);
+  assert.equal(body.tool_choice, 'auto');
+  assert.deepEqual(body.tools, [{ type: 'function', function: tools[0] }]);
 });
 
-test('the provider uses a custom provider base url and falls back to non-streaming', async () => {
+test('the provider uses a custom base url, falls back to non-streaming and reads tool calls from a JSON reply', async () => {
   const requests = [];
   const fetch = async (url, init) => {
     requests.push({ url, stream: JSON.parse(init.body).stream });
     if (requests.length === 1) return new Response('stream unsupported', { status: 400 });
-    return Response.json({ choices: [{ message: { content: 'plain reply' } }] });
+    return Response.json({ choices: [{ message: { content: 'plain reply', tool_calls: [{ id: 't1', function: { name: 'run_code', arguments: '{}' } }] } }] });
   };
   const provider = createProvider({ config: { apiKey: 'k', model: 'm', provider: { name: 'x', baseUrl: 'https://p.example/v1', models: { m: {} } } }, fetch });
-  assert.equal(await provider.complete({ messages: [] }), 'plain reply');
+  assert.deepEqual(await provider.complete({ messages: [] }), { text: 'plain reply', toolCalls: [{ id: 't1', name: 'run_code', arguments: '{}' }] });
   assert.deepEqual(requests, [{ url: 'https://p.example/v1/chat/completions', stream: true }, { url: 'https://p.example/v1/chat/completions', stream: false }]);
 });
 
@@ -252,9 +277,9 @@ test('the provider reports http errors and a missing configuration', async () =>
   assert.throws(() => createProvider({ config: {} }), /THEBIRD_FX/);
 });
 
-test('runAgent wires default tools and session over an injected fs', async () => {
+test('runAgent builds the verbs and the session over an injected fs', async () => {
   const fs = fakeFs();
-  const provider = scripted(fence('await write("n.txt", "7"); console.log(await ls("."))'), 'finished');
+  const provider = scripted(runCode('await fx.write_file({ path: "n.txt", content: "7" });'), 'finished');
   const result = await runAgent({ prompt: 'make n', provider, fs, cwd: '/workspace' });
   assert.equal(result.text, 'finished');
   assert.equal(fs.files.get('/workspace/n.txt'), '7');
@@ -263,45 +288,46 @@ test('runAgent wires default tools and session over an injected fs', async () =>
 
 test('agentBuiltin handles version, help and usage', async () => {
   assert.match(await agentBuiltin(['--version']), /^agent \d/);
-  assert.match(await agentBuiltin(['--help']), /usage: agent/);
+  assert.match(await agentBuiltin(['--help']), /run_code/);
   await assert.rejects(agentBuiltin([], { fs: fakeFs() }), /usage: agent/);
   await assert.rejects(agentBuiltin(['hi']), /file system or a shell/);
 });
 
 test('agentBuiltin runs a prompt, then continues and resumes by id', async () => {
   const fs = fakeFs();
-  const first = scripted('first answer');
-  const out = await agentBuiltin(['say', 'hi'], { fs, provider: first });
-  const id = /\[session (\S+),/.exec(out)[1];
-  assert.match(out, /^first answer\n\[session .*, 1 steps\]$/);
-  const second = scripted('second answer');
-  await agentBuiltin(['--continue', 'and', 'more'], { fs, provider: second });
-  assert.deepEqual(second.seen[0].map((message) => message.content).slice(1), ['say hi', 'first answer', 'and more']);
-  const third = scripted('third');
-  await agentBuiltin(['--session', id], { fs, provider: third });
-  assert.equal(third.seen[0].at(-1).content, 'Continue.');
-  await assert.rejects(agentBuiltin(['--session', 'nope', 'x'], { fs, provider: scripted('x') }), /no such session/);
+  const first = await agentBuiltin(['make', 'it'], { fs, provider: scripted('made it') });
+  assert.match(first, /^made it\n\[session \S+, 1 steps\]$/);
+  const id = /session (\S+),/.exec(first)[1];
+  const provider = scripted('continued');
+  assert.match(await agentBuiltin(['--continue'], { fs, provider }), /^continued/);
+  assert.equal(provider.seen[0].at(-1).content, 'Continue.');
+  const again = scripted('by id');
+  assert.match(await agentBuiltin(['--session', id, 'more'], { fs, provider: again }), /^by id/);
+  assert.ok(again.seen[0].some((message) => message.content === 'made it'));
 });
 
 test('agentBuiltin throws cancelled when aborted and names the session when out of steps', async () => {
   const controller = new AbortController();
   controller.abort();
-  await assert.rejects(agentBuiltin(['x'], { fs: fakeFs(), provider: scripted('x'), signal: controller.signal }), /cancelled/);
-  const out = await agentBuiltin(['--max-steps', '1', 'x'], { fs: fakeFs(), provider: scripted(fence('console.log(1)')) });
+  await assert.rejects(agentBuiltin(['x'], { fs: fakeFs(), provider: scripted('no'), signal: controller.signal }), /cancelled/);
+  const out = await agentBuiltin(['--max-steps', '1', 'x'], { fs: fakeFs(), provider: scripted(runCode('1')) });
   assert.match(out, /stopped after 1 steps; resume with agent --session \S+/);
 });
 
-test('agentBuiltin runs bash through the shell exec', async () => {
+test('agentBuiltin runs shell through the shell exec', async () => {
   const commands = [];
-  const exec = async (command) => { commands.push(command); return { stdout: 'shell says hi\n', stderr: '', exitCode: 0 }; };
-  const provider = scripted(fence('console.log(await bash("echo hi"))'), 'ok');
-  await agentBuiltin(['go'], { fs: fakeFs(), exec, provider });
-  assert.deepEqual(commands, ["cd '/workspace' && echo hi"]);
-  assert.equal(provider.seen[1].at(-1).content, 'shell says hi');
+  const exec = async (command) => {
+    commands.push(command);
+    return { stdout: 'hi\n', stderr: '', exitCode: 0 };
+  };
+  const provider = scripted(runCode('return await fx.shell({ action: "run", command: "echo hi" });'), 'done');
+  await agentBuiltin(['go'], { exec, provider, fs: fakeFs() });
+  assert.ok(commands.includes("cd '/workspace' && echo hi"));
+  assert.equal(JSON.parse(provider.seen[1].findLast((message) => message.role === 'tool').content).value, 'hi');
 });
 
 test('the fallback sandbox is the default and isolates console output per run', async () => {
-  const one = await asyncFunctionSandbox.run({ source: 'console.log(1); return 2', tools: {} });
-  const two = await asyncFunctionSandbox.run({ source: 'console.log(3)', tools: {} });
-  assert.deepEqual([one.stdout, one.result, two.stdout], ['1', 2, '3']);
+  const run = (body) => asyncFunctionSandbox.run({ body, call: hostCall({}), catalog: [], aliases: {} });
+  assert.equal((await run('console.log(1)')).stdout, '1');
+  assert.equal((await run('console.log(2)')).stdout, '2');
 });

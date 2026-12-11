@@ -25,7 +25,7 @@ The prompt shows the working directory, read back from the session file after ea
 | `web/shell-worker.js` | Web Worker: hydrates OPFS, creates the shell, refuses background jobs, flushes OPFS. |
 | `web/session.js` | The persistent JS shell session: `runSessionLine`, `stageCommand`, `registerCommand`. `web/sh-interp.js` interprets the AST of `web/shell-parse.js`; `web/sh-expand.js` rewrites the syntax the parser lacks; `web/coreutils/` holds the commands. |
 | `web/jz-in-page.js` | `node`, `qjs` and `jz` builtins over the vendored jz compiler in `web/vendor/jz/`. |
-| `web/agent/` | The code-mode agent: loop, tools, prompt, JSONL sessions, OpenAI-compatible provider, jz sandbox. |
+| `web/agent/` | The code-mode agent in the gmfx `run_code` style: loop, `fx` verbs (`verbs.js`), prompt, JSONL sessions, OpenAI-compatible provider with tool calls, jz sandbox. |
 | `web/python-in-page.js` | `python3` and `pip` builtins: they forward to the Python worker, sync `/workspace` with it, and terminate it on cancel. |
 | `web/python-worker.js` | Web Worker that holds Pyodide, runs `python3` scripts and installs pure packages with micropip. |
 | `web/fx-in-page.js` | `fx` builtin over `web/vendor/fx/fx-core.wasm`. `fx ask` reads `globalThis.THEBIRD_FX` in the shell worker: the page sends its `apiKey`, `model` and `gatewayChatUrl` with each run message (`fxConfig` in `web/shell-client.js`), and `web/shell-worker.js` sets them before the command. The key is held in memory only. A bare `fx` asks the page to take over the terminal through `web/takeover.js`: the worker posts a `takeover` message, the page runs the TUI, and the page answers with `takeoverDone` carrying the exit status. |
@@ -111,7 +111,7 @@ Every response carries `Cross-Origin-Opener-Policy: same-origin` and `Cross-Orig
 
 - `npm run check` runs `node --check` on the server, the scripts and the web files.
 - `npm run lint:comments` (`scripts/lint-comments.mjs`) lists each comment in repo-owned tracked files with its file and line, and exits non-zero when there are any. Vendored bundles with comments are reported as VENDORED when their upstream is recorded. A tracked file of an unknown type fails.
-- `npm run lint:architecture` (`scripts/lint-architecture.mjs`) checks the claims in `ARCHITECTURE.md` and `AGENTS.md` against the code and records the `cc242f5` check. Its live checks need `web/vendor/edge/` present, because the lint does not generate it.
+- `npm run lint:architecture` (`scripts/lint-architecture.mjs`) checks the claims in `ARCHITECTURE.md` and `AGENTS.md` against the code and records the `cc242f5` check.
 - `npm run witness` (`scripts/witness.mjs`) drives headless Chromium through `scripts/browser-driver.mjs`, using `CHROME_BIN`, and checks the in-page shell end to end.
 - The witness groups are one file each in `scripts/witness/groups/`. The helpers they share are in `scripts/witness/shared.mjs`, and `scripts/witness.mjs` keeps the runner.
 

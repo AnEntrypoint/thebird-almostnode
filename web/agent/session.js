@@ -4,10 +4,10 @@ export const SESSION_DIR = '/workspace/.thebird/agent';
 
 const newId = () => `${new Date().toISOString().replace(/[-:.]/g, '').replace('T', '-').slice(0, 19)}-${Math.random().toString(36).slice(2, 6)}`;
 
-export const compact = (messages, { keep = 4, limit = 600 } = {}) => messages.map((message, index) => {
+export const compact = (messages, { keep = 4, limit = 600 } = {}) => messages.map(({ observation, ...message }, index) => {
   const old = index < messages.length - keep;
-  if (!old || !message.observation || message.content.length <= limit) return { role: message.role, content: message.content };
-  return { role: message.role, content: `${message.content.slice(0, limit)}\n[${message.content.length - limit} chars of old output truncated]` };
+  if (!old || !observation || message.content.length <= limit) return message;
+  return { ...message, content: `${message.content.slice(0, limit)}\n[${message.content.length - limit} chars of old output truncated]` };
 });
 
 export const createSession = ({ fs, dir = SESSION_DIR, id = newId(), messages = [] } = {}) => {
