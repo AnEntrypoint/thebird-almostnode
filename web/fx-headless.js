@@ -14,6 +14,7 @@ export const runFxHeadless = async ({ host, prompt, settings = fxSettings(), res
     host,
     settings,
     resume,
+    interactive: false,
     onEvent: (event) => {
       const line = summary(event);
       if (line && trace) lines.push(line);

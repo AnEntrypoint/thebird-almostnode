@@ -21,7 +21,7 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { createSplash } from './splash.js';
-import { feedFxTui, runFxTui } from './fx-tui.js';
+import { feedFxTui, resizeFxTui, runFxTui } from './fx-tui.js';
 import './webserver-autostart.js';
 import { createFxHost } from './fx-host.js';
 import { handleFxRequest } from './fx-page.js';
@@ -160,7 +160,10 @@ const mountSession = ({ box, primary }) => {
     if (!takingOver) pty.onData(data);
     else feedFxTui(data);
   });
-  term.onResize(({ cols }) => pty.resize(cols));
+  term.onResize(({ cols, rows }) => {
+    pty.resize(cols);
+    resizeFxTui(cols, rows);
+  });
   new ResizeObserver(() => fit.fit()).observe(box);
   box.addEventListener('paste', (event) => {
     if (takingOver) return;

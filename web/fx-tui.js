@@ -1,26 +1,19 @@
 import { createFxSession } from './fx-agent.js';
+import { helpText, resolveSubmission } from './fx-commands.js';
+import { renderFrame } from './fx-footer.js';
+import { createEditor } from './fx-input.js';
 import { EFFORTS, fxSettings, listModels, modelLabel } from './fx-provider.js';
 import { publishFxStatus } from './fx-status.js';
+import { createTranscript } from './fx-transcript.js';
 
 const HISTORY_KEY = 'thebird.fx.history';
-const HISTORY_LIMIT = 200;
-const PREVIEW_LINES = 8;
-const THINKING_LEVELS = EFFORTS;
-const PROMPT = '\x1b[1;32m>\x1b[0m ';
-const PROMPT_WIDTH = 2;
-
-const style = {
-  dim: (text) => `\x1b[2m${text}\x1b[0m`,
-  bold: (text) => `\x1b[1m${text}\x1b[0m`,
-  cyan: (text) => `\x1b[36m${text}\x1b[0m`,
-  red: (text) => `\x1b[31m${text}\x1b[0m`,
-  yellow: (text) => `\x1b[33m${text}\x1b[0m`,
-  green: (text) => `\x1b[32m${text}\x1b[0m`,
-};
+const HISTORY_LIMIT = 500;
+const SESSION_LIST_LIMIT = 20;
 
 const loadHistory = () => {
   try {
-    return JSON.parse(globalThis.localStorage?.getItem(HISTORY_KEY) ?? '[]');
+    const value = JSON.parse(globalThis.localStorage?.getItem(HISTORY_KEY) ?? '[]');
+    return Array.isArray(value) ? value.filter((entry) => typeof entry === 'string') : [];
   } catch {
     return [];
   }
@@ -30,67 +23,6 @@ const saveHistory = (history) => {
   try {
     globalThis.localStorage?.setItem(HISTORY_KEY, JSON.stringify(history.slice(-HISTORY_LIMIT)));
   } catch {}
-};
-
-const HELP_LINES = [
-  ['/help', 'this list'],
-  ['/model [id]', 'show or switch the model; /model list shows the AI Gateway catalogue'],
-  ['/effort <level>', `reasoning effort: ${THINKING_LEVELS.join(', ')}`],
-  ['/new', 'start a fresh session'],
-  ['/sessions', 'list saved sessions'],
-  ['/resume <id|n>', 'continue a saved session'],
-  ['/session', 'show the session id and model'],
-  ['/tools', 'list the tools the agent can call'],
-  ['/clear', 'clear the screen'],
-  ['/exit', 'leave fx (Ctrl-D on an empty line does the same)'],
-];
-
-const KEYS = {
-  '\x1b[A': 'up', '\x1b[B': 'down', '\x1b[C': 'right', '\x1b[D': 'left', '\x1bOA': 'up', '\x1bOB': 'down', '\x1bOC': 'right', '\x1bOD': 'left',
-  '\x1b[H': 'home', '\x1b[F': 'end', '\x1bOH': 'home', '\x1bOF': 'end', '\x1b[1~': 'home', '\x1b[4~': 'end', '\x1b[3~': 'delete',
-  '\x1bb': 'wordLeft', '\x1bf': 'wordRight', '\x1b[1;5D': 'wordLeft', '\x1b[1;5C': 'wordRight',
-};
-
-const tokens = (data) => {
-  const out = [];
-  let rest = data;
-  while (rest.length) {
-    if (rest.startsWith('\x1b[200~')) {
-      const end = rest.indexOf('\x1b[201~');
-      out.push({ paste: rest.slice(6, end === -1 ? undefined : end) });
-      rest = end === -1 ? '' : rest.slice(end + 6);
-      continue;
-    }
-    const known = Object.keys(KEYS).sort((a, b) => b.length - a.length).find((sequence) => rest.startsWith(sequence));
-    if (known) {
-      out.push({ key: KEYS[known] });
-      rest = rest.slice(known.length);
-      continue;
-    }
-    if (rest[0] === '\x1b') {
-      const match = /^\x1b(?:\[[0-9;?]*[A-Za-z~]|O[A-Za-z]|.)/.exec(rest);
-      rest = rest.slice(match ? match[0].length : 1);
-      continue;
-    }
-    const char = String.fromCodePoint(rest.codePointAt(0));
-    out.push({ char });
-    rest = rest.slice(char.length);
-  }
-  return out;
-};
-
-const previewOf = (content) => {
-  const text = typeof content === 'string' ? content : '';
-  const lines = text.replace(/\s+$/, '').split('\n');
-  const shown = lines.slice(0, PREVIEW_LINES).map((line) => `  ${line.slice(0, 200)}`);
-  if (lines.length > PREVIEW_LINES) shown.push(`  … ${lines.length - PREVIEW_LINES} more lines`);
-  return shown.join('\n');
-};
-
-const toolLine = (name, args) => {
-  const value = args ?? {};
-  const detail = value.command ?? value.path ?? value.pattern ?? value.question ?? value.dir ?? value.id ?? '';
-  return `${style.cyan('●')} ${style.bold(name)}${detail ? ` ${style.dim(String(detail).replace(/\s+/g, ' ').slice(0, 160))}` : ''}`;
 };
 
 let active = null;
@@ -103,299 +35,271 @@ export const feedFxTui = (data) => {
 
 export const interruptFxTui = () => {
   if (!active) return false;
-  active.interrupt();
+  active.feed('\x03');
+  return true;
+};
+
+export const resizeFxTui = (cols, rows) => {
+  if (!active) return false;
+  active.resize(cols, rows);
   return true;
 };
 
 export async function runFxTui(term, { settings = fxSettings(), resume = null, initial = '' } = {}, host) {
   const write = (text) => term.write(text);
-  const line = (text = '') => write(`${text}\r\n`);
-  const history = loadHistory();
-  let historyIndex = history.length;
-  let draft = '';
-  let buffer = '';
-  let cursor = 0;
-  let running = false;
   let session = null;
-  let exitRequested = false;
-  let lastInterrupt = 0;
-  let atLineStart = true;
+  let running = false;
+  let frame = null;
+  let cols = term.cols;
+  let rows = term.rows;
   let finish = () => {};
   const finished = new Promise((resolve) => {
     finish = resolve;
   });
+  const transcript = createTranscript({ write, cols });
+  const editor = createEditor({ history: loadHistory(), cols });
+  const startedTools = new Map();
+  const totals = { inputTokens: 0, outputTokens: 0, turns: 0 };
 
-  const emit = (text) => {
-    if (!text) return;
-    write(text);
-    atLineStart = text.endsWith('\n');
+  const erase = () => {
+    if (!frame) return;
+    write(`\r${frame.cursorRow ? `\x1b[${frame.cursorRow}A` : ''}\x1b[J`);
+    frame = null;
   };
 
-  const ensureLineStart = () => {
-    if (!atLineStart) {
-      write('\r\n');
-      atLineStart = true;
-    }
+  const paint = () => {
+    if (running || !session) return;
+    erase();
+    const provider = session.model();
+    const next = renderFrame({
+      input: editor.render({ cols }),
+      cols,
+      rows,
+      model: provider.model,
+      effort: session.effort(),
+      modelSupportsEffort: true,
+      mode: 'yolo',
+      hasApiKey: Boolean(settings.apiKey) || provider.custom,
+      editorState: editor.state(Date.now()),
+    });
+    write(next.rows.join('\r\n'));
+    const up = next.rows.length - 1 - next.cursorRow;
+    write(`${up > 0 ? `\x1b[${up}A` : ''}\r\x1b[${next.cursorCol}G`);
+    frame = { cursorRow: next.cursorRow };
   };
 
-  const render = () => {
-    const width = Math.max(10, term.cols - PROMPT_WIDTH - 1);
-    const flat = buffer.replace(/\n/g, '⏎');
-    const start = Math.max(0, Math.min(cursor - Math.floor(width / 2), flat.length - width));
-    const visible = flat.slice(Math.max(0, start), Math.max(0, start) + width);
-    write(`\r\x1b[2K${PROMPT}${visible}\r\x1b[${PROMPT_WIDTH + (cursor - Math.max(0, start)) + 1}G`);
-  };
-
-  const showPrompt = () => {
-    atLineStart = true;
-    buffer = '';
-    cursor = 0;
-    render();
-  };
-
-  const info = (text) => line(style.dim(text));
-
-  const header = () => {
-    line(`${style.bold('fx')} ${style.dim(`· ${modelLabel(session.model())} · session ${session.id}${session.resumed ? ' (resumed)' : ''}`)}`);
-    line(style.dim('Enter sends · Ctrl-C interrupts · /help lists commands · Ctrl-D exits'));
+  const say = (text, tone = 'information') => {
+    erase();
+    transcript.notice(tone, text);
+    transcript.finish();
+    paint();
   };
 
   const onEvent = (event) => {
-    if (event.type === 'text_delta') emit(event.delta);
-    else if (event.type === 'reasoning_delta') emit(style.dim(event.delta));
+    if (event.type === 'text_delta') transcript.assistantDelta(event.delta);
+    else if (event.type === 'reasoning_delta') transcript.reasoningDelta(event.delta);
     else if (event.type === 'tool_start') {
-      ensureLineStart();
-      line(toolLine(event.name, event.input));
+      startedTools.set(event.id, event.input);
+      transcript.toolStart({ id: event.id, name: event.name, input: event.input });
     } else if (event.type === 'tool_end') {
-      const preview = previewOf(event.content);
-      if (preview) line(event.isError ? style.red(preview) : style.dim(preview));
-    } else if (event.type === 'user_message') {
-      ensureLineStart();
-      line(style.dim(`steer: ${event.text}`));
-    } else if (event.type === 'turn_end') ensureLineStart();
-  };
-
-  const modelCommand = async (argument) => {
-    if (!argument) {
-      info(`model: ${modelLabel(session.model())}  effort: ${session.effort()}`);
-      return;
+      transcript.toolEnd({ id: event.id, name: event.name, input: startedTools.get(event.id), content: event.content, isError: event.isError });
+      startedTools.delete(event.id);
+    } else if (event.type === 'user_message') transcript.userMessage(event.text);
+    else if (event.type === 'turn_end') {
+      transcript.assistantEnd();
+      totals.turns += 1;
+      totals.inputTokens += event.usage?.inputTokens ?? 0;
+      totals.outputTokens += event.usage?.outputTokens ?? 0;
     }
-    if (argument === 'list') {
-      if (session.model().custom) {
-        info('this provider has no catalogue; type /model <id>');
-        return;
-      }
-      const catalogue = await listModels({ apiKey: settings.apiKey }).catch((error) => {
-        info(`the catalogue did not load: ${error.message}`);
-        return [];
-      });
-      if (catalogue.length) info(catalogue.map((entry) => entry.id).join('\n'));
-      return;
-    }
-    session.setModel(argument);
-    info(`model: ${modelLabel(session.model())}`);
   };
 
   const listSessions = async () => {
     const records = await session.store.list();
     if (!records.length) {
-      info('no saved sessions');
+      say('no saved sessions');
       return records;
     }
-    records.slice(0, 20).forEach((record, index) => line(`${style.yellow(String(index + 1).padStart(2))}  ${record.id}  ${style.dim(`${record.turns} turns`)}  ${record.title}`));
+    say(records.slice(0, SESSION_LIST_LIMIT).map((record, index) => `${String(index + 1).padStart(2)}  ${record.id}  ${record.turns} turns  ${record.title}`).join('\n'));
     return records;
   };
 
-  const command = async (text) => {
-    const [name, ...rest] = text.slice(1).trim().split(/\s+/);
-    const argument = rest.join(' ');
-    if (name === 'exit' || name === 'quit' || name === 'q') {
-      exitRequested = true;
-    } else if (name === 'help' || name === '?') {
-      HELP_LINES.forEach(([usage, text2]) => line(`${style.bold(usage.padEnd(24))} ${style.dim(text2)}`));
-    } else if (name === 'new') {
-      session.reset();
-      info(`new session ${session.id}`);
-    } else if (name === 'clear') {
-      write('\x1b[2J\x1b[3J\x1b[H');
-    } else if (name === 'model') {
-      await modelCommand(argument);
-    } else if (name === 'effort' || name === 'thinking') {
-      if (!THINKING_LEVELS.includes(argument)) info(`effort is ${session.effort()}; choose ${THINKING_LEVELS.join(', ')}`);
-      else {
-        session.setEffort(argument);
-        info(`effort: ${argument}`);
-      }
-    } else if (name === 'session') {
-      info(`session ${session.id} · ${modelLabel(session.model())} · ${session.messageCount()} messages`);
-    } else if (name === 'sessions') {
-      await listSessions();
-    } else if (name === 'resume') {
-      const records = await session.store.list();
-      const target = /^\d+$/.test(argument) ? records[Number(argument) - 1]?.id : argument;
-      if (!target) info('usage: /resume <id|n> (see /sessions)');
-      else {
-        await session.resumeSession(target);
-        info(`resumed ${target} (${session.messageCount()} messages)`);
-      }
-    } else if (name === 'tools') {
-      info(session.tools().map((tool) => `${tool.name} - ${tool.description.split('. ')[0]}`).join('\n'));
-    } else {
-      info(`unknown command /${name}; /help lists them`);
-    }
-  };
-
-  const submit = async (raw) => {
-    const text = raw.trim();
-    if (!text) {
-      showPrompt();
+  const modelCommand = async (argument) => {
+    if (!argument) {
+      say(`model: ${modelLabel(session.model())}\neffort: ${session.effort()}`);
       return;
     }
-    if (history.at(-1) !== text) history.push(text);
-    saveHistory(history);
-    historyIndex = history.length;
-    write('\r\n');
-    running = true;
-    try {
-      if (text.startsWith('/') && !text.includes('\n')) await command(text);
-      else {
-        publishFxStatus({ state: 'running', activity: 'thinking' });
-        await session.prompt(text);
-        ensureLineStart();
+    if (argument === 'list') {
+      if (session.model().custom) {
+        say('this provider has no catalogue; use /model <id>');
+        return;
       }
+      const catalogue = await listModels({ apiKey: settings.apiKey }).catch((error) => {
+        say(`the catalogue did not load: ${error.message}`, 'warning');
+        return [];
+      });
+      if (catalogue.length) say(catalogue.map((entry) => entry.id).join('\n'));
+      return;
+    }
+    session.setModel(argument);
+    say(`model: ${modelLabel(session.model())}`, 'success');
+  };
+
+  const effortCommand = (argument) => {
+    if (!EFFORTS.includes(argument)) {
+      say(`effort is ${session.effort()}; choose ${EFFORTS.join(', ')}`);
+      return;
+    }
+    session.setEffort(argument);
+    say(`effort: ${argument}`, 'success');
+  };
+
+  const resumeCommand = async (argument) => {
+    if (!argument) {
+      await listSessions();
+      return;
+    }
+    const records = await session.store.list();
+    const target = /^\d+$/.test(argument) ? records[Number(argument) - 1]?.id : argument;
+    if (!target) {
+      say('usage: /resume <id|n> (see the list above)', 'warning');
+      return;
+    }
+    await session.resumeSession(target);
+    say(`resumed ${target} (${session.messageCount()} messages)`, 'success');
+  };
+
+  const newSession = () => {
+    session.reset();
+    erase();
+    write('\x1b[2J\x1b[3J\x1b[H');
+    transcript.reset();
+    transcript.welcome({ name: 'fx' });
+    transcript.finish();
+    paint();
+  };
+
+  const copyLast = () => {
+    const last = [...session.engine.messages].reverse().find((message) => message.role === 'assistant' && message.text);
+    if (!last) {
+      say('there is no assistant response to copy', 'warning');
+      return;
+    }
+    globalThis.navigator?.clipboard?.writeText?.(last.text).catch(() => {});
+    say('copied the last assistant response', 'success');
+  };
+
+  const handlers = {
+    help: () => say(helpText({ cols, supportedOnly: true })),
+    new_session: newSession,
+    reset_session: newSession,
+    resume_session: (args) => resumeCommand(args),
+    model: (args) => modelCommand(args),
+    effort: (args) => effortCommand(args),
+    status: () => say(`session ${session.id}\nmodel: ${modelLabel(session.model())}\neffort: ${session.effort()}\nmessages: ${session.messageCount()}`),
+    version: () => say('fx (in-page engine, libfx surface)'),
+    usage: () => say(`turns: ${totals.turns}\ninput tokens: ${totals.inputTokens}\noutput tokens: ${totals.outputTokens}`),
+    context: () => say(`${session.messageCount()} messages in the context`),
+    copy: () => copyLast(),
+    permissions: () => say('the in-page agent runs with full access; there is no permission prompt'),
+    auto_mode: () => say('the in-page agent runs with full access; there is no permission prompt'),
+    yolo_mode: () => say('the in-page agent runs with full access; there is no permission prompt'),
+    quit: () => {
+      erase();
+      finish(0);
+    },
+  };
+
+  const runCommand = async (submission) => {
+    const handler = handlers[submission.command.handler];
+    if (!handler) {
+      say(`${submission.name} is not available in the browser fx`, 'warning');
+      return;
+    }
+    await handler(submission.args ?? '');
+  };
+
+  const runPrompt = async (text) => {
+    erase();
+    running = true;
+    editor.setBusy(true);
+    publishFxStatus({ state: 'running', activity: 'thinking' });
+    transcript.userMessage(text);
+    try {
+      await session.prompt(text);
     } catch (error) {
-      ensureLineStart();
-      if (error?.cancelled) line(style.yellow('interrupted'));
-      else line(style.red(`error: ${error?.message ?? error}`));
+      if (error?.cancelled) transcript.cancelled();
+      else transcript.error(error?.message ?? String(error));
     }
     running = false;
-    if (exitRequested) {
+    editor.setBusy(false);
+    transcript.finish();
+    paint();
+  };
+
+  const submit = async (action) => {
+    const submission = action.submission ?? resolveSubmission(action.text);
+    saveHistory(editor.state().history);
+    if (submission.kind === 'command') await runCommand(submission);
+    else if (submission.kind === 'unknown-command') say(`unknown command ${submission.name}; /help lists them`, 'warning');
+    else await runPrompt(action.text);
+  };
+
+  const act = (action) => {
+    if (action.type === 'submit') submit(action).catch((error) => say(error?.message ?? String(error), 'error'));
+    else if (action.type === 'steer') session.steer(action.text);
+    else if (action.type === 'interrupt') session.abort();
+    else if (action.type === 'exit') {
+      erase();
       finish(0);
-      return;
-    }
-    line();
-    showPrompt();
-  };
-
-  const insert = (text) => {
-    buffer = buffer.slice(0, cursor) + text + buffer.slice(cursor);
-    cursor += text.length;
-  };
-
-  const wordBoundary = (from, direction) => {
-    let index = from;
-    while (index + direction >= 0 && index + direction <= buffer.length && /\s/.test(buffer[direction < 0 ? index - 1 : index] ?? '')) index += direction;
-    while (index + direction >= 0 && index + direction <= buffer.length && !/\s/.test(buffer[direction < 0 ? index - 1 : index] ?? ' ')) index += direction;
-    return index;
-  };
-
-  const edit = (token) => {
-    if (token.paste !== undefined) insert(token.paste.replace(/\r\n?/g, '\n'));
-    else if (token.char !== undefined) {
-      const code = token.char.codePointAt(0);
-      if (token.char === '\r') {
-        const text = buffer;
-        submit(text);
-        return 'submit';
-      }
-      if (token.char === '\n') insert('\n');
-      else if (token.char === '\x7f' || token.char === '\b') {
-        if (cursor > 0) {
-          buffer = buffer.slice(0, cursor - 1) + buffer.slice(cursor);
-          cursor -= 1;
-        }
-      } else if (token.char === '\x01') cursor = 0;
-      else if (token.char === '\x05') cursor = buffer.length;
-      else if (token.char === '\x0b') buffer = buffer.slice(0, cursor);
-      else if (token.char === '\x15') {
-        buffer = buffer.slice(cursor);
-        cursor = 0;
-      } else if (token.char === '\x17') {
-        const start = wordBoundary(cursor, -1);
-        buffer = buffer.slice(0, start) + buffer.slice(cursor);
-        cursor = start;
-      } else if (token.char === '\x0c') write('\x1b[2J\x1b[H');
-      else if (code >= 32) insert(token.char);
-    } else if (token.key === 'left') cursor = Math.max(0, cursor - 1);
-    else if (token.key === 'right') cursor = Math.min(buffer.length, cursor + 1);
-    else if (token.key === 'home') cursor = 0;
-    else if (token.key === 'end') cursor = buffer.length;
-    else if (token.key === 'wordLeft') cursor = wordBoundary(cursor, -1);
-    else if (token.key === 'wordRight') cursor = wordBoundary(cursor, 1);
-    else if (token.key === 'delete') buffer = buffer.slice(0, cursor) + buffer.slice(cursor + 1);
-    else if (token.key === 'up' || token.key === 'down') {
-      if (historyIndex === history.length) draft = buffer;
-      historyIndex = Math.max(0, Math.min(history.length, historyIndex + (token.key === 'up' ? -1 : 1)));
-      buffer = historyIndex === history.length ? draft : history[historyIndex];
-      cursor = buffer.length;
-    }
-    return null;
-  };
-
-  const interrupt = () => {
-    if (running) {
-      session.abort();
-      return;
-    }
-    const now = Date.now();
-    if (buffer) {
-      write('^C\r\n');
-      showPrompt();
-    } else if (now - lastInterrupt < 1500) {
-      line('^C');
-      finish(0);
-    } else {
-      lastInterrupt = now;
-      write('\r\n');
-      info('press Ctrl-C again or Ctrl-D to exit');
-      showPrompt();
-    }
+    } else if (action.type === 'notice') say(action.text);
+    else if (action.type === 'redraw') {
+      erase();
+      write('\x1b[2J\x1b[H');
+      paint();
+    } else if (action.type === 'open-model-picker') modelCommand('list');
+    else if (action.type === 'open-effort-picker') say(`effort: ${session.effort()}\nchoose ${EFFORTS.join(', ')} with /effort <level>`);
+    else if (action.type === 'open-sessions') listSessions();
+    else if (action.type === 'copy' || action.type === 'cut') globalThis.navigator?.clipboard?.writeText?.(action.text).catch(() => {});
   };
 
   const feed = (data) => {
-    if (running) {
-      if (data.includes('\x03')) interrupt();
-      return;
-    }
-    for (const token of tokens(data)) {
-      if (token.char === '\x03') {
-        interrupt();
-        return;
-      }
-      if (token.char === '\x04') {
-        if (buffer === '') {
-          line();
-          finish(0);
-          return;
-        }
-        continue;
-      }
-      if (edit(token) === 'submit') return;
-    }
-    render();
+    const { actions, changed } = editor.feed(data, Date.now());
+    actions.forEach(act);
+    if (changed && !running) paint();
+  };
+
+  const resize = (nextCols, nextRows) => {
+    cols = nextCols;
+    rows = nextRows;
+    editor.resize(nextCols);
+    transcript.setCols(nextCols);
+    if (!running) paint();
   };
 
   try {
     session = await createFxSession({ host, settings, resume, onEvent });
   } catch (error) {
-    line(style.red(`fx: ${error?.message ?? error}`));
+    erase();
+    transcript.error(`fx: ${error?.message ?? error}`);
+    transcript.finish();
     return 1;
   }
-  active = { feed, interrupt };
+  active = { feed, resize };
   publishFxStatus({ cols: term.cols, rows: term.rows, exitCode: null });
   write('\x1b[?2004h');
-  header();
-  line();
-  showPrompt();
+  transcript.welcome({ name: 'fx' });
+  transcript.notice('information', `${modelLabel(session.model())} · session ${session.id}${session.resumed ? ' (resumed)' : ''}`);
+  transcript.finish();
+  paint();
   if (initial) {
-    insert(initial);
-    submit(buffer);
+    editor.setText(initial);
+    feed('\r');
   }
   try {
     return await finished;
   } finally {
     active = null;
-    write('\x1b[?2004l');
+    write('\x1b[?2004l\r\n');
     session.close();
     publishFxStatus({ state: 'idle', activity: null, exitCode: 0 });
   }

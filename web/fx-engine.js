@@ -1,4 +1,5 @@
 import { DEFAULT_MODEL, callModel, resolveProvider } from './fx-provider.js';
+import { escapeCarried } from './fx-tool-args.js';
 
 const MAX_MODEL_TURNS = 200;
 const MAX_TOOL_RESULT_CHARS = 200000;
@@ -40,7 +41,8 @@ const resultText = (value) => {
   if (typeof value === 'string') text = value;
   else if (value?.type === 'libfx.tool-result') text = String(value.text ?? '');
   else text = JSON.stringify(value ?? null);
-  return text.length > MAX_TOOL_RESULT_CHARS ? `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated: ${text.length - MAX_TOOL_RESULT_CHARS} more characters]` : text;
+  const escaped = escapeCarried(text);
+  return escaped.length > MAX_TOOL_RESULT_CHARS ? `${escaped.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated: ${escaped.length - MAX_TOOL_RESULT_CHARS} more characters]` : escaped;
 };
 
 const eventQueue = () => {
@@ -109,16 +111,22 @@ export const createFxEngine = (options = {}) => {
     messages = saved.messages;
   }
 
+  let modelSteps = 0;
   let running = null;
   let held = [];
   let closed = false;
 
+  const takeSteers = (turn) => {
+    const ready = turn.steers.filter((steer) => turn.requested >= steer.after);
+    turn.steers = turn.steers.filter((steer) => !ready.includes(steer));
+    return ready;
+  };
+
   const run = (turn, text, { signal }) => (async () => {
     const usage = {};
-    const abort = new AbortController();
+    const abort = turn.controller;
     const cancelled = () => abort.signal.aborted || signal?.aborted === true;
     signal?.addEventListener('abort', () => abort.abort(), { once: true });
-    turn.abort = () => abort.abort();
     messages.push({ role: 'user', content: text });
     let stopReason = 'end_turn';
     try {
@@ -131,14 +139,16 @@ export const createFxEngine = (options = {}) => {
           stopReason = 'max_model_turns';
           break;
         }
-        for (const steer of turn.steers.splice(0)) {
+        for (const steer of takeSteers(turn)) {
           messages.push({ role: 'user', content: steer.text });
           turn.queue.push({ type: 'user_message', text: steer.text, id: steer.id });
         }
+        modelSteps += 1;
+        turn.requested += 1;
         const reply = await callModel({
           provider,
           apiKey: await keyOf(),
-          system: instructions,
+          system: [instructions, ...turn.contextMessages].filter((part) => part !== '').join('\n\n'),
           messages,
           tools,
           effort,
@@ -154,7 +164,9 @@ export const createFxEngine = (options = {}) => {
           if (turn.steers.length === 0) break;
           continue;
         }
-        const results = await executeCalls(reply.toolCalls, { turn, signal: abort.signal, context: turn.context });
+        const results = await executeCalls(reply.toolCalls, { turn, signal: abort.signal, context: turn.context, step: modelSteps });
+        const extra = typeof options.afterTools === 'function' ? await options.afterTools(reply.toolCalls, results) : '';
+        if (extra) results.at(-1).content = `${results.at(-1).content}\n\n${extra}`;
         for (const outcome of results) messages.push({ role: 'tool', id: outcome.id, name: outcome.name, content: outcome.content, isError: outcome.isError });
         if (cancelled()) {
           stopReason = 'cancelled';
@@ -168,7 +180,7 @@ export const createFxEngine = (options = {}) => {
     return { stopReason, usage };
   })();
 
-  const executeCalls = async (calls, { turn, signal, context }) => {
+  const executeCalls = async (calls, { turn, signal, context, step }) => {
     const outcomes = new Array(calls.length);
     const runCall = async (call, index) => {
       const tool = toolByName.get(call.name);
@@ -177,14 +189,14 @@ export const createFxEngine = (options = {}) => {
       let content;
       let isError = false;
       if (!tool) {
-        content = `unknown tool "${call.name}"; the available tools are ${tools.map((entry) => entry.name).join(', ')}`;
+        content = `unknown tool: ${call.name}`;
         isError = true;
       } else if (invalid !== undefined) {
-        content = `the arguments for ${call.name} were not valid JSON: ${String(invalid).slice(0, 200)}`;
+        content = `${call.name} arguments must be valid JSON`;
         isError = true;
       } else {
         try {
-          const value = await tool.execute(call.input ?? {}, { signal, executionId: call.id, sessionId, context });
+          const value = await tool.execute(call.input ?? {}, { signal, executionId: call.id, sessionId, context, step });
           content = resultText(value);
           isError = value?.isError === true;
         } catch (error) {
@@ -192,6 +204,7 @@ export const createFxEngine = (options = {}) => {
           isError = true;
         }
       }
+      if (isError && content === '') content = `Tool ${call.name} failed without a message`;
       outcomes[index] = { id: call.id, name: call.name, content, isError };
       turn.queue.push({ type: 'tool_end', id: call.id, name: call.name, content, isError });
     };
@@ -211,6 +224,12 @@ export const createFxEngine = (options = {}) => {
     return outcomes;
   };
 
+  const contextFor = async () => {
+    const value = typeof options.contextMessages === 'function' ? await options.contextMessages() : options.contextMessages;
+    const system = Array.isArray(value) ? value : Array.isArray(value?.system) ? value.system : [];
+    return { system: system.filter((part) => typeof part === 'string' && part.trim() !== ''), note: typeof value?.note === 'string' && value.note !== '' ? value.note : null };
+  };
+
   const start = (input, promptOptions = {}) => {
     if (closed) throw new Error('the engine is closed');
     if (running) throw new Error('a turn is already running; use steer() or followUp()');
@@ -218,8 +237,11 @@ export const createFxEngine = (options = {}) => {
     if (text.trim() === '') throw new TypeError('prompt must not be empty');
     if (promptOptions.turnId !== undefined && !ID_PATTERN.test(promptOptions.turnId)) throw new TypeError('turnId must be 1 to 128 letters, digits, ., _ or -');
     const queue = eventQueue();
-    const turn = { queue, steers: [], context: options.context, abort: () => {} };
-    const done = run(turn, text, { signal: promptOptions.signal }).then(
+    const turn = { queue, steers: [], context: options.context, contextMessages: [], requested: 0, controller: new AbortController(), abort: () => turn.controller.abort() };
+    const done = contextFor().then((context) => {
+      turn.contextMessages = context.system;
+      return run(turn, context.note ? `${text}\n\n${context.note}` : text, { signal: promptOptions.signal });
+    }).then(
       (result) => {
         queue.close();
         return result;
@@ -242,7 +264,7 @@ export const createFxEngine = (options = {}) => {
       result: done,
       cancel: () => turn.abort(),
       steer(steerInput, steerId = idGenerator('steer')) {
-        const steer = { id: steerId, text: promptText(steerInput) };
+        const steer = { id: steerId, text: promptText(steerInput), after: Math.max(1, turn.requested) };
         turn.steers.push(steer);
         return Object.assign(Promise.resolve({ id: steerId }), { id: steerId });
       },
