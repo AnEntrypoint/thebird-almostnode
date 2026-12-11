@@ -177,3 +177,9 @@ test('a checkpoint restores the conversation in a new engine', async () => {
   await collect(restored.prompt('and then'));
   assert.deepEqual(next.requests[0].body.messages.map((message) => message.content), ['remember me', 'first', 'and then']);
 });
+
+test('a network failure names the host and the likely cause without the key', async () => {
+  const engine = createFxEngine({ apiKey: 'sk-secret', fetch: async () => { throw new TypeError('Failed to fetch sk-secret'); } });
+  const turn = engine.prompt('x');
+  await assert.rejects(() => collect(turn), (error) => /ai-gateway\.vercel\.sh/.test(error.message) && /API key/.test(error.message) && !error.message.includes('sk-secret'));
+});

@@ -254,7 +254,7 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
       response = await transport(provider.endpoint, { method: 'POST', headers: requestHeaders(provider, apiKey), body, signal });
     } catch (error) {
       if (signal?.aborted) throw error;
-      failure = new Error(redact(error?.message ?? error, apiKey));
+      failure = new Error(`${redact(error?.message ?? error, apiKey)}: could not read a response from ${new URL(provider.endpoint).host}; a rejected key or an unknown model can look like this, because that host sends no CORS headers on an error. Check the API key, the model and the Base URL in Settings`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < MAX_ATTEMPTS) {
         onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });

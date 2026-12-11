@@ -34,8 +34,8 @@ import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
 import { fxSettings } from './fx-provider.js';
-import { mountSettings, restorePi } from './settings-panel.js';
-restorePi();
+import { mountSettings, restoreFx } from './settings-panel.js';
+restoreFx();
 mountSettings(document);
 
 const params = new URLSearchParams(location.search);
