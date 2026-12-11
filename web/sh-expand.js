@@ -297,7 +297,7 @@ const rewriteBrace = (src, i) => {
   const close = braceClose(src, i + 2);
   if (close < 0) return { text: '${', end: i + 2 };
   const inner = src.slice(i + 2, close);
-  if (/^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[?#@*$!]|#[A-Za-z_][A-Za-z0-9_]*)$/.test(inner) || inner.startsWith(PE_PREFIX)) return { text: src.slice(i, close + 1), end: close + 1 };
+  if (/^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[?#@*$!])$/.test(inner) || inner.startsWith(PE_PREFIX)) return { text: src.slice(i, close + 1), end: close + 1 };
   try {
     return { text: '${' + registerPE(inner) + '}', end: close + 1 };
   } catch {

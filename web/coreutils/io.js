@@ -77,3 +77,44 @@ export class ClosedOut {
     throw Object.assign(new Error('Bad file descriptor'), { code: 'EBADF' });
   }
 }
+
+export class ExitSignal {
+  constructor(code) {
+    this.code = code;
+  }
+}
+
+export class ReturnSignal {
+  constructor(code) {
+    this.code = code;
+  }
+}
+
+export class LoopSignal {
+  constructor(kind, levels) {
+    this.kind = kind;
+    this.levels = levels;
+  }
+}
+
+export class CancelSignal {}
+
+export const errorText = (error) => {
+  switch (error?.code) {
+    case 'ENOENT': return 'No such file or directory';
+    case 'EISDIR': return 'Is a directory';
+    case 'ENOTDIR': return 'Not a directory';
+    case 'EEXIST': return 'File exists';
+    case 'ENOTEMPTY': return 'Directory not empty';
+    case 'EACCES': return 'Permission denied';
+    case 'EPERM': return 'Operation not permitted';
+    case 'EINVAL': return 'Invalid argument';
+    default: return error?.message ?? String(error);
+  }
+};
+
+export const newVar = (s) => ({ s, arr: null, assoc: null, exported: false, readonly: false, integer: false, upper: false, lower: false });
+
+export const cloneVar = (v) => ({ ...v, arr: v.arr ? [...v.arr] : null, assoc: v.assoc ? new Map(v.assoc) : null });
+
+export const quoteArg = (value) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'");

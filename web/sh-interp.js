@@ -1,57 +1,17 @@
 import { parseScript, parseScriptPartial, syntaxText } from './shell-parse.js';
-import { ArithError, createExpander, evaluateArith, globToRegExp, matchGlob, prepareSource } from './sh-expand.js';
-import { BufferOut, ClosedOut, FileOut, Input, NullOut } from './coreutils/io.js';
+import { ArithError, createExpander, evaluateArith, matchGlob, prepareSource } from './sh-expand.js';
+import { BufferOut, CancelSignal, ClosedOut, ExitSignal, FileOut, Input, LoopSignal, NullOut, ReturnSignal, cloneVar, errorText, newVar, quoteArg } from './coreutils/io.js';
 import { fileTest, binaryTest } from './coreutils/test-cmd.js';
-import { BUILTINS, SPECIAL_BUILTINS } from './coreutils/shbuiltins.js';
+import { BUILTINS } from './coreutils/shbuiltins.js';
 import { posix } from './shims/path.js';
 
-export class ExitSignal {
-  constructor(code) {
-    this.code = code;
-  }
-}
-
-export class ReturnSignal {
-  constructor(code) {
-    this.code = code;
-  }
-}
-
-export class LoopSignal {
-  constructor(kind, levels) {
-    this.kind = kind;
-    this.levels = levels;
-  }
-}
-
-export class CancelSignal {}
-
-export { Input, BufferOut };
+export { ExitSignal, ReturnSignal, LoopSignal, CancelSignal, Input, BufferOut, errorText, cloneVar, quoteArg };
 
 const DECLARATION = new Set(['export', 'readonly', 'local', 'declare', 'typeset']);
 const ASSIGN_WORD = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 const LEAD_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?\+=/;
-const NAME_OK = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'case', 'esac', 'for', 'select', 'while', 'until', 'do', 'done', 'in', 'function', 'time', '{', '}', '!', '[[', ']]', 'coproc']);
 const BIN_DIRS = new Set(['/bin', '/usr/bin', '/usr/local/bin', '/sbin', '/usr/sbin']);
-
-export const errorText = (error) => {
-  switch (error?.code) {
-    case 'ENOENT': return 'No such file or directory';
-    case 'EISDIR': return 'Is a directory';
-    case 'ENOTDIR': return 'Not a directory';
-    case 'EEXIST': return 'File exists';
-    case 'ENOTEMPTY': return 'Directory not empty';
-    case 'EACCES': return 'Permission denied';
-    case 'EPERM': return 'Operation not permitted';
-    case 'EINVAL': return 'Invalid argument';
-    default: return error?.message ?? String(error);
-  }
-};
-
-const newVar = (s) => ({ s, arr: null, assoc: null, exported: false, readonly: false, integer: false, upper: false, lower: false });
-
-export const cloneVar = (v) => ({ ...v, arr: v.arr ? [...v.arr] : null, assoc: v.assoc ? new Map(v.assoc) : null });
 
 const parseCache = new Map();
 
@@ -687,7 +647,7 @@ export class Shell {
       switch (cmd.type) {
         case 'cond': return await this.execConditional(cmd, inner);
         case 'if': return await this.execIf(cmd, inner);
-        case 'for': return await this.execFor(cmd, inner);
+        case 'for': return await this.execForLoop(cmd, inner);
         case 'arithfor': return await this.execArithFor(cmd, inner);
         case 'while': return await this.execWhile(cmd, inner);
         case 'case': return await this.execCase(cmd, inner);
@@ -747,7 +707,7 @@ export class Shell {
     }
   }
 
-  async execFor(cmd, io) {
+  async execForLoop(cmd, io) {
     const items = cmd.words === null ? [...this.positional] : await this.expand.words(cmd.words);
     let status = 0;
     for (const item of items) {
@@ -1034,6 +994,13 @@ export class Shell {
       words = expanded.words;
     }
     const argv = words.length ? await this.expandCommandWords(words) : [];
+    if (argv.length === 1 && argv[0] === 'exec') {
+      const execOpened = await this.openRedirects(cmd.redirects, io);
+      if (!execOpened.ok) return 1;
+      Object.assign(io, execOpened.io);
+      this.shared.sinks.push(...execOpened.sinks);
+      return 0;
+    }
     if (!argv.length) {
       let ok = true;
       for (const assign of assigns) {
@@ -1096,7 +1063,7 @@ export class Shell {
       fs: this.fs,
       stdout: (text) => io[1].write(String(text)),
       stderr: (text) => io[2].write(String(text)),
-      exec: (cmdArgv, options = {}) => this.execFor(cmdArgv, io, options),
+      exec: (cmdArgv, options = {}) => this.execArgv(cmdArgv, io, options),
       shell: this,
     };
     Object.defineProperty(ctx, 'stdin', {
@@ -1110,7 +1077,7 @@ export class Shell {
     return ctx;
   }
 
-  async execFor(cmdArgv, io, { stdin, capture = false } = {}) {
+  async execArgv(cmdArgv, io, { stdin, capture = false } = {}) {
     const child = this.fork();
     const out = capture ? new BufferOut() : io[1];
     const err = capture ? new BufferOut() : io[2];
@@ -1228,7 +1195,3 @@ export class Shell {
     return status;
   }
 }
-
-export const quoteArg = (value) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : "'" + value.replace(/'/g, "'\\''") + "'");
-
-export { SPECIAL_BUILTINS, globToRegExp };

@@ -65,7 +65,6 @@ export const formatPrintf = (format, args) => {
   let stopped = false;
   const report = (text) => {
     status = 1;
-    out += '';
     errors.push(`printf: ${text}: invalid number\n`);
   };
   const errors = [];
