@@ -20,7 +20,6 @@ import { FitAddon } from './vendor/xterm/addon-fit.mjs';
 import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { createPtyAdapter } from './pty-adapter.js';
-import { createSplash } from './splash.js';
 import { feedFxTui, resizeFxTui, runFxTui } from './fx-tui.js';
 import './webserver-autostart.js';
 import { createFxHost } from './fx-host.js';
@@ -127,14 +126,6 @@ const mountSession = ({ box, primary }) => {
     globalThis.THEBIRD_FEATURE_READY = loadFeatureRequests();
   }
   client.onOutput((text) => pty.writeOutput(text));
-  const splash = primary ? createSplash(document.getElementById('splash')) : null;
-  if (primary) {
-    client.onPhase((phase, detail) => {
-      if (phase === 'loading') splash.loading();
-      else if (phase === 'failed') splash.failed(detail);
-      else splash.done();
-    });
-  }
   client.ready.then(() => {
     if (primary) document.body.dataset.engine = 'ready';
   }).catch(() => {
@@ -192,18 +183,15 @@ const mountSession = ({ box, primary }) => {
   });
 
   const engineBoot = (async () => {
-    if (primary) splash.loading('loading the shell');
     let engineReady = false;
     try {
       await client.ready;
-      if (primary) splash.done();
       engineReady = true;
       await pty.refreshPrompt();
       if (primary) {
         document.body.dataset.shellMs = String(Math.round(performance.now()));
       }
     } catch (err) {
-      if (primary) splash.failed(err.message);
       pty.writeOutput('engine error: ' + err.message + '\n');
     }
     if (engineReady && primary) {

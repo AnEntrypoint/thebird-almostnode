@@ -14,7 +14,6 @@ const REQUIRED = [...Object.keys(CORE_PINS), 'pyodide-lock.json'];
 
 let decoder = null;
 let loading = null;
-let ready = false;
 
 export function unpack(raw) {
   const headerLength = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, true);
@@ -98,14 +97,9 @@ async function fetchBundle(signal) {
 }
 
 export function pythonBundle({ signal } = {}) {
-  loading ??= fetchBundle(signal).then((bundle) => {
-    ready = true;
-    return bundle;
-  }).catch((err) => {
+  loading ??= fetchBundle(signal).catch((err) => {
     loading = null;
     throw err;
   });
   return loading;
 }
-
-export const pythonBundleReady = () => ready;
