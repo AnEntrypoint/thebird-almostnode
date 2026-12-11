@@ -184,7 +184,7 @@ function architectureStatic() {
   record('Its live checks start headless Chromium', outcome(fileHas('scripts/lint-architecture.mjs', 'liveChecks') && fileHas('scripts/lint-architecture.mjs', 'staticOnly'), 'lint-architecture.mjs runs live probes unless --static is passed'));
   record('Pyodide is not vendored or generated', pyodideNotVendored());
   record('- Committed and generated: `web/vendor/almostnode/`', all(
-    ...['almostnode', 'pi', 'sqlite'].map((name) => outcome(!isIgnored(`web/vendor/${name}/`) && fileHas(`scripts/vendor-${name === 'pi' ? 'pi' : name}.mjs`, 'engine-bundle') && fileHas('scripts/engine-bundle.mjs', 'sha256') && fileHas('.github/workflows/pages.yml', `scripts/vendor-${name}.mjs`), `web/vendor/${name}/ is tracked, its generator uses engine-bundle.mjs, and pages.yml verifies it`)),
+    ...['almostnode', 'sqlite'].map((name) => outcome(!isIgnored(`web/vendor/${name}/`) && fileHas(`scripts/vendor-${name}.mjs`, 'engine-bundle') && fileHas('scripts/engine-bundle.mjs', 'sha256') && fileHas('.github/workflows/pages.yml', `scripts/vendor-${name}.mjs`), `web/vendor/${name}/ is tracked, its generator uses engine-bundle.mjs, and pages.yml verifies it`)),
   ));
   record('| `node`, `qjs` | almostnode 0.2.14', all(
     outcome(fileHas('web/builtins.js', "'node'") && fileHas('web/node-engine.js', 'runNode') && fileHas('web/node-run.js', 'export async function runNode') || fileHas('web/node-run.js', 'runNode'), 'node-engine.js and node-run.js define node and qjs'),
@@ -195,10 +195,11 @@ function architectureStatic() {
     outcome(fileHas('web/node-npm.js', 'PackageManager') && fileHas('web/node-npm.js', 'runNpx'), 'node-npm.js runs npm and npx over PackageManager'),
     outcome(witness.includes('npm install'), 'witness: npm install runs'),
   ));
-  record('| `pi` | pi-agent-core 0.73.1', all(
-    outcome(fileHas('web/builtins.js', "'pi'") && fileHas('web/pi-in-page.js', 'piBuiltin'), 'builtins.js dispatches pi'),
-    outcome(fileHas('scripts/engine-pin/package.json', '"@mariozechner/pi-agent-core": "0.73.1"') && fileHas('scripts/engine-pin/package.json', '"@mariozechner/pi-ai": "0.73.1"'), 'the engine pin names pi-agent-core and pi-ai 0.73.1'),
-    outcome(fileHas('web/pi-agent.js', 'createPiSession'), 'pi-agent.js creates the agent session'),
+  record('| `fx` | `web/fx-engine.js`', all(
+    outcome(fileHas('web/builtins.js', "'fx'") && fileHas('web/fx-in-page.js', 'fxBuiltin'), 'builtins.js dispatches fx'),
+    outcome(!fileHas('scripts/engine-pin/package.json', 'mariozechner'), 'the engine pin holds no third-party agent library'),
+    outcome(fileHas('web/fx-engine.js', 'createFxEngine'), 'fx-engine.js is the in-page engine'),
+    outcome(fileHas('web/fx-agent.js', 'createFxSession'), 'fx-agent.js creates the agent session'),
   ));
 }
 
@@ -215,7 +216,7 @@ function nodeReach(file, seen = new Set()) {
   });
 }
 
-const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/pi-in-page.js', 'web/pi-agent.js', 'web/pi-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/page-request.js'];
+const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/fx-in-page.js', 'web/fx-agent.js', 'web/fx-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/page-request.js'];
 
 function agentsStatic() {
   record('Browser (page and worker)', outcome(BROWSER_FILES.every((file) => existsSync(repo(file)) && !nodeReach(repo(file))), 'none of the browser files reaches a Node module, directly or through a relative import'));
@@ -242,7 +243,7 @@ function agentsStatic() {
   record('`which`, `command -v` and `type` must agree for every in-page builtin', outcome(fileHas('web/node-engine.js', "defineCommand('which'") && !fileHas('web/shell-split.js', 'lookupAnswer'), 'node-engine.js defines which over the registered commands'));
   record('It answers GET and HEAD for static files', outcome(fileHas('src/relay.js', 'HEAD') && fileHas('src/relay.js', 'GET'), 'relay.js names GET and HEAD'));
   cites('Ctrl-C ends a `curl`', ['in-page terminal Ctrl-C ends a curl waiting on a response, and the shell carries on']);
-  cites('`.github/workflows/pages.yml` builds `_site/`', ['the built GitHub Pages site runs bash and python3 without COOP/COEP headers', 'pages.yml verifies the committed almostnode, pi and sqlite bundles against their manifests, checks out no private repository, and needs no token secret']);
+  cites('`.github/workflows/pages.yml` builds `_site/`', ['the built GitHub Pages site runs bash and python3 without COOP/COEP headers', 'pages.yml verifies the committed almostnode and sqlite bundles against their manifests, checks out no private repository, and needs no token secret']);
   cites('The build job has `contents: read` only', ['pages.yml gives the build job contents read only, and the deploy job only pages and id-token write']);
   record('The actions in `pages.yml` are pinned', all(
     outcome(['11d5960a326750d5838078e36cf38b85af677262', '49933ea5288caeca8642d1e84afbd3f7d6820020', '56afc609e74202658d3ffba0e8f6dda462b719fa', 'd6db90164ac5ed86f2b6aed7e0febac5b3c0c03e'].every((sha) => fileHas('.github/workflows/pages.yml', sha) && docLines.join('\n').includes(sha)), 'each SHA in the AGENTS.md mapping is the one pages.yml uses'),

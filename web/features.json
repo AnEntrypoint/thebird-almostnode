@@ -5,27 +5,27 @@
   "requests": [
     {
       "op": "register",
-      "id": "pi-visible-demo",
-      "source": "pi",
+      "id": "fx-visible-demo",
+      "source": "fx",
       "spec": {
-        "title": "pi-programmed feature",
+        "title": "fx-programmed feature",
         "description": "Registered through the feature bridge and visible in a normal browser.",
         "status": "feature bridge active",
         "body": [
           {
             "type": "p",
-            "text": "This card is programmed by pi."
+            "text": "This card is programmed by fx."
           },
           {
             "type": "button",
-            "id": "pi-demo-button",
+            "id": "fx-demo-button",
             "label": "Feature ready"
           },
           {
             "type": "canvas",
             "width": 180,
             "height": 48,
-            "text": "pi canvas"
+            "text": "fx canvas"
           }
         ]
       }
@@ -64,10 +64,10 @@
     },
     {
       "op": "register",
-      "id": "pi-normal-computer-prompt",
+      "id": "fx-normal-computer-prompt",
       "source": "system",
       "spec": {
-        "title": "pi works on a normal computer",
+        "title": "fx works on a normal computer",
         "description": "Bash, node, npm, qjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
         "status": "terminal tools are available",
         "body": [

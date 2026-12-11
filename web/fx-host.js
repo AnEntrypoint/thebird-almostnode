@@ -1,4 +1,4 @@
-export const createPiHost = ({ client, ask, localState }) => ({
+export const createFxHost = ({ client, ask, localState }) => ({
   bash: (command) => client.tool(command),
   cancelBash: () => client.cancelTool(),
   fsOp: (payload) => client.fsOp(payload),

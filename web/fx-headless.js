@@ -1,16 +1,16 @@
-import { createPiSession } from './pi-agent.js';
-import { piSettings } from './pi-model.js';
+import { createFxSession } from './fx-agent.js';
+import { fxSettings } from './fx-provider.js';
 
 const summary = (event) => {
-  if (event.type !== 'tool_execution_start') return null;
-  const args = event.args ?? {};
-  const detail = args.command ?? args.path ?? args.question ?? args.id ?? args.dir ?? '';
-  return `[${event.toolName}${detail ? ` ${String(detail).replace(/\s+/g, ' ').slice(0, 100)}` : ''}]`;
+  if (event.type !== 'tool_start') return null;
+  const args = event.input ?? {};
+  const detail = args.command ?? args.path ?? args.pattern ?? args.question ?? args.id ?? args.dir ?? '';
+  return `[${event.name}${detail ? ` ${String(detail).replace(/\s+/g, ' ').slice(0, 100)}` : ''}]`;
 };
 
-export const runPiHeadless = async ({ host, prompt, settings = piSettings(), resume = null, signal, trace = false }) => {
+export const runFxHeadless = async ({ host, prompt, settings = fxSettings(), resume = null, signal, trace = false }) => {
   const lines = [];
-  const session = await createPiSession({
+  const session = await createFxSession({
     host,
     settings,
     resume,

@@ -1,12 +1,12 @@
 import { gitBuiltin } from './git-in-page.js';
 import { pythonBuiltin, pipBuiltin } from './python-in-page.js';
 import { curlBuiltin } from './curl-in-page.js';
-import { piBuiltin } from './pi-in-page.js';
+import { fxBuiltin } from './fx-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { applyFeatureRequest } from './features-bridge.js';
 
-export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'pi', 'playwriter', 'feature'];
+export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'fx', 'playwriter', 'feature'];
 
 const RUNNERS = {
   git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
@@ -15,7 +15,7 @@ const RUNNERS = {
   pip: ({ argv, signal }) => pipBuiltin(argv, signal),
   curl: ({ argv, cwd, signal }) => curlBuiltin('curl', argv, cwd, signal),
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
-  pi: ({ argv, signal, stdin }) => piBuiltin(argv, { signal, stdin }),
+  fx: ({ argv, signal, stdin }) => fxBuiltin(argv, { signal, stdin }),
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
   feature: async ({ argv }) => JSON.stringify(await applyFeatureRequest(JSON.parse(argv[0]))),
 };

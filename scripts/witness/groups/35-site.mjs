@@ -30,7 +30,7 @@ const SITE_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'te
   await new Promise((resolve) => pagesServer.listen(0, '127.0.0.1', resolve));
   const pagesUrl = `http://127.0.0.1:${pagesServer.address().port}/thebird/`;
   const pagesResponse = await fetch(pagesUrl);
-  const siteUrl = pagesUrl + '?' + new URLSearchParams([['run', 'echo pages-ok'], ['run', 'python3 -c "print(6*7)"'], ['run', 'qjs -e "console.log(1)"'], ['run', 'pi --version'], ['run', 'pi check'], ['run', 'which pi'], ['run', 'sqlite3 :memory: "select 6*7"'], ['run', 'node -p "7 * 8"']]);
+  const siteUrl = pagesUrl + '?' + new URLSearchParams([['run', 'echo pages-ok'], ['run', 'python3 -c "print(6*7)"'], ['run', 'qjs -e "console.log(1)"'], ['run', 'fx --version'], ['run', 'fx check'], ['run', 'which fx'], ['run', 'sqlite3 :memory: "select 6*7"'], ['run', 'node -p "7 * 8"']]);
   const site = await runAt(siteUrl);
   pagesServer.close();
   const quickjsArtifactGone = !existsSync(join(pagesDir, 'web', 'vendor', 'quickjs'));
@@ -39,9 +39,9 @@ const SITE_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'te
   const bundleText = existsSync(siteBundle) ? readFileSync(siteBundle, 'utf8') : '';
   const moduleScripts = siteIndex.match(/<script type="module" src="[^"]+"/g) ?? [];
   check('the built page loads one bundled script that has no relative module imports, and runs', moduleScripts.length === 1 && moduleScripts[0].includes('web/terminal.bundle.js') && bundleText.length > 0 && !/^import\s.*from\s+['"]\.{1,2}\//m.test(bundleText), `${moduleScripts.join(' ')}; bundle ${bundleText.length} bytes`);
-  const bundlesShipped = ['almostnode/almostnode.js', 'pi/pi.js', 'sqlite/sqlite.js', 'sqlite/sql-wasm.wasm'].every((name) => existsSync(join(pagesDir, 'web', 'vendor', name)));
+  const bundlesShipped = ['almostnode/almostnode.js', 'sqlite/sqlite.js', 'sqlite/sql-wasm.wasm'].every((name) => existsSync(join(pagesDir, 'web', 'vendor', name)));
   rmSync(pagesDir, { recursive: true, force: true });
   check('the built site runs qjs -e on the bundled engine, and ships no quickjs artifact', quickjsArtifactGone && /^1$/m.test(site.out) && /^pages-ok$/m.test(site.out), site.out.split('\n').slice(-3).join(' / ').slice(0, 160));
-  check('the built site runs pi, node and sqlite3 on the bundled engines and ships the engine bundles', site.engine === 'ready' && /^pi \(pi-agent-core 0\.73\.1, pi-ai 0\.73\.1\)$/m.test(site.out) && /^pi ready: /m.test(site.out) && /^\/usr\/bin\/pi$/m.test(site.out) && /^56$/m.test(site.out) && bundlesShipped, site.out.split('\n').slice(-8).join(' / ').slice(0, 220));
+  check('the built site runs fx, node and sqlite3 on the bundled engines and ships the engine bundles', site.engine === 'ready' && /^fx \(in-page engine, libfx surface\)$/m.test(site.out) && /^fx ready: /m.test(site.out) && /^\/usr\/bin\/fx$/m.test(site.out) && /^56$/m.test(site.out) && bundlesShipped, site.out.split('\n').slice(-8).join(' / ').slice(0, 220));
   check('the built GitHub Pages site runs bash and python3 without COOP/COEP headers', site.engine === 'ready' && /^pages-ok$/m.test(site.out) && /^42$/m.test(site.out) && pagesResponse.headers.get('cross-origin-opener-policy') === null && pagesResponse.headers.get('cross-origin-embedder-policy') === null, site.out.split('\n').slice(-3).join(' / ').slice(0, 140));
 });

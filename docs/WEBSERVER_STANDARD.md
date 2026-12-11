@@ -39,7 +39,7 @@ System-wide live endpoints:
 | `POST /__thebird/registry` | Register `{ id, title, description }` live. |
 | `DELETE /__thebird/registry` | Unregister `{ id }` live. |
 | `GET /__thebird/events` | EventSource/SSE `webservers` events for registry, settings, progress and HMR. |
-| `POST /__thebird/progress` | Post `{ id, text, status }` for pi/superagent rollout feedback. |
+| `POST /__thebird/progress` | Post `{ id, text, status }` for fx/superagent rollout feedback. |
 | `GET /__thebird/mcp` | List live MCP endpoints. |
 | `GET /__thebird/mcp/<id>` | Descriptor for one server. |
 | `POST /__thebird/mcp/<id>` | Call a standard descriptor method. |
@@ -68,9 +68,9 @@ sdk.events((event) => console.log('live', event));
 
 `window.THEBIRD_FEATURES` remains the visible DOM card API. `sdk.progress()` posts live status that appears as user feedback through the feature surface.
 
-## MCP and pi
+## MCP and fx
 
-MCP descriptors are ordinary JSON. pi and superagent discover them through `/__thebird/mcp` and call methods through `/__thebird/mcp/<id>`. The in-session pi host tools uses normal `fetch` through `THEBIRD_WEBSERVERS.mcp(...)`; adding/removing a registered webserver changes the live descriptor list immediately. No restart or out-of-band MCP process is required.
+MCP descriptors are ordinary JSON. fx and superagent discover them through `/__thebird/mcp` and call methods through `/__thebird/mcp/<id>`. The in-session fx host tools uses normal `fetch` through `THEBIRD_WEBSERVERS.mcp(...)`; adding/removing a registered webserver changes the live descriptor list immediately. No restart or out-of-band MCP process is required.
 
 ## Shell and HMR
 
@@ -88,6 +88,6 @@ SSE `/__thebird/events` drives live UI updates and HMR. The scaffold's `public/a
 GridCraft, WordCraft and PDFCraft are lazy native Node CLI adapters registered as live webservers. Use `node bin/thebird-craft.js ensure`, `sample`, `status`, `intent`, `open`, `descriptor`, and `stop`; MCP endpoints are `/__thebird/mcp/<gridcraft|wordcraft|pdfcraft>`. Sheet/doc/PDF intent selects the app, native processes start only per task, and document cards appear live through `window.THEBIRD_FEATURES`/SSE. See `docs/CRAFT_APPS.md`.
 
 
-## The pi agent in the page
+## The fx agent in the page
 
-pi is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/pi-prompt.js` supplies the prompt and refusal detector; `web/pi-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+fx is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.

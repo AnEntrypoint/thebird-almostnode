@@ -21,19 +21,19 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { createSplash } from './splash.js';
-import { feedPiTui, runPiTui } from './pi-tui.js';
+import { feedFxTui, runFxTui } from './fx-tui.js';
 import './webserver-autostart.js';
-import { createPiHost } from './pi-host.js';
-import { handlePiRequest } from './pi-page.js';
-import { createPageAsk } from './pi-ask.js';
-import { THEBIRD_PI_CAPABILITIES, THEBIRD_PI_SYSTEM_PROMPT, assertNoHostRefusal } from './pi-prompt.js';
-import { createPiHostTools } from './pi-host-tools.js';
+import { createFxHost } from './fx-host.js';
+import { handleFxRequest } from './fx-page.js';
+import { createPageAsk } from './fx-ask.js';
+import { THEBIRD_FX_CAPABILITIES, THEBIRD_FX_SYSTEM_PROMPT, assertNoHostRefusal } from './fx-capabilities.js';
+import { createFxHostTools } from './fx-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
 import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
-import { piSettings } from './pi-model.js';
+import { fxSettings } from './fx-provider.js';
 import { mountSettings, restorePi } from './settings-panel.js';
 restorePi();
 mountSettings(document);
@@ -71,26 +71,26 @@ const mountSession = ({ box, primary }) => {
 
   const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
   const client = observed.client;
-  const piHost = createPiHost({
+  const fxHost = createFxHost({
     client,
     ask: createPageAsk(),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
-  const piTools = createPiHostTools(piHost);
+  const fxTools = createFxHostTools(fxHost);
   client.onPageRequest((payload, options) => {
-    if (payload.name === 'pi') return handlePiRequest(payload, piHost, options);
+    if (payload.name === 'fx') return handleFxRequest(payload, fxHost, options);
     throw new Error(`the page does not handle ${payload.name}`);
   });
   if (primary) {
-    globalThis.THEBIRD_PI_CAPABILITIES = THEBIRD_PI_CAPABILITIES;
-    globalThis.THEBIRD_PI_SYSTEM_PROMPT = THEBIRD_PI_SYSTEM_PROMPT;
-    globalThis.THEBIRD_PI_TOOLS = piTools;
-    globalThis.THEBIRD_PI_HOST = piHost;
+    globalThis.THEBIRD_FX_CAPABILITIES = THEBIRD_FX_CAPABILITIES;
+    globalThis.THEBIRD_FX_SYSTEM_PROMPT = THEBIRD_FX_SYSTEM_PROMPT;
+    globalThis.THEBIRD_FX_TOOLS = fxTools;
+    globalThis.THEBIRD_FX_HOST = fxHost;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
-    document.body.dataset.piTools = 'wired';
-    document.body.dataset.piPrompt = 'normal-computer';
-    document.body.dataset.piRefusals = assertNoHostRefusal(THEBIRD_PI_SYSTEM_PROMPT).length ? 'present' : 'none';
+    document.body.dataset.fxTools = 'wired';
+    document.body.dataset.fxPrompt = 'normal-computer';
+    document.body.dataset.fxRefusals = assertNoHostRefusal(THEBIRD_FX_SYSTEM_PROMPT).length ? 'present' : 'none';
     navigator.serviceWorker?.addEventListener('message', async (event) => {
       const [port] = event.ports;
       if (!event.data?.bridge || !port) return;
@@ -142,14 +142,14 @@ const mountSession = ({ box, primary }) => {
   });
 
   let takingOver = false;
-  client.onTakeover(async ({ id, pi, resume, initial }) => {
+  client.onTakeover(async ({ id, fx, resume, initial }) => {
     takingOver = true;
-    if (primary) document.body.dataset.tui = 'pi';
+    if (primary) document.body.dataset.tui = 'fx';
     let code = 0;
     try {
-      code = await runPiTui(term, { settings: piSettings(pi), resume, initial }, piHost);
+      code = await runFxTui(term, { settings: fxSettings(fx), resume, initial }, fxHost);
     } catch (error) {
-      term.write('pi: ' + error.message + '\r\n');
+      term.write('fx: ' + error.message + '\r\n');
       code = 1;
     }
     takingOver = false;
@@ -158,7 +158,7 @@ const mountSession = ({ box, primary }) => {
   });
   term.onData((data) => {
     if (!takingOver) pty.onData(data);
-    else feedPiTui(data);
+    else feedFxTui(data);
   });
   term.onResize(({ cols }) => pty.resize(cols));
   new ResizeObserver(() => fit.fit()).observe(box);

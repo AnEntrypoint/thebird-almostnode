@@ -1,9 +1,9 @@
-import { onPiStatus, piStatus, piStatusText } from './pi-status.js';
+import { onFxStatus, fxStatus, fxStatusText } from './fx-status.js';
 import { isPushDue } from './state-push.js';
 import { endpoint, serverReady } from './thebird-base.js';
 
 const PUSH_INTERVAL_MS = 2000;
-const PI_CARD_ID = 'pi-status';
+const FX_CARD_ID = 'fx-status';
 
 export function observeRuns(client, now = () => Date.now()) {
   const current = { command: null, startedAt: null, exitCode: null, cwd: null };
@@ -62,10 +62,10 @@ const runOf = (current, body) => ({
   },
 });
 
-const piPayload = () => {
-  const status = piStatus();
+const fxPayload = () => {
+  const status = fxStatus();
   return {
-    bottomLine: status.state === 'running' ? piStatusText(status) : null,
+    bottomLine: status.state === 'running' ? fxStatusText(status) : null,
     activeRun: null,
     browser: null,
     updatedAt: status.updatedAt,
@@ -73,7 +73,7 @@ const piPayload = () => {
 };
 
 export function localThebirdSnapshot({ term, current, body = document.body }) {
-  return { pane: paneOf(term), run: runOf(current, body), pi: piPayload() };
+  return { pane: paneOf(term), run: runOf(current, body), fx: fxPayload() };
 }
 
 export function startThebirdState({ term, current, body = document.body }) {
@@ -102,15 +102,15 @@ export function startThebirdState({ term, current, body = document.body }) {
     }, stop).finally(() => { globalThis.__thebirdStatePosting = false; });
   };
 
-  const showPiStatus = (status) => {
+  const showFxStatus = (status) => {
     const features = globalThis.THEBIRD_FEATURES;
-    const spec = { title: 'pi', status: piStatusText(status) };
-    if (features.list().some((feature) => feature.id === PI_CARD_ID)) features.update(PI_CARD_ID, spec);
-    else features.register(PI_CARD_ID, spec, { source: 'thebird' });
+    const spec = { title: 'fx', status: fxStatusText(status) };
+    if (features.list().some((feature) => feature.id === FX_CARD_ID)) features.update(FX_CARD_ID, spec);
+    else features.register(FX_CARD_ID, spec, { source: 'thebird' });
   };
 
-  showPiStatus(piStatus());
-  onPiStatus(showPiStatus);
+  showFxStatus(fxStatus());
+  onFxStatus(showFxStatus);
   timer = setInterval(push, PUSH_INTERVAL_MS);
   push();
   return { push, stop };

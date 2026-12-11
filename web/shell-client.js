@@ -1,7 +1,7 @@
 const CANCEL_GRACE_MS = 1500;
 
-const piConfig = () => {
-  const value = globalThis.THEBIRD_PI;
+const fxConfig = () => {
+  const value = globalThis.THEBIRD_FX;
   if (!value || typeof value !== 'object') return undefined;
   return { apiKey: value.apiKey, model: value.model, baseUrl: value.baseUrl, api: value.api, provider: value.provider };
 };
@@ -46,13 +46,13 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
 
   function onMessage({ data }) {
     if (data.journal !== undefined) {
-      const list = (globalThis.THEBIRD_PI_JOURNAL ??= []);
+      const list = (globalThis.THEBIRD_FX_JOURNAL ??= []);
       list.push(data.journal);
       if (list.length > 500) list.splice(0, list.length - 500);
       return;
     }
     if (data.stage !== undefined) {
-      (globalThis.THEBIRD_PI_JOURNAL ??= []).push({ type: 'bash.stage', stage: data.stage, id: data.id, at: data.at });
+      (globalThis.THEBIRD_FX_JOURNAL ??= []).push({ type: 'bash.stage', stage: data.stage, id: data.id, at: data.at });
       return;
     }
     if (data.output !== undefined) {
@@ -136,7 +136,7 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
 
   return {
     ready,
-    run: (command) => request({ run: command, pi: piConfig() }, true),
+    run: (command) => request({ run: command, fx: fxConfig() }, true),
     tool: (command) => request({ toolRun: command }),
     cancelTool() {
       worker.postMessage({ cancelTool: true });

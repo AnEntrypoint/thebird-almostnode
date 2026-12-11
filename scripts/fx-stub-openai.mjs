@@ -30,7 +30,7 @@ export const framesFor = (reply) => {
   return frames;
 };
 
-export function startPiStubOpenAi({ host = '127.0.0.1', respond } = {}) {
+export function startFxStubOpenAi({ host = '127.0.0.1', respond } = {}) {
   const requests = [];
   const server = createServer((req, res) => {
     if (req.method === 'OPTIONS') {

@@ -28,7 +28,7 @@ Intent routing:
 - doc/docx/doc/odt/rtf/word/document -> `wordcraft`
 - pdf/render/extract/combine/split -> `pdfcraft`
 
-Browser SDK: `window.THEBIRD_CRAFT.apps()`, `.intent(text)`, `.task(text,file,method)`, `.open(file)`, `.call(app,method,params)`. The pi host accepts `webserver craft <op> ...`.
+Browser SDK: `window.THEBIRD_CRAFT.apps()`, `.intent(text)`, `.task(text,file,method)`, `.open(file)`, `.call(app,method,params)`. The fx host accepts `webserver craft <op> ...`.
 
 ## Display and live feedback
 
@@ -39,6 +39,6 @@ Browser SDK: `window.THEBIRD_CRAFT.apps()`, `.intent(text)`, `.task(text,file,me
 `node bin/thebird-craft.js sample` creates a CSV sheet sample, a text document sample, and converts a text source into a PDF sample. `npm run host:check` calls the lazy HTTP/MCP paths for all three types, checks that no craft process is resident, and asserts visible document workspace/card markers in headless Chromium DOM.
 
 
-## The pi agent in the page
+## The fx agent in the page
 
-pi is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/pi-prompt.js` supplies the prompt and refusal detector; `web/pi-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+fx is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector; `web/fx-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.

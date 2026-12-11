@@ -84,7 +84,7 @@ import './witness/groups/86-shell-budget.mjs';
 import './witness/groups/87-background-jobs.mjs';
 import './witness/groups/88-background-lifetime.mjs';
 import './witness/groups/89-npm.mjs';
-import './witness/groups/90-pi.mjs';
+import './witness/groups/90-fx.mjs';
 import './witness/groups/95-pages-thebird-endpoints.mjs';
 import './witness/groups/115-heredoc-forms.mjs';
 import './witness/groups/119-node-smoke.mjs';

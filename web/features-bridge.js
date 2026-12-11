@@ -23,7 +23,7 @@ const manifest = {
   bridge: new URL('./features-bridge.js', import.meta.url).pathname,
   endpoints: [new URL('./features.json', import.meta.url).pathname, endpoint('registry'), endpoint('events'), endpoint('mcp')],
   operations: ['register', 'update', 'remove', 'list', 'clear', 'mcp', 'progress'],
-  demo: 'pi-visible-demo',
+  demo: 'fx-visible-demo',
 };
 
 export async function applyFeatureRequest(payload) {

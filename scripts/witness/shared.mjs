@@ -11,9 +11,9 @@ import { startRelay } from '../../src/relay.js';
 import { closeBrowserTree, closeBrowserTrees, currentWait, runTerminal, startBrowser, takeMissedWaits, withTimeout } from '../browser-driver.mjs';
 import { vendorFloosie } from '../vendor-floosie.mjs';
 import { buildPages } from '../build-pages.mjs';
-import { PI_TOOL_NAMES } from '../../web/pi-host-tools.js';
+import { FX_TOOL_NAMES } from '../../web/fx-host-tools.js';
 
-export const PAGE_TOOLS = [...PI_TOOL_NAMES].sort();
+export const PAGE_TOOLS = [...FX_TOOL_NAMES].sort();
 
 export const reapBrowserTrees = (reason) => {
   const closed = closeBrowserTrees();

@@ -18,13 +18,7 @@ export const BUNDLES = {
     packages: ['almostnode', 'just-bash'],
     generator: 'scripts/vendor-almostnode.mjs',
   },
-  pi: {
-    entry: 'pi-entry.js',
-    out: join(root, 'web', 'vendor', 'pi'),
-    file: 'pi.js',
-    packages: ['@mariozechner/pi-agent-core', '@mariozechner/pi-ai'],
-    generator: 'scripts/vendor-pi.mjs',
-  },
+
   sqlite: {
     entry: 'sqlite-entry.js',
     out: join(root, 'web', 'vendor', 'sqlite'),

@@ -5,7 +5,7 @@ const ENDPOINT = '/__thebird/mcp/thebird';
 const STATE_PATH = '/__thebird/state';
 const DEFAULT_LINES = 60;
 const MAX_LINES = 500;
-const SNAPSHOT_KEYS = ['pane', 'run', 'pi'];
+const SNAPSHOT_KEYS = ['pane', 'run', 'fx'];
 const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
 const TOOLS = [
@@ -16,7 +16,7 @@ const TOOLS = [
   },
   {
     name: 'thebird_run',
-    description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and pi status (read-only).',
+    description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and fx status (read-only).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -95,7 +95,7 @@ export function createThebirdMcp({ supervisor, now = () => Date.now(), staleMs =
   const runTool = () => {
     if (latest === null) return { updatedAt: null, current: false, stale: true, ageMs: null };
     const base = { ...(latest.run ?? {}), updatedAt: latest.updatedAt, ...freshness() };
-    return latest.pi === undefined ? base : { ...base, pi: latest.pi };
+    return latest.fx === undefined ? base : { ...base, fx: latest.fx };
   };
 
   const portsTool = async () => ({ apps: supervisor ? await supervisor.status() : [] });

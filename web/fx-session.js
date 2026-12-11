@@ -1,4 +1,4 @@
-const ROOT = '/workspace/.thebird/pi/sessions';
+const ROOT = '/workspace/.fx/sessions';
 
 const newId = () => `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -14,7 +14,7 @@ export const createSessionStore = (host) => {
     async load(id) {
       const { text } = await host.fsOp({ op: 'read', path: path(id) });
       const record = JSON.parse(text);
-      if (!Array.isArray(record.messages)) throw new Error(`pi: session ${id} is damaged`);
+      if (!Array.isArray(record.messages)) throw new Error(`fx: session ${id} is damaged`);
       return record;
     },
     async list() {

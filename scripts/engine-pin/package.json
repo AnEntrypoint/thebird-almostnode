@@ -3,8 +3,6 @@
   "private": true,
   "version": "0.0.0",
   "dependencies": {
-    "@mariozechner/pi-agent-core": "0.73.1",
-    "@mariozechner/pi-ai": "0.73.1",
     "almostnode": "0.2.14",
     "just-bash": "2.14.5",
     "sql.js": "1.17.0"

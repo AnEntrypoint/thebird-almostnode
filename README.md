@@ -1,6 +1,6 @@
 # thebird
 
-A bash terminal that runs in the browser. Commands run in just-bash, a bash written in JavaScript, with almostnode as the Node 20 emulator behind `node`, `qjs`, `npm` and `npx`, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and `pi`, a coding agent built on pi-agent-core and pi-ai. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page and hosts the registered sites.
+A bash terminal that runs in the browser. Commands run in just-bash, a bash written in JavaScript, with almostnode as the Node 20 emulator behind `node`, `qjs`, `npm` and `npx`, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and `fx`, a coding agent that matches gmfx's surface. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page and hosts the registered sites.
 
 The earlier gm-backed CLI and library were removed.
 
@@ -15,7 +15,6 @@ The engine bundles are committed. To regenerate them after changing `scripts/eng
 
 ```bash
 node scripts/vendor-almostnode.mjs
-node scripts/vendor-pi.mjs
 node scripts/vendor-sqlite.mjs
 node scripts/vendor-floosie.mjs
 ```
@@ -42,9 +41,9 @@ npm run host
 
 Open `http://127.0.0.1:4173/`. `npm run host` sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, so OPFS/worker paths, and cancellation work in a normal browser URL. `npm run host:status`, `npm run host:check` and `npm run host:stop` manage that exact host; `npm run host:serve` runs the same host in the foreground. `npm start` remains the source-tree development relay, not the canonical built-site host.
 
-pi and page scripts can program visible cards through `window.THEBIRD_FEATURES` (`web/features.js`), with `register`, `update`, `remove`, `list` and `clear`. `web/features.json` registers a demo card at boot. See `docs/WEB_HOSTS.md` for the API and runbook.
+fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` (`web/features.js`), with `register`, `update`, `remove`, `list` and `clear`. `web/features.json` registers a demo card at boot. See `docs/WEB_HOSTS.md` for the API and runbook.
 
-`npm run host:check` verifies HTTP 200, content types, COOP/COEP headers, the terminal title/engine, and headless Chromium DOM showing the pi-programmed feature cards.
+`npm run host:check` verifies HTTP 200, content types, COOP/COEP headers, the terminal title/engine, and headless Chromium DOM showing the fx-programmed feature cards.
 
 ## Query parameters
 
@@ -61,7 +60,7 @@ pi and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 - `python3 -c <code>` and `python3 <file>`, run by Pyodide.
 - `pip install <package>...` for pure-Python packages from PyPI.
 - `curl` and `wget`, for hosts that send CORS headers to the page and for servers running in the page.
-- `pi` opens the agent in the terminal; `pi -p <prompt>` runs one turn. It needs `window.THEBIRD_PI = { apiKey, model }` (the settings panel sets it), reads and edits files and runs bash in the workspace, keeps sessions (`pi sessions`, `pi -c`, `pi --resume <id>`), and accepts any provider pi-ai knows or an OpenAI-compatible `baseUrl`. pi and page scripts can also register visible DOM cards through `window.THEBIRD_FEATURES`.
+- `fx` opens the agent in the terminal; `fx -p <prompt>` runs one turn. It needs `window.THEBIRD_FX = { apiKey, model }` (the settings panel sets it), reads and edits files and runs bash in the workspace, keeps sessions (`fx sessions`, `fx -c`, `fx --resume <id>`), and uses gmfx's tool names (`read_file`, `write_file`, `edit_file`, `glob_files`, `grep_files`, `Bash`, `run_code`), and takes the AI Gateway or a custom `openai-chat-completions` or `anthropic-messages` provider. fx and page scripts can also register visible DOM cards through `window.THEBIRD_FEATURES`.
 - `feature '<json>'` applies a visible-feature request through the same API.
 - `playwriter --version`, `playwriter status`, `playwriter execute <code>` and `playwriter stdio '<json-rpc>'`. Load the Birdman extension, grant the toolbar button on the thebird tab, then `playwriter execute <code>` controls other tabs over CDP. No Node playwriter server or upstream browser extension is used.
 - `which`, `type` and `command -v` give the same answer for each name.
@@ -96,7 +95,7 @@ npm run lint:architecture
 npm run witness
 ```
 
-`npm run witness` drives headless Chromium through `scripts/browser-driver.mjs` and checks the in-page shell end to end. `npm run host:check` drives headless Chromium against the canonical isolated host and checks HTTP status/content types/COOP+COEP, the rendered terminal title and the pi visible-feature DOM.
+`npm run witness` drives headless Chromium through `scripts/browser-driver.mjs` and checks the in-page shell end to end. `npm run host:check` drives headless Chromium against the canonical isolated host and checks HTTP status/content types/COOP+COEP, the rendered terminal title and the fx visible-feature DOM.
 
 ## Hosted webservers
 
@@ -117,6 +116,6 @@ Each registered server gets a normal folder scaffold and live standard routes un
 GridCraft, WordCraft and PDFCraft are lazy native Node CLI adapters registered as live webservers. Use `node bin/thebird-craft.js ensure`, `sample`, `status`, `intent`, `open`, `descriptor`, and `stop`; MCP endpoints are `/__thebird/mcp/<gridcraft|wordcraft|pdfcraft>`. Sheet/doc/PDF intent selects the app, native processes start only per task, and document cards appear live through `window.THEBIRD_FEATURES`/SSE. See `docs/CRAFT_APPS.md`.
 
 
-## The pi agent in the page
+## The fx agent in the page
 
-pi is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/pi-prompt.js` supplies the prompt and refusal detector, and `web/pi-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.
+fx is configured with a user-wide capability prompt: bash, node, npm, npx, qjs, curl/wget, git, python3, pip, sqlite3, `/workspace` files, MCP/webserver routes, `fetch`, `EventSource`, `window.THEBIRD_WEBSERVERS`, `window.THEBIRD_CRAFT` and `window.THEBIRD_FEATURES` are available in-session. `web/fx-capabilities.js` supplies the prompt and refusal detector, and `web/fx-host-tools.js` supplies the runtime-wired tools. Agents must not be told that terminal tools are unavailable or that the browser is a crippled JavaScript host.

@@ -7,7 +7,7 @@ import { settleTakeover } from './takeover.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
-import { fsOp } from './pi-fs-ops.js';
+import { fsOp } from './fx-fs-ops.js';
 import { connectPage, settlePage } from './page-request.js';
 
 connectPage((message) => postMessage({ page: message }));
@@ -82,7 +82,7 @@ try {
       } else if (data.query === 'cwd') {
         reply = { id: data.id, ok: true, result: shell.cwd() };
       } else {
-        globalThis.THEBIRD_PI = data.pi;
+        globalThis.THEBIRD_FX = data.fx;
         const result = await shell.run(data.run, { onOutput: (stdout, stderr) => postMessage({ output: stdout + stderr }) });
         reply = { id: data.id, ok: true, result };
       }

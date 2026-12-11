@@ -13,12 +13,12 @@ group('startup-quiet', async () => {
       seen.notices = await evaluate('JSON.stringify(window.__notices)');
       seen.toggle = await evaluate("document.getElementById('features-toggle')?.textContent ?? null");
       seen.visibleCards = await evaluate("[...document.querySelectorAll('#features > *')].filter((card) => card.offsetParent !== null).length");
-      seen.defaults = await evaluate("JSON.stringify(['apiKey', 'model', 'baseUrl'].map((k) => typeof globalThis.THEBIRD_PI?.[k]))");
+      seen.defaults = await evaluate("JSON.stringify(['apiKey', 'model', 'baseUrl'].map((k) => typeof globalThis.THEBIRD_FX?.[k]))");
     },
   });
   const lines = (seen.terminal ?? '').split('\n').filter((line) => line.trim() !== '');
   check('cold load prints only the prompt in the terminal', lines.length === 1 && /^thebird .*> $/.test(lines[0]), JSON.stringify(lines));
   check('cold load writes no console warning or error', seen.notices === '[]', seen.notices);
   check('the feature cards stay folded into the Features toggle, which shows the count', seen.visibleCards === 0 && /^Features \(\d+\)$/.test(seen.toggle ?? ''), JSON.stringify({ visible: seen.visibleCards, toggle: seen.toggle }));
-  check('THEBIRD_PI has the settings fields apiKey, model and baseUrl, empty by default', seen.defaults === '["string","string","string"]', seen.defaults);
+  check('THEBIRD_FX has the settings fields apiKey, model and baseUrl, empty by default', seen.defaults === '["string","string","string"]', seen.defaults);
 });

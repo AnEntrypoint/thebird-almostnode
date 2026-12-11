@@ -7,7 +7,7 @@ export function createPageAsk() {
       const dialog = document.createElement('div');
       dialog.id = 'thebird-ask';
       const label = document.createElement('label');
-      label.textContent = question || 'pi asks';
+      label.textContent = question || 'fx asks';
       const input = document.createElement('input');
       const send = document.createElement('button');
       send.type = 'button';

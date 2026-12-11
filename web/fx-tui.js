@@ -1,12 +1,11 @@
-import { createPiSession } from './pi-agent.js';
-import { modelLabel, piSettings, resolveModel } from './pi-model.js';
-import { publishPiStatus } from './pi-status.js';
-import { getModels } from './vendor/pi/pi.js';
+import { createFxSession } from './fx-agent.js';
+import { EFFORTS, fxSettings, listModels, modelLabel } from './fx-provider.js';
+import { publishFxStatus } from './fx-status.js';
 
-const HISTORY_KEY = 'thebird.pi.history';
+const HISTORY_KEY = 'thebird.fx.history';
 const HISTORY_LIMIT = 200;
 const PREVIEW_LINES = 8;
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+const THINKING_LEVELS = EFFORTS;
 const PROMPT = '\x1b[1;32m>\x1b[0m ';
 const PROMPT_WIDTH = 2;
 
@@ -35,15 +34,15 @@ const saveHistory = (history) => {
 
 const HELP_LINES = [
   ['/help', 'this list'],
-  ['/model [provider/id]', 'show or switch the model; /model list shows the provider catalogue'],
-  ['/thinking <level>', `reasoning effort: ${THINKING_LEVELS.join(', ')}`],
+  ['/model [id]', 'show or switch the model; /model list shows the AI Gateway catalogue'],
+  ['/effort <level>', `reasoning effort: ${THINKING_LEVELS.join(', ')}`],
   ['/new', 'start a fresh session'],
   ['/sessions', 'list saved sessions'],
   ['/resume <id|n>', 'continue a saved session'],
   ['/session', 'show the session id and model'],
   ['/tools', 'list the tools the agent can call'],
   ['/clear', 'clear the screen'],
-  ['/exit', 'leave pi (Ctrl-D on an empty line does the same)'],
+  ['/exit', 'leave fx (Ctrl-D on an empty line does the same)'],
 ];
 
 const KEYS = {
@@ -80,9 +79,8 @@ const tokens = (data) => {
   return out;
 };
 
-const previewOf = (result) => {
-  const parts = Array.isArray(result?.content) ? result.content : [];
-  const text = parts.filter((part) => part.type === 'text').map((part) => part.text).join('');
+const previewOf = (content) => {
+  const text = typeof content === 'string' ? content : '';
   const lines = text.replace(/\s+$/, '').split('\n');
   const shown = lines.slice(0, PREVIEW_LINES).map((line) => `  ${line.slice(0, 200)}`);
   if (lines.length > PREVIEW_LINES) shown.push(`  … ${lines.length - PREVIEW_LINES} more lines`);
@@ -91,25 +89,25 @@ const previewOf = (result) => {
 
 const toolLine = (name, args) => {
   const value = args ?? {};
-  const detail = value.command ?? value.path ?? value.question ?? value.dir ?? value.id ?? '';
+  const detail = value.command ?? value.path ?? value.pattern ?? value.question ?? value.dir ?? value.id ?? '';
   return `${style.cyan('●')} ${style.bold(name)}${detail ? ` ${style.dim(String(detail).replace(/\s+/g, ' ').slice(0, 160))}` : ''}`;
 };
 
 let active = null;
 
-export const feedPiTui = (data) => {
+export const feedFxTui = (data) => {
   if (!active) return false;
   active.feed(data);
   return true;
 };
 
-export const interruptPiTui = () => {
+export const interruptFxTui = () => {
   if (!active) return false;
   active.interrupt();
   return true;
 };
 
-export async function runPiTui(term, { settings = piSettings(), resume = null, initial = '' } = {}, host) {
+export async function runFxTui(term, { settings = fxSettings(), resume = null, initial = '' } = {}, host) {
   const write = (text) => term.write(text);
   const line = (text = '') => write(`${text}\r\n`);
   const history = loadHistory();
@@ -158,43 +156,44 @@ export async function runPiTui(term, { settings = piSettings(), resume = null, i
   const info = (text) => line(style.dim(text));
 
   const header = () => {
-    line(`${style.bold('pi')} ${style.dim(`· ${modelLabel(session.model())} · session ${session.id}${session.resumed ? ' (resumed)' : ''}`)}`);
+    line(`${style.bold('fx')} ${style.dim(`· ${modelLabel(session.model())} · session ${session.id}${session.resumed ? ' (resumed)' : ''}`)}`);
     line(style.dim('Enter sends · Ctrl-C interrupts · /help lists commands · Ctrl-D exits'));
   };
 
   const onEvent = (event) => {
-    if (event.type === 'message_update') {
-      const inner = event.assistantMessageEvent;
-      if (inner.type === 'text_delta') emit(inner.delta);
-      else if (inner.type === 'thinking_delta') emit(style.dim(inner.delta));
-    } else if (event.type === 'message_end' && event.message.role === 'assistant') {
+    if (event.type === 'text_delta') emit(event.delta);
+    else if (event.type === 'reasoning_delta') emit(style.dim(event.delta));
+    else if (event.type === 'tool_start') {
       ensureLineStart();
-      if (event.message.stopReason === 'error') line(style.red(`error: ${event.message.errorMessage ?? 'the model request failed'}`));
-    } else if (event.type === 'tool_execution_start') {
-      ensureLineStart();
-      line(toolLine(event.toolName, event.args));
-    } else if (event.type === 'tool_execution_end') {
-      const preview = previewOf(event.result);
+      line(toolLine(event.name, event.input));
+    } else if (event.type === 'tool_end') {
+      const preview = previewOf(event.content);
       if (preview) line(event.isError ? style.red(preview) : style.dim(preview));
-    }
+    } else if (event.type === 'user_message') {
+      ensureLineStart();
+      line(style.dim(`steer: ${event.text}`));
+    } else if (event.type === 'turn_end') ensureLineStart();
   };
 
-  const modelCommand = (argument) => {
+  const modelCommand = async (argument) => {
     if (!argument) {
-      info(`model: ${modelLabel(session.model())}  thinking: ${session.agent.state.thinkingLevel}`);
+      info(`model: ${modelLabel(session.model())}  effort: ${session.effort()}`);
       return;
     }
     if (argument === 'list') {
-      const provider = session.model().provider;
-      const catalogue = provider === 'custom' ? [] : getModels(provider);
-      info(catalogue.length ? catalogue.map((entry) => entry.id).join('\n') : 'this provider has no catalogue; type /model <id>');
+      if (session.model().custom) {
+        info('this provider has no catalogue; type /model <id>');
+        return;
+      }
+      const catalogue = await listModels({ apiKey: settings.apiKey }).catch((error) => {
+        info(`the catalogue did not load: ${error.message}`);
+        return [];
+      });
+      if (catalogue.length) info(catalogue.map((entry) => entry.id).join('\n'));
       return;
     }
-    const slash = argument.indexOf('/');
-    const known = getModels(argument.slice(0, Math.max(slash, 0))).length > 0;
-    const next = resolveModel({ ...settings, ...(known ? { provider: argument.slice(0, slash), model: argument.slice(slash + 1) } : { model: argument }) });
-    session.setModel(next);
-    info(`model: ${modelLabel(next)}`);
+    session.setModel(argument);
+    info(`model: ${modelLabel(session.model())}`);
   };
 
   const listSessions = async () => {
@@ -220,15 +219,15 @@ export async function runPiTui(term, { settings = piSettings(), resume = null, i
     } else if (name === 'clear') {
       write('\x1b[2J\x1b[3J\x1b[H');
     } else if (name === 'model') {
-      modelCommand(argument);
-    } else if (name === 'thinking') {
-      if (!THINKING_LEVELS.includes(argument)) info(`thinking is ${session.agent.state.thinkingLevel}; choose ${THINKING_LEVELS.join(', ')}`);
+      await modelCommand(argument);
+    } else if (name === 'effort' || name === 'thinking') {
+      if (!THINKING_LEVELS.includes(argument)) info(`effort is ${session.effort()}; choose ${THINKING_LEVELS.join(', ')}`);
       else {
-        session.setThinking(argument);
-        info(`thinking: ${argument}`);
+        session.setEffort(argument);
+        info(`effort: ${argument}`);
       }
     } else if (name === 'session') {
-      info(`session ${session.id} · ${modelLabel(session.model())} · ${session.agent.state.messages.length} messages`);
+      info(`session ${session.id} · ${modelLabel(session.model())} · ${session.messageCount()} messages`);
     } else if (name === 'sessions') {
       await listSessions();
     } else if (name === 'resume') {
@@ -237,10 +236,10 @@ export async function runPiTui(term, { settings = piSettings(), resume = null, i
       if (!target) info('usage: /resume <id|n> (see /sessions)');
       else {
         await session.resumeSession(target);
-        info(`resumed ${target} (${session.agent.state.messages.length} messages)`);
+        info(`resumed ${target} (${session.messageCount()} messages)`);
       }
     } else if (name === 'tools') {
-      info(session.agent.state.tools.map((tool) => `${tool.name} - ${tool.description.split('. ')[0]}`).join('\n'));
+      info(session.tools().map((tool) => `${tool.name} - ${tool.description.split('. ')[0]}`).join('\n'));
     } else {
       info(`unknown command /${name}; /help lists them`);
     }
@@ -260,7 +259,7 @@ export async function runPiTui(term, { settings = piSettings(), resume = null, i
     try {
       if (text.startsWith('/') && !text.includes('\n')) await command(text);
       else {
-        publishPiStatus({ state: 'running', activity: 'thinking' });
+        publishFxStatus({ state: 'running', activity: 'thinking' });
         await session.prompt(text);
         ensureLineStart();
       }
@@ -377,13 +376,13 @@ export async function runPiTui(term, { settings = piSettings(), resume = null, i
   };
 
   try {
-    session = await createPiSession({ host, settings, resume, onEvent });
+    session = await createFxSession({ host, settings, resume, onEvent });
   } catch (error) {
-    line(style.red(`pi: ${error?.message ?? error}`));
+    line(style.red(`fx: ${error?.message ?? error}`));
     return 1;
   }
   active = { feed, interrupt };
-  publishPiStatus({ cols: term.cols, rows: term.rows, exitCode: null });
+  publishFxStatus({ cols: term.cols, rows: term.rows, exitCode: null });
   write('\x1b[?2004h');
   header();
   line();
@@ -398,6 +397,6 @@ export async function runPiTui(term, { settings = piSettings(), resume = null, i
     active = null;
     write('\x1b[?2004l');
     session.close();
-    publishPiStatus({ state: 'idle', activity: null, exitCode: 0 });
+    publishFxStatus({ state: 'idle', activity: null, exitCode: 0 });
   }
 }

@@ -1,4 +1,4 @@
-const STORE = 'thebird.pi';
+const STORE = 'thebird.fx';
 const FIELDS = [
   { name: 'apiKey', label: 'API key', type: 'password' },
   { name: 'model', label: 'Model', type: 'text' },
@@ -15,12 +15,12 @@ const readStored = () => {
   }
 };
 
-const livePi = () => ({ ...readStored(), ...(globalThis.THEBIRD_PI && typeof globalThis.THEBIRD_PI === 'object' ? globalThis.THEBIRD_PI : {}) });
+const livePi = () => ({ ...readStored(), ...(globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {}) });
 
 export const maskKey = (key) => (typeof key === 'string' && key ? '\u2022'.repeat(Math.max(0, key.length - 4)) + key.slice(-4) : 'not set');
 
 export const applyPi = (patch) => {
-  const current = globalThis.THEBIRD_PI && typeof globalThis.THEBIRD_PI === 'object' ? globalThis.THEBIRD_PI : {};
+  const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
   const stored = { ...readStored(), ...patch };
   for (const field of FIELDS) if (!stored[field.name]) delete stored[field.name];
   localStorage.setItem(STORE, JSON.stringify(stored));
@@ -28,13 +28,13 @@ export const applyPi = (patch) => {
     field.name,
     field.name in patch ? String(patch[field.name] ?? '') : (stored[field.name] ?? current[field.name] ?? ''),
   ]));
-  globalThis.THEBIRD_PI = { ...current, ...next };
-  return globalThis.THEBIRD_PI;
+  globalThis.THEBIRD_FX = { ...current, ...next };
+  return globalThis.THEBIRD_FX;
 };
 
 export const restorePi = () => {
-  const current = globalThis.THEBIRD_PI && typeof globalThis.THEBIRD_PI === 'object' ? globalThis.THEBIRD_PI : {};
-  globalThis.THEBIRD_PI = { apiKey: '', model: '', provider: '', baseUrl: '', ...current };
+  const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
+  globalThis.THEBIRD_FX = { apiKey: '', model: '', provider: '', baseUrl: '', ...current };
   return applyPi({});
 };
 
@@ -132,13 +132,13 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
     const next = applyPi({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim() });
-    status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next pi call uses it.`;
+    status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next fx call uses it.`;
     close();
   });
 
   doc.body.append(toggle, featuresToggle, panel);
   globalThis.THEBIRD_SETTINGS = {
-    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_PI?.apiKey), model: globalThis.THEBIRD_PI?.model ?? null, provider: globalThis.THEBIRD_PI?.provider ?? null, baseUrl: globalThis.THEBIRD_PI?.baseUrl ?? null }),
+    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_FX?.apiKey), model: globalThis.THEBIRD_FX?.model ?? null, provider: globalThis.THEBIRD_FX?.provider ?? null, baseUrl: globalThis.THEBIRD_FX?.baseUrl ?? null }),
     save: (patch) => applyPi(patch),
   };
   return { panel, status };
