@@ -2,6 +2,7 @@ import { createFxEngine } from './fx-engine.js';
 import { fxSettings, modelLabel, requireApiKey } from './fx-provider.js';
 import { THEBIRD_FX_SYSTEM_PROMPT } from './fx-capabilities.js';
 import { createFxHostTools } from './fx-host-tools.js';
+import { createInstructionContext } from './fx-instructions.js';
 import { createSessionStore } from './fx-session.js';
 import { publishFxStatus } from './fx-status.js';
 
@@ -10,27 +11,31 @@ export const lastAssistantText = (messages) => {
   return last ? last.text.trim() : '';
 };
 
-const engineOptions = (settings, tools, extra = {}) => {
+const engineOptions = (settings, tools, instructions, extra = {}) => {
   const provider = settings.baseUrl || settings.provider ? { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models } : undefined;
   return {
     apiKey: settings.apiKey,
     model: { id: settings.model || undefined, effort: settings.effort },
     instructions: THEBIRD_FX_SYSTEM_PROMPT,
     tools,
+    contextMessages: () => instructions.contextMessages(),
+    afterTools: (calls) => instructions.scopedRules(calls),
     ...(provider && provider.baseUrl ? { gatewayChatUrl: provider.baseUrl, provider } : {}),
     ...extra,
   };
 };
 
-export const createFxSession = async ({ host, settings = fxSettings(), resume = null, onEvent = () => {}, tools } = {}) => {
+export const createFxSession = async ({ host, settings = fxSettings(), resume = null, onEvent = () => {}, tools, interactive = true, permissionMode = 'yolo' } = {}) => {
   requireApiKey(settings);
   const store = createSessionStore(host);
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
-  const hostTools = tools ?? createFxHostTools(host);
+  const hostTools = tools ?? createFxHostTools(interactive ? host : { ...host, ask: undefined });
   let id = record?.id ?? store.newId();
   let current = { ...settings };
+  const freshInstructions = () => createInstructionContext({ fsOp: host?.fsOp, localState: host?.localState, interactive, permissionMode });
+  let instructions = freshInstructions();
   const build = (messages) => {
-    const next = createFxEngine(engineOptions(current, hostTools, { sessionId: id }));
+    const next = createFxEngine(engineOptions(current, hostTools, instructions, { sessionId: id }));
     next.setMessages(messages);
     return next;
   };
@@ -77,12 +82,14 @@ export const createFxSession = async ({ host, settings = fxSettings(), resume = 
     abort: () => active?.cancel(),
     reset() {
       id = store.newId();
+      instructions = freshInstructions();
       engine = build([]);
       this.engine = engine;
     },
     async resumeSession(next) {
       const loaded = await store.load(next);
       id = loaded.id;
+      instructions = freshInstructions();
       engine = build(loaded.messages);
       this.engine = engine;
       return loaded;

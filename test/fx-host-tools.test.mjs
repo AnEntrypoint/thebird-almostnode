@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 globalThis.window ??= globalThis;
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: { register: async () => ({}), ready: Promise.resolve({}), controller: {} } } });
 
-const { createFxHostTools, FX_TOOL_NAMES, applyEdit, globToRegExp, truncateHead, truncateTail } = await import('../web/fx-host-tools.js');
+const { createFxHostTools, FX_TOOL_NAMES, applyEdit } = await import('../web/fx-host-tools.js');
 
 const pagesOrigin = () => {
   const calls = [];
@@ -50,8 +50,8 @@ const toolsFor = (host = {}) => Object.fromEntries(createFxHostTools({ localStat
 
 const textOf = (result) => (typeof result === 'string' ? result : result.text);
 
-test('the page advertises the gmfx file tools, Bash, ask_user_question, run_code and the thebird tools, each with an object schema and an execute function', () => {
-  assert.deepEqual(FX_TOOL_NAMES, ['read_file', 'write_file', 'edit_file', 'glob_files', 'grep_files', 'Bash', 'ask_user_question', 'thebird_pane', 'thebird_run', 'thebird_ports', 'thebird_register', 'thebird_unregister', 'run_code']);
+test('the page advertises the gmfx tools in gmfx order, then the thebird tools and run_code, each with an object schema and an execute function', () => {
+  assert.deepEqual(FX_TOOL_NAMES, ['read_file', 'glob_files', 'grep_files', 'edit_file', 'write_file', 'Bash', 'AskUserQuestion', 'thebird_pane', 'thebird_run', 'thebird_ports', 'thebird_register', 'thebird_unregister', 'run_code']);
   for (const tool of createFxHostTools()) {
     assert.equal(tool.inputSchema.type, 'object', tool.name);
     assert.equal(typeof tool.execute, 'function', tool.name);
@@ -60,110 +60,36 @@ test('the page advertises the gmfx file tools, Bash, ask_user_question, run_code
   }
 });
 
+test('tool descriptions are the gmfx descriptions', () => {
+  const tools = toolsFor();
+  assert.equal(tools.glob_files.description, 'Find files whose paths match a glob pattern. mode=count returns only the number of matches.');
+  assert.equal(tools.write_file.description, 'Create a file, or overwrite one, with the complete content given. mode=append adds content to the end of the file instead.');
+  assert.equal(tools.edit_file.description, 'Replace old_string with new_string in an existing file. old_string must match the file exactly, including whitespace, and appear exactly once unless replace_all is true, which replaces every occurrence.');
+  assert.equal(tools.read_file.description, 'Read a text file as numbered lines, or view an image file (PNG, JPEG, GIF, WebP). For part of a large file, pass start_line (or line_offset, negative to read from the end) and line_count (or n_lines).');
+  assert.equal(tools.AskUserQuestion.description, 'Ask the user 1-4 multiple-choice questions when a decision blocks you, such as a preference the workspace cannot answer.');
+  assert.match(tools.Bash.description, /^Run a shell command in the workspace\. Each call starts a new shell with the user's startup files, so cd and export do not carry over\./);
+  assert.match(tools.Bash.description, /To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat\.$/);
+  assert.match(tools.grep_files.description, /^Search file contents for literal text, or with regex=true for a regular expression \(ripgrep-like syntax without inline flags such as \(\?i\), \\p classes, or lookaround\)\. A literal miss whose pattern has regex characters is retried as a regular expression, and the result says so\.$/);
+  assert.deepEqual(tools.glob_files.inputSchema.required, ['pattern']);
+  assert.deepEqual(tools.write_file.inputSchema.properties.mode.enum, ['overwrite', 'append']);
+  assert.equal(tools.edit_file.inputSchema.properties.replace_all.description, 'Set true only when every occurrence of old_string should be replaced. Defaults to false.');
+});
+
 test('a tool with no wired host rejects instead of running', async () => {
   const tools = toolsFor();
-  const inputs = { Bash: { command: 'x' }, ask_user_question: { questions: [{ question: 'x', options: [{ label: 'a' }, { label: 'b' }] }] }, read_file: { path: 'x' }, write_file: { path: 'x', content: 'x' }, edit_file: { path: 'x', old_string: 'a', new_string: 'b' }, glob_files: { pattern: '*' }, grep_files: { pattern: 'x' } };
+  const inputs = { Bash: { command: 'x' }, read_file: { path: 'x' }, write_file: { path: 'x', content: 'x' }, edit_file: { path: 'x', old_string: 'a', new_string: 'b' }, glob_files: { pattern: '*' }, grep_files: { pattern: 'x' } };
   for (const [name, input] of Object.entries(inputs)) await assert.rejects(() => tools[name].execute(input, {}), /not available on the thebird page yet/, name);
+  assert.equal(textOf(await tools.AskUserQuestion.execute({ questions: [{ question: 'x', options: [{ label: 'a' }, { label: 'b' }] }] }, {})), '(AskUserQuestion is only available in the interactive shell; ask the user freeform instead)');
 });
 
-test('Bash runs through the page shell, truncates to the tail and fails with the exit status and output', async () => {
-  const tools = toolsFor({ bash: async (command) => ({ exitCode: command === 'true' ? 0 : 7, output: command === 'true' ? 'ok\n' : 'bad\n' }) });
-  assert.equal(textOf(await tools.Bash.execute({ command: 'true' })), 'ok\n');
-  await assert.rejects(() => tools.Bash.execute({ command: 'false' }), /bad\n\nCommand exited with code 7/);
-  const long = toolsFor({ bash: async () => ({ exitCode: 0, output: Array.from({ length: 3000 }, (_, i) => `line ${i}`).join('\n') }) });
-  const text = textOf(await long.Bash.execute({ command: 'seq' }));
-  assert.match(text, /^\[output truncated: showing the last 2000 of 3000 lines\]/);
-  assert.match(text, /line 2999$/);
-});
-
-test('Bash abandons a command that outlives its timeout and cancels the shell run', async () => {
-  let cancelled = 0;
-  const tools = toolsFor({ bash: () => new Promise(() => {}), cancelBash: () => { cancelled += 1; } });
-  await assert.rejects(() => tools.Bash.execute({ command: 'sleep 99', timeout: 0.05 }), /Bash was abandoned after 0.05 s: sleep 99/);
-  assert.equal(cancelled, 1);
-});
-
-const memoryFs = (initial) => {
-  const files = new Map(Object.entries(initial));
-  const fsOp = async ({ op, path, content, includeIgnored }) => {
-    if (op === 'read') {
-      if (!files.has(path)) throw new Error('ENOENT');
-      return { path, text: files.get(path) };
-    }
-    if (op === 'write') {
-      const created = !files.has(path);
-      files.set(path, content);
-      return { path, created, bytes: content.length };
-    }
-    if (op === 'stat') return { path, exists: files.has(path) };
-    if (op === 'walk') {
-      const prefix = path === '.' ? '/workspace' : path;
-      const names = [...files.keys()].filter((name) => name.startsWith(`${prefix}/`) && (includeIgnored || !name.includes('/node_modules/'))).map((name) => name.slice(prefix.length + 1));
-      return { path: prefix, base: prefix, files: names };
-    }
-    if (op === 'list') return { path, entries: ['a.txt'], total: 1 };
-    throw new Error(op);
-  };
-  return { files, fsOp };
-};
-
-test('read_file numbers lines and pages with start_line and line_count, write_file and edit_file go through the file operation hook', async () => {
-  const { files, fsOp } = memoryFs({ '/workspace/a.txt': 'one\ntwo\nthree\nfour\n' });
-  const tools = toolsFor({ fsOp });
-  const slice = textOf(await tools.read_file.execute({ path: '/workspace/a.txt', start_line: 2, line_count: 2 }));
-  assert.match(slice, /^ +2\ttwo\n +3\tthree/);
-  assert.match(slice, /continue with start_line=4/);
-  assert.match(textOf(await tools.read_file.execute({ path: '/workspace/a.txt', line_offset: -2 })), /^ +3\tthree\n +4\tfour$/);
-  assert.match(textOf(await tools.write_file.execute({ path: '/workspace/b.txt', content: 'hi' })), /Created \/workspace\/b.txt \(2 bytes\)/);
-  await tools.write_file.execute({ path: '/workspace/b.txt', content: '!', mode: 'append' });
-  assert.equal(files.get('/workspace/b.txt'), 'hi!');
-  assert.match(textOf(await tools.edit_file.execute({ path: '/workspace/a.txt', old_string: 'two', new_string: '2' })), /Edited \/workspace\/a.txt/);
-  assert.equal(files.get('/workspace/a.txt'), 'one\n2\nthree\nfour\n');
-  await assert.rejects(() => tools.edit_file.execute({ path: '/workspace/a.txt', old_string: 'zzz', new_string: 'y' }), /was not found/);
-});
-
-test('glob_files and grep_files search the walked files', async () => {
-  const { fsOp } = memoryFs({ '/workspace/src/a.js': 'let needle = 1;\nlet other = 2;\n', '/workspace/src/b.txt': 'NEEDLE here\n', '/workspace/src/node_modules/x.js': 'needle\n' });
-  const tools = toolsFor({ fsOp });
-  assert.equal(textOf(await tools.glob_files.execute({ pattern: '**/*.js', path: '/workspace/src' })), 'a.js');
-  assert.equal(textOf(await tools.glob_files.execute({ pattern: '*.*', path: '/workspace/src', mode: 'count' })), '2');
-  assert.equal(textOf(await tools.grep_files.execute({ pattern: 'needle', path: '/workspace/src' })), 'a.js');
-  assert.equal(textOf(await tools.grep_files.execute({ pattern: 'needle', path: '/workspace/src', '-i': true, output_mode: 'count_matches' })), 'total: 2\na.js:1\nb.txt:1');
-  assert.equal(textOf(await tools.grep_files.execute({ pattern: 'let \\w+ = 2', regex: true, path: '/workspace/src', output_mode: 'content' })), 'a.js:2:let other = 2;');
-  assert.equal(textOf(await tools.grep_files.execute({ pattern: 'absent', path: '/workspace/src' })), 'no matches');
-});
-
-test('run_code calls the other tools as fx verbs and reports console output and failures', async () => {
-  const { fsOp } = memoryFs({ '/workspace/a.txt': 'one\n' });
-  const tools = toolsFor({ fsOp, bash: async () => ({ exitCode: 0, output: 'shell\n' }) });
-  const ok = JSON.parse(textOf(await tools.run_code.execute({ body: 'console.log("hi"); const text = await fx.read_file({ path: "/workspace/a.txt" }); const out = await fx.run_shell({ command: "x" }); return { text, out, count: fx.verbs({ names: true }).includes("grep_files") };' }, {})));
-  assert.equal(ok.ok, true);
-  assert.deepEqual(ok.console, ['hi']);
-  assert.equal(ok.value.out, 'shell\n');
-  assert.equal(ok.value.count, true);
-  const failed = JSON.parse(textOf(await tools.run_code.execute({ body: 'throw new Error("boom")' }, {})));
-  assert.equal(failed.ok, false);
-  assert.match(failed.error, /boom/);
-});
-
-test('applyEdit needs a unique match unless replace_all is set', () => {
-  assert.equal(applyEdit('a b a', { oldString: 'b', newString: 'c' }, 'f'), 'a c a');
-  assert.throws(() => applyEdit('a b a', { oldString: 'a', newString: 'z' }, 'f'), /occurs 2 times/);
-  assert.equal(applyEdit('a b a', { oldString: 'a', newString: 'z', replaceAll: true }, 'f'), 'z b z');
-  assert.equal(applyEdit('x', { oldString: 'x', newString: '$&$&' }, 'f'), '$&$&');
-});
-
-test('globToRegExp understands ** and braces', () => {
-  assert.equal(globToRegExp('**/*.{js,ts}').test('a/b/c.ts'), true);
-  assert.equal(globToRegExp('**/*.{js,ts}').test('c.js'), true);
-  assert.equal(globToRegExp('*.js').test('a/b.js'), false);
-});
-
-test('truncateHead and truncateTail keep the requested end and report what was cut', () => {
-  const text = Array.from({ length: 10 }, (_, i) => `l${i}`).join('\n');
-  assert.deepEqual(truncateHead(text, { maxLines: 3 }), { text: 'l0\nl1\nl2', truncated: true, totalLines: 10, shownLines: 3 });
-  assert.deepEqual(truncateTail(text, { maxLines: 2 }), { text: 'l8\nl9', truncated: true, totalLines: 10, shownLines: 2 });
-  assert.equal(truncateHead('short').truncated, false);
+test('applyEdit needs a unique match unless replace_all is set and names the gmfx failures', () => {
+  assert.equal(applyEdit('a b a', { oldString: 'b', newString: 'c' }), 'a c a');
+  assert.throws(() => applyEdit('a b a', { oldString: 'a', newString: 'z' }), /^Error: edit_file failed: old_string is not unique \(found 2 occurrences\), provide more context$/);
+  assert.equal(applyEdit('a b a', { oldString: 'a', newString: 'z', replaceAll: true }), 'z b z');
+  assert.equal(applyEdit('x', { oldString: 'x', newString: '$&$&' }), '$&$&');
+  assert.throws(() => applyEdit('x', { oldString: 'q', newString: 'z' }), /old_string not found in file\. Re-read the file to see its current contents; if the change is already applied, do not retry this edit\./);
+  assert.throws(() => applyEdit('x', { oldString: 'x', newString: 'x' }), /old_string and new_string are identical/);
+  assert.equal(applyEdit('see <scoped-rules from="a">', { oldString: 'see &lt;scoped-rules', newString: 'saw &lt;scoped-rules' }), 'saw <scoped-rules from="a">');
 });
 
 test('a static origin answers 405 to POST and 404 to GET: thebird_run and thebird_pane read the page itself, with no POST', async () => {

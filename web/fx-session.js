@@ -1,11 +1,26 @@
 const ROOT = '/workspace/.fx/sessions';
 
-const newId = () => `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${Math.random().toString(36).slice(2, 6)}`;
+const uuid = () => {
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  const bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+export const newId = () => `session_${uuid()}`;
+
+export const validateSessionId = (id) => {
+  const text = String(id ?? '');
+  if (text.length === 0 || text.length > 255 || text === '.' || text === '..' || text.toLowerCase() === 'v2' || !/^[A-Za-z0-9._-]+$/.test(text)) throw new Error(`fx: invalid session id "${text}"`);
+  return text;
+};
 
 const jsonOf = (value) => JSON.stringify(value);
 
 export const createSessionStore = (host) => {
-  const path = (id) => `${ROOT}/${id}.json`;
+  const path = (id) => `${ROOT}/${validateSessionId(id)}.json`;
   return {
     newId,
     async save({ id, model, messages }) {
@@ -21,7 +36,7 @@ export const createSessionStore = (host) => {
       const exists = await host.fsOp({ op: 'exists', path: ROOT });
       if (!exists.exists) return [];
       const { entries } = await host.fsOp({ op: 'list', path: ROOT });
-      const names = entries.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort().reverse();
+      const names = entries.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5));
       const records = [];
       for (const id of names) {
         try {
@@ -31,7 +46,7 @@ export const createSessionStore = (host) => {
           records.push({ id, updatedAt: record.updatedAt, model: record.model, turns: record.messages.filter((message) => message.role === 'user').length, title: text.replace(/\s+/g, ' ').slice(0, 60) });
         } catch {}
       }
-      return records;
+      return records.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || (a.id < b.id ? 1 : -1));
     },
     async latest() {
       return (await this.list())[0] ?? null;

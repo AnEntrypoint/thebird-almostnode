@@ -6,8 +6,17 @@ export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
 const GATEWAY_HOSTS = new Set(['ai-gateway.vercel.sh']);
 const MAX_OUTPUT_TOKENS = 16384;
-const RETRY_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
+const RETRY_BASE_DELAY_MS = 150;
+const RETRY_AFTER_MAX_MS = 5000;
 const MAX_ATTEMPTS = 3;
+
+const isRetryableStatus = (status) => status === 429 || (status >= 500 && status <= 599 && status !== 501 && status !== 505);
+
+const retryDelayMs = (response, attempt) => {
+  const raw = response.headers.get('retry-after')?.trim() ?? '';
+  if (/^\d+$/.test(raw)) return Math.min(Number(raw) * 1000, RETRY_AFTER_MAX_MS);
+  return attempt * RETRY_BASE_DELAY_MS;
+};
 
 export const fxSettings = (value = globalThis.THEBIRD_FX) => {
   const source = value && typeof value === 'object' ? value : {};
@@ -73,6 +82,19 @@ const toolsOf = (tools, protocol) => tools.map((tool) => (protocol === 'anthropi
   ? { name: tool.name, description: tool.description, input_schema: tool.inputSchema }
   : { type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }));
 
+const PORTABLE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+const portableId = (id) => {
+  if (PORTABLE_ID.test(id)) return id;
+  let high = 0x811c9dc5;
+  let low = 0x01000193;
+  for (let at = 0; at < id.length; at++) {
+    high = Math.imul(high ^ id.charCodeAt(at), 16777619) >>> 0;
+    low = Math.imul(low + id.charCodeAt(at), 2246822519) >>> 0;
+  }
+  return `call_${high.toString(16).padStart(8, '0')}${low.toString(16).padStart(8, '0')}`;
+};
+
 const argumentsOf = (text) => {
   if (!text) return {};
   try {
@@ -91,9 +113,9 @@ const chatMessages = (system, messages) => {
       out.push({
         role: 'assistant',
         content: message.text || null,
-        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) } })) } : {}),
+        ...(calls.length ? { tool_calls: calls.map((call) => ({ id: portableId(call.id), type: 'function', function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) } })) } : {}),
       });
-    } else out.push({ role: 'tool', tool_call_id: message.id, content: message.content });
+    } else out.push({ role: 'tool', tool_call_id: portableId(message.id), content: message.content });
   }
   return out;
 };
@@ -109,8 +131,8 @@ const anthropicMessages = (messages) => {
     if (message.role === 'user') push('user', { type: 'text', text: message.content });
     else if (message.role === 'assistant') {
       if (message.text) push('assistant', { type: 'text', text: message.text });
-      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: call.id, name: call.name, input: call.input ?? {} });
-    } else push('user', { type: 'tool_result', tool_use_id: message.id, content: message.content, ...(message.isError ? { is_error: true } : {}) });
+      for (const call of message.toolCalls ?? []) push('assistant', { type: 'tool_use', id: portableId(call.id), name: call.name, input: call.input ?? {} });
+    } else push('user', { type: 'tool_result', tool_use_id: portableId(message.id), content: message.content, ...(message.isError ? { is_error: true } : {}) });
   }
   return out;
 };
@@ -127,7 +149,7 @@ export const requestBody = ({ provider, system, messages, tools, effort }) => {
     model: provider.model,
     messages: chatMessages(system, messages),
     ...(tools.length ? { tools: toolsOf(tools, provider.protocol), tool_choice: 'auto' } : {}),
-    max_tokens: provider.models[provider.model]?.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+    ...(provider.models[provider.model]?.maxOutputTokens ? { max_tokens: provider.models[provider.model].maxOutputTokens } : {}),
     ...(level ? { reasoning_effort: level } : {}),
     stream: true,
     stream_options: { include_usage: true },
@@ -258,7 +280,7 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < MAX_ATTEMPTS) {
         onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
-        await sleep(400 * attempt, signal);
+        await sleep(attempt * RETRY_BASE_DELAY_MS, signal);
         continue;
       }
       throw failure;
@@ -268,9 +290,9 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
       const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
       failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       failure.status = response.status;
-      if (RETRY_STATUSES.has(response.status) && attempt < MAX_ATTEMPTS) {
+      if (isRetryableStatus(response.status) && attempt < MAX_ATTEMPTS) {
         onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
-        await sleep(600 * attempt, signal);
+        await sleep(retryDelayMs(response, attempt), signal);
         continue;
       }
       throw failure;

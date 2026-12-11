@@ -84,7 +84,7 @@ test('a failing tool and an unknown tool become error results, not a failed turn
   assert.equal(ends[0].isError, true);
   assert.equal(ends[0].content, 'nope');
   assert.equal(ends[1].isError, true);
-  assert.match(ends[1].content, /unknown tool "missing"/);
+  assert.equal(ends[1].content, 'unknown tool: missing');
 });
 
 test('a custom provider speaks chat completions at baseUrl without an AI Gateway key', async () => {
@@ -182,4 +182,110 @@ test('a network failure names the host and the likely cause without the key', as
   const engine = createFxEngine({ apiKey: 'sk-secret', fetch: async () => { throw new TypeError('Failed to fetch sk-secret'); } });
   const turn = engine.prompt('x');
   await assert.rejects(() => collect(turn), (error) => /ai-gateway\.vercel\.sh/.test(error.message) && /API key/.test(error.message) && !error.message.includes('sk-secret'));
+});
+
+test('an invalid JSON argument string and an empty tool failure use gmfx wording', async () => {
+  const silent = { name: 'silent', description: 'x', inputSchema: { type: 'object' }, idempotent: true, execute: async () => { throw new Error(''); } };
+  const badArgs = sse([
+    chunk({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: 'a', type: 'function', function: { name: 'echo', arguments: '{"text":' } }] }),
+    chunk({}, 'tool_calls'),
+    '[DONE]',
+  ]);
+  const { fetch } = scripted([badArgs, chatTool('silent', {}, 'b'), chatReply('ok')]);
+  const events = await collect(createFxEngine({ apiKey: 'k', tools: [echo, silent], fetch }).prompt('go'));
+  const ends = events.filter((event) => event.type === 'tool_end');
+  assert.equal(ends[0].content, 'echo arguments must be valid JSON');
+  assert.equal(ends[0].isError, true);
+  assert.equal(ends[1].content, 'Tool silent failed without a message');
+});
+
+test('tool results escape the tags the runtime carries, as gmfx does', async () => {
+  const leaky = { name: 'leaky', description: 'x', inputSchema: { type: 'object' }, idempotent: true, execute: async () => 'a <scoped-rules from="x"> b </fx-context-update> <fx-skill-used> c' };
+  const { fetch, requests } = scripted([chatTool('leaky', {}), chatReply('ok')]);
+  await collect(createFxEngine({ apiKey: 'k', tools: [leaky], fetch }).prompt('go'));
+  assert.equal(requests[1].body.messages.at(-1).content, 'a &lt;scoped-rules from="x"> b &lt;/fx-context-update> &lt;fx-skill-used> c');
+});
+
+test('tools see a session-wide model step number in their context', async () => {
+  const seen = [];
+  const spy = { name: 'spy', description: 'x', inputSchema: { type: 'object' }, idempotent: true, execute: async (input, context) => { seen.push(context.step); return 'ok'; } };
+  const { fetch } = scripted([chatTool('spy', {}, 'a'), chatTool('spy', {}, 'b'), chatReply('done')]);
+  await collect(createFxEngine({ apiKey: 'k', tools: [spy], fetch }).prompt('go'));
+  assert.deepEqual(seen, [1, 2]);
+});
+
+test('contextMessages join the system prompt and the update note joins the user message', async () => {
+  const { fetch, requests } = scripted([chatReply('ok')]);
+  const engine = createFxEngine({ apiKey: 'k', instructions: 'base', fetch, contextMessages: async () => ({ system: ['<fx-turn-context>one</fx-turn-context>', ''], note: '<fx-context-update>changed</fx-context-update>' }) });
+  await collect(engine.prompt('hi'));
+  assert.deepEqual(requests[0].body.messages, [
+    { role: 'system', content: 'base\n\n<fx-turn-context>one</fx-turn-context>' },
+    { role: 'user', content: 'hi\n\n<fx-context-update>changed</fx-context-update>' },
+  ]);
+});
+
+test('contextMessages accepts a plain array', async () => {
+  const { fetch, requests } = scripted([chatReply('ok')]);
+  await collect(createFxEngine({ apiKey: 'k', instructions: 'base', contextMessages: ['extra'], fetch }).prompt('hi'));
+  assert.equal(requests[0].body.messages[0].content, 'base\n\nextra');
+});
+
+test('afterTools text is appended to the last tool result of the step', async () => {
+  const { fetch, requests } = scripted([chatTool('echo', { text: 'abc' }), chatReply('done')]);
+  const seen = [];
+  const engine = createFxEngine({ apiKey: 'k', tools: [echo], fetch, afterTools: async (calls, outcomes) => { seen.push([calls.length, outcomes.length]); return '<scoped-rules from="AGENTS.md" scope="src">rules</scoped-rules>'; } });
+  await collect(engine.prompt('go'));
+  assert.deepEqual(seen, [[1, 1]]);
+  assert.equal(requests[1].body.messages.at(-1).content, 'echo:abc\n\n<scoped-rules from="AGENTS.md" scope="src">rules</scoped-rules>');
+});
+
+test('statuses 429 and 500 to 599 retry except 501 and 505, with Retry-After digits honoured', async () => {
+  for (const [status, retried] of [[429, true], [500, true], [502, true], [599, true], [501, false], [505, false], [400, false], [404, false]]) {
+    let calls = 0;
+    const fetch = async () => (++calls === 1 ? new Response('x', { status, headers: { 'retry-after': '0' } }) : chatReply('ok'));
+    const turn = createFxEngine({ apiKey: 'k', fetch }).prompt('x');
+    if (retried) {
+      await collect(turn);
+      assert.equal(calls, 2, `status ${status}`);
+    } else {
+      await assert.rejects(() => collect(turn), new RegExp(`HTTP ${status}`));
+      assert.equal(calls, 1, `status ${status}`);
+    }
+  }
+});
+
+test('a request makes at most three attempts', async () => {
+  let calls = 0;
+  const fetch = async () => { calls += 1; return new Response('down', { status: 503 }); };
+  const turn = createFxEngine({ apiKey: 'k', fetch }).prompt('x');
+  await assert.rejects(() => collect(turn), /HTTP 503/);
+  assert.equal(calls, 3);
+});
+
+test('the chat protocol sends no max_tokens unless the model declares maxOutputTokens', async () => {
+  const plain = scripted([chatReply('ok')]);
+  await collect(createFxEngine({ apiKey: 'k', fetch: plain.fetch }).prompt('x'));
+  assert.equal('max_tokens' in plain.requests[0].body, false);
+  const declared = scripted([chatReply('ok')]);
+  const provider = { name: 'lan', baseUrl: 'http://127.0.0.1:9/v1', models: { m: { maxOutputTokens: 777 } } };
+  await collect(createFxEngine({ model: 'm', provider, gatewayChatUrl: 'http://127.0.0.1:9/v1', fetch: declared.fetch }).prompt('x'));
+  assert.equal(declared.requests[0].body.max_tokens, 777);
+});
+
+test('tool call ids are projected to the portable character set and length', async () => {
+  const odd = 'call.with:odd/chars|' + 'x'.repeat(100);
+  const { fetch, requests } = scripted([chatTool('echo', { text: 'a' }, odd), chatReply('done')]);
+  await collect(createFxEngine({ apiKey: 'k', tools: [echo], fetch }).prompt('go'));
+  const sent = requests[1].body.messages;
+  const id = sent.at(-2).tool_calls[0].id;
+  assert.match(id, /^[A-Za-z0-9_-]{1,64}$/);
+  assert.equal(sent.at(-1).tool_call_id, id);
+});
+
+test('cancel before the first request ends the turn cancelled', async () => {
+  const { fetch } = scripted([chatReply('never')]);
+  const turn = createFxEngine({ apiKey: 'k', fetch }).prompt('x');
+  turn.cancel();
+  await collect(turn);
+  assert.equal((await turn.result).stopReason, 'cancelled');
 });
