@@ -20,4 +20,10 @@ Run on the final tree of this change. The mirror ran against the real latest rel
 
 Simulated releases: 0.21.1 and 0.21.2 are copies of the 0.21.0 build with only the version string changed, and 0.21.2 has a flipped byte in its wasm. They exist only in the test site; the real latest release (0.21.0 for wordcraft) was untouched.
 
-Not witnessed: the workflow run on GitHub Actions (the mirror ran locally), and a real newer release published by its app.
+Live site (https://anentrypoint.github.io/thebird-almostnode/, deploy of b20d3d6): the workflow mirror step ran in CI (13 apps), craft/index.json is served, and a fresh browser profile loaded gridcraft 0.20.0 (13 files verified, brotli wasm decoded) and rendered GridCraft from craft-live/.
+
+The first Pages run (f8345ea) failed after the mirror: the package verify counted craft/ files that the package skips. Fixed in b20d3d6 by sharing one filter.
+
+Bundle load failure: inside the esbuild bundle the brotli decoder's default wasm URL resolved next to the bundle and returned 404. The loader now passes the wasm URL explicitly. Repeat failures on the test site came after that fix, with a rebuilt site and an older service-worker package held by the browser; a fresh profile on the live site passes. Not isolated further.
+
+Not witnessed: a real newer release published by an app (the switch was witnessed on a simulated one).
