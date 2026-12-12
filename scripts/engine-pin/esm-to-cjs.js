@@ -1,20 +1,20 @@
-const HELPERS = `const __thebird_require = require, __thebird_exports = exports, __thebird_esm = Symbol.for('thebird.esm');
-if (!exports.__esModule) Object.defineProperty(exports, '__esModule', { value: true });
-Object.defineProperty(exports, __thebird_esm, { value: true });
+const HELPERS = `const __thebird_O = globalThis.Object, __thebird_require = require, __thebird_exports = exports, __thebird_esm = Symbol.for('thebird.esm');
+if (!exports.__esModule) __thebird_O.defineProperty(exports, '__esModule', { value: true });
+__thebird_O.defineProperty(exports, __thebird_esm, { value: true });
 const __thebird_default = (m) => (m && m[__thebird_esm] ? m.default : m);
 const __thebird_star = (m) => {
   if (m === null || (typeof m !== 'object' && typeof m !== 'function')) return { default: m };
   if (m[__thebird_esm]) return m;
-  const ns = Object.create(null);
-  for (const key of Object.keys(m)) Object.defineProperty(ns, key, { enumerable: true, get: () => m[key] });
+  const ns = __thebird_O.create(null);
+  for (const key of __thebird_O.keys(m)) __thebird_O.defineProperty(ns, key, { enumerable: true, get: () => m[key] });
   ns.default = m;
   return ns;
 };
 const __thebird_exportStar = (target, m) => {
   if (m === null || (typeof m !== 'object' && typeof m !== 'function')) return;
-  for (const key of Object.keys(m)) {
-    if (key === 'default' || key === '__esModule' || Object.prototype.hasOwnProperty.call(target, key)) continue;
-    Object.defineProperty(target, key, { enumerable: true, configurable: true, get: () => m[key] });
+  for (const key of __thebird_O.keys(m)) {
+    if (key === 'default' || key === '__esModule' || __thebird_O.prototype.hasOwnProperty.call(target, key)) continue;
+    __thebird_O.defineProperty(target, key, { enumerable: true, configurable: true, get: () => m[key] });
   }
 };
 `;
@@ -51,7 +51,7 @@ export const createEsmTransform = (parse) => (code) => {
   const imports = [];
   const getters = [];
   let counter = 0;
-  const getter = (exported, expression) => getters.push(`Object.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, get() { return ${expression}; } });`);
+  const getter = (exported, expression) => getters.push(`__thebird_O.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, get() { return ${expression}; } });`);
   const load = (source) => {
     const id = `__thebird_m${counter++}`;
     imports.push(`const ${id} = __thebird_require(${JSON.stringify(source)});`);

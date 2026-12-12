@@ -35,6 +35,7 @@ The prompt shows the working directory, read back from the engine after each run
 | `web/node-npm.js` | `npm` and `npx` over the in-page installer: `init`, `install`, `ci`, `prune`, `uninstall`, `update`, `outdated`, `ls`, `run`, `start`, `test`, `view`, `pkg`, `config`, `root`, `prefix`, `bin` and `exec`. `npx` caches packages under `/workspace/.thebird/npx/`. Installs fetch from the registry in `.npmrc`, registry.npmjs.org by default. |
 | `web/npm-semver.js`, `web/npm-registry.js`, `web/npm-spec.js`, `web/npm-tree.js`, `web/npm-tar.js`, `web/npm-install.js` | The installer: semver 7 port, registry and `.npmrc`, spec classification, ideal-tree resolution, tarball unpacking with integrity checks, and the node_modules and lockfile writer. |
 | `web/node-builtins.js` | Extra Node built-in modules and `process` fields added to the almostnode registry before each run. |
+| `web/node-util.js` | The `util` additions the engine lacks: `inspect.colors` and `inspect.styles`, `styleText`, `parseArgs`, `isDeepStrictEqual`, `aborted` and the system error helpers. |
 | `web/node-server.js` | `startBackgroundServer`: writes the files of a hosted site and runs its entry in a forked engine so the server outlives the call. |
 | `web/local-servers.js` | Registry of servers listening inside the engine, so `curl` reaches `http://localhost:<port>/`. |
 | `web/sqlite-in-page.js` | `sqlite3` over sql.js. |

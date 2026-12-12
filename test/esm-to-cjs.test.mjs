@@ -68,3 +68,12 @@ test('anonymous default exports and CJS modules pass through', () => {
   assert.equal(typeof ns.default, 'function');
   assert.equal(transform('module.exports = 1;'), 'module.exports = 1;');
 });
+
+test('a module that imports a namespace named Object still exports its bindings', () => {
+  const ns = load({
+    index: "import * as Object from './object'; export { Object }; export const kind = () => Object.kind;",
+    './object': 'export const kind = "obj";',
+  }, 'index');
+  assert.equal(ns.kind(), 'obj');
+  assert.equal(ns.Object.kind, 'obj');
+});

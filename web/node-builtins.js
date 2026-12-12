@@ -1,4 +1,5 @@
 import { builtinModules } from './vendor/almostnode/almostnode.js';
+import { extendUtil } from './node-util.js';
 
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20, SIGTTIN: 21, SIGTTOU: 22, SIGWINCH: 28 };
 const FS = { UV_FS_SYMLINK_DIR: 1, UV_FS_SYMLINK_JUNCTION: 2, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, UV_DIRENT_UNKNOWN: 0, UV_DIRENT_FILE: 1, UV_DIRENT_DIR: 2, UV_DIRENT_LINK: 3, UV_DIRENT_FIFO: 4, UV_DIRENT_SOCKET: 5, UV_DIRENT_CHAR: 6, UV_DIRENT_BLOCK: 7, S_IFMT: 61440, S_IFREG: 32768, S_IFDIR: 16384, S_IFCHR: 8192, S_IFBLK: 24576, S_IFIFO: 4096, S_IFLNK: 40960, S_IFSOCK: 49152, O_CREAT: 64, O_EXCL: 128, UV_FS_O_FILEMAP: 0, O_NOCTTY: 256, O_TRUNC: 512, O_APPEND: 1024, O_DIRECTORY: 65536, O_NOATIME: 262144, O_NOFOLLOW: 131072, O_SYNC: 1052672, O_DSYNC: 4096, O_DIRECT: 16384, O_NONBLOCK: 2048, S_IRWXU: 448, S_IRUSR: 256, S_IWUSR: 128, S_IXUSR: 64, S_IRWXG: 56, S_IRGRP: 32, S_IWGRP: 16, S_IXGRP: 8, S_IRWXO: 7, S_IROTH: 4, S_IWOTH: 2, S_IXOTH: 1, F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, UV_FS_COPYFILE_EXCL: 1, COPYFILE_EXCL: 1, UV_FS_COPYFILE_FICLONE: 2, COPYFILE_FICLONE: 2, UV_FS_COPYFILE_FICLONE_FORCE: 4, COPYFILE_FICLONE_FORCE: 4 };
@@ -183,6 +184,7 @@ export const installBuiltins = () => {
   define('stream/promises', builtinModules.stream?.promises);
   define('stream/web', webStreams());
   define('stream/consumers', consumers());
+  if (builtinModules.util && !builtinModules.util.styleText) builtinModules.util = extendUtil(builtinModules.util, assert);
   define('sys', builtinModules.util);
   define('punycode', punycode);
   const zlib = builtinModules.zlib;
@@ -249,6 +251,7 @@ export const patchProcess = (proc) => {
   if (!proc.features) proc.features = { inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: true, tls_sni: true, tls_ocsp: false, tls: true, require_module: false, typescript: false };
   if (!proc.constrainedMemory) proc.constrainedMemory = () => 0;
   if (!proc.availableMemory) proc.availableMemory = () => 2 * 1024 * 1024 * 1024;
+  if (!proc.config) proc.config = { target_defaults: { cflags: [], default_configuration: 'Release', defines: [], include_dirs: [], libraries: [] }, variables: { napi_build_version: 9, node_module_version: 115, node_prefix: '/usr', node_shared: false, v8_enable_i18n_support: 1, host_arch: 'x64', target_arch: 'x64' } };
   if (!proc.setSourceMapsEnabled) proc.setSourceMapsEnabled = () => {};
   if (!proc.report) proc.report = { getReport: () => ({ header: { glibcVersionRuntime: '2.35' }, sharedObjects: [] }) };
   if (!proc.emitWarning) proc.emitWarning = (warning) => proc.emit('warning', warning instanceof Error ? warning : Object.assign(new Error(String(warning)), { name: 'Warning' }));

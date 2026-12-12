@@ -95,6 +95,8 @@ export function transformEsmToCjsSimple(code: string): string {
     return `import { createEsmTransform } from 'thebird-esm-transform';\n${text}`;
   },
   'runtime.ts': (text, file) => {
+    text = replaceOnce(text, "}).call(this);\n})`;\n\n      let fn;", "}).call($exports);\n})`;\n\n      let fn;", file);
+    text = replaceOnce(text, "}).call(this);\n})`;\n\n      // Create dynamic import function for this module context\n      const dynamicImport = createDynamicImport(require);", "}).call($exports);\n})`;\n\n      // Create dynamic import function for this module context\n      const dynamicImport = createDynamicImport(require);", file);
     text = replaceOnce(text, 'const builtinModules: Record<string, unknown> = {', 'export const builtinModules: Record<string, unknown> = {', file);
     text = replaceOnce(text, "              const fullPath = pathShim.join(searchDir, resolved[0]);\n              if (vfs.existsSync(fullPath)) return fullPath;", "              if (!resolved[0].startsWith('.') && !resolved[0].startsWith('/')) return resolveModule(resolved[0], searchDir);\n              const fullPath = pathShim.join(searchDir, resolved[0]);\n              if (vfs.existsSync(fullPath)) return fullPath;", file);
     text = replaceOnce(text, "    // Relative paths\n    if (id.startsWith('./')", "    if (id === '.' || id === '..' || id.endsWith('/..') || id.endsWith('/.')) id += '/';\n    // Relative paths\n    if (id.startsWith('./')", file);
