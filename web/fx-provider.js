@@ -1,10 +1,6 @@
-export const DEFAULT_MODEL = 'anthropic/claude-haiku-4.5';
-export const GATEWAY_CHAT_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions';
-export const GATEWAY_MODELS_URL = 'https://ai-gateway.vercel.sh/coding-agent/v1/models';
 export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
-const GATEWAY_HOSTS = new Set(['ai-gateway.vercel.sh']);
 const MAX_OUTPUT_TOKENS = 16384;
 const RETRY_BASE_DELAY_MS = 150;
 const RETRY_AFTER_MAX_MS = 5000;
@@ -27,7 +23,7 @@ export const fxSettings = (value = globalThis.THEBIRD_FX) => {
     model: text('model'),
     provider,
     providerName: provider ? provider.name : text('provider'),
-    baseUrl: provider ? provider.baseUrl ?? '' : text('baseUrl') || text('gatewayChatUrl'),
+    baseUrl: provider ? provider.baseUrl ?? '' : text('baseUrl'),
     protocol: provider?.protocol ?? (text('protocol') || 'openai-chat-completions'),
     models: provider?.models ?? {},
     effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
@@ -35,21 +31,11 @@ export const fxSettings = (value = globalThis.THEBIRD_FX) => {
   };
 };
 
-const isGatewayUrl = (url) => {
-  try {
-    const parsed = new URL(url);
-    return GATEWAY_HOSTS.has(parsed.hostname) || /\/v[34]\/ai\/language-model$/.test(parsed.pathname);
-  } catch {
-    return false;
-  }
-};
-
 export const resolveProvider = (settings = fxSettings()) => {
-  const custom = settings.baseUrl !== '' && !isGatewayUrl(settings.baseUrl);
-  const protocol = custom ? settings.protocol : 'openai-chat-completions';
+  const missing = [['Base URL', settings.baseUrl], ['model', settings.model]].filter(([, value]) => !value).map(([label]) => label);
+  if (missing.length) throw new Error(`fx is not configured: open Settings and save the ${missing.join(' and ')} of your provider, and an API key if it needs one`);
+  const { protocol } = settings;
   if (!PROTOCOLS[protocol]) throw new Error(`fx: unknown provider protocol "${protocol}"; use openai-chat-completions or anthropic-messages`);
-  const model = settings.model || DEFAULT_MODEL;
-  if (!custom) return { name: 'gateway', protocol, endpoint: GATEWAY_CHAT_URL, model, models: {}, custom: false };
   const base = settings.baseUrl.replace(/\/+$/, '').replace(/\/(chat\/completions|messages)$/, '');
   let url;
   try {
@@ -58,15 +44,10 @@ export const resolveProvider = (settings = fxSettings()) => {
     throw new Error('fx: the provider baseUrl must be an absolute URL');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('fx: the provider baseUrl must use https, or http on localhost');
-  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model, models: settings.models, custom: true };
+  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models };
 };
 
 export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
-
-export const requireApiKey = (settings, provider = resolveProvider(settings)) => {
-  if (!settings.apiKey && !provider.custom) throw new Error('fx needs an API key: open Settings and save one, or set window.THEBIRD_FX = { apiKey, model, baseUrl }');
-  return settings.apiKey;
-};
 
 const requestHeaders = (provider, apiKey) => {
   const headers = { 'content-type': 'application/json' };
@@ -303,11 +284,4 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
     return { ...result, stopReason: FINISH[result.finishReason] ?? 'end_turn' };
   }
   throw failure ?? new Error('the model request failed');
-};
-
-export const listModels = async ({ apiKey, fetch: transport = globalThis.fetch.bind(globalThis) } = {}) => {
-  const response = await transport(GATEWAY_MODELS_URL, { headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
-  if (!response.ok) throw new Error(`the model catalog answered HTTP ${response.status}`);
-  const reply = await response.json();
-  return Array.isArray(reply) ? reply : reply.data ?? [];
 };

@@ -10,7 +10,7 @@ export const handleFxRequest = async (payload, host, { signal } = {}) => {
   try {
     if (payload.action === 'check') {
       const provider = resolveProvider(settings);
-      const session = await createFxSession({ host, settings: { ...settings, apiKey: settings.apiKey || 'check' } });
+      const session = await createFxSession({ host, settings });
       const names = session.tools().map((tool) => tool.name);
       session.close();
       return done(`fx ready: ${modelLabel(provider)} (${provider.protocol}); key ${settings.apiKey ? 'set' : 'missing'}; tools ${names.join(', ')}\n`);

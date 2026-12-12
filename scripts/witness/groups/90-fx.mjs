@@ -19,7 +19,7 @@ group('fx', async () => {
     const first = stub.requests[0];
     check('fx sends its read_file, write_file, edit_file, glob_files, grep_files and Bash tools with the saved key and model', first && first.authorization === 'Bearer witness-key' && first.model === 'stub' && ['read_file', 'write_file', 'edit_file', 'glob_files', 'grep_files', 'Bash'].every((name) => first.tools.includes(name)), JSON.stringify(first && { authorization: first.authorization, model: first.model, tools: first.tools }));
     const keyless = await terminal([['run', 'fx -p "hello"']]);
-    check('fx without a key says so and exits non-zero instead of calling a gateway', /needs an API key/.test(keyless.out), keyless.out.split('\n').slice(-3).join(' / ').slice(0, 200));
+    check('fx without a configured provider says so and exits non-zero instead of calling a default host', /not configured: open Settings/.test(keyless.out), keyless.out.split('\n').slice(-3).join(' / ').slice(0, 200));
   } finally {
     await stub.close();
   }
