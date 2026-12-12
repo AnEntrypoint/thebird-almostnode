@@ -487,8 +487,4 @@ assert.ifError = function ifError(value) {
 assert.AssertionError = AssertionError;
 assert.strict = assert;
 var stdin_default = assert;
-export {
-  AssertionError,
-  assert,
-  stdin_default as default
-};
+export { stdin_default as default };

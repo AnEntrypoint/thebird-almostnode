@@ -243,9 +243,5 @@ function createProcess(options) {
   return proc;
 }
 const process = createProcess();
-var stdin_default = process;
-export {
-  createProcess,
-  stdin_default as default,
-  process
-};
+
+export { createProcess };

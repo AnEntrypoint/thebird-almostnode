@@ -42,8 +42,6 @@ const boundNames = (pattern, out = []) => {
 
 const nameOf = (node) => (node.type === 'Identifier' ? node.name : node.value);
 
-export const hasModuleSyntax = (code) => /\bimport\b|\bexport\b/.test(code);
-
 export const createEsmTransform = (parse) => (code) => {
   const ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
   if (!ast.body.some((node) => /^(Import|Export)/.test(node.type))) return code;

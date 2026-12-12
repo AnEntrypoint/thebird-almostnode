@@ -3,12 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "dependencies": {
-    "brotli-wasm": "3.0.1",
-    "events": "3.3.0",
     "just-bash": "2.14.5",
     "pako": "2.2.0",
     "readable-stream": "4.7.0",
-    "resolve.exports": "2.0.4",
     "sql.js": "1.17.0"
   },
   "overrides": {

@@ -582,9 +582,5 @@ function createFsShim(vfs, getCwd) {
     constants
   };
 }
-var stdin_default = createFsShim;
-export {
-  Dirent,
-  createFsShim,
-  stdin_default as default
-};
+
+export { createFsShim };

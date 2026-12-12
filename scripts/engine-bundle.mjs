@@ -16,7 +16,7 @@ export const BUNDLES = {
     entry: 'deps-entry.js',
     out: join(root, 'web', 'vendor', 'engine-deps'),
     file: 'deps.js',
-    packages: ['just-bash', 'readable-stream', 'events', 'pako', 'brotli-wasm', 'resolve.exports'],
+    packages: ['just-bash', 'readable-stream', 'pako'],
     generator: 'scripts/vendor-engine-deps.mjs',
   },
 

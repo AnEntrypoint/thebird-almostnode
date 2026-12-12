@@ -40,7 +40,7 @@ import * as asyncHooksShim from "./shims/async_hooks.js";
 import * as domainShim from "./shims/domain.js";
 import * as diagnosticsChannelShim from "./shims/diagnostics_channel.js";
 import assertShim from "./shims/assert.js";
-import { resolve as resolveExports, imports as resolveImports } from "../vendor/engine-deps/deps.js";
+import { resolveExports, resolveImports } from "./exports-map.js";
 import { transformEsm } from "./esm.js";
 import * as acorn from "../vendor/acorn.mjs";
 function walkAst(node, callback) {
@@ -1098,10 +1098,5 @@ function execute(code2, vfs2, options2) {
   const runtime = new Runtime(vfs2, options2);
   return runtime.execute(code2);
 }
-var stdin_default = Runtime;
-export {
-  Runtime,
-  builtinModules,
-  stdin_default as default,
-  execute
-};
+
+export { Runtime, builtinModules };

@@ -37,15 +37,4 @@ Object.defineProperty(bufferModule, "hasOwnProperty", {
   writable: true
 });
 var stdin_default = bufferModule;
-export {
-  Buffer,
-  INSPECT_MAX_BYTES,
-  SlowBuffer,
-  atob,
-  btoa,
-  constants,
-  stdin_default as default,
-  kMaxLength,
-  resolveObjectURL,
-  transcode
-};
+export { stdin_default as default };

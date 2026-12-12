@@ -1,24 +1,6 @@
 import { Buffer } from "./stream.js";
-import { pako, brotliWasm } from "../../vendor/engine-deps/deps.js";
-let brotliModule = null;
-let brotliLoadPromise = null;
-async function loadBrotli() {
-  if (brotliModule) return brotliModule;
-  if (!brotliLoadPromise) {
-    brotliLoadPromise = (async () => {
-      try {
-        const brotliWasmModule = await brotliWasm();
-        brotliModule = await brotliWasmModule.default;
-        console.log("[zlib] brotli-wasm loaded successfully");
-        return brotliModule;
-      } catch (error) {
-        console.error("[zlib] Failed to load brotli-wasm:", error);
-        return null;
-      }
-    })();
-  }
-  return brotliLoadPromise;
-}
+import { pako } from "../../vendor/engine-deps/deps.js";
+const NO_BROTLI = "brotli is not available in the page";
 function gzip(buffer, callback) {
   try {
     const input = typeof buffer === "string" ? Buffer.from(buffer) : buffer;
@@ -71,56 +53,16 @@ function inflateRaw(buffer, callback) {
   }
 }
 function brotliCompress(buffer, options, callback) {
-  if (typeof options === "function") {
-    callback = options;
-  }
-  loadBrotli().then((brotli) => {
-    if (!brotli) {
-      callback(new Error("Brotli WASM failed to load"), Buffer.alloc(0));
-      return;
-    }
-    try {
-      const input = typeof buffer === "string" ? Buffer.from(buffer) : buffer;
-      const result = brotli.compress(new Uint8Array(input));
-      callback(null, Buffer.from(result));
-    } catch (error) {
-      callback(error, Buffer.alloc(0));
-    }
-  }).catch((error) => {
-    callback(error, Buffer.alloc(0));
-  });
+  (typeof options === "function" ? options : callback)(new Error(NO_BROTLI), Buffer.alloc(0));
 }
 function brotliDecompress(buffer, options, callback) {
-  if (typeof options === "function") {
-    callback = options;
-  }
-  loadBrotli().then((brotli) => {
-    if (!brotli) {
-      callback(new Error("Brotli WASM failed to load"), Buffer.alloc(0));
-      return;
-    }
-    try {
-      const result = brotli.decompress(new Uint8Array(buffer));
-      callback(null, Buffer.from(result));
-    } catch (error) {
-      callback(error, Buffer.alloc(0));
-    }
-  }).catch((error) => {
-    callback(error, Buffer.alloc(0));
-  });
+  (typeof options === "function" ? options : callback)(new Error(NO_BROTLI), Buffer.alloc(0));
 }
-function brotliCompressSync(buffer, _options) {
-  if (!brotliModule) {
-    throw new Error("Brotli WASM not loaded. Call brotliCompress first to initialize.");
-  }
-  const input = typeof buffer === "string" ? Buffer.from(buffer) : buffer;
-  return Buffer.from(brotliModule.compress(new Uint8Array(input)));
+function brotliCompressSync() {
+  throw new Error(NO_BROTLI);
 }
-function brotliDecompressSync(buffer, _options) {
-  if (!brotliModule) {
-    throw new Error("Brotli WASM not loaded. Call brotliDecompress first to initialize.");
-  }
-  return Buffer.from(brotliModule.decompress(new Uint8Array(buffer)));
+function brotliDecompressSync() {
+  throw new Error(NO_BROTLI);
 }
 function gzipSync(buffer) {
   const input = typeof buffer === "string" ? Buffer.from(buffer) : buffer;
