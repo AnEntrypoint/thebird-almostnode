@@ -3,6 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+const bodyOf = async (req) => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+};
+
 const formFor = (settings = {}) => ({
   version: 1,
   title: 'Webserver settings',
@@ -35,16 +41,14 @@ export function createWebserver(options = {}) {
     const json = (value, status = 200) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); };
     if (url.pathname === '/settings' && req.method === 'GET') return json(formFor(settingsSpec));
     if (url.pathname === '/settings' && req.method === 'POST') {
-      const chunks = []; for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      const body = await bodyOf(req);
       const settings = { ...(await readSettings()), ...body };
       await writeFile(settingsFile, JSON.stringify(settings, null, 2) + '\n');
       return json({ ok: true, settings });
     }
     if (url.pathname === '/mcp' && req.method === 'GET') return json(descriptorFor(id, options.mcp));
     if (url.pathname === '/mcp' && req.method === 'POST') {
-      const chunks = []; for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      const body = await bodyOf(req);
       const method = methods[body.method];
       if (!method) return json({ ok: false, error: 'unknown method ' + body.method }, 404);
       return json({ ok: true, result: await method(body.params ?? {}) });

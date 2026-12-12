@@ -1,13 +1,9 @@
 import { link } from './rpc.js';
+import { thebirdHub } from './mcp-core.js';
 const DB_NAME = 'thebird-server';
 const STORE = 'webservers';
 const NO_STORE = { 'cache-control': 'no-store' };
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const FRESH_MS = 5000;
-const DEFAULT_LINES = 60;
-const MAX_LINES = 500;
-const PROTOCOL_VERSION = '2024-11-05';
-const SERVER_INFO = { name: 'thebird', version: '0.2.0' };
 const PROMPTS = ['Use npm, bash and normal Node files. Register with: POST __thebird/registry {id, title, description, files}.'];
 const MIME = {
   html: 'text/html; charset=utf-8',
@@ -21,7 +17,6 @@ const MIME = {
 };
 const encoder = new TextEncoder();
 const streams = new Set();
-let latest = null;
 let database = null;
 
 const open = () => {
@@ -52,9 +47,9 @@ const drop = (id) => transact('readwrite', (store) => store.delete(id));
 
 const describe = ({ id, title, description, registeredAt, port }) => ({ id, title, description, registeredAt, url: `sites/${id}/`, app: port ? { state: 'background', port } : { state: 'static', port: null } });
 const servers = async () => (await rows()).map(describe);
+const hub = thebirdHub({ ports: servers });
 
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { ...NO_STORE, 'content-type': 'application/json; charset=utf-8' } });
-const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
 const frame = (name, data) => encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
 
@@ -132,43 +127,6 @@ const site = async (id, rest, request) => {
   return new Response(bytes, { headers: { 'content-type': typeOf(path), ...NO_STORE } });
 };
 
-const toolDescriptions = [
-  { name: 'thebird_pane', description: 'Read the last lines of the thebird terminal screen from the latest page snapshot (read-only).', inputSchema: { type: 'object', properties: { lines: { type: 'number', minimum: 1, maximum: MAX_LINES } }, additionalProperties: false } },
-  { name: 'thebird_run', description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and fx status (read-only).', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'thebird_ports', description: 'List the apps and open ports that the Node app supervisor reports (read-only).', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-];
-
-const isFresh = () => latest !== null && Date.now() - latest.updatedAt <= FRESH_MS;
-
-const paneTool = (args) => {
-  const pane = latest?.pane ?? {};
-  const screen = Array.isArray(pane.lines) ? pane.lines.map(String) : [];
-  const count = Number.isFinite(args.lines) ? Math.min(MAX_LINES, Math.max(1, Math.trunc(args.lines))) : DEFAULT_LINES;
-  return { updatedAt: latest?.updatedAt ?? null, current: isFresh(), stale: !isFresh(), cols: pane.cols ?? null, rows: pane.rows ?? null, cursor: pane.cursor ?? null, lines: screen.slice(-count) };
-};
-
-const runTool = () => {
-  if (latest === null) return { updatedAt: null, current: false, stale: true };
-  return { ...(latest.run ?? {}), updatedAt: latest.updatedAt, current: isFresh(), stale: !isFresh(), ...(latest.fx === undefined ? {} : { fx: latest.fx }) };
-};
-
-const portsTool = async () => ({ apps: await servers() });
-
-const toolHandlers = { thebird_pane: paneTool, thebird_run: runTool, thebird_ports: portsTool };
-
-const rpc = async (message) => {
-  const id = message.id ?? null;
-  if (message.method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: PROTOCOL_VERSION, serverInfo: SERVER_INFO, capabilities: { tools: {} } } };
-  if (message.method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: toolDescriptions } };
-  if (message.method === 'tools/call') {
-    const name = message.params?.name;
-    if (typeof name !== 'string' || !Object.hasOwn(toolHandlers, name)) return rpcError(id, -32602, 'unknown tool: ' + String(name));
-    const value = await toolHandlers[name](message.params.arguments ?? {});
-    return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(value) }] } };
-  }
-  return rpcError(id, -32601, 'method not found: ' + message.method);
-};
-
 const parseBody = (text) => {
   try {
     return JSON.parse(text || '{}');
@@ -190,8 +148,8 @@ export async function serveThebird(request, path, mirrored) {
   };
   const [head, ...rest] = path.split('/');
   if (path === 'state') {
-    if (request.method === 'GET') return json(latest ?? {});
-    latest = { ...body, updatedAt: Date.now() };
+    if (request.method === 'GET') return json(hub.latest ?? {});
+    hub.store(body);
     return mirrorWrite(json({ ok: true }));
   }
   if (path === 'registry') {
@@ -206,8 +164,11 @@ export async function serveThebird(request, path, mirrored) {
   }
   if (path === 'mcp' && request.method === 'GET') return json({ version: 1, endpoints: (await servers()).map((server) => `__thebird/mcp/${server.id}`) });
   if (path === 'mcp/thebird') {
-    if (request.method === 'GET') return json({ version: 1, name: 'thebird', transport: 'json-rpc-post', endpoint: '__thebird/mcp/thebird', tools: toolDescriptions.map(({ name, description }) => ({ name, description })) });
-    if (request.method === 'POST') return json(await rpc(body));
+    if (request.method === 'GET') return json({ version: 1, name: 'thebird', transport: 'json-rpc-post', endpoint: '__thebird/mcp/thebird', tools: hub.server.summary });
+    if (request.method === 'POST') {
+      const reply = await hub.server.handle(body);
+      return reply === null ? new Response(null, { status: 202, headers: NO_STORE }) : json(reply);
+    }
   }
   if (head === 'sites' && rest.length > 0 && request.method === 'GET') return site(rest[0], rest.slice(1).join('/'), request);
   return json({ error: `not available in the Pages build: ${path}` }, 501);
