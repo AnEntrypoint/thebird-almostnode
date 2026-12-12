@@ -11,7 +11,7 @@ export const THEBIRD_GM_CAPABILITIES = {
   tools: ['read_file', 'glob_files', 'grep_files', 'edit_file', 'write_file', 'Bash', 'AskUserQuestion', 'thebird_pane', 'thebird_run', 'thebird_ports', 'thebird_register', 'thebird_unregister', 'run_code'],
 };
 
-export const GMFX_SYSTEM_PROMPT = [
+export const GM_SYSTEM_PROMPT = [
   '# Identity and context',
   '',
   '- You are gm, an interactive general AI agent running on a user\'s computer. Your primary goal is to help users with software engineering tasks.',
@@ -114,7 +114,7 @@ export const THEBIRD_ENVIRONMENT_PROMPT = [
   '- Report what your tool results show: quote real output, name the files you wrote with their paths, and never say a file, page or publish exists unless a tool returned it. If a command fails, read its error, fix the cause and run it again.',
 ].join('\n');
 
-export const THEBIRD_GM_SYSTEM_PROMPT = `${GMFX_SYSTEM_PROMPT}\n\n${THEBIRD_ENVIRONMENT_PROMPT}`;
+export const THEBIRD_GM_SYSTEM_PROMPT = `${GM_SYSTEM_PROMPT}\n\n${THEBIRD_ENVIRONMENT_PROMPT}`;
 
 export const gmPromptFor = (userPrompt) => String(userPrompt ?? '').trim();
 

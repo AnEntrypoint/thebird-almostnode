@@ -39,7 +39,7 @@ const validateTools = (tools) => {
 const resultText = (value) => {
   let text;
   if (typeof value === 'string') text = value;
-  else if (value?.type === 'libfx.tool-result') text = String(value.text ?? '');
+  else if (value?.type === 'gm.tool-result') text = String(value.text ?? '');
   else text = JSON.stringify(value ?? null);
   const escaped = escapeCarried(text);
   return escaped.length > MAX_TOOL_RESULT_CHARS ? `${escaped.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated: ${escaped.length - MAX_TOOL_RESULT_CHARS} more characters]` : escaped;
@@ -109,7 +109,7 @@ export const createGmEngine = (options = {}) => {
   let messages = [];
   if (options.checkpoint) {
     const saved = JSON.parse(new TextDecoder().decode(options.checkpoint));
-    if (saved.version !== CHECKPOINT_VERSION) throw new RangeError('the checkpoint was written by a different libfx version');
+    if (saved.version !== CHECKPOINT_VERSION) throw new RangeError('the checkpoint was written by a different gm version');
     messages = saved.messages;
   }
 

@@ -18,7 +18,7 @@ const normalize = ({ gatewayChatUrl, ...rest }) => {
 
 const readStored = () => {
   try {
-    const value = JSON.parse(localStorage.getItem(STORE) ?? localStorage.getItem('thebird.fx') ?? '{}');
+    const value = JSON.parse(localStorage.getItem(STORE) ?? '{}');
     if (!value || typeof value !== 'object') return {};
     return normalize(value);
   } catch {

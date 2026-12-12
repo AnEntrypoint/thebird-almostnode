@@ -56,7 +56,7 @@ export const createHandlers = ({ session: current, say, newSession, prompt, host
       const session = current();
       say([`session ${session.id}${session.title() ? ` "${session.title()}"` : ''}`, `model: ${modelLabel(session.model())}`, `effort: ${session.effort()}`, `permissions: ${session.permissions.mode}`, `plan mode: ${onOff(session.planMode())}`, `messages: ${session.messageCount()}`].join('\n'));
     },
-    version: () => say('gm (in-page engine, libfx surface)'),
+    version: () => say('gm (in-page engine)'),
     usage: () => {
       const { turns, inputTokens, outputTokens, lastInputTokens } = current().usage;
       say(`turns: ${turns}\ninput tokens: ${inputTokens}\noutput tokens: ${outputTokens}\ncontext now: ${lastInputTokens} tokens`);

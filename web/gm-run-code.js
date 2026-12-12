@@ -72,7 +72,7 @@ const describeTool = (tool) => ({ name: tool.name, description: tool.description
 
 const describeHost = (verb) => ({ name: verb.name, description: verb.description, kind: 'host', input_schema: { type: 'object', properties: verb.properties, required: verb.required, additionalProperties: false } });
 
-const textOfResult = (value) => (typeof value === 'string' ? value : value?.type === 'libfx.tool-result' ? String(value.text ?? '') : JSON.stringify(value ?? null));
+const textOfResult = (value) => (typeof value === 'string' ? value : value?.type === 'gm.tool-result' ? String(value.text ?? '') : JSON.stringify(value ?? null));
 
 const decodeRunCode = (input) => {
   const args = decodeArgs('run_code', input, ['body', 'format', 'deadline_ms']);
