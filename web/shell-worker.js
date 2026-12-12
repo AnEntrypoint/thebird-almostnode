@@ -79,7 +79,7 @@ try {
     resize: (cols, rows) => shell.resize({ cols, rows }),
     bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
     background: (options) => startBackgroundServer(shell.engine, options),
-    fsOp,
+    fsOp: flushed(fsOp),
     runCode(payload) {
       const { signal } = this;
       return flushed(runCodeOnEngine)({ ...payload, vfs: shell.engine.vfs, call: (name, args) => page.verb(payload.id, name, args), signal });

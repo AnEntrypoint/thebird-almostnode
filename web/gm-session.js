@@ -27,6 +27,7 @@ export const createSessionStore = (host) => {
       await host.fsOp({ op: 'write', path: path(id), content: jsonOf({ version: 1, id, model, title, updatedAt: new Date().toISOString(), messages }) });
     },
     async load(id) {
+      if (!(await host.fsOp({ op: 'exists', path: path(id) })).exists) return null;
       const { text } = await host.fsOp({ op: 'read', path: path(id) });
       const record = JSON.parse(text);
       if (!Array.isArray(record.messages)) throw new Error(`gm: session ${id} is damaged`);
