@@ -1,0 +1,33 @@
+# Stage 3 witness: features 4, 5, 8 and 9
+
+Driven on the live page (relay on http://127.0.0.1:8791, the project's open-source Chromium over the DevTools protocol). Each step is a click, a key press or a shell or gm command typed into the terminal. The agent answered from a scripted OpenAI-compatible stub on port 43800; it is not a real gateway.
+
+## Feature 4: panel host and observability
+
+- The built-in observability panel lists, newest first: each request, the HTTP status, tool calls with their results, the file written (`✎ /workspace/stage3.txt`), waits (`⏳ 2s`), fallbacks (`↪ flaky → stub-model`), model selection and turn end. The step line shows the current step.
+- A folder panel (`gm panel new hot-demo`) mounts; editing its index.html updates the mounted frame (version 2).
+
+## Feature 5: agent conduct (partial)
+
+- model `auto`: the agent listed the gateway's models and chose `stub-pro-large` over `stub-small` (notice: "strongest of 2 models the gateway lists").
+- degenerate output: a reply that repeated one line was stopped once; the transcript and the log show "the model repeated itself, so the turn was stopped".
+- Not witnessed: a real gateway, and the finish-without-asking rule (its text is in the environment prompt).
+
+## Feature 8: webservers in the side panel
+
+- Registered folder `site1` (agent tool `thebird_register` with dir `/workspace/site`) appears with its URL and origin.
+- In-page server on port 3100 (`node -e ...listen(3100)`) appears at once as `localhost:3100` with origin `http://localhost:3100`.
+- Stop on the server: the card goes, and `curl http://localhost:3100/` fails afterwards.
+- Unregister on the site: the card goes.
+
+## Feature 9: rate limits
+
+- A 429 with `retry-after: 2` showed "waiting 2s" twice before the reply (4.1 s in total).
+- A model that always returned 429 with `retry-after: 0` made three attempts, then the next model in the Fallback models setting answered.
+- A budget header (`x-ratelimit-remaining-requests: 1`, reset 2s) shows "requests left 1" in the footer and paces the next calls ("pacing: the request budget is nearly used up").
+
+## Findings that shaped the code
+
+- Browsers hide response headers unless the server lists them in `Access-Control-Expose-Headers`. `retry-after` and the `x-ratelimit-*` headers are read in the page, so a gateway has to expose them (the stub does).
+- The shell sent only five fields of the gm settings to the worker, so the fallback list never reached the agent. Fixed: the whole config is sent.
+- The engine dropped provider events, so waits and fallbacks did not show. Fixed: the session's event handler is passed to the engine.
