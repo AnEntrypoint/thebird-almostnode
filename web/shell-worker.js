@@ -7,6 +7,7 @@ import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
 import { fsOp } from './gm-fs-ops.js';
 import { page } from './page-link.js';
+import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 
 const WORKSPACE = '/workspace';
@@ -87,6 +88,9 @@ try {
     hasServer: (port) => shell.engine.servers().includes(port),
     publish: publishWebserver,
   });
+  Object.assign(page.table, { stopServer: (port) => shell.engine.stop(port) });
+  subscribeLocalServers(() => page.post.servers(shell.engine.servers()));
+  page.post.servers(shell.engine.servers());
   await flushFs();
   page.post.ready();
 } catch (err) {

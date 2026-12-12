@@ -50,6 +50,8 @@ html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
 #webserver-shell-toggle { position: fixed; z-index: 6; left: 8px; top: 8px; display: none; border: 1px solid #31515a; border-radius: 8px; padding: .4rem .6rem; background: #183c40; color: #edf5f7; font: 16px Inter, ui-sans-serif, system-ui, sans-serif }
 html[data-webserver-shell="phone"] #webserver-shell-toggle { display: block }
 html[data-webserver-shell-open="true"] #webserver-shell-toggle { display: none }
+html[data-webserver-shell="collapsed"] #webserver-shell-toggle, html[data-webserver-shell="expanded"] #webserver-shell-toggle { display: block }
+html[data-webserver-shell="expanded"] #webserver-shell-toggle { display: none }
 #thebird-ask { position: fixed; z-index: 10; left: 50%; bottom: 1.5rem; transform: translateX(-50%); width: min(36rem, calc(100vw - 2rem)); display: grid; grid-template-columns: 1fr auto auto; gap: .5rem; align-items: center; padding: .75rem; background: #101820; border: 1px solid #31515a; border-radius: 10px; color: #edf5f7; font: 13px Inter, ui-sans-serif, system-ui, sans-serif }
 #thebird-ask label { grid-column: 1 / -1 }
 #thebird-ask input { min-width: 0; padding: .4rem .5rem; border: 1px solid #31515a; border-radius: 6px; background: #0b1118; color: #edf5f7; font: inherit }

@@ -1,4 +1,6 @@
 import sdk from '../sdk/browser/index.js';
+import { endpoint } from './thebird-base.js';
+import { localServers, stopLocalServer, subscribeLocalServers } from './local-servers.js';
 
 const phoneMedia = matchMedia('(max-width: 700px)');
 const shell = document.getElementById('webserver-shell') ?? document.createElement('aside');
@@ -34,18 +36,68 @@ const toggleShell = () => {
   applyLayout();
 };
 
-const appLabel = (app = {}) => {
-  const state = app.state ?? 'idle';
-  return app.port ? state + ' :' + app.port : state;
+const el = (tag, attrs, ...children) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs ?? {})) {
+    if (name === 'text') node.textContent = value;
+    else if (name === 'on') node.addEventListener(value[0], value[1]);
+    else node.setAttribute(name, value);
+  }
+  node.append(...children);
+  return node;
 };
 
-const render = (registry) => {
-  const servers = registry.servers ?? [];
-  shell.dataset.count = String(servers.length);
-  shell.dataset.hmr = 'live';
-  shell.innerHTML = '<header class="webserver-shell-header"><strong>Webservers</strong><button data-shell-toggle aria-label="Show or hide webservers">≡</button></header><section data-webserver-list>' + servers.map((server) => '<article class="webserver-card" data-webserver-id="' + server.id + '" data-webserver-status="' + (server.status ?? 'static') + '" data-webserver-hmr="' + (server.hmr ?? 'off') + '" data-app-state="' + (server.app?.state ?? 'idle') + '"><img src="sites/' + server.id + '/favicon.ico" alt="" width="24" height="24" onerror="this.replaceWith(Object.assign(document.createElement(\'span\'), { textContent: \'◻\', ariaHidden: \'true\' }))"><div><a href="sites/' + server.id + '/">' + server.title + '</a><small>' + (server.status ?? 'static') + ' · HMR ' + (server.hmr ?? 'off') + '</small><small data-webserver-app-badge>app ' + appLabel(server.app) + '</small></div><a data-webserver-settings href="sites/' + server.id + '/settings">Settings</a><span data-webserver-mcp>MCP</span></article>').join('') + '</section><footer data-webserver-prompts>Publish a folder with the thebird_register tool</footer>';
-  shell.querySelector('[data-shell-toggle]')?.addEventListener('click', toggleShell);
+const stopButton = (label, onClick) => el('button', { type: 'button', 'data-webserver-stop': '', title: label, on: ['click', onClick], text: 'Stop' });
+
+const unregister = async (id) => {
+  await fetch(endpoint('registry'), { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
 };
+
+const registeredCard = (server, refresh) => {
+  const stop = () => {
+    if (server.app?.port) stopLocalServer(server.app.port);
+    return unregister(server.id).then(refresh);
+  };
+  return el('article', { class: 'webserver-card', 'data-webserver-id': server.id, 'data-webserver-status': server.status ?? 'static', 'data-webserver-hmr': server.hmr ?? 'off', 'data-app-state': server.app?.state ?? 'idle' },
+    el('span', { 'aria-hidden': 'true', text: '◻' }),
+    el('div', {},
+      el('a', { href: `sites/${server.id}/` , text: server.title ?? server.id }),
+      el('small', { text: `registered · ${location.origin}/sites/${server.id}/` }),
+      el('small', { 'data-webserver-app-badge': '', text: server.app?.port ? `app on port ${server.app.port}` : 'static folder' }),
+    ),
+    el('div', {}, el('a', { 'data-webserver-settings': '', href: `sites/${server.id}/settings`, text: 'Settings' }), stopButton('unregister this webserver', stop)));
+};
+
+const localCard = ({ key, port }, refresh) => el('article', { class: 'webserver-card', 'data-local-port': String(port), 'data-webserver-status': 'running' },
+  el('span', { 'aria-hidden': 'true', text: '◉' }),
+  el('div', {},
+    el('span', { text: `localhost:${port}` }),
+    el('small', { text: `origin http://localhost:${port}` }),
+    el('small', { 'data-webserver-app-badge': '', text: 'opened in this session' })),
+  el('div', {}, stopButton(`stop port ${port}`, () => stopLocalServer(key, port).then(refresh))));
+
+let registry = { servers: [] };
+
+const render = (next = registry) => {
+  registry = next;
+  const servers = registry.servers ?? [];
+  const local = localServers();
+  shell.dataset.count = String(servers.length + local.length);
+  shell.dataset.hmr = 'live';
+  const refresh = () => refresh_();
+  const header = el('header', { class: 'webserver-shell-header' }, el('strong', { text: 'Webservers' }), el('button', { 'data-shell-toggle': '', 'aria-label': 'Show or hide webservers', on: ['click', toggleShell], text: '≡' }));
+  const list = el('section', { 'data-webserver-list': '' },
+    ...servers.map((server) => registeredCard(server, refresh)),
+    ...local.map((entry) => localCard(entry, refresh)));
+  const footer = el('footer', { 'data-webserver-prompts': '', text: 'Publish a folder with the thebird_register tool' });
+  shell.replaceChildren(header, list, footer);
+};
+
+const refresh_ = async () => render(await sdk.registry());
+const refresh = () => refresh_().catch((error) => {
+  shell.dataset.hmr = 'failed';
+  shell.dataset.error = String(error?.message ?? error).slice(0, 200);
+});
 
 applyLayout();
 phoneMedia.addEventListener('change', (event) => {
@@ -54,8 +106,8 @@ phoneMedia.addEventListener('change', (event) => {
   applyLayout();
 });
 toggle.addEventListener('click', toggleShell);
-const refresh = async () => render(await sdk.registry());
-globalThis.THEBIRD_WEBSERVER_SHELL = { refresh, render, toggle: toggleShell };
+subscribeLocalServers(() => render(registry));
 sdk.events(async () => refresh());
-refresh().catch((error) => { shell.dataset.hmr = 'failed'; shell.dataset.error = String(error?.message ?? error).slice(0, 200); });
+refresh();
+globalThis.THEBIRD_WEBSERVER_SHELL = { refresh, render, toggle: toggleShell };
 export default { refresh, render, toggle: toggleShell };

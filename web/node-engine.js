@@ -4,7 +4,7 @@ import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
 import { runNode } from './node-run.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from './shims/path.js';
-import { registerLocalServers } from './local-servers.js';
+import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -20,8 +20,14 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const state = { cwd, env: { ...env }, status: 0 };
   const servers = new Set();
 
-  setServerListenCallback((port) => servers.add(port));
-  setServerCloseCallback((port) => servers.delete(port));
+  setServerListenCallback((port) => {
+    servers.add(port);
+    notifyLocalServers();
+  });
+  setServerCloseCallback((port) => {
+    servers.delete(port);
+    notifyLocalServers();
+  });
 
   const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0 });
   const nodeOptions = (ctx) => ({ vfs, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: bound.signal, keepAlive: () => false });
@@ -135,6 +141,12 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     },
     commands: () => [...new Set([...names, ...extraNames])].sort(),
     servers: () => [...getAllServers().keys()],
+    stop(port) {
+      const server = getServer(port);
+      if (!server) return false;
+      server.close();
+      return true;
+    },
     async request(port, { method = 'GET', path = '/', headers = {}, body = '' } = {}) {
       const server = getServer(port);
       if (!server) throw new Error(`nothing is listening on port ${port}`);

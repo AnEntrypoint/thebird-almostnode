@@ -37,6 +37,7 @@ import { gmSettings } from './gm-provider.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
+import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
 restoreGm();
 mountSettings(document);
 
@@ -85,6 +86,8 @@ const mountSession = ({ box, primary, key }) => {
 
   const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
   const client = observed.client;
+  client.serve({ servers: (ports) => setSessionServers(key, ports) });
+  controlSession(key, { stop: (port) => client.stopServer(port) });
   const gmHost = createGmHost({
     client,
     ask: createPageAsk(),
@@ -295,6 +298,7 @@ const closeTab = (index) => {
   if (!tab || tab.closed || tabs.filter((item) => !item.closed).length <= 1) return false;
   tab.closed = true;
   tab.session.client.close();
+  forgetSession(tab.key);
   tab.button.remove();
   tab.box.remove();
   sessionStorage.removeItem(tabStateKey(tab.key));
