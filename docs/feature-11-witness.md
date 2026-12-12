@@ -15,4 +15,19 @@ Run on the local relay with the page embedded in a separate-origin harness page 
 | harness sends notify | echoed as a second `notify` event |
 | `gm panel rm demo` | `interface.removed` panel:demo |
 
-Not witnessed: a real web-xfce window (this repo has no desktop), the agent tool through a model (unit-tested: test/desktop-bridge.test.mjs), and `craft:` registration in this run (the craft loader code path is the same register call).
+## Agent tool and craft, on the deployed site (deploy of 2e66dc4)
+
+A scripted provider (local) turns `call <tool> <json>` into a tool call, so the agent tools run through the real gm session. A second listener on the same-origin broadcast channel `thebird-desktop` records the events.
+
+| Step | Result |
+|---|---|
+| `thebird_desktop list` | the interfaces, including term:primary and panel:demo |
+| `thebird_desktop close panel:demo` | `window.closed` event |
+| `thebird_desktop open panel:demo` | `window.opened` event; the tile is visible again |
+| `thebird_desktop close term:primary` | `{"error":"the last terminal stays open"}` |
+| `thebird_desktop notify` | `notify` event with the title |
+| `thebird_craft open gridcraft` | `interface.registered` craft:gridcraft with url `<site>/craft-live/gridcraft/0.20.0/index.html` |
+
+## web-xfce
+
+The web-xfce repo already reads this protocol (web/js/backend-bridge.mjs: `thebirdDesktop: 1`, `notify`, `interface.registered`, `interface.updated`, `interface.removed`) and has its own hosted craft-live witness (test/craft-live-hosted.test.mjs). The message shapes match; I did not run web-xfce against this build.

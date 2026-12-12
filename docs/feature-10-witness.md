@@ -18,6 +18,19 @@ The `playwriter` command runs in the shell worker, and the vendored Birdman clie
 | `playwriter status` in the thebird terminal, after the fix | `{"ready":true,"targets":[],"contexts":0,"ownedPages":0}` (before: "did not answer") |
 | `playwriter execute 'const p = await context.newPage(); ...'` | a new browser tab appears (about:blank) |
 
-## Open
+## Second fix, and the deployed-site witness
 
-Reading and navigating that tab from `playwriter execute` does not complete: goto and evaluate end with "Cannot read properties of undefined (reading 'result')" or finish with no output. The path to birdman works (status, tab creation), so this is in the program runner or the page wrapper (`web/playwriter-in-page.js`, `web/program-runner.js`), not in birdman. Not fixed in this change.
+`playwriter execute` still could not use the tab it created. Three more defects in `web/playwriter-in-page.js`, found by reading the program runner:
+
+- The program prelude read one level of the bridge reply, but the builtin returns an envelope (`{code, out, err}`) whose `out` holds the answer, so a created page had no handle and every page call failed.
+- The final result line went to the shadowed console (the bridge's), while the caller searched the program's real output, so a successful execute looked like it printed nothing.
+- The `page` property was not configurable, so a second execute in the same worker failed with "Cannot redefine property".
+
+`test/playwriter-program.test.mjs` runs the real prelude against a builtin that returns the real envelope (4 cases).
+
+Witnessed on the deployed Pages site (deploy of 2e66dc4), extension loaded and switched on for the thebird tab:
+
+| Step | Result |
+|---|---|
+| `playwriter status` | `{"ready":true,"targets":[],"contexts":0,"ownedPages":0}` |
+| `playwriter execute`: new page, goto `web/features.json`, evaluate, return | returned `<url> => { "version": 1, "api": "TH`; the tab list shows the new tab at that URL |

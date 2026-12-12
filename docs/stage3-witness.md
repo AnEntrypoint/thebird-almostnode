@@ -46,3 +46,12 @@ Run against https://anentrypoint.github.io/thebird-almostnode/ rather than a loc
 - Model `auto` picked stub-pro-large of 2 listed models, and the request used it.
 
 The scripted provider runs on this machine, so the browser needs permission to reach a local address from the https page. The witness browser ran with the local-network checks off (--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights); the stub also answers the private-network preflight. A real gateway is not on a local address and needs neither.
+## Feature 5 against a real gateway (OpenRouter, deployed site, 2026-12-13)
+
+The key was read from a local file by the witness script and typed into Settings; it was never printed, and the browser profile that held it was deleted afterwards.
+
+- Auto model: with model `auto`, the agent listed the gateway's models and chose `anthropic/claude-opus-5.5` of 434 ("strongest of 434 models the gateway lists"). Ranking was first wrong on this gateway (alphabetical within a family picked old models and batch or alias variants); it now orders by version and skips `:batch`, `~alias`, image and similar ids (test in test/run-events.test.mjs).
+- The request to that model was refused by the gateway with HTTP 403: "Key limit exceeded (total limit) ... $0.00 of $0.00 used". The error reached the TUI intact and the key was redacted from it.
+- Free models are not an alternative: both free models tried answered HTTP 429, `free-models-per-day`, for which the gateway asks for 10 credits.
+
+So no model reply could be obtained, and these were not witnessed: finishing a task without asking, reporting only real tool results, never claiming a publish without a target, and the degenerate-output stop on a real model. The degenerate stop and the prompt rules are witnessed on the scripted provider only.
