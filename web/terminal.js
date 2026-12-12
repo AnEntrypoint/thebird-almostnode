@@ -35,6 +35,7 @@ import './webserver-shell.js';
 import './craft-workspace.js';
 import { fxSettings } from './fx-provider.js';
 import { mountSettings, restoreFx } from './settings-panel.js';
+import { startPanelHost } from './panel-host.js';
 restoreFx();
 mountSettings(document);
 
@@ -193,6 +194,7 @@ const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stri
 
 const primaryBox = document.getElementById('terminal');
 const primarySession = mountSession({ box: primaryBox, primary: true });
+startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
 
 const featureBoot = (async () => {
   const requestCount = await globalThis.THEBIRD_FEATURE_READY.catch((error) => {
