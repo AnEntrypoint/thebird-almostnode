@@ -137,14 +137,25 @@ self.addEventListener('activate', (event) => {
   packageFiles().catch(() => {});
   event.waitUntil(self.clients.claim());
 });
+const CRAFT_CACHE = 'thebird-craft-v1';
+const craftLive = async (request) => {
+  const hit = await (await caches.open(CRAFT_CACHE)).match(request.url);
+  return isolated(hit ?? new Response('not mirrored: ' + new URL(request.url).pathname, { status: 404 }));
+};
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   const scope = new URL(self.registration.scope).pathname;
   if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return;
   const path = url.pathname.slice(scope.length);
+  if (path.startsWith('__thebird/craft/native/')) return;
   if (path === '__thebird' || path.startsWith('__thebird/') || path.startsWith('sites/')) {
     const route = path.startsWith('__thebird') ? path.slice('__thebird/'.length) : path;
     event.respondWith(serveThebird(event.request, route, scope === '/').then(isolated));
+    return;
+  }
+  if (path.startsWith('craft-live/')) {
+    event.respondWith(craftLive(event.request));
     return;
   }
   if (event.request.method !== 'GET') return;

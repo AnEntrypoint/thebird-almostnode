@@ -1,4 +1,5 @@
 import { runEvents } from './run-events.js';
+import { renderCraftPanel } from './craft-loader.js';
 export const PANEL_ROOT = '/workspace/panels';
 export const PANEL_INTERVAL_MS = 2000;
 
@@ -141,6 +142,7 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
   });
 
   mountBuiltin('observability', renderObservability);
+  mountBuiltin('craft', (doc) => renderCraftPanel(doc));
 
   const tick = () => sync().catch((error) => { host.dataset.error = String(error?.message ?? error).slice(0, 200); });
   tick();

@@ -1,0 +1,136 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
+import { createCraftLoader } from '../web/craft-loader.js';
+
+const BASE = 'http://site.test/thebird/';
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+const build = (app, version, { corrupt = false } = {}) => {
+  const raw = Buffer.from('<h1>' + app + ' ' + version + '</h1>');
+  const big = Buffer.from('x'.repeat(4000) + version);
+  const packed = brotliCompressSync(big);
+  const files = {
+    'index.html': raw,
+    'app.wasm': packed,
+  };
+  const manifest = {
+    app, version, tag: 'v' + version,
+    files: [
+      { path: 'index.html', size: raw.length, sha256: sha(raw), stored: 'raw', storedPath: 'index.html' },
+      { path: 'app.wasm', size: big.length, sha256: sha(corrupt ? Buffer.from('tampered') : big), stored: 'br', storedPath: 'app.wasm.br' },
+    ],
+  };
+  const stored = { ['craft/' + app + '/' + version + '/index.html']: raw, ['craft/' + app + '/' + version + '/app.wasm.br']: packed };
+  return { manifest, stored };
+};
+
+const site = () => {
+  const served = new Map();
+  const requests = [];
+  const put = (app, version, options) => {
+    const { manifest, stored } = build(app, version, options);
+    served.set(BASE + 'craft/' + app + '/manifest.json', Buffer.from(JSON.stringify(manifest)));
+    for (const [path, bytes] of Object.entries(stored)) served.set(BASE + path, bytes);
+  };
+  const fetchFn = async (url) => {
+    requests.push(url);
+    const body = served.get(url);
+    if (!body) return new Response('missing', { status: 404 });
+    return new Response(body, { status: 200 });
+  };
+  return { put, fetchFn, requests };
+};
+
+const memoryCache = () => {
+  const entries = new Map();
+  return {
+    entries,
+    async open() {
+      return {
+        async put(url, response) { entries.set(url, Buffer.from(await response.arrayBuffer())); },
+        async keys() { return [...entries.keys()].map((url) => ({ url })); },
+        async delete(request) { return entries.delete(request.url); },
+        async match(url) { return entries.has(url) ? new Response(entries.get(url)) : undefined; },
+      };
+    },
+  };
+};
+
+const loaderFor = (site, cache, storage = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } }) => createCraftLoader({
+  base: BASE,
+  fetchFn: site.fetchFn,
+  openCache: () => cache.open(),
+  storage,
+  decode: async (bytes) => brotliDecompressSync(bytes),
+  now: () => '2026-12-12T00:00:00.000Z',
+});
+
+test('first use downloads, verifies and activates the latest build', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const cache = memoryCache();
+  const loader = loaderFor(s, cache);
+  const status = await loader.load('wordcraft');
+  assert.equal(status.phase, 'ready');
+  assert.equal(status.active, '1.0.0');
+  assert.ok(status.steps.some((x) => x.step === 'download'));
+  assert.ok(status.steps.some((x) => x.step === 'verify'));
+  assert.ok(status.steps.some((x) => x.step === 'cached'));
+  const open = await loader.open('wordcraft');
+  assert.equal(open.url, BASE + 'craft-live/wordcraft/1.0.0/index.html');
+  assert.equal((await (await cache.open()).match(BASE + 'craft-live/wordcraft/1.0.0/index.html')).status, 200);
+});
+
+test('a cached build is reused without downloading its files again', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const cache = memoryCache();
+  const loader = loaderFor(s, cache);
+  await loader.load('wordcraft');
+  const before = s.requests.length;
+  const status = await loader.load('wordcraft');
+  const newRequests = s.requests.slice(before);
+  assert.deepEqual(newRequests, [BASE + 'craft/wordcraft/manifest.json']);
+  assert.ok(status.steps.some((x) => x.step === 'cache-hit'));
+});
+
+test('a newer build is cached, verified and offered; the old one keeps running until switch', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const cache = memoryCache();
+  const storage = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } };
+  const loader = loaderFor(s, cache, storage);
+  await loader.load('wordcraft');
+  s.put('wordcraft', '1.1.0');
+  const status = await loader.load('wordcraft');
+  assert.equal(status.active, '1.0.0');
+  assert.equal(status.pending, '1.1.0');
+  assert.ok(status.steps.some((x) => x.step === 'switch-offered'));
+  assert.ok(cache.entries.has(BASE + 'craft-live/wordcraft/1.1.0/index.html'));
+  const switched = await loader.switch('wordcraft');
+  assert.equal(switched.active, '1.1.0');
+  assert.equal(switched.pending, null);
+  assert.equal(cache.entries.has(BASE + 'craft-live/wordcraft/1.0.0/index.html'), false, 'old build removed after the switch');
+});
+
+test('a build that fails its checksum never replaces the running one', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const cache = memoryCache();
+  const loader = loaderFor(s, cache);
+  await loader.load('wordcraft');
+  s.put('wordcraft', '2.0.0', { corrupt: true });
+  const status = await loader.load('wordcraft');
+  assert.equal(status.phase, 'failed');
+  assert.match(status.error, /sha256 does not match/);
+  assert.equal(status.active, '1.0.0');
+  assert.equal(status.pending, null);
+  assert.ok(status.steps.some((x) => x.step === 'failed'));
+});
+
+test('a missing app reports the HTTP status and changes nothing', async () => {
+  const s = site();
+  const loader = loaderFor(s, memoryCache());
+  const status = await loader.load('nosuchapp');
+  assert.equal(status.phase, 'failed');
+  assert.match(status.error, /HTTP 404/);
+  assert.equal(status.active, null);
+});
