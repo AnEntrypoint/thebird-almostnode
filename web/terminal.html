@@ -13,11 +13,17 @@ html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
 #tabs button[data-active="true"] { background: #183c40; color: #edf5f7; border-color: #6fe1c6 }
 #tabs .tab-close { margin-left: 8px; color: #8eb5be }
 #tabs #tab-new { color: #edf5f7; font-size: 16px; line-height: 1 }
-#panels { position: fixed; z-index: 4; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 80px); overflow-y: auto; width: min(26rem, calc(100vw - 24px)) }
+#panels { position: fixed; z-index: 4; right: 12px; bottom: 76px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 130px); overflow-y: auto; width: min(24rem, calc(100vw - 24px)) }
 #panels:empty { display: none }
-.thebird-panel { border: 1px solid #31515a; border-radius: 10px; background: #0b1118; overflow: hidden }
-.thebird-panel header { padding: 6px 10px; font: 12px Menlo, Consolas, monospace; color: #6fe1c6; border-bottom: 1px solid #31515a }
-.thebird-panel iframe { display: block; width: 100%; height: 220px; border: 0; background: #fff }
+.thebird-panel { display: flex; flex-direction: column; height: 240px; min-height: 36px; resize: vertical; border: 1px solid #31515a; border-radius: 10px; background: #0b1118; overflow: hidden; flex: none }
+.thebird-panel[hidden] { display: none }
+.thebird-panel header { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; font: 12px Menlo, Consolas, monospace; color: #6fe1c6; border-bottom: 1px solid #31515a }
+.thebird-panel header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.thebird-panel header button { border: 0; background: transparent; color: #8eb5be; font: 14px Menlo, Consolas, monospace; cursor: pointer; padding: 0 5px }
+.thebird-panel iframe { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: #fff }
+.thebird-panel[data-collapsed="true"] { height: auto; resize: none }
+.thebird-panel[data-collapsed="true"] iframe { display: none }
+.thebird-panel[data-expanded="true"] { position: fixed; z-index: 30; inset: 5vh 5vw; height: auto !important; resize: none; box-shadow: 0 0 0 100vmax #000a }
 #features { position: fixed; z-index: 2; top: 12px; right: 12px; width: min(22rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; color: #edf5f7; font: 14px Inter, ui-sans-serif, system-ui, sans-serif; pointer-events: auto }
 #features:empty { display: none }
 .thebird-feature-card { border: 1px solid #31515a; border-radius: 12px; padding: 12px 14px; background: #15242df2; box-shadow: 0 12px 40px #0009 }

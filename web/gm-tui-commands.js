@@ -111,6 +111,10 @@ export const createHandlers = ({ session: current, say, newSession, prompt, host
       const { output, exitCode } = await host.bash(args);
       say(`${String(output ?? '').trimEnd()}\n[exit ${exitCode}]`);
     }),
+    mcp: () => {
+      const names = current().tools().map((tool) => tool.name).filter((name) => name.startsWith('thebird_'));
+      say(`thebird MCP tools: ${names.join(', ')}\nthey are offered to the model and to run_code as gm.<name>`);
+    },
     doctor: () => {
       const session = current();
       const tools = session.tools().map((tool) => tool.name);
