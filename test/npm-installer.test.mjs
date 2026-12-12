@@ -160,3 +160,9 @@ test('.npmrc sets the registry, scoped registries and tokens', () => {
   assert.equal(config.registry.replace(/\/$/, ''), 'https://r.example');
   assert.equal(JSON.stringify(config).includes('acme.example'), true);
 });
+
+test('a tarball padded with trailing zero bytes still unpacks', async () => {
+  const padded = Buffer.concat([tarball({ 'package/a.js': 'x'.repeat(5000) }), Buffer.alloc(3000)]);
+  const entries = await readTarEntries(new Uint8Array(padded), { strip: 1 });
+  assert.deepEqual(entries.map((entry) => entry.path), ['a.js']);
+});

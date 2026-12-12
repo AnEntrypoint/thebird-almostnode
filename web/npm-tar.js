@@ -1,9 +1,24 @@
 const BLOCK = 512;
 const decoder = new TextDecoder();
 
-export const gunzip = async (bytes) => {
+const inflate = async (bytes) => {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
+};
+
+export const gunzip = async (bytes) => {
+  try {
+    return await inflate(bytes);
+  } catch (error) {
+    let end = bytes.length;
+    while (end > 0 && bytes[end - 1] === 0) end--;
+    for (let pad = 0; pad <= 4 && end + pad <= bytes.length; pad++) {
+      try {
+        return await inflate(bytes.subarray(0, end + pad));
+      } catch {}
+    }
+    throw error;
+  }
 };
 
 const field = (header, start, length) => {

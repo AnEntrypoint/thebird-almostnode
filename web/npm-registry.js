@@ -60,12 +60,12 @@ export const createRegistry = (config = registryConfig(), transport = (...args) 
   const packuments = new Map();
   const pending = new Map();
 
-  const request = async (url, headers, name) => {
+  const request = async (url, headers, name, read = (response) => response) => {
     let failure = null;
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
       try {
         const response = await transport(url, { headers: { ...headers, ...authFor(config, url) } });
-        if (response.ok) return response;
+        if (response.ok) return await read(response);
         failure = describeFailure(response, url, name);
         if (!retryable(response.status)) throw failure;
       } catch (error) {
@@ -79,8 +79,7 @@ export const createRegistry = (config = registryConfig(), transport = (...args) 
 
   const load = async (name) => {
     const url = `${registryFor(config, name)}/${packumentPath(name)}`;
-    const response = await request(url, { accept: ABBREVIATED }, name);
-    const document = await response.json();
+    const document = await request(url, { accept: ABBREVIATED }, name, (response) => response.json());
     if (!document?.versions) throw Object.assign(new Error(`${name}: the registry answered without versions`), { code: 'E404' });
     return document;
   };
@@ -100,11 +99,11 @@ export const createRegistry = (config = registryConfig(), transport = (...args) 
     return pending.get(name);
   };
 
-  const tarball = async (url, name) => new Uint8Array(await (await request(url, {}, name)).arrayBuffer());
+  const tarball = (url, name) => request(url, {}, name, async (response) => new Uint8Array(await response.arrayBuffer()));
 
   const document = async (name) => {
     const url = `${registryFor(config, name)}/${packumentPath(name)}`;
-    return (await request(url, { accept: 'application/json' }, name)).json();
+    return request(url, { accept: 'application/json' }, name, (response) => response.json());
   };
 
   return { packument, tarball, document, config };

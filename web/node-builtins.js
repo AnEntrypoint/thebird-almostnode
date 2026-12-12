@@ -185,6 +185,54 @@ export const installBuiltins = () => {
   define('stream/consumers', consumers());
   define('sys', builtinModules.util);
   define('punycode', punycode);
+  const zlib = builtinModules.zlib;
+  if (zlib && !zlib.createZstdDecompress) {
+    const unsupported = () => {
+      throw new Error('zstd is not available in the page');
+    };
+    const { Transform } = builtinModules.stream;
+    const codec = (name, run) => {
+      const Codec = class extends Transform {
+        constructor(options) {
+          super(options);
+          this.options = options;
+          this.parts = [];
+        }
+
+        _transform(chunk, encoding, callback) {
+          this.parts.push(typeof chunk === 'string' ? globalThis.Buffer.from(chunk, encoding) : chunk);
+          callback();
+        }
+
+        _flush(callback) {
+          try {
+            callback(null, run(globalThis.Buffer.concat(this.parts), this.options));
+          } catch (error) {
+            callback(error);
+          }
+        }
+      };
+      Object.defineProperty(Codec, 'name', { value: name });
+      return Codec;
+    };
+    const classes = {
+      Gzip: codec('Gzip', zlib.gzipSync),
+      Gunzip: codec('Gunzip', zlib.gunzipSync),
+      Deflate: codec('Deflate', zlib.deflateSync),
+      Inflate: codec('Inflate', zlib.inflateSync),
+      DeflateRaw: codec('DeflateRaw', zlib.deflateRawSync),
+      InflateRaw: codec('InflateRaw', zlib.inflateRawSync),
+      Unzip: codec('Unzip', (data) => (data[0] === 0x1f && data[1] === 0x8b ? zlib.gunzipSync(data) : zlib.inflateSync(data))),
+      BrotliCompress: codec('BrotliCompress', zlib.brotliCompressSync),
+      BrotliDecompress: codec('BrotliDecompress', zlib.brotliDecompressSync),
+    };
+    const factories = Object.fromEntries(Object.entries(classes).map(([name, Class]) => [`create${name}`, (options) => new Class(options)]));
+    builtinModules.zlib = { ...zlib, ...classes, ...factories, constants: { ZSTD_c_compressionLevel: 100, ZSTD_d_windowLogMax: 100, ...zlib.constants }, createZstdCompress: unsupported, createZstdDecompress: unsupported, zstdCompress: unsupported, zstdDecompress: unsupported, zstdCompressSync: unsupported, zstdDecompressSync: unsupported };
+  }
+  const workerThreads = builtinModules.worker_threads;
+  if (workerThreads && !workerThreads.markAsUncloneable) {
+    builtinModules.worker_threads = { ...workerThreads, markAsUncloneable: () => {}, markAsUntransferable: () => {}, isMarkedAsUntransferable: () => false };
+  }
   define('repl', { start: () => { throw new Error('repl is not available in the page'); }, REPLServer: class REPLServer {}, builtinModules: [] });
 };
 
@@ -199,6 +247,8 @@ export const patchProcess = (proc) => {
   if (!proc.getegid) proc.getegid = () => SPOOF.gid;
   if (!proc.umask) proc.umask = () => 0o22;
   if (!proc.features) proc.features = { inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: true, tls_sni: true, tls_ocsp: false, tls: true, require_module: false, typescript: false };
+  if (!proc.constrainedMemory) proc.constrainedMemory = () => 0;
+  if (!proc.availableMemory) proc.availableMemory = () => 2 * 1024 * 1024 * 1024;
   if (!proc.setSourceMapsEnabled) proc.setSourceMapsEnabled = () => {};
   if (!proc.report) proc.report = { getReport: () => ({ header: { glibcVersionRuntime: '2.35' }, sharedObjects: [] }) };
   if (!proc.emitWarning) proc.emitWarning = (warning) => proc.emit('warning', warning instanceof Error ? warning : Object.assign(new Error(String(warning)), { name: 'Warning' }));

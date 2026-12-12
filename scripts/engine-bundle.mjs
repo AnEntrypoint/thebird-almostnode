@@ -16,7 +16,7 @@ export const BUNDLES = {
     entry: 'almostnode-entry.js',
     out: join(root, 'web', 'vendor', 'almostnode'),
     file: 'almostnode.js',
-    packages: ['almostnode', 'just-bash'],
+    packages: ['almostnode', 'just-bash', 'readable-stream'],
     generator: 'scripts/vendor-almostnode.mjs',
   },
 
@@ -52,7 +52,7 @@ export async function buildBundle(name) {
   const esbuild = await loadEsbuild();
   const work = mkdtempSync(join(tmpdir(), `thebird-${name}-vendor-`));
   try {
-    for (const file of ['package.json', 'package-lock.json', 'zlib-shim.js', 'esm-to-cjs.js', spec.entry]) cpSync(join(pinDir, file), join(work, file));
+    for (const file of ['package.json', 'package-lock.json', 'zlib-shim.js', 'esm-to-cjs.js', 'rs-process.js', 'rs-buffer.js', spec.entry]) cpSync(join(pinDir, file), join(work, file));
     execFileSync(npm, ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: work, stdio: 'inherit' });
     mkdirSync(spec.out, { recursive: true });
     const bundle = join(spec.out, spec.file);
@@ -68,7 +68,7 @@ export async function buildBundle(name) {
       legalComments: 'none',
       sourcemap: false,
       alias: alias(work),
-      plugins: name === 'almostnode' ? [enginePatches] : [],
+      plugins: name === 'almostnode' ? [enginePatches(work)] : [],
       loader: { '.ts': 'ts' },
       logLevel: 'error',
     });
