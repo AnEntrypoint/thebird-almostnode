@@ -89,6 +89,13 @@ test('a failing tool and an unknown tool become error results, not a failed turn
   assert.equal(ends[1].content, 'unknown tool: missing');
 });
 
+test('a tool called by its display spelling still reaches the tool', async () => {
+  const read = { name: 'read_file', description: 'x', inputSchema: { type: 'object' }, idempotent: true, execute: async () => 'read it' };
+  const { fetch } = scripted([chatTool('Read file', {}, 'a'), chatReply('ok')]);
+  const events = await collect(createFxEngine({ apiKey: 'k', tools: [read], fetch }).prompt('go'));
+  assert.equal(events.find((event) => event.type === 'tool_end').content, 'read it');
+});
+
 test('a custom provider speaks chat completions at baseUrl without an AI Gateway key', async () => {
   const { fetch, requests } = scripted([chatReply('local')]);
   const engine = createFxEngine({ model: 'local-model', provider: { name: 'lan', baseUrl: 'http://127.0.0.1:9/v1' }, fetch });

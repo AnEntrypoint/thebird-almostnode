@@ -37,6 +37,9 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     feature() {
       throw new Error('the page applies no feature requests');
     },
+    verb() {
+      throw new Error('the page runs no code body');
+    },
   };
 
   const settleRun = () => {

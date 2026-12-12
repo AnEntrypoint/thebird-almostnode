@@ -1,13 +1,9 @@
 import { decodeArgs, failure } from './fx-tool-args.js';
+import { consoleSink, plainValue } from './fx-code-source.js';
 
-const MAX_CONSOLE_LINES = 200;
-const MAX_CONSOLE_LINE_BYTES = 512;
-const MAX_CONSOLE_BYTES = 8192;
 const BATCH_NOTICE = 'Three run_code bodies in a row each made one verb call; put a step\'s independent calls in one body, for example with Promise.all.';
 const ALIASES = { run_shell: 'Bash', grep: 'grep_files', find: 'glob_files', fetch: 'FetchURL' };
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 const HOST_VERBS = [
   { name: 'process_info', description: 'Report cwd, pid, platform, homedir, tmpdir, parallelism and env.', properties: {}, required: [] },
@@ -106,26 +102,6 @@ const describeHost = (verb) => ({ name: verb.name, description: verb.description
 
 const textOfResult = (value) => (typeof value === 'string' ? value : value?.type === 'libfx.tool-result' ? String(value.text ?? '') : JSON.stringify(value ?? null));
 
-const consoleSink = () => {
-  const lines = [];
-  let bytes = 0;
-  let dropped = 0;
-  const show = (value) => (typeof value === 'string' ? value : typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value));
-  const write = (...parts) => {
-    let line = parts.map(show).join(' ');
-    const encoded = encoder.encode(line);
-    if (encoded.length > MAX_CONSOLE_LINE_BYTES) line = decoder.decode(encoded.subarray(0, MAX_CONSOLE_LINE_BYTES)).replace(/�+$/, '');
-    const size = encoder.encode(line).length + 1;
-    if (lines.length >= MAX_CONSOLE_LINES || bytes + size > MAX_CONSOLE_BYTES) {
-      dropped += 1;
-      return;
-    }
-    lines.push(line);
-    bytes += size;
-  };
-  return { api: { log: write, info: write, debug: write, warn: write, error: write }, text: () => lines.map((line) => `${line}\n`).join(''), dropped: () => dropped };
-};
-
 const decodeRunCode = (input) => {
   const args = decodeArgs('run_code', input, ['body', 'format', 'deadline_ms']);
   if (args.raw('body') === undefined || args.raw('body') === null) failure('run_code field "body" is required');
@@ -143,10 +119,29 @@ const decodeRunCode = (input) => {
   return { body, format, deadline };
 };
 
-export const createRunCodeTool = (host, siblings) => {
+const inlineRunner = async ({ body, format }, dispatch) => {
+  if (format === 'esm') failure('run_code format "esm" needs the in-page node engine');
+  const sink = consoleSink();
+  const fx = new Proxy({}, { get: (_, key) => (typeof key === 'string' ? (args) => dispatch(key, args ?? {}) : undefined) });
+  const require = (spec) => {
+    if (spec === 'fx') return fx;
+    if (typeof spec === 'string' && spec.startsWith('fx/')) return fx[spec.slice(3)];
+    throw new Error(`Cannot find module '${spec}'`);
+  };
+  try {
+    const value = await new AsyncFunction('fx', 'console', 'require', `${body}\n`)(fx, sink.api, require);
+    return { ok: true, value: plainValue(value), console: sink.text(), console_dropped: sink.dropped() };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error), console: sink.text(), console_dropped: sink.dropped() };
+  }
+};
+
+export const createRunCodeTool = (host, siblings, { hostVerbs = HOST_VERBS.map((verb) => verb.name) } = {}) => {
   const impl = hostVerbImpl(host);
   let consecutiveSingle = 0;
-  const catalog = () => [...siblings().filter((tool) => tool.name !== 'run_code').map(describeTool), ...HOST_VERBS.map(describeHost)];
+  const visibleHost = () => HOST_VERBS.filter((verb) => hostVerbs.includes(verb.name));
+  const toolList = () => siblings().filter((tool) => tool.name !== 'run_code');
+  const catalog = () => [...toolList().map(describeTool), ...visibleHost().map(describeHost)];
   const names = () => catalog().map((verb) => verb.name);
   return {
     name: 'run_code',
@@ -166,32 +161,17 @@ export const createRunCodeTool = (host, siblings) => {
     idempotent: false,
     execute: async (input, context) => {
       const { body, format, deadline } = decodeRunCode(input);
-      if (format === 'esm') failure('run_code format "esm" is not supported in the page; use cjs and fx.<verb>');
       const entries = new Map(catalog().map((verb) => [verb.name, verb]));
-      const tools = new Map(siblings().filter((tool) => tool.name !== 'run_code').map((tool) => [tool.name, tool]));
-      const sink = consoleSink();
+      const tools = new Map(toolList().map((tool) => [tool.name, tool]));
+      const allowed = new Set(visibleHost().map((verb) => verb.name));
       const started = performance.now();
       let calls = 0;
       let remaining = () => (deadline === null ? Infinity : deadline - (performance.now() - started));
-      const deadlineMessage = `the body passed its JavaScript deadline of ${deadline} ms`;
       const callTool = async (tool, args) => {
         if (remaining() <= 0) throw new Error('the body passed its JavaScript deadline before this call');
         let arguments_ = args ?? {};
         if (tool.name === 'Bash' && arguments_ && typeof arguments_ === 'object' && Number.isInteger(arguments_.timeout)) arguments_ = { ...arguments_, timeout: Math.max(1, Math.min(arguments_.timeout, Math.floor(remaining() / 1000))) };
         return textOfResult(await tool.execute(arguments_, context));
-      };
-      const verbFor = (name) => {
-        const target = ALIASES[name] ?? name;
-        const tool = tools.get(target);
-        if (tool) return (args) => {
-          calls += 1;
-          return callTool(tool, args);
-        };
-        if (impl[target]) return (args) => {
-          calls += 1;
-          return impl[target](args ?? {});
-        };
-        return undefined;
       };
       const verbs = (args) => {
         if (args && args.names) return names();
@@ -202,38 +182,44 @@ export const createRunCodeTool = (host, siblings) => {
         }
         return [...entries.values()];
       };
-      const fx = new Proxy({ verbs }, {
-        get: (target, key) => (key in target ? target[key] : typeof key === 'string' ? verbFor(key) : undefined),
-        has: (target, key) => key in target || (typeof key === 'string' && verbFor(key) !== undefined),
-      });
-      const requireFx = (spec) => {
-        if (spec === 'fx') return fx;
-        if (typeof spec === 'string' && spec.startsWith('fx/')) {
-          const verb = verbFor(spec.slice(3));
-          if (verb === undefined) throw new Error(`Cannot find verb '${spec.slice(3)}'`);
-          return verb;
+      const dispatch = async (name, args) => {
+        if (name === 'verbs') return verbs(args);
+        const target = ALIASES[name] ?? name;
+        const tool = tools.get(target);
+        if (tool) {
+          calls += 1;
+          return callTool(tool, args);
         }
-        throw new Error(`Cannot find module '${spec}'`);
+        if (allowed.has(target)) {
+          calls += 1;
+          return impl[target](args ?? {});
+        }
+        throw new Error(`unknown verb: ${name}`);
       };
+      const known = [...names(), ...Object.keys(ALIASES).filter((alias) => tools.has(ALIASES[alias])), 'verbs'];
+      const controller = new AbortController();
       let timer;
       let outcome;
       try {
-        const fn = new AsyncFunction('fx', 'console', 'require', `${body}\n`);
-        const value = await Promise.race([
-          fn(fx, sink.api, requireFx),
-          ...(deadline === null ? [] : [new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(deadlineMessage)), Math.min(deadline, 2147483647));
+        const runner = host.runCode ? (payload, call) => host.runCode(payload, call, controller.signal) : inlineRunner;
+        const running = runner({ body, format, names: known }, dispatch);
+        outcome = await Promise.race([
+          running,
+          ...(deadline === null ? [] : [new Promise((resolve) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              resolve({ ok: false, error: `the body passed its JavaScript deadline of ${deadline} ms`, console: '', console_dropped: 0 });
+            }, Math.min(deadline, 2147483647));
           })]),
         ]);
-        outcome = { ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value) ?? 'null') };
       } catch (error) {
-        outcome = { ok: false, error: String(error?.message ?? error) };
+        outcome = { ok: false, error: String(error?.message ?? error), console: '', console_dropped: 0 };
       } finally {
         clearTimeout(timer);
       }
       remaining = () => 0;
       consecutiveSingle = calls === 1 ? consecutiveSingle + 1 : 0;
-      const envelope = { ...outcome, console: sink.text(), console_dropped: sink.dropped() };
+      const envelope = outcome.ok ? { ok: true, value: outcome.value, console: outcome.console, console_dropped: outcome.console_dropped } : { ok: false, error: outcome.error, console: outcome.console, console_dropped: outcome.console_dropped };
       if (outcome.ok && consecutiveSingle >= 3) envelope.notice = BATCH_NOTICE;
       const text = JSON.stringify(envelope);
       if (!outcome.ok) failure(text);

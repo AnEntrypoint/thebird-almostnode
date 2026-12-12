@@ -2,6 +2,7 @@ import { createFxEngine } from './fx-engine.js';
 import { fxSettings, modelLabel, resolveProvider } from './fx-provider.js';
 import { THEBIRD_FX_SYSTEM_PROMPT } from './fx-capabilities.js';
 import { createFxHostTools } from './fx-host-tools.js';
+import { createAgentTool } from './fx-subagent.js';
 import { createInstructionContext } from './fx-instructions.js';
 import { createSessionStore } from './fx-session.js';
 import { publishFxStatus } from './fx-status.js';
@@ -11,16 +12,19 @@ export const lastAssistantText = (messages) => {
   return last ? last.text.trim() : '';
 };
 
+const providerOptions = (settings, model) => ({
+  apiKey: settings.apiKey,
+  model: { id: model || settings.model || undefined, effort: settings.effort },
+  provider: { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models },
+});
+
 const engineOptions = (settings, tools, instructions, extra = {}) => {
-  const provider = { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models };
   return {
-    apiKey: settings.apiKey,
-    model: { id: settings.model || undefined, effort: settings.effort },
+    ...providerOptions(settings),
     instructions: THEBIRD_FX_SYSTEM_PROMPT,
     tools,
     contextMessages: () => instructions.contextMessages(),
     afterTools: (calls) => instructions.scopedRules(calls),
-    provider,
     ...extra,
   };
 };
@@ -30,8 +34,14 @@ export const createFxSession = async ({ host, settings = fxSettings(), resume = 
   const store = createSessionStore(host);
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   const hostTools = tools ?? createFxHostTools(interactive ? host : { ...host, ask: undefined });
-  let id = record?.id ?? store.newId();
   let current = { ...settings };
+  let active = null;
+  const deliver = (text) => {
+    if (active) active.steer(text);
+    else session.prompt(text).catch(() => {});
+  };
+  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => providerOptions(current, model), deliver }));
+  let id = record?.id ?? store.newId();
   const freshInstructions = () => createInstructionContext({ fsOp: host?.fsOp, localState: host?.localState, interactive, permissionMode });
   let instructions = freshInstructions();
   const build = (messages) => {
@@ -42,8 +52,7 @@ export const createFxSession = async ({ host, settings = fxSettings(), resume = 
   let engine = build(record?.messages ?? []);
   publishFxStatus({ state: 'idle', model: modelLabel(engine.provider), exitCode: null });
   const save = () => store.save({ id, model: modelLabel(engine.provider), messages: engine.messages });
-  let active = null;
-  return {
+  const session = {
     get id() {
       return id;
     },
@@ -111,4 +120,5 @@ export const createFxSession = async ({ host, settings = fxSettings(), resume = 
       engine.close();
     },
   };
+  return session;
 };

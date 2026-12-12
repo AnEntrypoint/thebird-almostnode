@@ -7,6 +7,7 @@ import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
 import { fsOp } from './fx-fs-ops.js';
 import { page } from './page-link.js';
+import { runCodeOnEngine } from './fx-code-runner.js';
 
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
@@ -79,6 +80,10 @@ try {
     bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
     background: (options) => startBackgroundServer(shell.engine, options),
     fsOp,
+    runCode(payload) {
+      const { signal } = this;
+      return flushed(runCodeOnEngine)({ ...payload, vfs: shell.engine.vfs, call: (name, args) => page.verb(payload.id, name, args), signal });
+    },
     hasServer: (port) => shell.engine.servers().includes(port),
     publish: publishWebserver,
   });

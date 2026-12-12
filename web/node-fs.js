@@ -231,6 +231,7 @@ export const extendFsShim = (shim, vfs, cwd) => {
     symlinkSync: (target, path) => vfs.symlinkSync(target, where(path)),
     linkSync: (existing, path) => vfs.linkSync(where(existing), where(path)),
     readlinkSync: (path) => vfs.readlinkSync(where(path)),
+    appendFileSync: (path, data) => vfs.appendFileSync(where(path), data),
   };
   for (const [name, fn] of Object.entries(sync)) {
     const base = name.slice(0, -4);
