@@ -214,7 +214,7 @@ function nodeReach(file, seen = new Set()) {
   });
 }
 
-const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/node-builtins.js', 'web/node-util.js', 'web/npm-semver.js', 'web/npm-registry.js', 'web/npm-tar.js', 'web/npm-spec.js', 'web/npm-tree.js', 'web/npm-install.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/fx-in-page.js', 'web/fx-agent.js', 'web/fx-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/page-request.js'];
+const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/node-builtins.js', 'web/node-util.js', 'web/npm-semver.js', 'web/npm-registry.js', 'web/npm-tar.js', 'web/npm-spec.js', 'web/npm-tree.js', 'web/npm-install.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/fx-in-page.js', 'web/fx-agent.js', 'web/fx-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/rpc.js', 'web/page-link.js', 'web/mcp-core.js', 'web/fx-subagent.js', 'web/fx-run-code.js', 'web/fx-code-source.js', 'web/fx-code-runner.js'];
 
 function agentsStatic() {
   record('Browser (page and worker)', outcome(BROWSER_FILES.every((file) => existsSync(repo(file)) && !nodeReach(repo(file))), 'none of the browser files reaches a Node module, directly or through a relative import'));

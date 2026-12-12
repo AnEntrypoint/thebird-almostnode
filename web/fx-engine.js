@@ -83,6 +83,8 @@ const eventQueue = () => {
 export const createFxEngine = (options = {}) => {
   const tools = validateTools(options.tools);
   const toolByName = new Map(tools.map((tool) => [tool.name, tool]));
+  const spelled = new Map(tools.map((tool) => [tool.name.toLowerCase(), tool]));
+  const resolveTool = (name) => toolByName.get(name) ?? spelled.get(String(name).trim().toLowerCase().replace(/[\s-]+/g, '_'));
   const modelChoice = typeof options.model === 'object' && options.model ? options.model : { id: options.model };
   const effort = modelChoice.effort ?? options.effort ?? 'default';
   const settings = {
@@ -182,7 +184,7 @@ export const createFxEngine = (options = {}) => {
   const executeCalls = async (calls, { turn, signal, context, step }) => {
     const outcomes = new Array(calls.length);
     const runCall = async (call, index) => {
-      const tool = toolByName.get(call.name);
+      const tool = resolveTool(call.name);
       const invalid = call.input?.__invalid;
       turn.queue.push({ type: 'tool_start', id: call.id, name: call.name, input: invalid === undefined ? call.input : undefined });
       let content;
@@ -213,7 +215,7 @@ export const createFxEngine = (options = {}) => {
       batch = [];
     };
     for (const [index, call] of calls.entries()) {
-      const tool = toolByName.get(call.name);
+      const tool = resolveTool(call.name);
       const writes = tool ? tool.writes ?? tool.idempotent !== true : true;
       if (writes) await flush();
       batch.push(runCall(call, index));

@@ -1,6 +1,7 @@
 import * as fs from './shims/fs.js';
 import { posix } from './shims/path.js';
 import { pythonBundle } from './python-bundle.js';
+import { link } from './rpc.js';
 
 const WORKSPACE = '/workspace';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
@@ -8,9 +9,7 @@ const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const CANCELLED = 'cancelled';
 const PIP_USAGE = 'usage: pip install <package>...\n       pip --version\n       pip --help';
 
-let worker = null;
-let nextId = 0;
-const pending = new Map();
+let python = null;
 const known = new Map();
 let synced = 0;
 
@@ -20,18 +19,12 @@ const inWorkspace = (path) => path.startsWith(`${WORKSPACE}/`) && !SKIPPED.test(
 const isFile = (path) => fs.lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 function spawn(bundle) {
-  if (worker) return worker;
-  worker = new Worker(new URL('./python-worker.js', import.meta.url), { type: 'module' });
-  worker.onmessage = ({ data }) => {
-    const call = pending.get(data.id);
-    if (!call) return;
-    pending.delete(data.id);
-    if (data.ok) call.resolve(data.result);
-    else call.reject(new Error(data.error));
-  };
+  if (python) return python;
+  const worker = new Worker(new URL('./python-worker.js', import.meta.url), { type: 'module' });
   worker.onerror = (event) => stop(new Error(event.message || 'python worker failed'));
-  worker.postMessage({ id: 0, op: 'load', files: bundle.files, lock: bundle.lock });
-  return worker;
+  python = link(worker);
+  python.load(bundle).catch(() => {});
+  return python;
 }
 
 async function bundleFor(signal) {
@@ -44,12 +37,10 @@ async function bundleFor(signal) {
 }
 
 function stop(reason) {
-  worker?.terminate();
-  worker = null;
+  python?.close(reason);
+  python = null;
   known.clear();
   synced = 0;
-  for (const call of pending.values()) call.reject(reason);
-  pending.clear();
 }
 
 async function request(op, payload, signal) {
@@ -57,17 +48,13 @@ async function request(op, payload, signal) {
   const bundle = await bundleFor(signal);
   if (signal?.aborted) throw new Error(CANCELLED);
   const target = spawn(bundle);
-  const id = ++nextId;
-  return new Promise((resolve, reject) => {
-    const onAbort = () => stop(new Error(CANCELLED));
-    const settle = (done) => (value) => {
-      signal?.removeEventListener('abort', onAbort);
-      done(value);
-    };
-    pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
-    signal?.addEventListener('abort', onAbort, { once: true });
-    target.postMessage({ id, op, ...payload });
-  });
+  const onAbort = () => stop(new Error(CANCELLED));
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await target.call(op, [payload]);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 function outbound() {

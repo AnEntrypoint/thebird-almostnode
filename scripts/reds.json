@@ -142,8 +142,8 @@
   {
     "name": "feature",
     "file": "web/features-bridge.js",
-    "anchor": "if (op === 'remove') return features.remove(id);",
-    "replace": "if (op === 'remove') return undefined;",
+    "anchor": "remove: (features, { id }) => features.remove(id),",
+    "replace": "remove: () => undefined,",
     "check": "cov-feature"
   },
   {

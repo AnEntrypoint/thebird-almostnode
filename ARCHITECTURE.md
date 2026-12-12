@@ -41,19 +41,22 @@ The prompt shows the working directory, read back from the engine after each run
 | `web/sqlite-in-page.js` | `sqlite3` over sql.js. |
 | `web/python-in-page.js` | `python3` and `pip` builtins: they forward to the Python worker, sync `/workspace` with it, and terminate it on cancel. |
 | `web/python-worker.js` | Web Worker that holds Pyodide, runs `python3` scripts and installs pure packages with micropip. |
-| `web/fx-in-page.js` | `fx` builtin in the shell worker: `--version`, `--help`, `check`, `sessions`, `-p <prompt>`, `-c`, `--resume`, and a bare `fx`, which asks the page to take over the terminal through `web/takeover.js`. |
+| `web/fx-in-page.js` | `fx` builtin in the shell worker: `--version`, `--help`, `check`, `sessions`, `-p <prompt>`, `-c`, `--resume`, and a bare `fx`, which asks the page to take over the terminal through `page.takeover` in `web/page-link.js`. |
 | `web/fx-page.js` | Page side of the `fx` requests that need the page: `check`, `sessions` and `prompt`. |
 | `web/fx-agent.js` | `createFxSession`: the libfx-style engine from `web/fx-engine.js` with the host tools, a provider from `web/fx-provider.js`, and a session saved after each turn through `web/fx-session.js`. |
 | `web/fx-engine.js` | `createFxEngine`: the agent loop over `libfx`'s surface, with turns, events, steering, follow-ups and checkpoints; no third-party agent library. |
 | `web/fx-host-tools.js` | The agent's tools, named as in gmfx: `read_file`, `write_file`, `edit_file`, `glob_files`, `grep_files`, `Bash`, `AskUserQuestion`, `thebird_pane`, `thebird_run`, `thebird_ports`, `thebird_register`, `thebird_unregister` and `run_code`, whose body calls `fx.<verb>(args)`. |
+| `web/fx-subagent.js` | The gmfx `Agent` tool and its `coder`, `explore` and `plan` profiles. A created agent runs its own engine with `run_code` as its only tool, narrowed by the profile; reports come back as the Agent result, or later through `deliver` when `run_in_background` is set. |
+| `web/fx-run-code.js`, `web/fx-code-source.js`, `web/fx-code-runner.js` | `run_code`: the page dispatches verbs and enforces the optional deadline, the worker runs the body on the almostnode engine with `fx`, `fx/<verb>` and `require`, and the console text is shared. |
 | `web/fx-host.js` | The host the tools call: `bash` through a second tool shell in the worker, file operations through `web/fx-fs-ops.js`. |
 | `web/fx-markdown.js` | gmfx's assistant markdown presentation: block parser, inline renderer, tables, code panels with syntax highlighting, wrapping, and a chunk-invariant stream. |
 | `web/fx-transcript.js`, `web/fx-transcript-format.js` | gmfx's transcript blocks: user card, grouped tool rows redrawn in place, notices, the thinking row and the gaps between blocks. |
 | `web/fx-input.js`, `web/fx-commands.js`, `web/fx-footer.js` | gmfx's line editor and key parser, slash-command table, and the status, hint, steering and menu rows. |
 | `web/fx-tui.js` | The inline terminal UI of a bare `fx`: it wires the editor, transcript, markdown stream and footer to a session, keeps history in `thebird.fx.history`, runs the slash commands the browser supports (`/help`, `/new`, `/reset`, `/resume`, `/model`, `/effort`, `/status`, `/usage`, `/context`, `/copy`, `/permissions`, `/version`, `/exit`) and says so for the rest of gmfx's table. While a turn runs it draws no prompt frame, so the transcript can redraw tool rows in place; Ctrl-C interrupts and a plain line is a steer. |
 | `web/fx-provider.js`, `web/fx-capabilities.js`, `web/fx-session.js`, `web/fx-status.js`, `web/fx-headless.js`, `web/fx-ask.js` | Provider resolution and streaming from `window.THEBIRD_FX`, the system prompt, session storage, the status snapshot, the one-shot runner, and the `AskUserQuestion` tool's page prompt. |
-| `web/takeover.js` | Worker side of the takeover: `requestTakeover` posts the request and waits; `settleTakeover` resolves it when the page replies. |
-| `web/page-request.js` | `requestPage`: a worker request the page answers, with cancel. |
+| `web/rpc.js` | The one messaging kernel. `link(port, table, { gate })` wraps any Worker, worker scope or MessagePort in a symmetric peer: `peer.name(...args)` is a call that resolves with the other side's `table.name`, a trailing `AbortSignal` cancels it on both sides, `peer.post.name(...)` is a call with no reply, `peer.close(error, settle)` ends it and rejects what is pending, and a `gate` holds outgoing messages until the other side is up. The shell worker, the Python worker, the page's requests, takeover and feature calls, and the service worker's bridge to background servers all use it; none has its own message shapes. |
+| `web/mcp-core.js` | The thebird MCP once: `mcpServer({ info, tools })` turns a table of `{ description, input, run }` into JSON-RPC initialize, tool listing and tool calls (batches, notifications, tool errors), and `thebirdHub` holds the latest page snapshot and defines `thebird_pane`, `thebird_run` and `thebird_ports`. The Node host (`src/thebird-mcp.js`), the Pages service worker and the fx tools of the same names all use it. |
+| `web/page-link.js` | The worker's link to the page: `page.request`, `page.takeover`, `page.feature` and the fire-and-forget `page.post.output`, `page.post.stage` and `page.post.ready`. |
 | `web/vendor/almostnode/` | Generated by `scripts/vendor-almostnode.mjs`: almostnode 0.2.14 and just-bash 2.14.5 in one ES module, with `manifest.json`. |
 | `web/vendor/sqlite/` | Generated by `scripts/vendor-sqlite.mjs`: sql.js 1.17.0 and its wasm, with `manifest.json`. |
 | `web/vendor/floosie/browser.js` | Bare JS browser build of floosie. No page module imports it, so the Pages artifact leaves it out. |
@@ -68,7 +71,7 @@ The prompt shows the working directory, read back from the engine after each run
 
 ## Command timeout
 
-There is no default command limit. `createShell` in `web/bash-shell.js` takes an optional `commandTimeoutMs`; when it is absent a line runs until it ends or is cancelled, and the page builtins receive no `timeoutMs`. `requestPage` in `web/page-request.js`, the fx Bash tool and `run_code` likewise start no timer unless the caller passes a timeout.
+There is no default command limit. `createShell` in `web/bash-shell.js` takes an optional `commandTimeoutMs`; when it is absent a line runs until it ends or is cancelled, and the page builtins receive no `timeoutMs`. `page.request` in `web/page-link.js`, the fx Bash tool and `run_code` likewise start no timer unless the caller passes a timeout.
 
 The earlier default of 900 s cut real work: a long install or a server start that never returned ended with `error: resource limit exceeded: execution timeout (900s)` and lost the fx turn. The first cold `python3` or `pip` call can take over 500 s under contention, so any fixed default is wrong for some user, and Ctrl-C is the limit instead.
 

@@ -330,6 +330,7 @@ const TOOL_SPECS = {
   edit_file: spec('Editing', 'Edited', 'path', 'file', 'edit'),
   Bash: spec('Running', 'Ran', 'command', 'command', 'command'),
   run_code: spec('Running', 'Ran', 'body', 'code', 'command'),
+  Agent: spec('Delegating', 'Delegated', 'description', 'task', 'subagent'),
   ask_user_question: spec('Asking', 'Asked', null, '', 'ask'),
 };
 

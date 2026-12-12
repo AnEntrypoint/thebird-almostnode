@@ -1,19 +1,22 @@
 import { endpoint } from './thebird-base.js';
 const API_URL = new URL('./features.json', import.meta.url).href;
 
+const OPERATIONS = {
+  register: (features, { id, spec, source }) => features.register(id, spec ?? {}, { source: source ?? 'page' }),
+  update: (features, { id, patch }) => features.update(id, patch ?? {}),
+  remove: (features, { id }) => features.remove(id),
+  list: (features) => features.list(),
+  clear: (features) => features.clear(),
+};
+
 const call = async (payload) => {
   const features = globalThis.THEBIRD_FEATURES;
   if (!features) {
     if (typeof globalThis.THEBIRD_FEATURE_TRANSPORT === 'function') return globalThis.THEBIRD_FEATURE_TRANSPORT(payload);
     throw new Error('THEBIRD_FEATURES is not mounted yet');
   }
-  const { op, id, spec, patch, source } = payload;
-  if (op === 'register') return features.register(id, spec ?? {}, { source: source ?? 'page' });
-  if (op === 'update') return features.update(id, patch ?? {});
-  if (op === 'remove') return features.remove(id);
-  if (op === 'list') return features.list();
-  if (op === 'clear') return features.clear();
-  throw new Error(`unknown feature operation: ${op}`);
+  if (!Object.hasOwn(OPERATIONS, payload.op)) throw new Error(`unknown feature operation: ${payload.op}`);
+  return OPERATIONS[payload.op](features, payload);
 };
 
 const manifest = {
