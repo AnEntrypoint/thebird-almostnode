@@ -1,0 +1,31 @@
+# web-xfce hooks: what thebird provides
+
+The page posts messages to its embedding window (parent or opener, and a BroadcastChannel named `thebird-desktop` for same-origin windows). Every message carries `thebirdDesktop: 1`. Entry point: `web/desktop-bridge.js` (`desktop`), and the agent tool `thebird_desktop`.
+
+## thebird to desktop (events)
+
+- `interface.registered` / `interface.updated` { interface }: an interface that can be a desktop window. `interface` = `{ id, kind, title, url?, html? }`.
+  - `panel:<name>`, kind `panel`: a widget the agent wrote under /workspace/panels; `html` is a complete srcdoc to render in a sandboxed iframe (updated on every edit).
+  - `site:<id>`, kind `webserver`: a registered folder; `url` is `<site>/sites/<id>/` on the thebird origin.
+  - `port:<n>`, kind `webserver`: a server listening in the page; `url` is `<site>/__thebird/port/<n>/` (served by the Node relay only).
+  - `craft:<app>`, kind `craft`: a craft app opened through the loader; `url` is the running build under `craft-live/`.
+  - `term:<key>`, kind `terminal`.
+- `interface.removed` { id }.
+- `window.opened` / `window.focused` / `window.closed` { id }: after the page handled an open, focus or close command (from the desktop or from the agent tool).
+- `notify` { notification: { title, body, level, at } }: sent when a server starts listening, a craft build fails or has a newer build ready, and when the agent calls `thebird_desktop notify`.
+
+## desktop to thebird (commands)
+
+Post `{ thebirdDesktop: 1, replyTo, op, id?, ... }` to the page window; the reply is `{ thebirdDesktop: 1, type: 'reply', replyTo, ok, result | error }`. Only the parent and opener are accepted.
+
+- `op: 'list'` returns `{ interfaces }`.
+- `op: 'open', id` shows the tile (or switches to the terminal tab); `'focus'` shows it and activates its tab; `'close'` hides it. The last terminal cannot be closed (error reply).
+- `op: 'notify', title, body, level` echoes a notification event.
+
+## Agent tool
+
+`thebird_desktop` with action `list`, `open`, `focus`, `close`, `notify`: the same commands, so the agent can open a widget it just wrote.
+
+## Not provided
+
+Moving or sizing the desktop window itself is the desktop's job. Hooks web-xfce needs beyond these should be named in its report; the dispatcher relays them.
