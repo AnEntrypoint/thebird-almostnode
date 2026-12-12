@@ -3,6 +3,6 @@
   "source": "AnEntrypoint/birdman client/birdman.js",
   "client": {
     "name": "client.js",
-    "sha256": "08435ff1381c1822467122ab09dd9f4290467780bf7d48a8c3d5a804fb28f360"
+    "sha256": "db014d84f88b361aa67c124d3cf511ae3dd46bc4c47fde23db0baccd92648490"
   }
 }

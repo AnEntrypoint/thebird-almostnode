@@ -49,7 +49,7 @@ export class Birdman {
   }
 
   #receive = (event) => {
-    if (event.source !== pageWindow && event.source !== globalThis) return;
+    if (globalThis.window && event.source !== pageWindow) return;
     const data = event.data;
     if (data?.channel !== CHANNEL || data.direction !== 'up') return;
     if (data.kind === 'message') {

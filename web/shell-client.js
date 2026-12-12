@@ -14,8 +14,21 @@ const journal = (entry) => {
   if (list.length > 500) list.splice(0, list.length - 500);
 };
 
+const relayBirdman = (worker) => {
+  const down = (event) => {
+    if (event.data?.channel === 'birdman' && event.data.direction === 'down') window.postMessage(event.data, location.origin);
+  };
+  const up = (event) => {
+    if (event.source === window && event.data?.channel === 'birdman' && event.data.direction === 'up') worker.postMessage(event.data);
+  };
+  worker.addEventListener('message', down);
+  window.addEventListener('message', up);
+  return () => window.removeEventListener('message', up);
+};
+
 export function shellClient({ url = new URL('./shell-worker.js', import.meta.url).href, commandTimeoutMs } = {}) {
   let peer = null;
+  let stopRelay = null;
   let runId = null;
   let grace = null;
   let markReady;
@@ -60,6 +73,8 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
       };
     });
     worker.onerror = (event) => markFailed(new Error(event.message || 'shell worker failed to start'));
+    stopRelay?.();
+    stopRelay = relayBirdman(worker);
     peer = link(worker, table, { gate: online });
   };
 
@@ -90,6 +105,7 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     resize: (cols, rows) => peer.post.resize(cols, rows),
     close() {
       clearTimeout(grace);
+      stopRelay?.();
       peer.close();
     },
   };

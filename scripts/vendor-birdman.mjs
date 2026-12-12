@@ -17,7 +17,7 @@ export function vendorBirdman() {
     .replace(/#targetOrigin = window\.location\.origin === 'null' \? '\*' : window\.location\.origin;/, "#targetOrigin = pageWindow.location.origin === 'null' ? '*' : pageWindow.location.origin;")
     .replace(/window\.addEventListener\(/g, 'pageWindow.addEventListener(')
     .replace(/window\.postMessage\(/g, 'pageWindow.postMessage(')
-    .replace(/if \(event\.source !== window\) return;/, 'if (event.source !== pageWindow && event.source !== globalThis) return;')
+    .replace(/if \(event\.source !== window\) return;/, 'if (globalThis.window && event.source !== pageWindow) return;')
     .replace(/window\.removeEventListener\(/g, 'pageWindow.removeEventListener(');
   if (workerClient.includes('window.')) throw new Error('the Birdman client still references window directly');
   writeFileSync(join(out, 'client.js'), workerClient);
