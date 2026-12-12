@@ -37,6 +37,7 @@ import { gmSettings } from './gm-provider.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
+import { desktop } from './desktop-bridge.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
 restoreGm();
 mountSettings(document);
@@ -279,6 +280,7 @@ const attach = (session, box, key) => {
   button.dataset.tileHandle = box.dataset.tile;
   tabBar.insertBefore(button, newTab);
   tabs.push({ key, session, box, button, closed: false });
+  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent });
   return index;
 };
 
@@ -299,6 +301,7 @@ const closeTab = (index) => {
   tab.closed = true;
   tab.session.client.close();
   forgetSession(tab.key);
+  desktop.unregister('term:' + tab.key);
   tab.button.remove();
   tab.box.remove();
   sessionStorage.removeItem(tabStateKey(tab.key));
@@ -334,6 +337,37 @@ globalThis.thebirdTabs = {
 };
 
 tileLayout.start();
+const termTab = (id) => {
+  const index = tabs.findIndex((tab) => !tab.closed && 'term:' + tab.key === id);
+  if (index === -1) throw new Error('no open terminal ' + id);
+  return index;
+};
+desktop.handle({
+  open: async (id) => {
+    if (id.startsWith('term:')) showTab(termTab(id));
+    else tileLayout.act({ action: 'show', id });
+  },
+  focus: async (id) => {
+    if (id.startsWith('term:')) {
+      showTab(termTab(id));
+      return;
+    }
+    tileLayout.act({ action: 'show', id });
+    try {
+      tileLayout.act({ action: 'activate', id });
+    } catch {
+      return;
+    }
+  },
+  close: async (id) => {
+    if (!id.startsWith('term:')) {
+      tileLayout.act({ action: 'hide', id });
+      return;
+    }
+    if (!closeTab(termTab(id))) throw new Error('the last terminal stays open');
+  },
+});
+desktop.listen();
 Promise.all([featureBoot, primarySession.engineBoot]).then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';

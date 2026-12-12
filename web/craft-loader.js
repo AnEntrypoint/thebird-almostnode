@@ -1,4 +1,5 @@
 import init, { decompress } from './vendor/brotli/brotli_dec_wasm.js';
+import { desktop } from './desktop-bridge.js';
 
 export const CRAFT_CACHE = 'thebird-craft-v1';
 const STATE_KEY = 'thebird.craft';
@@ -50,6 +51,7 @@ export const createCraftLoader = ({
     const r = run(app);
     r.steps.push({ at: now(), step: name, detail });
     if (r.steps.length > LOG_LIMIT) r.steps.shift();
+    if (name === 'switch-offered' || name === 'failed') desktop.notify({ title: app + ' ' + name, body: detail, level: name === 'failed' ? 'error' : 'info' });
     emit();
   };
 
@@ -145,7 +147,9 @@ export const createCraftLoader = ({
       if (!s.active) await api.load(app);
       const current = entry(app);
       if (!current.active) throw new Error(app + ' has no cached build: ' + (run(app).error ?? 'load it first'));
-      return { app, url: live(app, current.active), version: current.active, latest: run(app).latest, switchOffered: current.pending };
+      const url = live(app, current.active);
+      desktop.register('craft:' + app, { kind: 'craft', title: app, url, version: current.active });
+      return { app, url, version: current.active, latest: run(app).latest, switchOffered: current.pending };
     },
     async switch(app) {
       const s = entry(app);

@@ -1,5 +1,6 @@
 import sdk from '../sdk/browser/index.js';
 import { endpoint } from './thebird-base.js';
+import { desktop } from './desktop-bridge.js';
 import { localServers, stopLocalServer, subscribeLocalServers } from './local-servers.js';
 
 const phoneMedia = matchMedia('(max-width: 700px)');
@@ -77,6 +78,17 @@ const localCard = ({ key, port }, refresh) => el('article', { class: 'webserver-
   el('div', {}, stopButton(`stop port ${port}`, () => stopLocalServer(key, port).then(refresh))));
 
 let registry = { servers: [] };
+const announced = new Set();
+
+const tellDesktop = (servers, local) => {
+  desktop.syncKind('site', new Map(servers.map((server) => ['site:' + server.id, { kind: 'webserver', title: server.title ?? server.id, url: new URL('sites/' + server.id + '/', document.baseURI).href }])));
+  desktop.syncKind('port', new Map(local.map(({ port }) => ['port:' + port, { kind: 'webserver', title: 'localhost:' + port, url: new URL('__thebird/port/' + port + '/', document.baseURI).href }])));
+  for (const { port } of local) {
+    if (announced.has(port)) continue;
+    announced.add(port);
+    desktop.notify({ title: 'server listening', body: 'localhost:' + port });
+  }
+};
 
 const render = (next = registry) => {
   registry = next;
@@ -91,6 +103,7 @@ const render = (next = registry) => {
     ...local.map((entry) => localCard(entry, refresh)));
   const footer = el('footer', { 'data-webserver-prompts': '', text: 'Publish a folder with the thebird_register tool' });
   shell.replaceChildren(header, list, footer);
+  tellDesktop(servers, local);
 };
 
 const refresh_ = async () => render(await sdk.registry());

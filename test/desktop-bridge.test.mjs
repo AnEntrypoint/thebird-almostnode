@@ -1,0 +1,61 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createDesktopBridge } from '../web/desktop-bridge.js';
+
+const make = () => {
+  const sent = [];
+  const bridge = createDesktopBridge({ post: (message) => sent.push(message) });
+  return { bridge, sent, types: () => sent.map((m) => m.type) };
+};
+
+test('a registered interface is announced once, updated on change, removed on unregister', () => {
+  const { bridge, types } = make();
+  bridge.register('panel:weather', { kind: 'panel', title: 'weather', html: '<h1>a</h1>' });
+  bridge.register('panel:weather', { kind: 'panel', title: 'weather', html: '<h1>a</h1>' });
+  bridge.register('panel:weather', { kind: 'panel', title: 'weather', html: '<h1>b</h1>' });
+  bridge.unregister('panel:weather');
+  assert.deepEqual(types(), ['interface.registered', 'interface.updated', 'interface.removed']);
+});
+
+test('syncKind adds new ids and removes the ones that vanished, only for its own kind', () => {
+  const { bridge, types } = make();
+  bridge.register('site:a', { kind: 'webserver' });
+  bridge.syncKind('panel', new Map([['panel:x', { kind: 'panel' }], ['panel:y', { kind: 'panel' }]]));
+  bridge.syncKind('panel', new Map([['panel:y', { kind: 'panel' }]]));
+  assert.deepEqual(bridge.list().map((i) => i.id).sort(), ['panel:y', 'site:a']);
+  assert.equal(types().filter((t) => t === 'interface.removed').length, 1);
+});
+
+test('open, focus and close run the page handler and tell the desktop', async () => {
+  const { bridge, sent } = make();
+  const calls = [];
+  bridge.handle({ open: async (id) => calls.push(['open', id]), focus: async (id) => calls.push(['focus', id]), close: async (id) => calls.push(['close', id]) });
+  await bridge.command({ op: 'open', id: 'panel:a' });
+  await bridge.command({ op: 'focus', id: 'panel:a' });
+  await bridge.command({ op: 'close', id: 'panel:a' });
+  assert.deepEqual(calls, [['open', 'panel:a'], ['focus', 'panel:a'], ['close', 'panel:a']]);
+  assert.deepEqual(sent.map((m) => m.type), ['window.opened', 'window.focused', 'window.closed']);
+});
+
+test('a refused handler reaches the caller as an error and sends no window event', async () => {
+  const { bridge, sent } = make();
+  bridge.handle({ close: async () => { throw new Error('the terminal stays visible'); } });
+  await assert.rejects(bridge.command({ op: 'close', id: 'term:primary' }), /terminal stays visible/);
+  assert.deepEqual(sent, []);
+});
+
+test('notify posts a notification with a title, and refuses one without', async () => {
+  const { bridge, sent } = make();
+  await bridge.command({ op: 'notify', title: 'server listening', body: 'port 3100', level: 'info' });
+  assert.equal(sent[0].type, 'notify');
+  assert.equal(sent[0].notification.title, 'server listening');
+  await assert.rejects(bridge.command({ op: 'notify' }), /needs a title/);
+});
+
+test('the agent tool lists interfaces and reports errors as data', async () => {
+  const { bridge } = make();
+  bridge.register('craft:wordcraft', { kind: 'craft', url: 'http://x/craft-live/wordcraft/1/index.html' });
+  const tool = bridge.tool();
+  assert.equal(JSON.parse(await tool.execute({ action: 'list' })).interfaces[0].id, 'craft:wordcraft');
+  assert.match(JSON.parse(await tool.execute({ action: 'close', id: 'x' })).error, /cannot close/);
+});
