@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "api": "THEBIRD_FEATURES",
+  "runtime": "almostnode",
+  "requests": [
+    {
+      "op": "register",
+      "id": "gm-visible-demo",
+      "source": "gm",
+      "spec": {
+        "title": "gm-programmed feature",
+        "description": "Registered through the feature bridge and visible in a normal browser.",
+        "status": "feature bridge active",
+        "body": [
+          {
+            "type": "p",
+            "text": "This card is programmed by gm."
+          },
+          {
+            "type": "button",
+            "id": "gm-demo-button",
+            "label": "Feature ready"
+          },
+          {
+            "type": "canvas",
+            "width": 180,
+            "height": 48,
+            "text": "gm canvas"
+          }
+        ]
+      }
+    },
+    {
+      "op": "register",
+      "id": "agent-webserver-prompt",
+      "source": "system",
+      "spec": {
+        "title": "Set up a thebird webserver",
+        "description": "Use normal Node, npm and bash. Register a webserver; the system gives you a folder and live routes.",
+        "status": "user-wide prompt; normal Node/npm/bash",
+        "body": [
+          {
+            "type": "p",
+            "text": "Register: node bin/thebird-webserver.js register my-app"
+          }
+        ]
+      }
+    },
+    {
+      "op": "register",
+      "id": "craft-workspace-prompt",
+      "source": "system",
+      "spec": {
+        "title": "Lazy craft apps",
+        "description": "GridCraft, WordCraft and PDFCraft load only for sheet/doc/PDF work.",
+        "status": "normal Node CLI + MCP",
+        "body": [
+          {
+            "type": "p",
+            "text": "Use node bin/thebird-craft.js ensure and open a document."
+          }
+        ]
+      }
+    },
+    {
+      "op": "register",
+      "id": "gm-normal-computer-prompt",
+      "source": "system",
+      "spec": {
+        "title": "gm works on a normal computer",
+        "description": "Bash, node, npm, qjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
+        "status": "terminal tools are available",
+        "body": [
+          {
+            "type": "p",
+            "text": "Use bash and node normally; terminal tools are available."
+          }
+        ]
+      }
+    }
+  ]
+}

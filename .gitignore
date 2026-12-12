@@ -1,0 +1,12 @@
+node_modules/
+.thebird/
+*.log
+.DS_Store
+.agentplug-kv/
+.env
+config.bat
+runs/
+_site/
+.playwriter/
+.gm/
+web/vendor/npm-cli/

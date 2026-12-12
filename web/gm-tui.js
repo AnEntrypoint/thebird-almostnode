@@ -1,0 +1,238 @@
+import { messageOf } from './common.js';
+import { createGmSession } from './gm-agent.js';
+import { helpText, resolveSubmission } from './gm-commands.js';
+import { renderFrame } from './gm-footer.js';
+import { createEditor } from './gm-input.js';
+import { gmSettings, modelLabel } from './gm-provider.js';
+import { createHandlers } from './gm-tui-commands.js';
+import { publishGmStatus } from './gm-status.js';
+import { createTranscript } from './gm-transcript.js';
+import { expandFileRefs, workspaceFiles } from './gm-refs.js';
+
+const HISTORY_KEY = 'thebird.gm.history';
+const HISTORY_LIMIT = 500;
+
+const loadHistory = () => {
+  try {
+    const value = JSON.parse(globalThis.localStorage?.getItem(HISTORY_KEY) ?? '[]');
+    return Array.isArray(value) ? value.filter((entry) => typeof entry === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveHistory = (history) => {
+  try {
+    globalThis.localStorage?.setItem(HISTORY_KEY, JSON.stringify(history.slice(-HISTORY_LIMIT)));
+  } catch {}
+};
+
+let active = null;
+
+export const feedGmTui = (data) => {
+  if (!active) return false;
+  active.feed(data);
+  return true;
+};
+
+export const interruptGmTui = () => {
+  if (!active) return false;
+  active.feed('\x03');
+  return true;
+};
+
+export const resizeGmTui = (cols, rows) => {
+  if (!active) return false;
+  active.resize(cols, rows);
+  return true;
+};
+
+export async function runGmTui(term, { settings = gmSettings(), resume = null, initial = '' } = {}, host) {
+  const write = (text) => term.write(text);
+  let session = null;
+  let running = false;
+  let frame = null;
+  let cols = term.cols;
+  let rows = term.rows;
+  let finish = () => {};
+  const finished = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const transcript = createTranscript({ write, cols });
+  const editor = createEditor({ history: loadHistory(), cols });
+  const startedTools = new Map();
+
+  const refreshFiles = () => workspaceFiles(host.fsOp).then((files) => editor.setFiles(files), () => {});
+
+  const eraseCode = () => (frame ? `\r${frame.cursorRow ? `\x1b[${frame.cursorRow}A` : ''}\x1b[J` : '');
+
+  const erase = () => {
+    write(eraseCode());
+    frame = null;
+  };
+
+  const paint = () => {
+    if (running || !session) return;
+    const provider = session.model();
+    const next = renderFrame({
+      input: editor.render({ cols }),
+      cols,
+      rows,
+      model: provider.model,
+      effort: session.effort(),
+      modelSupportsEffort: true,
+      mode: session.permissions.mode,
+      planMode: session.planMode(),
+      sessionTitle: session.title(),
+      usage: { used: session.usage.lastInputTokens },
+      editorState: editor.state(Date.now()),
+    });
+    const up = next.rows.length - 1 - next.cursorRow;
+    write(`\x1b[?2026h\x1b[?25l${eraseCode()}${next.rows.join('\r\n')}${up > 0 ? `\x1b[${up}A` : ''}\r\x1b[${next.cursorCol}G\x1b[?25h\x1b[?2026l`);
+    frame = { cursorRow: next.cursorRow };
+  };
+
+  const say = (text, tone = 'information') => {
+    erase();
+    transcript.notice(tone, text);
+    transcript.finish();
+    paint();
+  };
+
+  const onEvent = (event) => {
+    if (event.type === 'text_delta') transcript.assistantDelta(event.delta);
+    else if (event.type === 'reasoning_delta') transcript.reasoningDelta(event.delta);
+    else if (event.type === 'tool_start') {
+      startedTools.set(event.id, event.input);
+      transcript.toolStart({ id: event.id, name: event.name, input: event.input });
+    } else if (event.type === 'tool_end') {
+      transcript.toolEnd({ id: event.id, name: event.name, input: startedTools.get(event.id), content: event.content, isError: event.isError });
+      startedTools.delete(event.id);
+    } else if (event.type === 'user_message') transcript.userMessage(event.text);
+    else if (event.type === 'turn_end') {
+      transcript.assistantEnd();
+    }
+  };
+
+  const newSession = () => {
+    session.reset();
+    erase();
+    write('\x1b[2J\x1b[3J\x1b[H');
+    transcript.reset();
+    transcript.welcome({ name: 'gm' });
+    transcript.finish();
+    paint();
+  };
+
+  const commands = createHandlers({
+    session: () => session,
+    say,
+    newSession,
+    prompt: (text) => runPrompt(text),
+    host,
+    helpText: () => helpText({ cols, supportedOnly: true }),
+    quit: () => {
+      erase();
+      finish(0);
+    },
+  });
+  const handlers = commands.handlers;
+
+  const runCommand = async (submission) => {
+    const handler = handlers[submission.command.handler];
+    if (!handler) {
+      say(`${submission.name} is not available in the browser gm`, 'warning');
+      return;
+    }
+    await handler(submission.args ?? '');
+  };
+
+  const runPrompt = async (text) => {
+    erase();
+    running = true;
+    editor.setBusy(true);
+    publishGmStatus({ state: 'running', activity: 'thinking' });
+    transcript.userMessage(text);
+    transcript.thinking();
+    try {
+      await session.prompt(await expandFileRefs(text, host.fsOp));
+    } catch (error) {
+      if (error?.cancelled) transcript.cancelled();
+      else transcript.error(messageOf(error));
+    }
+    running = false;
+    editor.setBusy(false);
+    refreshFiles();
+    transcript.finish();
+    paint();
+  };
+
+  const submit = async (action) => {
+    const submission = action.submission ?? resolveSubmission(action.text);
+    saveHistory(editor.state().history);
+    if (submission.kind === 'command') await runCommand(submission);
+    else if (submission.kind === 'unknown-command') say(`unknown command ${submission.name}; /help lists them`, 'warning');
+    else await runPrompt(action.text);
+  };
+
+  const act = (action) => {
+    if (action.type === 'submit') submit(action).catch((error) => say(messageOf(error), 'error'));
+    else if (action.type === 'steer') session.steer(action.text);
+    else if (action.type === 'interrupt') session.abort();
+    else if (action.type === 'exit') {
+      erase();
+      finish(0);
+    } else if (action.type === 'notice') say(action.text);
+    else if (action.type === 'redraw') {
+      erase();
+      write('\x1b[2J\x1b[H');
+      paint();
+    } else if (action.type === 'open-model-picker') handlers.model('list');
+    else if (action.type === 'open-effort-picker') handlers.effort('');
+    else if (action.type === 'open-sessions') commands.sessions();
+    else if (action.type === 'copy' || action.type === 'cut') globalThis.navigator?.clipboard?.writeText?.(action.text).catch(() => {});
+  };
+
+  const feed = (data) => {
+    const { actions, changed } = editor.feed(data, Date.now());
+    actions.forEach(act);
+    if (changed && !running) paint();
+  };
+
+  const resize = (nextCols, nextRows) => {
+    cols = nextCols;
+    rows = nextRows;
+    editor.resize(nextCols);
+    transcript.setCols(nextCols);
+    if (!running) paint();
+  };
+
+  try {
+    session = await createGmSession({ host, settings, resume, onEvent });
+  } catch (error) {
+    erase();
+    transcript.error(`gm: ${error?.message ?? error}`);
+    transcript.finish();
+    return 1;
+  }
+  refreshFiles();
+  active = { feed, resize };
+  publishGmStatus({ cols: term.cols, rows: term.rows, exitCode: null });
+  write('\x1b[?2004h');
+  transcript.welcome({ name: 'gm' });
+  transcript.notice('information', `${modelLabel(session.model())} · session ${session.id}${session.resumed ? ' (resumed)' : ''}`);
+  transcript.finish();
+  paint();
+  if (initial) {
+    editor.setText(initial);
+    feed('\r');
+  }
+  try {
+    return await finished;
+  } finally {
+    active = null;
+    write('\x1b[?2004l\r\n');
+    session.close();
+    publishGmStatus({ state: 'idle', activity: null, exitCode: 0 });
+  }
+}

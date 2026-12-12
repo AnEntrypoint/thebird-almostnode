@@ -1,0 +1,31 @@
+{
+  "generator": "scripts/vendor-engine-deps.mjs",
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "bundle": {
+    "name": "deps.js",
+    "bytes": 1298506,
+    "sha256": "62e3b0dadbf03cc86ef08de5ce35d51ee9c4997499dcf488cab1f0892c33279d"
+  },
+  "packages": [
+    {
+      "name": "just-bash",
+      "version": "2.14.5",
+      "integrity": "sha512-MCBGnRlDeZ/MM7mcw+ZuSGFMBsggajrmKz6e/hrOAN7syvVZkjiY+Vh2wyCwN/CdcnAX5SxbiQB51n5nrQuX+g==",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "readable-stream",
+      "version": "4.7.0",
+      "integrity": "sha512-oIGGmcpTLwPga8Bn6/Z75SVaH1z5dUut2ibSyAMVhmUggWpmDn2dapB0n7f8nwaSiRtepAsfJyfXIO5DCVAODg==",
+      "license": "MIT"
+    },
+    {
+      "name": "pako",
+      "version": "2.2.0",
+      "integrity": "sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==",
+      "license": "(MIT AND Zlib)"
+    }
+  ]
+}

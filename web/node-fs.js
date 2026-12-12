@@ -1,0 +1,248 @@
+import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
+import * as fs from './shims/fs.js';
+import { posix } from './shims/path.js';
+
+const NO = () => false;
+
+const statOf = (info) => (info === undefined ? undefined : {
+  isBlockDevice: NO,
+  isCharacterDevice: NO,
+  isFIFO: NO,
+  isSocket: NO,
+  birthtime: info.ctime,
+  birthtimeMs: info.ctimeMs,
+  rdev: 0,
+  blksize: 4096,
+  blocks: Math.ceil((info.size ?? 0) / 512),
+  ...info,
+});
+
+const callback = (work, done) => {
+  let result;
+  try {
+    result = work();
+  } catch (error) {
+    queueMicrotask(() => done(error));
+    return;
+  }
+  queueMicrotask(() => done(null, result));
+};
+
+const toMs = (value) => (value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : Number(value) * 1000);
+
+const bytesOf = (data) => (typeof data === 'string' ? data : data instanceof Uint8Array ? data : new Uint8Array(data));
+
+export class WorkspaceFS extends VirtualFS {
+  existsSync(path) {
+    return fs.existsSync(path);
+  }
+
+  statSync(path) {
+    return statOf(fs.statSync(path));
+  }
+
+  lstatSync(path) {
+    return statOf(fs.lstatSync(path));
+  }
+
+  readFileSync(path, encoding) {
+    const value = fs.readFileSync(path, encoding === 'utf-8' ? 'utf8' : encoding);
+    return typeof value === 'string' ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+
+  writeFileSync(path, data) {
+    fs.writeFileSync(path, bytesOf(data));
+  }
+
+  mkdirSync(path, options) {
+    fs.mkdirSync(path, options);
+  }
+
+  readdirSync(path) {
+    return fs.readdirSync(path);
+  }
+
+  unlinkSync(path) {
+    fs.unlinkSync(path);
+  }
+
+  rmdirSync(path) {
+    fs.rmdirSync(path);
+  }
+
+  renameSync(from, to) {
+    fs.renameSync(from, to);
+  }
+
+  copyFileSync(from, to) {
+    fs.writeFileSync(to, fs.readFileSync(from));
+  }
+
+  realpathSync(path) {
+    return fs.realpathSync(path);
+  }
+
+  accessSync(path) {
+    fs.statSync(path);
+  }
+
+  symlinkSync(target, path) {
+    fs.symlinkSync(target, path);
+  }
+
+  linkSync(existing, path) {
+    fs.linkSync(existing, path);
+  }
+
+  readlinkSync(path) {
+    return fs.readlinkSync(path);
+  }
+
+  chmodSync(path, mode) {
+    fs.setAttrSync(path, true, 'mode', Number(mode));
+  }
+
+  utimesSync(path, atime, mtime) {
+    fs.setAttrSync(path, true, 'atime', toMs(atime));
+    fs.setAttrSync(path, true, 'mtime', toMs(mtime));
+  }
+
+  appendFileSync(path, data) {
+    fs.appendFileSync(path, bytesOf(data));
+  }
+
+  readFile(path, options, done) {
+    const next = typeof options === 'function' ? options : done;
+    const encoding = typeof options === 'object' && options ? options.encoding : undefined;
+    callback(() => this.readFileSync(path, encoding), next);
+  }
+
+  stat(path, done) {
+    callback(() => this.statSync(path), done);
+  }
+
+  lstat(path, done) {
+    callback(() => this.lstatSync(path), done);
+  }
+
+  readdir(path, options, done) {
+    const next = typeof options === 'function' ? options : done;
+    const typed = typeof options === 'object' && options?.withFileTypes;
+    callback(() => (typed ? fs.readdirSync(path, { withFileTypes: true }) : fs.readdirSync(path)), next);
+  }
+
+  realpath(path, done) {
+    callback(() => fs.realpathSync(path), done);
+  }
+
+  access(path, mode, done) {
+    const next = typeof mode === 'function' ? mode : done;
+    callback(() => this.accessSync(path), next);
+  }
+
+  watch() {
+    const watcher = { close() {}, ref() { return watcher; }, unref() { return watcher; } };
+    return watcher;
+  }
+}
+
+const fsStat = (info, path) => ({
+  isFile: info.isFile(),
+  isDirectory: info.isDirectory(),
+  isSymbolicLink: info.isSymbolicLink(),
+  mode: info.isFile() && path.includes('/node_modules/.bin/') ? info.mode | 0o111 : info.mode & 0o7777,
+  size: info.size,
+  mtime: info.mtime,
+});
+
+const NULL = '/dev/null';
+const NULL_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, mode: 0o666, size: 0, mtime: new Date(0) };
+
+export class WorkspaceAdapter extends VirtualFSAdapter {
+  async readFile(path, options) {
+    return path === NULL ? '' : super.readFile(path, options);
+  }
+
+  async readFileBuffer(path) {
+    return path === NULL ? new Uint8Array(0) : super.readFileBuffer(path);
+  }
+
+  async writeFile(path, content, options) {
+    if (path !== NULL) await super.writeFile(path, content, options);
+  }
+
+  async exists(path) {
+    return path === NULL || super.exists(path);
+  }
+
+  async stat(path) {
+    return path === NULL ? NULL_STAT : fsStat(fs.statSync(path), path);
+  }
+
+  async lstat(path) {
+    return fsStat(fs.lstatSync(path), path);
+  }
+
+  async readdirWithFileTypes(path) {
+    return fs.readdirSync(path).map((name) => {
+      const info = fs.lstatSync(`${path === '/' ? '' : path}/${name}`);
+      return { name, isFile: info.isFile(), isDirectory: info.isDirectory(), isSymbolicLink: info.isSymbolicLink() };
+    });
+  }
+
+  async appendFile(path, content) {
+    if (path !== NULL) fs.appendFileSync(path, bytesOf(content));
+  }
+
+  async chmod(path, mode) {
+    if (fs.setAttrSync(path, true, 'mode', mode) < 0) throw Object.assign(new Error(`ENOENT: no such file or directory, chmod '${path}'`), { code: 'ENOENT' });
+  }
+
+  async utimes(path, atime, mtime) {
+    if (fs.setAttrSync(path, true, 'atime', atime.getTime()) < 0) throw Object.assign(new Error(`ENOENT: no such file or directory, utimes '${path}'`), { code: 'ENOENT' });
+    fs.setAttrSync(path, true, 'mtime', mtime.getTime());
+  }
+
+  async symlink(target, path) {
+    fs.symlinkSync(target, path);
+  }
+
+  async link(existing, path) {
+    fs.linkSync(existing, path);
+  }
+
+  async readlink(path) {
+    return fs.readlinkSync(path);
+  }
+
+  async realpath(path) {
+    return fs.realpathSync(path);
+  }
+}
+
+export const extendFsShim = (shim, vfs, cwd) => {
+  const where = (path) => posix.resolve(cwd(), String(path));
+  const sync = {
+    chmodSync: (path, mode) => vfs.chmodSync(where(path), typeof mode === 'string' ? parseInt(mode, 8) : mode),
+    chownSync: () => undefined,
+    lchownSync: () => undefined,
+    utimesSync: (path, atime, mtime) => vfs.utimesSync(where(path), atime, mtime),
+    lutimesSync: (path, atime, mtime) => vfs.utimesSync(where(path), atime, mtime),
+    symlinkSync: (target, path) => vfs.symlinkSync(target, where(path)),
+    linkSync: (existing, path) => vfs.linkSync(where(existing), where(path)),
+    readlinkSync: (path) => vfs.readlinkSync(where(path)),
+    appendFileSync: (path, data) => vfs.appendFileSync(where(path), data),
+  };
+  for (const [name, fn] of Object.entries(sync)) {
+    const base = name.slice(0, -4);
+    if (typeof shim[name] !== 'function') shim[name] = fn;
+    if (typeof shim[base] !== 'function') {
+      shim[base] = (...args) => {
+        const done = args.pop();
+        callback(() => shim[name](...args), done);
+      };
+    }
+    if (shim.promises && typeof shim.promises[base] !== 'function') shim.promises[base] = async (...args) => shim[name](...args);
+  }
+  return shim;
+};

@@ -1,0 +1,306 @@
+const ISOLATION_RELOAD = 'thebird-isolation-reload';
+const SETTLE_MS = 15000;
+
+const settled = (work, ms) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, ms))]);
+
+const isolateThroughWorker = async () => {
+  if (globalThis.crossOriginIsolated || !('serviceWorker' in navigator) || sessionStorage.getItem(ISOLATION_RELOAD)) return;
+  await settled(navigator.serviceWorker.register('sw.js', { type: 'module' }).then(() => navigator.serviceWorker.ready), SETTLE_MS);
+  if (!navigator.serviceWorker.controller) await settled(new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })), SETTLE_MS);
+  if (!navigator.serviceWorker.controller) return;
+  sessionStorage.setItem(ISOLATION_RELOAD, '1');
+  location.reload();
+  await new Promise(() => {});
+};
+
+await isolateThroughWorker();
+
+import { Terminal } from './vendor/xterm/xterm.mjs';
+import { FitAddon } from './vendor/xterm/addon-fit.mjs';
+import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
+import { shellClient } from './shell-client.js';
+import { link } from './rpc.js';
+import { createPtyAdapter } from './pty-adapter.js';
+import { feedGmTui, resizeGmTui, runGmTui } from './gm-tui.js';
+import './webserver-autostart.js';
+import { createGmHost } from './gm-host.js';
+import { handleGmRequest } from './gm-page.js';
+import { createPageAsk } from './gm-ask.js';
+import { THEBIRD_GM_CAPABILITIES, THEBIRD_GM_SYSTEM_PROMPT, assertNoHostRefusal } from './gm-capabilities.js';
+import { createGmHostTools } from './gm-host-tools.js';
+import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
+import './features.js';
+import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
+import './webserver-shell.js';
+import './craft-workspace.js';
+import { gmSettings } from './gm-provider.js';
+import { mountSettings, restoreGm } from './settings-panel.js';
+import { startPanelHost } from './panel-host.js';
+restoreGm();
+mountSettings(document);
+
+const params = new URLSearchParams(location.search);
+
+const mountSession = ({ box, primary }) => {
+  const term = new Terminal({
+    cursorBlink: true,
+    convertEol: true,
+    fontFamily: 'Menlo, Consolas, "DejaVu Sans Mono", monospace',
+    fontSize: 14,
+    scrollback: 10000,
+    allowProposedApi: true,
+    theme: { background: '#000000', foreground: '#e5e5e5', cursor: '#e5e5e5' },
+  });
+  const screenText = () => {
+    const buffer = term.buffer.active;
+    const lines = [];
+    for (let row = 0; row < buffer.length; row++) {
+      const line = buffer.getLine(row);
+      const text = line.translateToString(!buffer.getLine(row + 1)?.isWrapped);
+      if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    return lines.join('\n').replace(/\n+$/, '');
+  };
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = '11';
+  term.open(box);
+  fit.fit();
+  if (primary) document.body.dataset.renderer = 'dom';
+
+  const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
+  const client = observed.client;
+  const gmHost = createGmHost({
+    client,
+    ask: createPageAsk(),
+    localState: () => localThebirdSnapshot({ term, current: observed.current }),
+  });
+  const gmTools = createGmHostTools(gmHost);
+  client.serve({
+    request(payload) {
+      if (payload.name === 'gm') return handleGmRequest(payload, gmHost, { signal: this.signal });
+      throw new Error(`the page does not handle ${payload.name}`);
+    },
+  });
+  if (primary) {
+    globalThis.THEBIRD_GM_CAPABILITIES = THEBIRD_GM_CAPABILITIES;
+    globalThis.THEBIRD_GM_SYSTEM_PROMPT = THEBIRD_GM_SYSTEM_PROMPT;
+    globalThis.THEBIRD_GM_TOOLS = gmTools;
+    globalThis.THEBIRD_GM_HOST = gmHost;
+    globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
+    globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
+    document.body.dataset.gmTools = 'wired';
+    document.body.dataset.gmPrompt = 'normal-computer';
+    document.body.dataset.gmRefusals = assertNoHostRefusal(THEBIRD_GM_SYSTEM_PROMPT).length ? 'present' : 'none';
+    navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
+    globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
+    client.serve({ feature: async (payload) => plainValue(await applyFeatureRequest(payload)) });
+  }
+
+  const pty = createPtyAdapter({
+    term,
+    client,
+    onBusy: (busy) => {
+      if (busy) document.body.dataset.busy = 'true';
+      else delete document.body.dataset.busy;
+    },
+  });
+  if (primary) {
+    globalThis.thebird = { term, pty, text: screenText, features: globalThis.THEBIRD_FEATURES, applyFeatureRequest, loadFeatureRequests };
+    startThebirdState({ term, current: observed.current });
+    globalThis.THEBIRD_FEATURE_READY = loadFeatureRequests();
+  }
+  client.serve({ output: (text) => pty.writeOutput(text) });
+  client.ready.then(() => {
+    if (primary) document.body.dataset.engine = 'ready';
+  }).catch(() => {
+    if (primary) document.body.dataset.engine = 'failed';
+  });
+
+  let takingOver = false;
+  client.serve({ takeover: async ({ gm, resume, initial }) => {
+    takingOver = true;
+    if (primary) document.body.dataset.tui = 'gm';
+    let code = 0;
+    try {
+      code = await runGmTui(term, { settings: gmSettings(gm), resume, initial }, gmHost);
+    } catch (error) {
+      term.write('gm: ' + error.message + '\r\n');
+      code = 1;
+    }
+    takingOver = false;
+    if (primary) delete document.body.dataset.tui;
+    return code;
+  } });
+  term.onData((data) => {
+    if (!takingOver) pty.onData(data);
+    else feedGmTui(data);
+  });
+  term.onResize(({ cols, rows }) => {
+    pty.resize(cols);
+    resizeGmTui(cols, rows);
+  });
+  new ResizeObserver(() => fit.fit()).observe(box);
+  box.addEventListener('paste', (event) => {
+    if (takingOver) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pty.paste(event.clipboardData?.getData('text/plain') ?? '');
+  }, { capture: true });
+  const touchScroll = { y: null, lines: 0 };
+  box.addEventListener('touchstart', (event) => {
+    touchScroll.y = event.touches[0].clientY;
+  }, { passive: true });
+  box.addEventListener('touchmove', (event) => {
+    if (touchScroll.y === null) return;
+    event.preventDefault();
+    const y = event.touches[0].clientY;
+    const lineHeight = box.clientHeight / term.rows;
+    touchScroll.lines += (touchScroll.y - y) / lineHeight;
+    const whole = Math.trunc(touchScroll.lines);
+    if (whole) term.scrollLines(whole);
+    touchScroll.lines -= whole;
+    touchScroll.y = y;
+  }, { passive: false });
+  box.addEventListener('touchend', () => {
+    touchScroll.y = null;
+    touchScroll.lines = 0;
+  });
+
+  const engineBoot = (async () => {
+    let engineReady = false;
+    try {
+      await client.ready;
+      engineReady = true;
+      await pty.refreshPrompt();
+      if (primary) {
+        document.body.dataset.shellMs = String(Math.round(performance.now()));
+      }
+    } catch (err) {
+      pty.writeOutput('engine error: ' + err.message + '\n');
+    }
+    if (engineReady && primary) {
+      for (const command of params.getAll('run')) pty.runLine(command);
+    }
+    await pty.whenIdle();
+  })();
+
+  return { term, fit, box, client, pty, screenText, engineBoot };
+};
+
+const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
+
+const primaryBox = document.getElementById('terminal');
+const primarySession = mountSession({ box: primaryBox, primary: true });
+startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
+
+const featureBoot = (async () => {
+  const requestCount = await globalThis.THEBIRD_FEATURE_READY.catch((error) => {
+    document.body.dataset.featureError = String(error?.message ?? error).slice(0, 200);
+    return 0;
+  });
+  document.body.dataset.features = String(requestCount);
+})();
+
+const tabBar = document.createElement('nav');
+tabBar.id = 'tabs';
+document.body.append(tabBar);
+const newTab = document.createElement('button');
+newTab.type = 'button';
+newTab.id = 'tab-new';
+newTab.textContent = '+';
+newTab.title = 'new terminal';
+tabBar.append(newTab);
+
+const tabs = [];
+let activeTab = 0;
+
+const showTab = (index) => {
+  activeTab = index;
+  tabs.forEach((tab, position) => {
+    if (!tab || tab.closed) return;
+    tab.button.dataset.active = String(position === index);
+    tab.box.hidden = position !== index;
+  });
+  const session = tabs[index]?.session;
+  if (session) {
+    session.fit.fit();
+    session.term.focus();
+  }
+};
+
+const addTab = () => {
+  const index = tabs.length;
+  const box = document.createElement('div');
+  box.className = 'term-box';
+  box.id = 'terminal-' + (index + 1);
+  document.body.insertBefore(box, document.getElementById('features'));
+  const session = mountSession({ box, primary: false });
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tab';
+  button.dataset.tab = String(index);
+  button.textContent = 'terminal ' + (index + 1);
+  const close = document.createElement('span');
+  close.className = 'tab-close';
+  close.textContent = '×';
+  close.title = 'close terminal ' + (index + 1);
+  button.append(close);
+  const tab = { session, box, button, closed: false };
+  tabs.push(tab);
+  button.addEventListener('click', (event) => {
+    if (event.target === close) closeTab(index);
+    else showTab(index);
+  });
+  tabBar.insertBefore(button, newTab);
+  showTab(index);
+  return index;
+};
+
+const closeTab = (index) => {
+  const tab = tabs[index];
+  if (!tab || tab.closed || tabs.filter((item) => item && !item.closed).length <= 1) return false;
+  tab.closed = true;
+  tab.session.client.close();
+  tab.button.remove();
+  tab.box.remove();
+  if (activeTab === index) showTab(tabs.findIndex((item) => item && !item.closed));
+  return true;
+};
+
+newTab.addEventListener('click', () => addTab());
+tabs.push({ session: primarySession, box: primaryBox, button: null, closed: false });
+const primaryButton = document.createElement('button');
+primaryButton.type = 'button';
+primaryButton.className = 'tab';
+primaryButton.dataset.tab = '0';
+primaryButton.textContent = 'terminal 1';
+const primaryClose = document.createElement('span');
+primaryClose.className = 'tab-close';
+primaryClose.textContent = '×';
+primaryButton.append(primaryClose);
+primaryButton.addEventListener('click', (event) => {
+  if (event.target === primaryClose) closeTab(0);
+  else showTab(0);
+});
+tabs[0].button = primaryButton;
+tabBar.insertBefore(primaryButton, newTab);
+showTab(0);
+
+globalThis.thebirdTabs = {
+  count: () => tabs.filter((tab) => tab && !tab.closed).length,
+  open: () => addTab(),
+  activate: (index) => { if (tabs[index] && !tabs[index].closed) showTab(index); return activeTab; },
+  close: (index) => closeTab(index),
+  active: () => activeTab,
+  text: (index) => (tabs[index] && !tabs[index].closed ? tabs[index].session.screenText() : null),
+  ready: (index) => tabs[index]?.session.engineBoot.then(() => true, () => false) ?? Promise.resolve(false),
+};
+
+Promise.all([featureBoot, primarySession.engineBoot]).then(() => {
+  document.body.dataset.boot = 'ready';
+  document.body.dataset.done = 'true';
+  primarySession.term.focus();
+});

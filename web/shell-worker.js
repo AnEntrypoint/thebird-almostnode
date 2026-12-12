@@ -1,0 +1,94 @@
+import { Buffer } from './shims/buffer.js';
+import { existsSync, flushFs, hydrate, mkdirSync, readdirSync, writeFileSync } from './shims/fs.js';
+import { posix } from './shims/path.js';
+import { createShell } from './bash-shell.js';
+import { publishWebserver } from './publish-webserver.js';
+import { baseHref } from './thebird-base.js';
+import { startBackgroundServer } from './node-server.js';
+import { fsOp } from './gm-fs-ops.js';
+import { page } from './page-link.js';
+import { runCodeOnEngine } from './gm-code-runner.js';
+
+const WORKSPACE = '/workspace';
+const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
+const seedWorkspace = (origin) => {
+  if (existsSync(`${WORKSPACE}/package.json`)) return;
+  mkdirSync(WORKSPACE, { recursive: true });
+  writeFileSync(`${WORKSPACE}/package.json`, `${JSON.stringify(WORKSPACE_PACKAGE, null, 2)}\n`);
+};
+globalThis.THEBIRD_FEATURE_TRANSPORT = (payload) => page.feature(payload);
+const windowFromUrl = (search) => {
+  const ms = Number(new URLSearchParams(search).get('commandTimeoutMs'));
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+};
+globalThis.Buffer = Buffer;
+
+function completions(prefix, cwd) {
+  const slash = prefix.lastIndexOf('/');
+  const dirPart = slash === -1 ? '' : prefix.slice(0, slash + 1);
+  const base = prefix.slice(slash + 1);
+  let entries;
+  try {
+    entries = readdirSync(posix.resolve(cwd, dirPart || '.'), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.name.startsWith(base) && (!entry.name.startsWith('.') || base.startsWith('.')))
+    .map((entry) => dirPart + entry.name + (entry.isDirectory() ? '/' : ''))
+    .sort();
+}
+
+try {
+  await hydrate();
+  mkdirSync(WORKSPACE, { recursive: true });
+  seedWorkspace(baseHref);
+  const limit = windowFromUrl(self.location.search);
+  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+  let toolShell = null;
+  let queue = Promise.resolve();
+  const serial = (work) => (...args) => {
+    const turn = queue.then(() => work(...args));
+    queue = turn.catch(() => {});
+    return turn;
+  };
+  const flushed = (work) => async (...args) => {
+    try {
+      return await work(...args);
+    } finally {
+      await flushFs();
+    }
+  };
+  Object.assign(page.table, {
+    run: serial(flushed(async (command, gm) => {
+      globalThis.THEBIRD_GM = gm;
+      return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
+    })),
+    complete: serial(flushed((prefix, { command = false } = {}) => (command ? shell.commands().filter((name) => name.startsWith(prefix)) : completions(prefix, shell.cwd())))),
+    cwd: serial(flushed(() => shell.cwd())),
+    async tool(command) {
+      page.post.stage(this.id, 'received', Math.round(performance.now()));
+      toolShell ??= await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+      const result = await toolShell.run(command);
+      await flushFs();
+      page.post.stage(this.id, 'flushed', Math.round(performance.now()));
+      return result;
+    },
+    cancel: () => shell.cancel(),
+    cancelTool: () => toolShell?.cancel(),
+    resize: (cols, rows) => shell.resize({ cols, rows }),
+    bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
+    background: (options) => startBackgroundServer(shell.engine, options),
+    fsOp,
+    runCode(payload) {
+      const { signal } = this;
+      return flushed(runCodeOnEngine)({ ...payload, vfs: shell.engine.vfs, call: (name, args) => page.verb(payload.id, name, args), signal });
+    },
+    hasServer: (port) => shell.engine.servers().includes(port),
+    publish: publishWebserver,
+  });
+  await flushFs();
+  page.post.ready();
+} catch (err) {
+  page.post.ready(err.message);
+}

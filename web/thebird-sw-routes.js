@@ -1,0 +1,175 @@
+import { link } from './rpc.js';
+import { thebirdHub } from './mcp-core.js';
+const DB_NAME = 'thebird-server';
+const STORE = 'webservers';
+const NO_STORE = { 'cache-control': 'no-store' };
+const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const PROMPTS = ['Use npm, bash and normal Node files. Register with: POST __thebird/registry {id, title, description, files}.'];
+const MIME = {
+  html: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  json: 'application/json',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  txt: 'text/plain; charset=utf-8',
+};
+const encoder = new TextEncoder();
+const streams = new Set();
+let database = null;
+
+const open = () => {
+  database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'id' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return database;
+};
+
+const transact = async (mode, work) => {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE, mode);
+    const request = work(transaction.objectStore(STORE));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+};
+
+const rows = () => transact('readonly', (store) => store.getAll());
+const row = (id) => transact('readonly', (store) => store.get(id));
+const save = (entry) => transact('readwrite', (store) => store.put(entry));
+const drop = (id) => transact('readwrite', (store) => store.delete(id));
+
+const describe = ({ id, title, description, registeredAt, port }) => ({ id, title, description, registeredAt, url: `sites/${id}/`, app: port ? { state: 'background', port } : { state: 'static', port: null } });
+const servers = async () => (await rows()).map(describe);
+const hub = thebirdHub({ ports: servers });
+
+const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { ...NO_STORE, 'content-type': 'application/json; charset=utf-8' } });
+
+const frame = (name, data) => encoder.encode(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+
+const broadcast = (name, data) => {
+  const bytes = frame(name, data);
+  for (const stream of streams) {
+    try {
+      stream.enqueue(bytes);
+    } catch {
+      streams.delete(stream);
+    }
+  }
+};
+
+const events = async () => {
+  const connected = { type: 'connected', servers: await servers() };
+  let stream = null;
+  const body = new ReadableStream({
+    start(controller) {
+      stream = controller;
+      streams.add(controller);
+      controller.enqueue(frame('webservers', connected));
+    },
+    cancel() {
+      streams.delete(stream);
+    },
+  });
+  return new Response(body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
+};
+
+const register = async (body) => {
+  if (typeof body.id !== 'string' || !ID_PATTERN.test(body.id)) return json({ error: 'invalid webserver id' }, 400);
+  const entry = { id: body.id, title: body.title ?? body.id, description: body.description ?? '', registeredAt: new Date().toISOString(), files: body.files ?? null, port: Number.isInteger(body.port) && body.port > 0 ? body.port : null };
+  await save(entry);
+  broadcast('registered', { id: entry.id, port: entry.port, files: entry.files });
+  return json({ ok: true, entry: describe(entry) });
+};
+
+const unregister = async (body) => {
+  const existing = await row(body.id);
+  if (existing) await drop(body.id);
+  broadcast('unregistered', { id: body.id });
+  return json({ ok: existing !== undefined });
+};
+
+const decode = (data) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+const typeOf = (path) => MIME[path.split('.').pop()] ?? 'application/octet-stream';
+
+const bridge = async (port, request, rest) => {
+  const url = new URL(request.url);
+  const [client] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!client) return json({ error: 'no page is open to serve the background server' }, 503);
+  const channel = new MessageChannel();
+  const peer = link(channel.port1);
+  client.postMessage({ bridge: port }, [channel.port2]);
+  try {
+    const response = await peer.bridge({ port, method: request.method, path: '/' + rest + url.search, headers: Object.fromEntries(request.headers) });
+    return new Response(response.body ?? '', { status: response.status ?? 200, headers: response.headers ?? {} });
+  } catch (error) {
+    return json({ error: error.message }, 502);
+  } finally {
+    peer.close();
+  }
+};
+
+const site = async (id, rest, request) => {
+  const entry = await row(id);
+  if (!entry) return json({ error: 'unknown webserver' }, 404);
+  if (entry.port) return bridge(entry.port, request, rest);
+  const path = rest === '' || rest.endsWith('/') ? `${rest}index.html` : rest;
+  const file = entry.files?.[path];
+  if (!file && path === 'favicon.ico') return new Response(new Uint8Array(0), { headers: { 'content-type': 'image/x-icon', ...NO_STORE } });
+  if (!file) return json({ error: 'not found' }, 404);
+  const bytes = file.encoding === 'base64' ? decode(file.data) : file.data;
+  return new Response(bytes, { headers: { 'content-type': typeOf(path), ...NO_STORE } });
+};
+
+const parseBody = (text) => {
+  try {
+    return JSON.parse(text || '{}');
+  } catch {
+    return null;
+  }
+};
+
+const mirror = (url, method, text) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: text }).catch(() => {});
+
+export async function serveThebird(request, path, mirrored) {
+  const write = request.method !== 'GET' && request.method !== 'HEAD';
+  const text = write ? await request.text() : '';
+  const body = write ? parseBody(text) : null;
+  if (write && body === null) return json({ error: 'request body is not JSON' }, 400);
+  const mirrorWrite = (response) => {
+    if (mirrored && write) mirror(request.url, request.method, text);
+    return response;
+  };
+  const [head, ...rest] = path.split('/');
+  if (path === 'state') {
+    if (request.method === 'GET') return json(hub.latest ?? {});
+    hub.store(body);
+    return mirrorWrite(json({ ok: true }));
+  }
+  if (path === 'registry') {
+    if (request.method === 'GET') return json({ version: 1, servers: await servers(), prompts: PROMPTS });
+    if (request.method === 'POST') return mirrorWrite(await register(body));
+    if (request.method === 'DELETE') return mirrorWrite(await unregister(body));
+  }
+  if (path === 'events' && request.method === 'GET') return events();
+  if (path === 'progress' && request.method === 'POST') {
+    broadcast('progress', body);
+    return mirrorWrite(json({ ok: true, progress: body }));
+  }
+  if (path === 'mcp' && request.method === 'GET') return json({ version: 1, endpoints: (await servers()).map((server) => `__thebird/mcp/${server.id}`) });
+  if (path === 'mcp/thebird') {
+    if (request.method === 'GET') return json({ version: 1, name: 'thebird', transport: 'json-rpc-post', endpoint: '__thebird/mcp/thebird', tools: hub.server.summary });
+    if (request.method === 'POST') {
+      const reply = await hub.server.handle(body);
+      return reply === null ? new Response(null, { status: 202, headers: NO_STORE }) : json(reply);
+    }
+  }
+  if (head === 'sites' && rest.length > 0 && request.method === 'GET') return site(rest[0], rest.slice(1).join('/'), request);
+  return json({ error: `not available in the Pages build: ${path}` }, 501);
+}

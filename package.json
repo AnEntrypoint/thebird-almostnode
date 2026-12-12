@@ -1,0 +1,43 @@
+{
+  "name": "thebird",
+  "version": "0.2.0",
+  "description": "A bash terminal that runs in the browser: bash on almostnode and just-bash, with a gm agent, in-page git, sqlite3, python3 and curl",
+  "type": "module",
+  "bin": {
+    "thebird-relay": "./bin/thebird-relay.js",
+    "thebird-web-host": "./bin/thebird-web-host.js",
+    "thebird-webserver": "./bin/thebird-webserver.js"
+  },
+  "exports": {
+    "./sdk/node": "./sdk/node/index.js",
+    "./sdk/browser": "./sdk/browser/index.js",
+    "./sdk/gm": "./sdk/gm/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js",
+    "hooks:install": "git config core.hooksPath scripts/git-hooks",
+    "lint:comments": "node scripts/lint-comments.mjs",
+    "start": "node scripts/start-thebird.mjs",
+    "host": "node bin/thebird-web-host.js start",
+    "host:serve": "node scripts/serve-web-host.mjs",
+    "host:stop": "node bin/thebird-web-host.js stop",
+    "host:status": "node bin/thebird-web-host.js status",
+    "host:check": "node scripts/check-web-host.mjs",
+    "webserver": "node bin/thebird-webserver.js",
+    "webserver:register": "node bin/thebird-webserver.js register",
+    "webserver:list": "node bin/thebird-webserver.js list",
+    "webserver:status": "node bin/thebird-webserver.js status",
+    "craft": "node bin/thebird-craft.js",
+    "craft:ensure": "node bin/thebird-craft.js ensure",
+    "craft:samples": "node bin/thebird-craft.js sample",
+    "craft:status": "node bin/thebird-craft.js status",
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": "https://github.com/AnEntrypoint/thebird.git",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
