@@ -90,8 +90,16 @@ let packageScheduled = false;
 
 const PACKAGE_WAIT_MS = 3000;
 
-const packageWhileLoading = () => {
-  if (!loaded) return null;
+const packageIsCached = async () => {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(CACHE_PREFIX) || name === PRECACHE) continue;
+    if ((await (await caches.open(name)).keys()).length > 0) return true;
+  }
+  return false;
+};
+
+const packageWhileLoading = async () => {
+  if (!loaded || !(await packageIsCached())) return null;
   return Promise.race([
     loaded.catch(() => null),
     new Promise((resolve) => setTimeout(() => resolve(null), PACKAGE_WAIT_MS)),
