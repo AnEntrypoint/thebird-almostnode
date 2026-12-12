@@ -67,3 +67,11 @@ The paid models stay refused (the key's limit is $0), and two of three free mode
 | Auto model | Chose `anthropic/claude-opus-5.5` of 434 earlier the same day; the call to it was refused for the key's limit, which is the gateway's answer, not the agent's. |
 
 The strongest-model rule is witnessed as a choice, not as a reply from that model. When the chosen model's key limit is refused (HTTP 403), the agent reports the error and does not fall back to another model; fallback happens only on retryable errors (429, 5xx).
+## Callable auto model and key-limit fallback (deployed site, deploy of 632685e, 2026-12-13)
+
+Real OpenRouter key with a $0 limit, read from a local file and never printed; the browser profile was deleted afterwards.
+
+- **Auto picks only what the key can call.** The agent read the key's limit and credit from the gateway's key endpoint ($0 limit, free tier), kept the free models that offer tools, and said so: "strongest of 12 callable models (the key has no credit, so free models only; 434 listed)". It chose `openrouter/free` (the gateway's free router), replied "pong", and the observability panel shows no paid model requested. Last time it chose `anthropic/claude-opus-5.5`, which the key cannot pay for.
+- **A key-limit refusal falls back.** With the explicit model `anthropic/claude-opus-5.5` and fallback `meta/muse-ember-1.1:free`, the gateway answered HTTP 403 "Key limit exceeded (total limit)". The agent did not retry it, switched to the free model and replied "pong". The TUI printed "model anthropic/claude-opus-5.5 failed, trying meta/muse-ember-1.1:free", and the observability panel shows `↪ anthropic/claude-opus-5.5 → meta/muse-ember-1.1:free: custom answered HTTP 403: … Key limit exceeded (total limit)`.
+
+Rules: a 402, or a 403 whose body names a limit, credit, quota or billing, is a refusal of that model and falls back at once; any other 403 still fails. Auto keeps up to four ranked callable models as its fallback chain. A gateway with no key endpoint is treated as able to pay.
