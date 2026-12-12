@@ -39,7 +39,7 @@ const SITE_TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'te
   const bundleText = existsSync(siteBundle) ? readFileSync(siteBundle, 'utf8') : '';
   const moduleScripts = siteIndex.match(/<script type="module" src="[^"]+"/g) ?? [];
   check('the built page loads one bundled script that has no relative module imports, and runs', moduleScripts.length === 1 && moduleScripts[0].includes('web/terminal.bundle.js') && bundleText.length > 0 && !/^import\s.*from\s+['"]\.{1,2}\//m.test(bundleText), `${moduleScripts.join(' ')}; bundle ${bundleText.length} bytes`);
-  const bundlesShipped = ['almostnode/almostnode.js', 'sqlite/sqlite.js', 'sqlite/sql-wasm.wasm'].every((name) => existsSync(join(pagesDir, 'web', 'vendor', name)));
+  const bundlesShipped = ['engine-deps/deps.js', 'sqlite/sqlite.js', 'sqlite/sql-wasm.wasm'].every((name) => existsSync(join(pagesDir, 'web', 'vendor', name)));
   rmSync(pagesDir, { recursive: true, force: true });
   check('the built site runs qjs -e on the bundled engine, and ships no quickjs artifact', quickjsArtifactGone && /^1$/m.test(site.out) && /^pages-ok$/m.test(site.out), site.out.split('\n').slice(-3).join(' / ').slice(0, 160));
   check('the built site runs fx, node and sqlite3 on the bundled engines and ships the engine bundles', site.engine === 'ready' && /^fx \(in-page engine, libfx surface\)$/m.test(site.out) && /fx is not configured: /m.test(site.out) && /^\/usr\/bin\/fx$/m.test(site.out) && /^56$/m.test(site.out) && bundlesShipped, site.out.split('\n').slice(-8).join(' / ').slice(0, 220));

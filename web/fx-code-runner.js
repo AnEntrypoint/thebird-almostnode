@@ -1,4 +1,4 @@
-import { builtinModules } from './vendor/almostnode/almostnode.js';
+import { builtinModules } from './engine/index.js';
 import { runNodeProgram } from './node-run.js';
 import { consoleSink, fxModuleId, fxRunId, plainValue, wrapBody } from './fx-code-source.js';
 

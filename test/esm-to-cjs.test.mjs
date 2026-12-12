@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../web/vendor/acorn.mjs';
-import { createEsmTransform } from '../scripts/engine-pin/esm-to-cjs.js';
+import { createEsmTransform } from '../web/engine/esm-to-cjs.js';
 
 const transform = createEsmTransform(parse);
 

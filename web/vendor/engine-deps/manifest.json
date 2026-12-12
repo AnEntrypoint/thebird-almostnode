@@ -1,0 +1,49 @@
+{
+  "generator": "scripts/vendor-engine-deps.mjs",
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "bundle": {
+    "name": "deps.js",
+    "bytes": 1306636,
+    "sha256": "9c1edcb2711003f94ca5fda418141040d26faf05088add25e487bdaa22d7999d"
+  },
+  "packages": [
+    {
+      "name": "just-bash",
+      "version": "2.14.5",
+      "integrity": "sha512-MCBGnRlDeZ/MM7mcw+ZuSGFMBsggajrmKz6e/hrOAN7syvVZkjiY+Vh2wyCwN/CdcnAX5SxbiQB51n5nrQuX+g==",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "readable-stream",
+      "version": "4.7.0",
+      "integrity": "sha512-oIGGmcpTLwPga8Bn6/Z75SVaH1z5dUut2ibSyAMVhmUggWpmDn2dapB0n7f8nwaSiRtepAsfJyfXIO5DCVAODg==",
+      "license": "MIT"
+    },
+    {
+      "name": "events",
+      "version": "3.3.0",
+      "integrity": "sha512-mQw+2fkQbALzQ7V0MY0IqdnXNOeTtP4r0lN9z7AAawCXgqea7bDii20AYrIBrFd/Hx0M2Ocz6S111CaFkUcb0Q==",
+      "license": "MIT"
+    },
+    {
+      "name": "pako",
+      "version": "2.2.0",
+      "integrity": "sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==",
+      "license": "(MIT AND Zlib)"
+    },
+    {
+      "name": "brotli-wasm",
+      "version": "3.0.1",
+      "integrity": "sha512-U3K72/JAi3jITpdhZBqzSUq+DUY697tLxOuFXB+FpAE/Ug+5C3VZrv4uA674EUZHxNAuQ9wETXNqQkxZD6oL4A==",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "resolve.exports",
+      "version": "2.0.4",
+      "integrity": "sha512-zepuGL0ulf+nt+XaFrlKeaiTJeyPFPLLY62+ncq1/VTHBdt3HsfXOH60priZ6tnXQozdGcDeIF5JVTanvIcYWQ==",
+      "license": "MIT"
+    }
+  ]
+}

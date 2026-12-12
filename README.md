@@ -1,6 +1,6 @@
 # thebird
 
-A bash terminal that runs in the browser. Commands run in just-bash, a bash written in JavaScript, with almostnode as the Node 20 emulator behind `node`, `qjs`, `npm` and `npx`, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and `fx`, a coding agent that matches gmfx's surface. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page and hosts the registered sites.
+A bash terminal that runs in the browser. Commands run in just-bash, a bash written in JavaScript, with the in-page runtime in `web/engine/` as the Node 20 emulator behind `node`, `qjs`, `npm` and `npx`, inside a Web Worker, over files kept in the browser's OPFS storage. In-page builtins provide `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget` and `fx`, a coding agent that matches gmfx's surface. Apps share floosie's browser stream hub. The only Node code is a static server that serves the page and hosts the registered sites.
 
 The earlier gm-backed CLI and library were removed.
 
@@ -14,7 +14,7 @@ Live: https://anentrypoint.github.io/thebird/ (GitHub Pages, deployed from `main
 The engine bundles are committed. To regenerate them after changing `scripts/engine-pin/` (needs network):
 
 ```bash
-node scripts/vendor-almostnode.mjs
+node scripts/vendor-engine-deps.mjs
 node scripts/vendor-sqlite.mjs
 node scripts/vendor-floosie.mjs
 ```
@@ -32,7 +32,7 @@ Open the URL the server prints. `--port` defaults to an OS-assigned port and `--
 
 ## Canonical local web host
 
-The canonical serving path is the built site served with cross-origin isolation; **the almostnode engine in the browser is the runtime**, not a Node-side application server. Build and start it on a known localhost port:
+The canonical serving path is the built site served with cross-origin isolation; **the in-page engine in the browser is the runtime**, not a Node-side application server. Build and start it on a known localhost port:
 
 ```bash
 node scripts/build-pages.mjs
@@ -53,7 +53,7 @@ fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 ## What works
 
 - Bash syntax and common commands from just-bash: pipelines, variables, loops, functions within a line, redirects, heredocs, sed, awk, grep, find, jq, sha256sum and others. Variables, the working directory and `$?` carry from one line to the next.
-- `node <script>`, `node -e`, `node -p` and `node -v` on almostnode, with CommonJS and ES modules over the workspace. A script that starts an `http` server returns while the server stays up; `curl http://localhost:<port>/` reaches it.
+- `node <script>`, `node -e`, `node -p` and `node -v` on the in-page runtime, with CommonJS and ES modules over the workspace. A script that starts an `http` server returns while the server stays up; `curl http://localhost:<port>/` reaches it.
 - `npm init`, `install`, `uninstall`, `ls`, `run`, `start`, `test` and `view`, and `npx <package>`, against registry.npmjs.org.
 - `git init`, `status`, `log`, `diff`, `add`, `commit -m`, and local `branch` and `checkout`. `commit` runs the in-page gate.
 - `sqlite3 <database> <sql>` over sql.js, with the database kept as a file in OPFS; `-csv`, `-json`, `-header`, `.tables`, `.schema` and `.dump` work, and SQL can come from a pipe.
@@ -68,7 +68,7 @@ fx and page scripts can program visible cards through `window.THEBIRD_FEATURES` 
 ## Limits
 
 - Functions and aliases defined on one line are gone on the next. Output of a command appears when it ends, not as it runs. `ls -l` prints fixed permissions, owner and times and no symlink targets (`ls -F` marks links with `@`). `type` and `command -v` report in-page builtins as `/usr/bin/<name>`.
-- almostnode is a Node 20 emulator: no native addons, no real child processes, no `node` REPL, and npm lifecycle scripts do not run. `node -e "while(true){}"` is stopped by Ctrl-C only by restarting the shell worker, which loses shell variables.
+- The engine is a Node 20 emulator: no native addons, no real child processes, no `node` REPL, and npm lifecycle scripts do not run. `node -e "while(true){}"` is stopped by Ctrl-C only by restarting the shell worker, which loses shell variables.
 - No host binaries; they exit 127.
 - No git remotes. `push`, `fetch` and `pull` are refused.
 - pip takes plain names only. Version specifiers, URLs and packages in the Pyodide set are refused. Installed packages last for the page session.
