@@ -5,7 +5,7 @@ import { budgetOf, callModel, parseResetMs } from '../web/gm-provider.js';
 const sse = (text) => new Response('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] }) + '\n\ndata: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
 const limited = (retryAfter) => new Response('slow down', { status: 429, headers: retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) } });
 const provider = (model, fallbacks = []) => ({ name: 'custom', protocol: 'openai-chat-completions', endpoint: 'http://127.0.0.1:1/v1/chat/completions', model, fallbacks, models: {} });
-const run = (p, transport, onEvent = () => {}) => callModel({ provider: p, apiKey: '', system: '', messages: [{ role: 'user', content: 'hi' }], tools: [], effort: 'default', fetch: transport, onEvent });
+const run = (p, transport, onEvent = () => {}, apiKey = '') => callModel({ provider: p, apiKey, system: '', messages: [{ role: 'user', content: 'hi' }], tools: [], effort: 'default', fetch: transport, onEvent });
 
 test('reset durations and dates parse to milliseconds', () => {
   assert.equal(parseResetMs('1s'), 1000);
@@ -57,14 +57,14 @@ const MODELS = [
 
 test('auto picks the strongest model when the key can pay', async () => {
   const seen = [];
-  await run(provider('auto'), gateway({ key: { limit: null, limit_remaining: null, is_free_tier: false }, models: MODELS, answer: (m) => { seen.push(m); return sse('ok'); } }));
+  await run(provider('auto'), gateway({ key: { limit: null, limit_remaining: null, is_free_tier: false }, models: MODELS, answer: (m) => { seen.push(m); return sse('ok'); } }), () => {}, 'k-paid');
   assert.equal(seen[0], 'big/opus-5');
 });
 
 test('auto limits itself to free models that offer tools when the key has no credit', async () => {
   const seen = [];
   const events = [];
-  await run(provider('auto'), gateway({ key: { limit: 0, limit_remaining: 0, is_free_tier: true }, models: MODELS, answer: (m) => { seen.push(m); return sse('ok'); } }), (e) => events.push(e));
+  await run(provider('auto'), gateway({ key: { limit: 0, limit_remaining: 0, is_free_tier: true }, models: MODELS, answer: (m) => { seen.push(m); return sse('ok'); } }), (e) => events.push(e), 'k-free');
   assert.deepEqual(seen, ['free/pro-2:free']);
   assert.match(events.find((e) => e.type === 'model.selected').reason, /no credit/);
 });
@@ -73,7 +73,7 @@ test('a 403 key-limit refusal falls back to the next callable model and says so'
   const seen = [];
   const events = [];
   const answer = (m) => { seen.push(m); return m === 'big/opus-5' ? new Response('{"error":{"message":"Key limit exceeded (total limit)"}}', { status: 403 }) : sse('ok'); };
-  const result = await run(provider('auto'), gateway({ key: { limit: null, limit_remaining: 5, is_free_tier: false }, models: MODELS, answer }), (e) => events.push(e));
+  const result = await run(provider('auto'), gateway({ key: { limit: null, limit_remaining: 5, is_free_tier: false }, models: MODELS, answer }), (e) => events.push(e), 'k-limited');
   assert.equal(result.text, 'ok');
   assert.equal(seen.filter((m) => m === 'big/opus-5').length, 1, 'a refused key is not retried');
   const fallback = events.find((e) => e.type === 'transport.fallback');
