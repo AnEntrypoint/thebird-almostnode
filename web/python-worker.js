@@ -1,3 +1,4 @@
+import { link } from './rpc.js';
 const WORKSPACE = '/workspace';
 const PYODIDE_HOSTS = ['https://cdn.jsdelivr.net/pyodide/v314.0.7/full/', 'https://fastly.jsdelivr.net/pyodide/v314.0.7/full/'];
 const INDEX_URL = 'https://pyodide.invalid/v314.0.7/';
@@ -209,12 +210,4 @@ const handlers = {
   },
 };
 
-self.onmessage = async ({ data: { id, op, ...payload } }) => {
-  let reply;
-  try {
-    reply = { id, ok: true, result: await handlers[op](payload) };
-  } catch (err) {
-    reply = { id, ok: false, error: err.message };
-  }
-  postMessage(reply);
-};
+link(self, handlers);

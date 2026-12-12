@@ -19,6 +19,7 @@ import { Terminal } from './vendor/xterm/xterm.mjs';
 import { FitAddon } from './vendor/xterm/addon-fit.mjs';
 import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
+import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { feedFxTui, resizeFxTui, runFxTui } from './fx-tui.js';
 import './webserver-autostart.js';
@@ -76,9 +77,11 @@ const mountSession = ({ box, primary }) => {
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
   const fxTools = createFxHostTools(fxHost);
-  client.onPageRequest((payload, options) => {
-    if (payload.name === 'fx') return handleFxRequest(payload, fxHost, options);
-    throw new Error(`the page does not handle ${payload.name}`);
+  client.serve({
+    request(payload) {
+      if (payload.name === 'fx') return handleFxRequest(payload, fxHost, { signal: this.signal });
+      throw new Error(`the page does not handle ${payload.name}`);
+    },
   });
   if (primary) {
     globalThis.THEBIRD_FX_CAPABILITIES = THEBIRD_FX_CAPABILITIES;
@@ -90,26 +93,9 @@ const mountSession = ({ box, primary }) => {
     document.body.dataset.fxTools = 'wired';
     document.body.dataset.fxPrompt = 'normal-computer';
     document.body.dataset.fxRefusals = assertNoHostRefusal(THEBIRD_FX_SYSTEM_PROMPT).length ? 'present' : 'none';
-    navigator.serviceWorker?.addEventListener('message', async (event) => {
-      const [port] = event.ports;
-      if (!event.data?.bridge || !port) return;
-      try {
-        const { port: servedPort, method, path, headers } = event.data.bridge;
-        const response = await client.bridge({ port: servedPort, method, path, headers });
-        port.postMessage({ ok: true, response });
-      } catch (error) {
-        port.postMessage({ ok: false, error: error.message });
-      }
-    });
+    navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
     globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
-    client.onFeature(async ({ id, payload }) => {
-      try {
-        const result = plainValue(await applyFeatureRequest(payload));
-        client.finishFeature({ id, ok: true, result });
-      } catch (error) {
-        client.finishFeature({ id, ok: false, error: error?.message ?? String(error) });
-      }
-    });
+    client.serve({ feature: async (payload) => plainValue(await applyFeatureRequest(payload)) });
   }
 
   const pty = createPtyAdapter({
@@ -125,7 +111,7 @@ const mountSession = ({ box, primary }) => {
     startThebirdState({ term, current: observed.current });
     globalThis.THEBIRD_FEATURE_READY = loadFeatureRequests();
   }
-  client.onOutput((text) => pty.writeOutput(text));
+  client.serve({ output: (text) => pty.writeOutput(text) });
   client.ready.then(() => {
     if (primary) document.body.dataset.engine = 'ready';
   }).catch(() => {
@@ -133,7 +119,7 @@ const mountSession = ({ box, primary }) => {
   });
 
   let takingOver = false;
-  client.onTakeover(async ({ id, fx, resume, initial }) => {
+  client.serve({ takeover: async ({ fx, resume, initial }) => {
     takingOver = true;
     if (primary) document.body.dataset.tui = 'fx';
     let code = 0;
@@ -145,8 +131,8 @@ const mountSession = ({ box, primary }) => {
     }
     takingOver = false;
     if (primary) delete document.body.dataset.tui;
-    client.finishTakeover(id, code);
-  });
+    return code;
+  } });
   term.onData((data) => {
     if (!takingOver) pty.onData(data);
     else feedFxTui(data);

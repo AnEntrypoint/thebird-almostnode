@@ -1,3 +1,4 @@
+import { link } from './rpc.js';
 const DB_NAME = 'thebird-server';
 const STORE = 'webservers';
 const NO_STORE = { 'cache-control': 'no-store' };
@@ -102,27 +103,20 @@ const unregister = async (body) => {
 const decode = (data) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
 const typeOf = (path) => MIME[path.split('.').pop()] ?? 'application/octet-stream';
 
-const BRIDGE_TIMEOUT_MS = 20000;
-
 const bridge = async (port, request, rest) => {
   const url = new URL(request.url);
   const [client] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   if (!client) return json({ error: 'no page is open to serve the background server' }, 503);
   const channel = new MessageChannel();
-  const answer = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the background server did not answer within ' + BRIDGE_TIMEOUT_MS / 1000 + ' s')), BRIDGE_TIMEOUT_MS);
-    channel.port1.onmessage = ({ data }) => {
-      clearTimeout(timer);
-      if (data.ok) resolve(data.response);
-      else reject(new Error(data.error));
-    };
-  });
-  client.postMessage({ bridge: { port, method: request.method, path: '/' + rest + url.search, headers: Object.fromEntries(request.headers) } }, [channel.port2]);
+  const peer = link(channel.port1);
+  client.postMessage({ bridge: port }, [channel.port2]);
   try {
-    const response = await answer;
+    const response = await peer.bridge({ port, method: request.method, path: '/' + rest + url.search, headers: Object.fromEntries(request.headers) });
     return new Response(response.body ?? '', { status: response.status ?? 200, headers: response.headers ?? {} });
   } catch (error) {
     return json({ error: error.message }, 502);
+  } finally {
+    peer.close();
   }
 };
 

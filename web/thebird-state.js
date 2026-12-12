@@ -11,9 +11,8 @@ export function observeRuns(client, now = () => Date.now()) {
     current.command = null;
     current.startedAt = null;
   };
-  const observed = {
-    ...client,
-    run(command) {
+  const observed = Object.create(client, {
+    run: { value(command) {
       current.command = command;
       current.startedAt = now();
       return client.run(command).then((result) => {
@@ -25,14 +24,14 @@ export function observeRuns(client, now = () => Date.now()) {
         finish();
         throw error;
       });
-    },
-    cwd() {
+    } },
+    cwd: { value() {
       return client.cwd().then((cwd) => {
         current.cwd = cwd;
         return cwd;
       });
-    },
-  };
+    } },
+  });
   return { client: observed, current };
 }
 

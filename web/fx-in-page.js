@@ -1,5 +1,4 @@
-import { requestPage } from './page-request.js';
-import { requestTakeover } from './takeover.js';
+import { page } from './page-link.js';
 
 const USAGE = 'usage: fx | fx -c | fx -p <prompt> | fx ask <prompt> | fx sessions | fx --version | fx --help | fx check';
 const HELP = `${USAGE}\n\nfx is a coding agent that runs libfx's engine surface (createFxEngine, sessions, turns, tools) in the page, with read_file, write_file, edit_file, glob_files, grep_files, Bash and run_code tools over the /workspace files. fx opens an interactive session; fx -p <prompt> runs one prompt and prints the answer; fx -c continues the latest session; fx --resume <id> continues a named one. Set window.THEBIRD_FX to { apiKey, model, provider, baseUrl } (or save them in Settings) first; the default is AI Gateway, and baseUrl (with provider and an optional protocol of openai-chat-completions or anthropic-messages) points fx at a custom provider. The key stays in this page and is never written to /workspace.`;
@@ -10,7 +9,7 @@ const configOf = () => {
 };
 
 const askPage = async (payload, signal) => {
-  const reply = await requestPage({ name: 'fx', ...payload }, { signal });
+  const reply = await page.request({ name: 'fx', ...payload }, signal);
   if (reply.exitCode !== 0) throw Object.assign(new Error(reply.stderr || `fx exited ${reply.exitCode}`), { exitCode: reply.exitCode, stdout: `${reply.stderr || `fx exited ${reply.exitCode}`}\n` });
   return reply.stdout;
 };
@@ -36,7 +35,7 @@ export async function fxBuiltin(argv, { signal, stdin } = {}) {
   if (argv.length === 0 || argv.every((arg) => arg === '-c' || arg === '--continue' || arg === '--resume' || arg === '-r' || !arg.startsWith('-'))) {
     const resume = argv.includes('-c') || argv.includes('--continue') ? 'latest' : flagValue(argv, ['--resume', '-r']);
     const initial = argv.filter((arg) => !arg.startsWith('-') && arg !== resume).join(' ').trim();
-    const code = await requestTakeover('fx', { fx: configOf(), resume, initial });
+    const code = await page.takeover({ fx: configOf(), resume, initial });
     if (code !== 0) throw new Error(`fx exited with status ${code}`);
     return '';
   }

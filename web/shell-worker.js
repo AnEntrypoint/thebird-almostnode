@@ -2,14 +2,11 @@ import { Buffer } from './shims/buffer.js';
 import { existsSync, flushFs, hydrate, mkdirSync, readdirSync, writeFileSync } from './shims/fs.js';
 import { posix } from './shims/path.js';
 import { createShell } from './bash-shell.js';
-import { settleTakeover } from './takeover.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
 import { fsOp } from './fx-fs-ops.js';
-import { connectPage, settlePage } from './page-request.js';
-
-connectPage((message) => postMessage({ page: message }));
+import { page } from './page-link.js';
 
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
@@ -18,13 +15,7 @@ const seedWorkspace = (origin) => {
   mkdirSync(WORKSPACE, { recursive: true });
   writeFileSync(`${WORKSPACE}/package.json`, `${JSON.stringify(WORKSPACE_PACKAGE, null, 2)}\n`);
 };
-const featureReplies = new Map();
-let nextFeatureId = 1;
-globalThis.THEBIRD_FEATURE_TRANSPORT = (payload) => new Promise((ok, fail) => {
-  const id = nextFeatureId++;
-  featureReplies.set(id, { ok, fail });
-  postMessage({ feature: { id, payload } });
-});
+globalThis.THEBIRD_FEATURE_TRANSPORT = (payload) => page.feature(payload);
 const windowFromUrl = (search) => {
   const ms = Number(new URLSearchParams(search).get('commandTimeoutMs'));
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
@@ -51,106 +42,48 @@ try {
   await hydrate();
   mkdirSync(WORKSPACE, { recursive: true });
   seedWorkspace(baseHref);
-  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: windowFromUrl(self.location.search) });
-  await flushFs();
-  postMessage({ ready: true });
-  let queue = Promise.resolve();
+  const limit = windowFromUrl(self.location.search);
+  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
   let toolShell = null;
-  const stage = (id, name) => postMessage({ id, stage: name, at: Math.round(performance.now()) });
-  const toolAnswer = async (data) => {
-    stage(data.id, 'received');
-    toolShell ??= await createShell({ cwd: WORKSPACE, commandTimeoutMs: windowFromUrl(self.location.search) });
-    stage(data.id, 'shell-ready');
-    const result = await toolShell.run(data.toolRun);
-    stage(data.id, 'ran');
-    await flushFs();
-    stage(data.id, 'flushed');
-    postMessage({ id: data.id, ok: true, result });
+  let queue = Promise.resolve();
+  const serial = (work) => (...args) => {
+    const turn = queue.then(() => work(...args));
+    queue = turn.catch(() => {});
+    return turn;
   };
-  const publishAnswer = async (data) => {
-    const result = await publishWebserver(data.publish);
-    postMessage({ id: data.id, ok: true, result });
-  };
-  const answer = async (data) => {
-    let reply;
+  const flushed = (work) => async (...args) => {
     try {
-      if (data.complete !== undefined) {
-        const result = data.command ? shell.commands().filter((name) => name.startsWith(data.complete)) : completions(data.complete, shell.cwd());
-        reply = { id: data.id, ok: true, result };
-      } else if (data.query === 'cwd') {
-        reply = { id: data.id, ok: true, result: shell.cwd() };
-      } else {
-        globalThis.THEBIRD_FX = data.fx;
-        const result = await shell.run(data.run, { onOutput: (stdout, stderr) => postMessage({ output: stdout + stderr }) });
-        reply = { id: data.id, ok: true, result };
-      }
-    } catch (err) {
-      reply = { id: data.id, ok: false, error: err.message };
+      return await work(...args);
+    } finally {
+      await flushFs();
     }
-    await flushFs();
-    postMessage(reply);
   };
-  self.onmessage = ({ data }) => {
-    if (data.init) return;
-    if (data.bridge !== undefined) {
-      shell.engine.request(data.bridge.port, { method: data.bridge.method, path: data.bridge.path, headers: data.bridge.headers, body: data.bridge.body })
-        .then((response) => postMessage({ id: data.id, ok: true, result: response }), (err) => postMessage({ id: data.id, ok: false, error: err.message }));
-      return;
-    }
-    if (data.background !== undefined) {
-      startBackgroundServer(shell.engine, data.background)
-        .then((result) => postMessage({ id: data.id, ok: true, result }), (err) => postMessage({ id: data.id, ok: false, error: err.message }));
-      return;
-    }
-    if (data.fsOp !== undefined) {
-      try {
-        postMessage({ id: data.id, ok: true, result: fsOp(data.fsOp) });
-      } catch (err) {
-        postMessage({ id: data.id, ok: false, error: err.message });
-      }
-      return;
-    }
-    if (data.hasServer !== undefined) {
-      postMessage({ id: data.id, ok: true, result: shell.engine.servers().includes(data.hasServer) });
-      return;
-    }
-    if (data.takeoverDone) {
-      settleTakeover(data.takeoverDone);
-      return;
-    }
-    if (data.pageDone) {
-      settlePage(data.pageDone);
-      return;
-    }
-    if (data.featureDone) {
-      const waiter = featureReplies.get(data.featureDone.id);
-      featureReplies.delete(data.featureDone.id);
-      if (data.featureDone.ok) waiter?.ok(data.featureDone.result);
-      else waiter?.fail(new Error(data.featureDone.error));
-      return;
-    }
-    if (data.cancel) {
-      shell.cancel();
-      return;
-    }
-    if (data.resize) {
-      shell.resize(data.resize);
-      return;
-    }
-    if (data.toolRun !== undefined) {
-      toolAnswer(data).catch((err) => postMessage({ id: data.id, ok: false, error: err.message }));
-      return;
-    }
-    if (data.publish !== undefined) {
-      publishAnswer({ id: data.id, publish: data.publish }).catch((err) => postMessage({ id: data.id, ok: false, error: err.message }));
-      return;
-    }
-    if (data.cancelTool) {
-      toolShell?.cancel();
-      return;
-    }
-    queue = queue.then(() => answer(data)).catch((err) => postMessage({ id: data.id, ok: false, error: err.message }));
-  };
+  Object.assign(page.table, {
+    run: serial(flushed(async (command, fx) => {
+      globalThis.THEBIRD_FX = fx;
+      return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
+    })),
+    complete: serial(flushed((prefix, { command = false } = {}) => (command ? shell.commands().filter((name) => name.startsWith(prefix)) : completions(prefix, shell.cwd())))),
+    cwd: serial(flushed(() => shell.cwd())),
+    async tool(command) {
+      page.post.stage(this.id, 'received', Math.round(performance.now()));
+      toolShell ??= await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+      const result = await toolShell.run(command);
+      await flushFs();
+      page.post.stage(this.id, 'flushed', Math.round(performance.now()));
+      return result;
+    },
+    cancel: () => shell.cancel(),
+    cancelTool: () => toolShell?.cancel(),
+    resize: (cols, rows) => shell.resize({ cols, rows }),
+    bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
+    background: (options) => startBackgroundServer(shell.engine, options),
+    fsOp,
+    hasServer: (port) => shell.engine.servers().includes(port),
+    publish: publishWebserver,
+  });
+  await flushFs();
+  page.post.ready();
 } catch (err) {
-  postMessage({ ready: false, error: err.message });
+  page.post.ready(err.message);
 }
