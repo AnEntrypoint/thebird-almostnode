@@ -32,6 +32,11 @@ test('tool calls, retries and file writes land in the log with the current step'
   assert.ok(seen.includes('running write_file') && seen.includes('waiting'));
 });
 
+test('ranking prefers the newest model of the strongest family and skips batch, alias and image variants', () => {
+  const ids = ['anthropic/claude-opus-4.8', 'anthropic/claude-opus-5.5:batch', 'anthropic/claude-opus-5.5', '~anthropic/claude-opus-latest', 'anthropic/claude-opus-5', 'openai/gpt-5.6-luna-pro', 'google/gemini-3-pro-image', 'anthropic/claude-sonnet-5.5'];
+  assert.deepEqual(rankModels(ids).slice(0, 3), ['anthropic/claude-opus-5.5', 'anthropic/claude-opus-5', 'anthropic/claude-opus-4.8']);
+});
+
 test('the log keeps only the latest entries', () => {
   const log = createRunEvents();
   for (let i = 0; i < 350; i++) log.record({ type: 'warning', text: 'w' + i });

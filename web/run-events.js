@@ -24,13 +24,26 @@ export const degenerate = (text) => {
   return false;
 };
 
+const TIERS = [/opus/i, /\bpro\b|-pro(?![a-z])/i, /large/i, /sonnet/i, /gpt-5/i, /gpt-4/i, /flash/i, /haiku/i, /mini|small|lite/i];
+
+const versionOf = (id) => (id.split('/').pop().match(/\d+(?:\.\d+)*/g) ?? []).flatMap((part) => part.split('.').map(Number));
+
+const newer = (a, b) => {
+  const x = versionOf(a);
+  const y = versionOf(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+  return 0;
+};
+
+const usable = (id) => !id.includes(':') && !id.startsWith('~') && !/image|audio|embed|cyber|moderation/i.test(id);
+
 export const rankModels = (ids) => {
-  const RANK = [/opus/i, /\bpro\b|-pro/i, /large/i, /sonnet/i, /gpt-5/i, /gpt-4/i, /flash/i, /haiku/i, /mini|small|lite/i];
-  const score = (id) => {
-    const at = RANK.findIndex((pattern) => pattern.test(id));
-    return at === -1 ? RANK.length : at;
+  const tier = (id) => {
+    const at = TIERS.findIndex((pattern) => pattern.test(id));
+    return at === -1 ? TIERS.length : at;
   };
-  return [...ids].sort((a, b) => score(a) - score(b) || a.localeCompare(b));
+  const pool = ids.filter(usable);
+  return [...(pool.length ? pool : ids)].sort((a, b) => tier(a) - tier(b) || newer(a, b) || a.localeCompare(b));
 };
 
 const entryOf = (event) => {
