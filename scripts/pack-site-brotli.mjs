@@ -18,6 +18,8 @@ function walk(dir, base, out = []) {
   return out;
 }
 
+const packed = (siteAbs) => walk(siteAbs, siteAbs).filter((e) => !['thebird-package.tar.br', 'thebird-package.json'].includes(e.rel) && !e.rel.startsWith('craft/') && !e.rel.startsWith('.craft-tmp/'));
+
 function tarHeader(name, size) {
   const h = Buffer.alloc(512, 0);
   const prefix = name.length > 100 ? name.slice(0, name.lastIndexOf('/', 100)) : '';
@@ -45,7 +47,7 @@ export async function packSiteBrotli(site = join(root, '_site'), out = join(root
   const siteAbs = resolve(site);
   const outAbs = resolve(out);
   if (!existsSync(siteAbs)) throw new Error(`site directory missing: ${siteAbs}`);
-  const entries = walk(siteAbs, siteAbs).filter((e) => e.rel !== 'thebird-package.tar.br' && e.rel !== 'thebird-package.json' && !e.rel.startsWith('craft/') && !e.rel.startsWith('.craft-tmp/'));
+  const entries = packed(siteAbs);
   const chunks = [];
   for (const e of entries) {
     const bytes = readFileSync(e.abs);
@@ -93,7 +95,7 @@ export function verifySiteBrotli(site = join(root, '_site'), manifestPath = join
   const tar = brotliDecompressSync(bytes);
   if (digest(tar) !== info.tarSha256) throw new Error('brotli package tar sha256 mismatch');
   if (tar.length !== info.uncompressedBytes) throw new Error('brotli package uncompressed size mismatch');
-  if (info.fileCount !== walk(siteAbs, siteAbs).filter((e) => !['thebird-package.tar.br', 'thebird-package.json'].includes(e.rel)).length) throw new Error('brotli package file count mismatch');
+  if (info.fileCount !== packed(siteAbs).length) throw new Error('brotli package file count mismatch');
   console.log(`brotli package ok: files=${info.fileCount} tar=${info.uncompressedBytes} br=${info.compressedBytes} sha256=${info.packageSha256}`);
   return info;
 }
