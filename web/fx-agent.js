@@ -1,5 +1,5 @@
 import { createFxEngine } from './fx-engine.js';
-import { fxSettings, modelLabel, requireApiKey } from './fx-provider.js';
+import { fxSettings, modelLabel, resolveProvider } from './fx-provider.js';
 import { THEBIRD_FX_SYSTEM_PROMPT } from './fx-capabilities.js';
 import { createFxHostTools } from './fx-host-tools.js';
 import { createInstructionContext } from './fx-instructions.js';
@@ -12,7 +12,7 @@ export const lastAssistantText = (messages) => {
 };
 
 const engineOptions = (settings, tools, instructions, extra = {}) => {
-  const provider = settings.baseUrl || settings.provider ? { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models } : undefined;
+  const provider = { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models };
   return {
     apiKey: settings.apiKey,
     model: { id: settings.model || undefined, effort: settings.effort },
@@ -20,13 +20,13 @@ const engineOptions = (settings, tools, instructions, extra = {}) => {
     tools,
     contextMessages: () => instructions.contextMessages(),
     afterTools: (calls) => instructions.scopedRules(calls),
-    ...(provider && provider.baseUrl ? { gatewayChatUrl: provider.baseUrl, provider } : {}),
+    provider,
     ...extra,
   };
 };
 
 export const createFxSession = async ({ host, settings = fxSettings(), resume = null, onEvent = () => {}, tools, interactive = true, permissionMode = 'yolo' } = {}) => {
-  requireApiKey(settings);
+  resolveProvider(settings);
   const store = createSessionStore(host);
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
   const hostTools = tools ?? createFxHostTools(interactive ? host : { ...host, ask: undefined });

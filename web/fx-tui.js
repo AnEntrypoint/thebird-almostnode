@@ -2,7 +2,7 @@ import { createFxSession } from './fx-agent.js';
 import { helpText, resolveSubmission } from './fx-commands.js';
 import { renderFrame } from './fx-footer.js';
 import { createEditor } from './fx-input.js';
-import { EFFORTS, fxSettings, listModels, modelLabel } from './fx-provider.js';
+import { EFFORTS, fxSettings, modelLabel } from './fx-provider.js';
 import { publishFxStatus } from './fx-status.js';
 import { createTranscript } from './fx-transcript.js';
 
@@ -79,7 +79,6 @@ export async function runFxTui(term, { settings = fxSettings(), resume = null, i
       effort: session.effort(),
       modelSupportsEffort: true,
       mode: 'yolo',
-      hasApiKey: Boolean(settings.apiKey) || provider.custom,
       editorState: editor.state(Date.now()),
     });
     const up = next.rows.length - 1 - next.cursorRow;
@@ -122,21 +121,14 @@ export async function runFxTui(term, { settings = fxSettings(), resume = null, i
     return records;
   };
 
-  const modelCommand = async (argument) => {
+  const modelCommand = (argument) => {
     if (!argument) {
       say(`model: ${modelLabel(session.model())}\neffort: ${session.effort()}`);
       return;
     }
     if (argument === 'list') {
-      if (session.model().custom) {
-        say('this provider has no catalogue; use /model <id>');
-        return;
-      }
-      const catalogue = await listModels({ apiKey: settings.apiKey }).catch((error) => {
-        say(`the catalogue did not load: ${error.message}`, 'warning');
-        return [];
-      });
-      if (catalogue.length) say(catalogue.map((entry) => entry.id).join('\n'));
+      const known = Object.keys(session.model().models ?? {});
+      say(known.length ? known.join('\n') : 'this provider lists no models; use /model <id>');
       return;
     }
     session.setModel(argument);

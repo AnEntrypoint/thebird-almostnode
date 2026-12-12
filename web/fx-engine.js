@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL, callModel, resolveProvider } from './fx-provider.js';
+import { callModel, resolveProvider } from './fx-provider.js';
 import { escapeCarried } from './fx-tool-args.js';
 
 const MAX_MODEL_TURNS = 200;
@@ -86,14 +86,13 @@ export const createFxEngine = (options = {}) => {
   const modelChoice = typeof options.model === 'object' && options.model ? options.model : { id: options.model };
   const effort = modelChoice.effort ?? options.effort ?? 'default';
   const settings = {
-    model: modelChoice.id || DEFAULT_MODEL,
-    baseUrl: options.gatewayChatUrl ?? options.provider?.baseUrl ?? '',
+    model: modelChoice.id ?? '',
+    baseUrl: options.provider?.baseUrl ?? '',
     providerName: options.provider?.name ?? '',
     protocol: options.provider?.protocol ?? 'openai-chat-completions',
     models: options.provider?.models ?? {},
   };
   const provider = resolveProvider(settings);
-  if (!provider.custom && !options.apiKey) throw new TypeError('createFxEngine needs an apiKey for AI Gateway');
   if (options.sessionId != null && !ID_PATTERN.test(options.sessionId)) throw new TypeError('sessionId must be 1 to 255 letters, digits, ., _ or -');
   const instructions = Array.isArray(options.instructions) ? options.instructions.join('\n\n') : options.instructions ?? '';
   if (new TextEncoder().encode(instructions).length > 64 * 1024) throw new RangeError('instructions must be at most 64 KiB');

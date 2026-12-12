@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFxEngine } from '../web/fx-engine.js';
+import { createFxEngine as buildEngine } from '../web/fx-engine.js';
+
+const createFxEngine = (options = {}) => buildEngine({ model: 'test-model', provider: { name: 'test', baseUrl: 'https://llm.example.com/v1' }, ...options });
 
 const sse = (frames) => new Response(new ReadableStream({
   start(controller) {
@@ -40,11 +42,11 @@ const collect = async (turn) => {
   return events;
 };
 
-test('a gateway engine needs an API key and a valid session id', () => {
-  assert.throws(() => createFxEngine({}), /apiKey/);
-  assert.throws(() => createFxEngine({ apiKey: 'k', sessionId: 'bad id' }), /sessionId/);
-  assert.throws(() => createFxEngine({ apiKey: 'k', tools: [{ name: 'a b', execute() {} }] }), /tool name/);
-  assert.throws(() => createFxEngine({ apiKey: 'k', tools: [echo, echo] }), /twice/);
+test('an engine needs a configured provider and a valid session id', () => {
+  assert.throws(() => buildEngine({}), /not configured: open Settings and save the Base URL and model/);
+  assert.throws(() => createFxEngine({ model: 'm', provider: { baseUrl: 'https://llm.example.com/v1' }, sessionId: 'bad id' }), /sessionId/);
+  assert.throws(() => createFxEngine({ model: 'm', provider: { baseUrl: 'https://llm.example.com/v1' }, tools: [{ name: 'a b', execute() {} }] }), /tool name/);
+  assert.throws(() => createFxEngine({ model: 'm', provider: { baseUrl: 'https://llm.example.com/v1' }, tools: [echo, echo] }), /twice/);
 });
 
 test('a turn streams text deltas, reports usage and ends end_turn', async () => {
@@ -54,7 +56,7 @@ test('a turn streams text deltas, reports usage and ends end_turn', async () => 
   const events = await collect(turn);
   assert.equal(events.filter((event) => event.type === 'text_delta').map((event) => event.delta).join(''), 'hello world');
   assert.deepEqual(await turn.result, { stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 2 } });
-  assert.equal(requests[0].url, 'https://ai-gateway.vercel.sh/v1/chat/completions');
+  assert.equal(requests[0].url, 'https://llm.example.com/v1/chat/completions');
   assert.equal(requests[0].headers.authorization, 'Bearer secret-key');
   assert.deepEqual(requests[0].body.messages, [{ role: 'system', content: 'be brief' }, { role: 'user', content: 'hi' }]);
   assert.equal(requests[0].body.model, 'anthropic/test');
@@ -89,7 +91,7 @@ test('a failing tool and an unknown tool become error results, not a failed turn
 
 test('a custom provider speaks chat completions at baseUrl without an AI Gateway key', async () => {
   const { fetch, requests } = scripted([chatReply('local')]);
-  const engine = createFxEngine({ model: 'local-model', provider: { name: 'lan', baseUrl: 'http://127.0.0.1:9/v1' }, gatewayChatUrl: 'http://127.0.0.1:9/v1', fetch });
+  const engine = createFxEngine({ model: 'local-model', provider: { name: 'lan', baseUrl: 'http://127.0.0.1:9/v1' }, fetch });
   await collect(engine.prompt('hi'));
   assert.equal(requests[0].url, 'http://127.0.0.1:9/v1/chat/completions');
   assert.equal(requests[0].headers.authorization, undefined);
@@ -181,7 +183,7 @@ test('a checkpoint restores the conversation in a new engine', async () => {
 test('a network failure names the host and the likely cause without the key', async () => {
   const engine = createFxEngine({ apiKey: 'sk-secret', fetch: async () => { throw new TypeError('Failed to fetch sk-secret'); } });
   const turn = engine.prompt('x');
-  await assert.rejects(() => collect(turn), (error) => /ai-gateway\.vercel\.sh/.test(error.message) && /API key/.test(error.message) && !error.message.includes('sk-secret'));
+  await assert.rejects(() => collect(turn), (error) => /llm\.example\.com/.test(error.message) && /API key/.test(error.message) && !error.message.includes('sk-secret'));
 });
 
 test('an invalid JSON argument string and an empty tool failure use gmfx wording', async () => {
@@ -268,7 +270,7 @@ test('the chat protocol sends no max_tokens unless the model declares maxOutputT
   assert.equal('max_tokens' in plain.requests[0].body, false);
   const declared = scripted([chatReply('ok')]);
   const provider = { name: 'lan', baseUrl: 'http://127.0.0.1:9/v1', models: { m: { maxOutputTokens: 777 } } };
-  await collect(createFxEngine({ model: 'm', provider, gatewayChatUrl: 'http://127.0.0.1:9/v1', fetch: declared.fetch }).prompt('x'));
+  await collect(createFxEngine({ model: 'm', provider, fetch: declared.fetch }).prompt('x'));
   assert.equal(declared.requests[0].body.max_tokens, 777);
 });
 
