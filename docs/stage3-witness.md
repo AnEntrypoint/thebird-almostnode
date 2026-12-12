@@ -31,3 +31,10 @@ Driven on the live page (relay on http://127.0.0.1:8791, the project's open-sour
 - Browsers hide response headers unless the server lists them in `Access-Control-Expose-Headers`. `retry-after` and the `x-ratelimit-*` headers are read in the page, so a gateway has to expose them (the stub does).
 - The shell sent only five fields of the gm settings to the worker, so the fallback list never reached the agent. Fixed: the whole config is sent.
 - The engine dropped provider events, so waits and fallbacks did not show. Fixed: the session's event handler is passed to the engine.
+## Deployed-site re-check (Pages deploy of 3964a67, fresh browser profile)
+
+Run against https://anentrypoint.github.io/thebird-almostnode/ rather than a local relay:
+
+- Feature 4: the observability and craft panels mount; `gm panel new hot-demo` mounts a panel and editing its index.html reloads the frame (version 2).
+- Feature 8: an in-page server on port 3100 appears in the side panel with origin `http://localhost:3100`; Stop removes the card and `curl` then fails.
+- Not re-run on the deployed site: feature 9 (needs the scripted provider, which was witnessed on the local relay) and feature 5 (needs a real gateway).
