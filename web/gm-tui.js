@@ -47,7 +47,7 @@ export const resizeGmTui = (cols, rows) => {
   return true;
 };
 
-export async function runGmTui(term, { settings = gmSettings(), resume = null, initial = '' } = {}, host) {
+export async function runGmTui(term, { settings = gmSettings(), resume = null, initial = '', onSession = () => {} } = {}, host) {
   const write = (text) => term.write(text);
   let session = null;
   let running = false;
@@ -116,6 +116,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
 
   const newSession = () => {
     session.reset();
+    onSession(session.id);
     erase();
     write('\x1b[2J\x1b[3J\x1b[H');
     transcript.reset();
@@ -215,6 +216,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
     transcript.finish();
     return 1;
   }
+  onSession(session.id);
   refreshFiles();
   active = { feed, resize };
   publishGmStatus({ cols: term.cols, rows: term.rows, exitCode: null });
@@ -230,6 +232,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
   try {
     return await finished;
   } finally {
+    onSession(null);
     active = null;
     write('\x1b[?2004l\r\n');
     session.close();

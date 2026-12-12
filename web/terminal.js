@@ -41,7 +41,19 @@ mountSettings(document);
 
 const params = new URLSearchParams(location.search);
 
-const mountSession = ({ box, primary }) => {
+const TABS_KEY = 'thebird.tabs';
+const readJson = (text, fallback) => {
+  try {
+    return JSON.parse(text) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const tabStateKey = (key) => 'thebird.tab.' + key;
+const gmOf = (key) => readJson(sessionStorage.getItem(tabStateKey(key)), {}).gm ?? null;
+const rememberGm = (key, gm) => sessionStorage.setItem(tabStateKey(key), JSON.stringify({ gm }));
+
+const mountSession = ({ box, primary, key }) => {
   const term = new Terminal({
     cursorBlink: true,
     convertEol: true,
@@ -125,7 +137,7 @@ const mountSession = ({ box, primary }) => {
     if (primary) document.body.dataset.tui = 'gm';
     let code = 0;
     try {
-      code = await runGmTui(term, { settings: gmSettings(gm), resume, initial }, gmHost);
+      code = await runGmTui(term, { settings: gmSettings(gm), resume, initial, onSession: (id) => rememberGm(key, id) }, gmHost);
     } catch (error) {
       term.write('gm: ' + error.message + '\r\n');
       code = 1;
@@ -184,16 +196,17 @@ const mountSession = ({ box, primary }) => {
     if (engineReady && primary) {
       for (const command of params.getAll('run')) pty.runLine(command);
     }
+    if (engineReady && gmOf(key)) pty.runLine('gm --resume ' + gmOf(key));
     await pty.whenIdle();
   })();
 
-  return { term, fit, box, client, pty, screenText, engineBoot };
+  return { term, fit, box, client, pty, screenText, engineBoot, inGm: () => takingOver, runLine: (line) => pty.runLine(line) };
 };
 
 const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
 
 const primaryBox = document.getElementById('terminal');
-const primarySession = mountSession({ box: primaryBox, primary: true });
+const primarySession = mountSession({ box: primaryBox, primary: true, key: 'primary' });
 startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
 
 const featureBoot = (async () => {
@@ -207,20 +220,30 @@ const featureBoot = (async () => {
 const tabBar = document.createElement('nav');
 tabBar.id = 'tabs';
 document.body.append(tabBar);
-const newTab = document.createElement('button');
-newTab.type = 'button';
-newTab.id = 'tab-new';
-newTab.textContent = '+';
-newTab.title = 'new terminal';
-tabBar.append(newTab);
+const control = (id, text, title) => {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.id = id;
+  element.textContent = text;
+  element.title = title;
+  return element;
+};
+const newTab = control('tab-new', '+', 'new terminal');
+const newSessionButton = control('tab-new-session', 'New session', 'start a fresh gm session in this terminal');
+tabBar.append(newTab, newSessionButton);
 
 const tabs = [];
 let activeTab = 0;
 
+const saveTabs = () => sessionStorage.setItem(TABS_KEY, JSON.stringify({
+  keys: tabs.filter((tab) => !tab.closed).map((tab) => tab.key),
+  active: tabs[activeTab]?.key ?? null,
+}));
+
 const showTab = (index) => {
   activeTab = index;
   tabs.forEach((tab, position) => {
-    if (!tab || tab.closed) return;
+    if (tab.closed) return;
     tab.button.dataset.active = String(position === index);
     tab.box.hidden = position !== index;
   });
@@ -229,15 +252,11 @@ const showTab = (index) => {
     session.fit.fit();
     session.term.focus();
   }
+  saveTabs();
 };
 
-const addTab = () => {
+const attach = (session, box, key) => {
   const index = tabs.length;
-  const box = document.createElement('div');
-  box.className = 'term-box';
-  box.id = 'terminal-' + (index + 1);
-  document.body.insertBefore(box, document.getElementById('features'));
-  const session = mountSession({ box, primary: false });
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'tab';
@@ -248,55 +267,63 @@ const addTab = () => {
   close.textContent = '×';
   close.title = 'close terminal ' + (index + 1);
   button.append(close);
-  const tab = { session, box, button, closed: false };
-  tabs.push(tab);
   button.addEventListener('click', (event) => {
     if (event.target === close) closeTab(index);
     else showTab(index);
   });
   tabBar.insertBefore(button, newTab);
+  tabs.push({ key, session, box, button, closed: false });
+  return index;
+};
+
+const addTab = (key = 'tab-' + Math.random().toString(36).slice(2, 10)) => {
+  const index = tabs.length;
+  const box = document.createElement('div');
+  box.className = 'term-box';
+  box.id = 'terminal-' + (index + 1);
+  document.body.insertBefore(box, document.getElementById('features'));
+  attach(mountSession({ box, primary: false, key }), box, key);
   showTab(index);
   return index;
 };
 
 const closeTab = (index) => {
   const tab = tabs[index];
-  if (!tab || tab.closed || tabs.filter((item) => item && !item.closed).length <= 1) return false;
+  if (!tab || tab.closed || tabs.filter((item) => !item.closed).length <= 1) return false;
   tab.closed = true;
   tab.session.client.close();
   tab.button.remove();
   tab.box.remove();
-  if (activeTab === index) showTab(tabs.findIndex((item) => item && !item.closed));
+  sessionStorage.removeItem(tabStateKey(tab.key));
+  if (activeTab === index) showTab(tabs.findIndex((item) => !item.closed));
+  else saveTabs();
   return true;
 };
 
 newTab.addEventListener('click', () => addTab());
-tabs.push({ session: primarySession, box: primaryBox, button: null, closed: false });
-const primaryButton = document.createElement('button');
-primaryButton.type = 'button';
-primaryButton.className = 'tab';
-primaryButton.dataset.tab = '0';
-primaryButton.textContent = 'terminal 1';
-const primaryClose = document.createElement('span');
-primaryClose.className = 'tab-close';
-primaryClose.textContent = '×';
-primaryButton.append(primaryClose);
-primaryButton.addEventListener('click', (event) => {
-  if (event.target === primaryClose) closeTab(0);
-  else showTab(0);
+newSessionButton.addEventListener('click', () => {
+  const tab = tabs[activeTab];
+  rememberGm(tab.key, null);
+  if (tab.session.inGm()) feedGmTui('/new\r');
+  else tab.session.runLine('gm');
+  tab.session.term.focus();
 });
-tabs[0].button = primaryButton;
-tabBar.insertBefore(primaryButton, newTab);
-showTab(0);
+
+const saved = readJson(sessionStorage.getItem(TABS_KEY), null);
+attach(primarySession, primaryBox, 'primary');
+for (const key of (saved?.keys ?? []).filter((item) => item !== 'primary')) addTab(key);
+if (saved && !saved.keys.includes('primary')) closeTab(0);
+showTab(Math.max(0, tabs.findIndex((tab) => tab.key === saved?.active && !tab.closed)));
 
 globalThis.thebirdTabs = {
-  count: () => tabs.filter((tab) => tab && !tab.closed).length,
+  count: () => tabs.filter((tab) => !tab.closed).length,
   open: () => addTab(),
   activate: (index) => { if (tabs[index] && !tabs[index].closed) showTab(index); return activeTab; },
   close: (index) => closeTab(index),
   active: () => activeTab,
   text: (index) => (tabs[index] && !tabs[index].closed ? tabs[index].session.screenText() : null),
   ready: (index) => tabs[index]?.session.engineBoot.then(() => true, () => false) ?? Promise.resolve(false),
+  newSession: () => newSessionButton.click(),
 };
 
 Promise.all([featureBoot, primarySession.engineBoot]).then(() => {
