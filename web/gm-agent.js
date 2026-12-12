@@ -21,7 +21,7 @@ export const lastAssistantText = (messages) => {
 const providerOptions = (settings, model) => ({
   apiKey: settings.apiKey,
   model: { id: model || settings.model || undefined, effort: settings.effort },
-  provider: { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models },
+  provider: { name: settings.providerName || 'custom', baseUrl: settings.baseUrl, protocol: settings.protocol, models: settings.models, fallbacks: settings.fallbacks ?? [] },
 });
 
 const userIndexes = (messages) => messages.flatMap((message, at) => (message.role === 'user' ? [at] : []));
@@ -55,6 +55,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
       contextMessages: () => instructions.contextMessages(),
       afterTools: (calls) => instructions.scopedRules(calls),
       sessionId: id,
+      onEvent,
     });
     next.setMessages(messages);
     return next;

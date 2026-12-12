@@ -1,3 +1,4 @@
+import { runEvents } from './run-events.js';
 export const PANEL_ROOT = '/workspace/panels';
 export const PANEL_INTERVAL_MS = 2000;
 
@@ -34,6 +35,39 @@ export const buildSrcdoc = (files) => files['index.html']
 
 const fingerprint = (files) => JSON.stringify(Object.keys(files).sort().map((name) => [name, files[name]]));
 
+const renderObservability = (doc) => {
+  const root = doc.createElement('div');
+  root.className = 'thebird-observability';
+  root.style.cssText = 'height:100%;overflow:auto;padding:6px 8px;box-sizing:border-box;background:#0b1118;color:#c9d7db;font:12px Menlo,Consolas,monospace';
+  const head = doc.createElement('div');
+  head.style.cssText = 'color:#6fe1c6;margin-bottom:6px';
+  const list = doc.createElement('div');
+  root.append(head, list);
+  const LINE = {
+    request: (e) => `request ${e.model ?? ''}`,
+    tool: (e) => `▶ ${e.name} ${e.detail}`,
+    'tool-result': (e) => `${e.isError ? '✗' : '✓'} ${e.name} ${e.detail}`,
+    file: (e) => `✎ ${e.path}`,
+    wait: (e) => `⏳ ${e.seconds}s ${e.detail}`,
+    fallback: (e) => `↪ ${e.from} → ${e.to}`,
+    response: (e) => `HTTP ${e.status} ${e.model ?? ''}`,
+    model: (e) => `model ${e.model}: ${e.detail}`,
+    warning: (e) => `⚠ ${e.detail}`,
+    turn: (e) => `turn done (${e.stopReason})`,
+  };
+  const draw = (view) => {
+    head.textContent = `step: ${view.step}${view.budget ? ` · requests left ${view.budget.remaining ?? '?'}` : ''}`;
+    list.replaceChildren(...view.entries.slice(-60).reverse().map((entry) => {
+      const line = doc.createElement('div');
+      line.textContent = (LINE[entry.kind]?.(entry) ?? entry.kind);
+      return line;
+    }));
+  };
+  draw(runEvents.snapshot());
+  runEvents.subscribe(draw);
+  return root;
+};
+
 const button = (doc, label, title, onClick) => {
   const element = doc.createElement('button');
   element.type = 'button';
@@ -49,16 +83,23 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
   doc.body.append(host);
   const mounted = new Map();
   const dismissed = new Set();
+  const builtins = new Set();
+  const mountBuiltin = (name, render) => {
+    builtins.add(name);
+    mounted.set(name, create(name, render(doc)));
+  };
 
-  const create = (name) => {
+  const create = (name, body = null) => {
     const section = doc.createElement('section');
     section.className = 'thebird-panel';
     section.dataset.panel = name;
     const title = doc.createElement('span');
     title.textContent = name;
-    const frame = doc.createElement('iframe');
-    frame.setAttribute('sandbox', 'allow-scripts');
-    frame.title = name;
+    const frame = body ?? doc.createElement('iframe');
+    if (!body) {
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.title = name;
+    }
     const flip = (key) => () => (section.dataset[key] = String(section.dataset[key] !== 'true'));
     const header = doc.createElement('header');
     header.append(title, button(doc, '–', 'collapse', flip('collapsed')), button(doc, '⤢', 'enlarge', flip('expanded')), button(doc, '×', 'close until it changes', () => {
@@ -73,7 +114,7 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
   const sync = async () => {
     const panels = await panelSnapshot(fsOp);
     for (const [name, entry] of mounted) {
-      if (!panels[name]) {
+      if (!panels[name] && !builtins.has(name)) {
         entry.section.remove();
         mounted.delete(name);
         dismissed.delete(name);
@@ -98,6 +139,8 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
     const entry = [...mounted.values()].find((item) => item.frame.contentWindow === source);
     if (entry && height > 0) entry.section.style.height = `${Math.min(Math.max(height + 34, 120), doc.defaultView.innerHeight * 0.6)}px`;
   });
+
+  mountBuiltin('observability', renderObservability);
 
   const tick = () => sync().catch((error) => { host.dataset.error = String(error?.message ?? error).slice(0, 200); });
   tick();

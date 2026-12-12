@@ -208,6 +208,7 @@ export function buildHintLine(options) {
   const limit = Math.min(width, capacity);
   const permissionLabel = permissionStatusLabel(resolved.permissionMode, theme);
   if (permissionFits(limit, permissionLabel, compactModelLabel(resolved.model))) appendSegment(state, permissionLabel);
+  if (options.budget) appendSegment(state, `requests left ${options.budget.remaining ?? "?"}`);
   if (statusline.planModeActive) appendSegment(state, PLAN_MODE_BADGE);
   appendSegment(state, statusline.orchestrationBluf ?? '');
   appendSessionSegments(state, limit, resolved);

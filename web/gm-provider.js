@@ -1,16 +1,16 @@
+import { rankModels } from './run-events.js';
 export const EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh'];
 
 const PROTOCOLS = { 'openai-chat-completions': '/chat/completions', 'anthropic-messages': '/messages' };
 const MAX_OUTPUT_TOKENS = 16384;
 const RETRY_BASE_DELAY_MS = 150;
-const RETRY_AFTER_MAX_MS = 5000;
 const MAX_ATTEMPTS = 3;
 
 const isRetryableStatus = (status) => status === 429 || (status >= 500 && status <= 599 && status !== 501 && status !== 505);
 
 const retryDelayMs = (response, attempt) => {
   const raw = response.headers.get('retry-after')?.trim() ?? '';
-  if (/^\d+$/.test(raw)) return Math.min(Number(raw) * 1000, RETRY_AFTER_MAX_MS);
+  if (/^\d+$/.test(raw)) return Number(raw) * 1000;
   return attempt * RETRY_BASE_DELAY_MS;
 };
 
@@ -28,6 +28,7 @@ export const gmSettings = (value = globalThis.THEBIRD_GM) => {
     models: provider?.models ?? {},
     effort: text('effort') || (source.thinking && source.thinking !== 'off' ? String(source.thinking) : 'default'),
     sessionDir: source.sessionDir,
+    fallbacks: text('fallbackModels').split(',').map((item) => item.trim()).filter(Boolean),
   };
 };
 
@@ -44,7 +45,7 @@ export const resolveProvider = (settings = gmSettings()) => {
     throw new Error('gm: the provider baseUrl must be an absolute URL');
   }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) throw new Error('gm: the provider baseUrl must use https, or http on localhost');
-  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models };
+  return { name: settings.providerName || 'custom', protocol, endpoint: `${base}${PROTOCOLS[protocol]}`, model: settings.model, models: settings.models, fallbacks: settings.fallbacks ?? [] };
 };
 
 export const modelLabel = (provider) => `${provider.name}/${provider.model}`;
@@ -248,10 +249,63 @@ const sleep = (ms, signal) => new Promise((resolve) => {
   }, { once: true });
 });
 
-export const callModel = async ({ provider, apiKey, system, messages, tools, effort, fetch: transport = globalThis.fetch.bind(globalThis), signal, onDelta = () => {}, onEvent = () => {} }) => {
+const budgets = new Map();
+const chosenByEndpoint = new Map();
+const UNIT_MS = { ms: 1, s: 1000, m: 60000, h: 3600000 };
+
+export const parseResetMs = (value, now = Date.now()) => {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  if (/^(\d+(\.\d+)?(ms|s|m|h))+$/.test(text)) {
+    let total = 0;
+    for (const [, amount, unit] of text.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)) total += Number(amount) * UNIT_MS[unit];
+    return total;
+  }
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+};
+
+export const budgetOf = (headers, now = Date.now()) => {
+  const read = (...names) => names.map((name) => headers.get(name)).find((value) => value !== null && value !== undefined && value !== '');
+  const remaining = read('x-ratelimit-remaining-requests', 'anthropic-ratelimit-requests-remaining');
+  const resetMs = parseResetMs(read('x-ratelimit-reset-requests', 'anthropic-ratelimit-requests-reset'), now);
+  if (remaining === undefined && resetMs === null) return null;
+  return { remaining: remaining === undefined ? null : Number(remaining), resetMs };
+};
+
+const paceForBudget = async (endpoint, onEvent, signal) => {
+  const budget = budgets.get(endpoint);
+  if (!budget || !(budget.resetMs > 0)) return;
+  if (budget.remaining === 0) {
+    budgets.delete(endpoint);
+    onEvent({ type: 'transport.retry', attempt: 0, waitMs: budget.resetMs, error: 'the request budget is used up; waiting for it to reset', timestamp: performance.now() });
+    await sleep(budget.resetMs, signal);
+  } else if (budget.remaining > 0 && budget.remaining <= 2) {
+    const waitMs = Math.ceil(budget.resetMs / (budget.remaining + 1));
+    onEvent({ type: 'transport.retry', attempt: 0, waitMs, error: 'pacing: the request budget is nearly used up', timestamp: performance.now() });
+    await sleep(waitMs, signal);
+  }
+};
+
+const strongestModel = async ({ provider, apiKey, transport, onEvent, signal }) => {
+  const known = chosenByEndpoint.get(provider.endpoint);
+  if (known) return known;
+  const base = provider.endpoint.replace(/\/(chat\/completions|messages)$/, '');
+  const response = await transport(base + '/models', { method: 'GET', headers: requestHeaders(provider, apiKey), signal });
+  if (!response.ok) throw new Error(`${provider.name} answered HTTP ${response.status} for the model list`);
+  const ids = ((await response.json()).data ?? []).map((model) => model.id).filter((id) => typeof id === 'string');
+  if (ids.length === 0) throw new Error(`${provider.name} lists no models: set a model in Settings`);
+  const [chosen] = rankModels(ids);
+  chosenByEndpoint.set(provider.endpoint, chosen);
+  onEvent({ type: 'model.selected', model: chosen, reason: `strongest of ${ids.length} models the gateway lists`, timestamp: performance.now() });
+  return chosen;
+};
+
+const attemptModel = async ({ provider, apiKey, system, messages, tools, effort, transport, signal, onDelta, onEvent }) => {
   const body = JSON.stringify(requestBody({ provider, system, messages, tools, effort }));
   let failure = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    await paceForBudget(provider.endpoint, onEvent, signal);
     const started = performance.now();
     onEvent({ type: 'transport.start', attempt, method: 'POST', endpoint: provider.endpoint, model: provider.model, timestamp: started });
     let response;
@@ -262,28 +316,49 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
       failure = new Error(`${redact(error?.message ?? error, apiKey)}: could not read a response from ${new URL(provider.endpoint).host}; a rejected key or an unknown model can look like this, because that host sends no CORS headers on an error. Check the API key, the model and the Base URL in Settings`);
       onEvent({ type: 'transport.error', attempt, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
       if (attempt < MAX_ATTEMPTS) {
-        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs: attempt * RETRY_BASE_DELAY_MS, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
         await sleep(attempt * RETRY_BASE_DELAY_MS, signal);
         continue;
       }
-      throw failure;
+      return { failure, retryable: true };
     }
     onEvent({ type: 'transport.response', attempt, status: response.status, elapsedMs: Math.round(performance.now() - started), requestId: response.headers.get('x-request-id'), generationId: null, model: provider.model, provider: provider.name, timestamp: performance.now() });
+    const budget = budgetOf(response.headers);
+    if (budget) {
+      budgets.set(provider.endpoint, budget);
+      onEvent({ type: 'transport.budget', budget, timestamp: performance.now() });
+    }
     if (!response.ok) {
       const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
       failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       failure.status = response.status;
-      if (isRetryableStatus(response.status) && attempt < MAX_ATTEMPTS) {
-        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
-        await sleep(retryDelayMs(response, attempt), signal);
+      if (!isRetryableStatus(response.status)) throw failure;
+      if (attempt < MAX_ATTEMPTS) {
+        const waitMs = retryDelayMs(response, attempt);
+        onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
+        await sleep(waitMs, signal);
         continue;
       }
-      throw failure;
+      return { failure, retryable: true };
     }
     if (!response.body) throw new Error(`${provider.name} sent no response body`);
     const events = sseEvents(response.body, signal);
     const result = provider.protocol === 'anthropic-messages' ? await readMessages(events, onDelta) : await readChat(events, onDelta);
-    return { ...result, stopReason: FINISH[result.finishReason] ?? 'end_turn' };
+    return { result: { ...result, stopReason: FINISH[result.finishReason] ?? 'end_turn' } };
+  }
+  return { failure: failure ?? new Error('the model request failed'), retryable: true };
+};
+
+export const callModel = async ({ provider, apiKey, system, messages, tools, effort, fetch: transport = globalThis.fetch.bind(globalThis), signal, onDelta = () => {}, onEvent = () => {} }) => {
+  const chosen = provider.model === 'auto' ? await strongestModel({ provider, apiKey, transport, onEvent, signal }) : provider.model;
+  const candidates = [chosen, ...(provider.fallbacks ?? [])];
+  let failure = null;
+  for (let index = 0; index < candidates.length; index++) {
+    const current = { ...provider, model: candidates[index] };
+    const outcome = await attemptModel({ provider: current, apiKey, system, messages, tools, effort, transport, signal, onDelta, onEvent });
+    if (outcome.result) return outcome.result;
+    failure = outcome.failure;
+    if (index + 1 < candidates.length) onEvent({ type: 'transport.fallback', from: current.model, to: candidates[index + 1], reason: failure.message, timestamp: performance.now() });
   }
   throw failure ?? new Error('the model request failed');
 };

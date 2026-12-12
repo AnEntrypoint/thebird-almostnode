@@ -5,7 +5,7 @@ const CANCEL_GRACE_MS = 1500;
 const gmConfig = () => {
   const value = globalThis.THEBIRD_GM;
   if (!value || typeof value !== 'object') return undefined;
-  return { apiKey: value.apiKey, model: value.model, baseUrl: value.baseUrl, api: value.api, provider: value.provider };
+  return { ...value };
 };
 
 const journal = (entry) => {

@@ -4,6 +4,7 @@ const FIELDS = [
   { name: 'model', label: 'Model', type: 'text' },
   { name: 'provider', label: 'Provider name (optional label)', type: 'text' },
   { name: 'baseUrl', label: 'Base URL (required, OpenAI-compatible, e.g. https://api.example.com/v1)', type: 'url' },
+  { name: 'fallbackModels', label: 'Fallback models (comma separated, optional)', type: 'text' },
 ];
 
 const URL_LIKE = /^https?:\/\//i;
@@ -141,7 +142,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   });
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
-    const next = applyGm({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim() });
+    const next = applyGm({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim(), fallbackModels: inputs.fallbackModels.value.trim() });
     status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next gm call uses it.`;
     close();
   });

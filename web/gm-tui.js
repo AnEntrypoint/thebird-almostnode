@@ -1,3 +1,4 @@
+import { runEvents, degenerate } from './run-events.js';
 import { messageOf } from './common.js';
 import { createGmSession } from './gm-agent.js';
 import { helpText, resolveSubmission } from './gm-commands.js';
@@ -85,6 +86,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
       planMode: session.planMode(),
       sessionTitle: session.title(),
       usage: { used: session.usage.lastInputTokens },
+      budget: runEvents.snapshot().budget,
       editorState: editor.state(Date.now()),
     });
     const up = next.rows.length - 1 - next.cursorRow;
@@ -99,9 +101,25 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
     paint();
   };
 
+  let turnText = '';
+  let halted = false;
   const onEvent = (event) => {
-    if (event.type === 'text_delta') transcript.assistantDelta(event.delta);
-    else if (event.type === 'reasoning_delta') transcript.reasoningDelta(event.delta);
+    runEvents.record(event);
+    if (halted && event.type === 'text_delta') return;
+    if (event.type === 'transport.budget') {
+      runEvents.setBudget(event.budget);
+      paint();
+    }
+    if (event.type === 'text_delta') {
+      turnText += event.delta;
+      transcript.assistantDelta(event.delta);
+      if (degenerate(turnText)) {
+        halted = true;
+        session.abort();
+        transcript.notice('warning', 'the model repeated itself, so the turn was stopped');
+        runEvents.record({ type: 'warning', text: 'degenerate output: the turn was stopped' });
+      }
+    } else if (event.type === 'reasoning_delta') transcript.reasoningDelta(event.delta);
     else if (event.type === 'tool_start') {
       startedTools.set(event.id, event.input);
       transcript.toolStart({ id: event.id, name: event.name, input: event.input });
@@ -109,7 +127,15 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
       transcript.toolEnd({ id: event.id, name: event.name, input: startedTools.get(event.id), content: event.content, isError: event.isError });
       startedTools.delete(event.id);
     } else if (event.type === 'user_message') transcript.userMessage(event.text);
+    else if (event.type === 'transport.start') {
+      turnText = '';
+      halted = false;
+    }
+    else if (event.type === 'transport.retry') transcript.notice('information', `${event.error}: waiting ${Math.round((event.waitMs ?? 0) / 100) / 10}s`);
+    else if (event.type === 'transport.fallback') transcript.notice('warning', `model ${event.from} failed, trying ${event.to}`);
+    else if (event.type === 'model.selected') transcript.notice('information', `model ${event.model}: ${event.reason}`);
     else if (event.type === 'turn_end') {
+      turnText = '';
       transcript.assistantEnd();
     }
   };

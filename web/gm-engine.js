@@ -93,6 +93,7 @@ export const createGmEngine = (options = {}) => {
     providerName: options.provider?.name ?? '',
     protocol: options.provider?.protocol ?? 'openai-chat-completions',
     models: options.provider?.models ?? {},
+    fallbacks: options.provider?.fallbacks ?? [],
   };
   const provider = resolveProvider(settings);
   if (options.sessionId != null && !ID_PATTERN.test(options.sessionId)) throw new TypeError('sessionId must be 1 to 255 letters, digits, ., _ or -');
