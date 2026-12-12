@@ -22,3 +22,20 @@ test('an explicit base URL wins over a saved gatewayChatUrl', () => {
   assert.equal(restoreFx().baseUrl, 'https://a.example.com/v1');
   assert.equal(applyFx({ model: 'm' }).baseUrl, 'https://a.example.com/v1');
 });
+
+test('a URL saved in the provider field becomes the base URL', () => {
+  store.set('thebird.fx', JSON.stringify({ apiKey: 'k', model: 'syn:small:text', provider: 'https://api.synthetic.new/openai/v1' }));
+  delete globalThis.THEBIRD_FX;
+  const live = restoreFx();
+  assert.equal(live.baseUrl, 'https://api.synthetic.new/openai/v1');
+  assert.equal(live.provider, '');
+  assert.equal('provider' in JSON.parse(store.get('thebird.fx')), false);
+});
+
+test('saving a URL in the provider field with an empty base URL fills the base URL', () => {
+  store.set('thebird.fx', '{}');
+  delete globalThis.THEBIRD_FX;
+  const live = applyFx({ apiKey: 'k', model: 'm', provider: 'https://llm.example.com/v1', baseUrl: '' });
+  assert.equal(live.baseUrl, 'https://llm.example.com/v1');
+  assert.equal(live.provider, '');
+});
