@@ -141,8 +141,9 @@ const bridgeCall = async (name, payload) => {
 
 const makeConsole = () => Object.fromEntries(['log', 'info', 'warn', 'error', 'debug'].map((method) => [method, (...args) => bridgeCall('log', { method, args })]));
 
-const programSource = (code, timeout) => {
+export const programSource = (code, timeout) => {
   const prelude = `const __thebirdResult = { marker: ${json(MARKER)}, pageUnavailable: ${json(PAGE_REMOVED)} };
+const __thebirdRealLog = globalThis.console.log.bind(globalThis.console);
 const __thebirdBridgeWaiting = new Map();
 let __thebirdBridgeLast = 0;
 __thebirdBridge.onResult = (event) => {
@@ -157,7 +158,8 @@ const __thebirdCall = (name, payload) => new Promise((settle) => {
 });
 const __thebirdAnswer = async (name, payload) => {
   const event = await __thebirdCall(name, payload);
-  const reply = JSON.parse(event.out || '{}');
+  const envelope = JSON.parse(event.out || '{}');
+  const reply = JSON.parse(envelope.out || '{}');
   if (reply.error) throw new Error(reply.error);
   return reply.value;
 };
@@ -225,7 +227,7 @@ const browser = {
 const state = {};
 let context = __thebirdContexts[0];
 const console = Object.fromEntries(['log','info','warn','error','debug'].map((method) => [method, (...args) => __thebirdAnswer('log', { method, args })]));
-Object.defineProperty(globalThis, 'page', { get() { throw new Error(__thebirdResult.pageUnavailable); } });
+Object.defineProperty(globalThis, 'page', { configurable: true, get() { throw new Error(__thebirdResult.pageUnavailable); } });
 `;
   const trimmed = code.replace(/[; \n\t\r]+$/, '');
   const single = trimmed !== '' && !/[;\n]/.test(trimmed) && !trimmed.includes('return');
@@ -234,7 +236,7 @@ Object.defineProperty(globalThis, 'page', { get() { throw new Error(__thebirdRes
   const expression = OPEN_RUN_CONTEXT + body;
   const tail = `const __thebirdValue = await (async () => { ${expression} })();
 const __thebirdSerialized = (() => { try { const text = JSON.stringify(__thebirdValue); return text === undefined ? null : JSON.parse(text); } catch { return String(__thebirdValue); } })();
-console.log(__thebirdResult.marker + JSON.stringify({ ok: true, value: __thebirdSerialized, context: context?.id ?? null, logs: ${json([])} }));`;
+__thebirdRealLog(__thebirdResult.marker + JSON.stringify({ ok: true, value: __thebirdSerialized, context: context?.id ?? null, logs: ${json([])} }));`;
   return prelude + tail;
 };
 
