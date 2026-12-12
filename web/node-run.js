@@ -2,6 +2,7 @@ import { Runtime } from './vendor/almostnode/almostnode.js';
 import { extendFsShim } from './node-fs.js';
 import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';
+import { installBuiltins, patchProcess } from './node-builtins.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const GRACE_MS = 30;
@@ -63,7 +64,9 @@ export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, s
     onStdout: out,
     onStderr: err,
   });
+  installBuiltins();
   const proc = runtime.getProcess();
+  patchProcess(proc);
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
   let finish = () => {};
   const finished = new Promise((resolve) => {

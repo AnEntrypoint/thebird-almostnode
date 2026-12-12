@@ -191,8 +191,8 @@ function architectureStatic() {
     outcome(fileHas('scripts/engine-pin/package.json', '"almostnode": "0.2.14"'), 'the engine pin names almostnode 0.2.14'),
     outcome(witness.includes('node -v and node -e answer at the prompt'), 'witness: node -v and node -e'),
   ));
-  record('| `npm`, `npx` | almostnode', all(
-    outcome(fileHas('web/node-npm.js', 'PackageManager') && fileHas('web/node-npm.js', 'runNpx'), 'node-npm.js runs npm and npx over PackageManager'),
+  record('| `npm`, `npx` | the in-page installer', all(
+    outcome(fileHas('web/node-npm.js', 'installProject') && fileHas('web/node-npm.js', 'runNpx') && fileHas('web/npm-tree.js', 'buildIdealTree'), 'node-npm.js runs npm and npx over the in-page installer (web/npm-*.js)'),
     outcome(witness.includes('npm install'), 'witness: npm install runs'),
   ));
   record('| `fx` | `web/fx-engine.js`', all(
@@ -216,7 +216,7 @@ function nodeReach(file, seen = new Set()) {
   });
 }
 
-const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/fx-in-page.js', 'web/fx-agent.js', 'web/fx-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/page-request.js'];
+const BROWSER_FILES = ['web/terminal.js', 'web/pty-adapter.js', 'web/shell-client.js', 'web/shell-worker.js', 'web/bash-shell.js', 'web/node-engine.js', 'web/node-fs.js', 'web/node-run.js', 'web/node-npm.js', 'web/node-builtins.js', 'web/npm-semver.js', 'web/npm-registry.js', 'web/npm-tar.js', 'web/npm-spec.js', 'web/npm-tree.js', 'web/npm-install.js', 'web/sqlite-in-page.js', 'web/git-in-page.js', 'web/fx-in-page.js', 'web/fx-agent.js', 'web/fx-host-tools.js', 'web/commit-gate.js', 'web/python-in-page.js', 'web/python-worker.js', 'web/curl-in-page.js', 'web/page-request.js'];
 
 function agentsStatic() {
   record('Browser (page and worker)', outcome(BROWSER_FILES.every((file) => existsSync(repo(file)) && !nodeReach(repo(file))), 'none of the browser files reaches a Node module, directly or through a relative import'));
