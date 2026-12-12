@@ -39,7 +39,6 @@ export const cases = [
   ['parseScript returns a list for a sequence', () => parse.parseScript('x=1; echo $x') !== undefined],
   ['parseScript throws on an unterminated loop', () => threw(() => parse.parseScript('for i in a b; do echo $i')) !== null],
   ['parseScriptPartial keeps the list before an incomplete tail and reports the error', () => { const partial = parse.parseScriptPartial('echo a\nif'); return partial.error !== null && partial.error !== undefined; }],
-  ['COMMAND_TIMEOUT_MS is 900000', () => parse.COMMAND_TIMEOUT_MS === 900000],
   ['splitSegments splits on && || and ; in order', () => JSON.stringify(texts(split.splitSegments('a && b || c; d'))) === JSON.stringify(['a', 'b', 'c', 'd'])],
   ['splitSegments keeps the operator that precedes each segment', () => JSON.stringify(ops(split.splitSegments('a && b || c'))) === JSON.stringify([null, '&&', '||'])],
   ['splitSegments does not split inside quotes', () => texts(split.splitSegments('echo "a && b"')).length === 1],

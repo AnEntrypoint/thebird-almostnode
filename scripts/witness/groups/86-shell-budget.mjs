@@ -16,5 +16,5 @@ import { COLD_START_MS, DEFAULT_CONTEXT_GROUPS, GRAPHEMES, GROUP_BUDGET_MS, JOBS
 group('shell-budget', async () => {
 const bashShellSource = readFileSync(join(root, 'web', 'bash-shell.js'), 'utf8');
 const shellWorkerSource = readFileSync(join(root, 'web', 'shell-worker.js'), 'utf8');
-check('the component ships the 900 s command expiry window, and the page can shorten it only through commandTimeoutMs', /^const COMMAND_TIMEOUT_MS = 900000;$/m.test(bashShellSource) && bashShellSource.includes('commandTimeoutMs = COMMAND_TIMEOUT_MS') && shellWorkerSource.includes('commandTimeoutMs: windowFromUrl(self.location.search)'), 'web/bash-shell.js and web/shell-worker.js');
+check('the component has no default command limit, and the page can set one only through commandTimeoutMs', !bashShellSource.includes('COMMAND_TIMEOUT_MS') && bashShellSource.includes('commandTimeoutMs }') && shellWorkerSource.includes('commandTimeoutMs: windowFromUrl(self.location.search)'), 'web/bash-shell.js and web/shell-worker.js');
 });

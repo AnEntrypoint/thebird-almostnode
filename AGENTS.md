@@ -53,9 +53,7 @@ A bash terminal that runs in the browser. Node serves the static files, proxies 
 
 ## Timeout
 
-`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000 and is passed as `timeoutMs` to the page builtins. Do not lower it: the first cold `python3` or `pip` call takes 210 s run alone and 546 s to 600 s or more under contention, as recorded in `ARCHITECTURE.md`. Change the value only with a witnessed cold install.
-
-`createShell` takes `commandTimeoutMs` and defaults to that value. The terminal page passes a `commandTimeoutMs` URL parameter to its shell worker, and the witness's expiry check uses a short window through it. The shipped default stays 900000, and the witness checks it.
+No command, page request, fx tool call or `run_code` body has a default time limit: work runs until it finishes or the user cancels it. `createShell` takes an optional `commandTimeoutMs`, which the terminal page passes through its `commandTimeoutMs` URL parameter, and the witness's expiry check uses a short window through it. A caller of the fx `Bash` tool or `run_code` may pass its own `timeout` or `deadline_ms`, and without one nothing cuts the call. Do not add a default limit or a maximum back.
 
 ## Cancel
 

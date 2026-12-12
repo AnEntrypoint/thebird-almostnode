@@ -8,13 +8,11 @@ export const BASH_FIELDS = ['command', 'cwd', 'timeout', 'description', 'run_in_
 
 const BASH_SHAPE_FAILURE = `Bash arguments must be a JSON object with command and the Bash fields only. Accepted fields: ${BASH_FIELDS.join(', ')}.`;
 
-const DEFAULT_TIMEOUT_S = 600;
-const MAX_TIMEOUT_S = 3600;
 const INLINE_MAX_BYTES = 16 * 1024;
 const OMITTED_MARKER = '\n... bytes omitted; use full_output_handle for exact output ...\n';
 const USAGE_GUIDANCE = 'The command exited with a usage error (missing or invalid arguments). Rebuild the command with the required arguments explicitly set, then submit the corrected command instead of rerunning it unchanged.';
 const PARSE_GUIDANCE = 'The shell could not parse this command (unmatched quote or syntax error), so nothing executed. Rewrite the command with corrected quoting or escaping and submit the full corrected command instead of rerunning the same text.';
-const TIMEOUT_GUIDANCE = `Rerun with a larger timeout (up to ${MAX_TIMEOUT_S} seconds).`;
+const TIMEOUT_GUIDANCE = 'Rerun with a larger timeout, or without one: a command runs until it finishes when no timeout is given.';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -68,7 +66,6 @@ const decodeBash = (input) => {
   if (background) failure('Bash run_in_background is not available on the thebird page; run the command in the foreground. A server started with node server.js already returns at once and keeps running, so call Bash again with the plain command and check it with curl http://localhost:<port>/.');
   if (typeof input.timeout === 'number') {
     if (input.timeout < 1) failure('Bash timeout must be a positive number of seconds.');
-    if (input.timeout > MAX_TIMEOUT_S) failure(`Bash timeout is in seconds and must be at most ${MAX_TIMEOUT_S}; you passed ${input.timeout}. Omit it, or pass a smaller number of seconds. A server started with node server.js returns at once and needs no timeout.`);
   }
   if (typeof input.name === 'string') failure('Bash name applies only when run_in_background is true.');
   return input;
@@ -76,13 +73,13 @@ const decodeBash = (input) => {
 
 export const createBashTool = (host) => ({
   name: 'Bash',
-  description: "Run a shell command in the workspace shell on this page. The shell is one persistent just-bash session, so cd, export and shell variables carry over between calls. Every call runs in the foreground and returns when the command ends: there is no run_in_background, WaitFor, TaskOutput or TaskStop. `timeout` is in SECONDS (default 600, max 3600); do not pass milliseconds. A command killed at its timeout is reported as TimeoutExpired. To start a server, run `node server.js`: a script that calls listen returns at once and the server keeps running in the page, so do not wrap it in `&`, nohup or a big timeout. Reach it with `curl http://localhost:<port>/` from this tool; the browser itself has no localhost, so publish pages with thebird_register. A trailing `&` job works inside the shell (`jobs`, `wait`) and its output shows up on `wait` or a later call. A cold python3 or pip first run can take several minutes. To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat.",
+  description: "Run a shell command in the workspace shell on this page. The shell is one persistent just-bash session, so cd, export and shell variables carry over between calls. Every call runs in the foreground and returns when the command ends: there is no run_in_background, WaitFor, TaskOutput or TaskStop. `timeout` is optional and in SECONDS; do not pass milliseconds. With no timeout a command runs until it finishes. A command killed at its timeout is reported as TimeoutExpired. To start a server, run `node server.js`: a script that calls listen returns at once and the server keeps running in the page, so do not wrap it in `&`, nohup or a big timeout. Reach it with `curl http://localhost:<port>/` from this tool; the browser itself has no localhost, so publish pages with thebird_register. A trailing `&` job works inside the shell (`jobs`, `wait`) and its output shows up on `wait` or a later call. A cold python3 or pip first run can take several minutes. To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat.",
   inputSchema: {
     type: 'object',
     properties: {
       command: { type: 'string', description: 'The command to execute.' },
       cwd: { type: 'string', description: 'Working directory. Defaults to the workspace.' },
-      timeout: { type: 'integer', description: 'Seconds (not milliseconds) before the command is killed. Default 600, max 3600. Not needed for node server.js, which returns at once.' },
+      timeout: { type: 'integer', description: 'Optional. Seconds (not milliseconds) before the command is killed; without it the command runs until it ends. Not needed for node server.js, which returns at once.' },
       description: { type: 'string', description: 'Short description of the command.' },
       run_in_background: { type: 'boolean', description: 'Not available on this page; every command runs in the foreground.' },
       disable_timeout: { type: 'boolean', description: 'Not available on this page.' },
@@ -96,22 +93,22 @@ export const createBashTool = (host) => ({
     const args = decodeBash(input);
     if (typeof host.bash !== 'function') throw new Error(UNAVAILABLE('Bash'));
     const command = (typeof args.cwd === 'string' && args.cwd !== '' ? `cd ${JSON.stringify(args.cwd)} && ` : '') + args.command;
-    const seconds = args.timeout ?? DEFAULT_TIMEOUT_S;
+    const seconds = args.timeout ?? null;
     const started = performance.now();
     const record = (outcome, exitCode) => {
       (globalThis.THEBIRD_FX_JOURNAL ??= []).push({ type: 'bash.call', at: Math.round(started), ms: Math.round(performance.now() - started), outcome, exitCode: exitCode ?? null, command: command.slice(0, 160) });
     };
     let timer;
-    const stuck = new Promise((resolve) => {
+    const stuck = seconds === null ? null : new Promise((resolve) => {
       timer = setTimeout(() => {
         host.cancelBash?.();
         resolve({ timedOut: true });
-      }, seconds * 1000);
+      }, Math.min(seconds * 1000, 2147483647));
     });
     const onAbort = () => host.cancelBash?.();
     context?.signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      const result = await Promise.race([Promise.resolve(host.bash(command)), stuck]);
+      const result = await (stuck ? Promise.race([Promise.resolve(host.bash(command)), stuck]) : host.bash(command));
       const duration = Math.round(performance.now() - started);
       if (result?.timedOut) {
         record('timeout');

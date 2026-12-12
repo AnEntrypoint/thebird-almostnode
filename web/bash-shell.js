@@ -7,7 +7,6 @@ import { statSync } from './shims/fs.js';
 import { posix } from './shims/path.js';
 
 const ENGINE_COMMANDS = new Set(['node', 'npm', 'npx', 'qjs']);
-const COMMAND_TIMEOUT_MS = 900000;
 
 const heredocOpen = (src) => {
   try {
@@ -19,7 +18,7 @@ const heredocOpen = (src) => {
 
 const empty = { ok: true, exitCode: 0, signal: null, output: '' };
 
-export const createShell = async ({ cwd = '/workspace', commandTimeoutMs = COMMAND_TIMEOUT_MS } = {}) => {
+export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {}) => {
   let status = 0;
   const heredocs = createHeredocCollector();
   let quotePending = null;
@@ -44,15 +43,15 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs = COMMA
 
   const runLine = async (executor, command, last, controller = abort) => {
     let timer = null;
-    const expiry = new Promise((resolve) => {
+    const work = executor.exec(command, { signal: controller.signal, status: last, env: { COLUMNS: String(columns), LINES: String(rows) } });
+    work.catch(() => {});
+    const expiry = commandTimeoutMs ? new Promise((resolve) => {
       timer = setTimeout(() => {
         controller.abort();
         resolve(timedOut);
-      }, commandTimeoutMs);
-    });
-    const work = executor.exec(command, { signal: controller.signal, status: last, env: { COLUMNS: String(columns), LINES: String(rows) } });
-    work.catch(() => {});
-    const result = await Promise.race([work, expiry]);
+      }, Math.min(commandTimeoutMs, 2147483647));
+    }) : null;
+    const result = await (expiry ? Promise.race([work, expiry]) : work);
     clearTimeout(timer);
     if (result === timedOut) return { exitCode: 124, output: `error: resource limit exceeded: execution timeout (${commandTimeoutMs / 1000}s)\n` };
     const text = result.stdout + result.stderr;

@@ -10,7 +10,7 @@ const configOf = () => {
 };
 
 const askPage = async (payload, signal) => {
-  const reply = await requestPage({ name: 'fx', ...payload }, { signal, timeoutMs: 900000 });
+  const reply = await requestPage({ name: 'fx', ...payload }, { signal });
   if (reply.exitCode !== 0) throw Object.assign(new Error(reply.stderr || `fx exited ${reply.exitCode}`), { exitCode: reply.exitCode, stdout: `${reply.stderr || `fx exited ${reply.exitCode}`}\n` });
   return reply.stdout;
 };

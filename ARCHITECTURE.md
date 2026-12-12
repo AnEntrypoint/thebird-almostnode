@@ -67,13 +67,11 @@ The prompt shows the working directory, read back from the engine after each run
 
 ## Command timeout
 
-`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000 (900 s). `createShell` defaults `commandTimeoutMs` to it and passes it to the engine as `timeoutMs`, and the page builtins receive the same window. A line's run in the engine has no separate limit in `web/bash-shell.js`.
+There is no default command limit. `createShell` in `web/bash-shell.js` takes an optional `commandTimeoutMs`; when it is absent a line runs until it ends or is cancelled, and the page builtins receive no `timeoutMs`. `requestPage` in `web/page-request.js`, the fx Bash tool and `run_code` likewise start no timer unless the caller passes a timeout.
 
-The earlier shell's default was 30 s, which was too short. In one of seven recorded witness runs a cold `pip install` of tabulate failed with `execution timeout (30s)`. The first cold `python3` or `pip` call on the public site, on this link, took about 290 s to idle (5 MB stripped bundle at about 80 KB/s, then Pyodide start and the micropip wheel). With the former 300 s limit that call was cut: `pip --version` printed `error: resource limit exceeded: execution timeout (300s)`. Under contention the cold call took longer than 600 s: the architecture lint's live `python3 -c` probe, run while the witness ran, started at 03:42:04 and was cut at 03:52:04 with `error: resource limit exceeded: execution timeout (600s)`. Run alone, the same cold probe took 210 s, and run beside the witness it took 546 s. 900 s is about 1.5 times the slowest measured cold call. With 900 s, a cold tabulate install completes in about 19-28 s in the in-page shell, and `sleep 40` completes.
+The earlier default of 900 s cut real work: a long install or a server start that never returned ended with `error: resource limit exceeded: execution timeout (900s)` and lost the fx turn. The first cold `python3` or `pip` call can take over 500 s under contention, so any fixed default is wrong for some user, and Ctrl-C is the limit instead.
 
-The witness checks the expiry through the component's own window: the terminal page takes a `commandTimeoutMs` URL parameter, the shell worker passes it to `createShell`, and one-second sleeps are cut at a 10 s window with `execution timeout (10s)`. The shipped window stays 900 s, and the witness checks that value in `web/bash-shell.js`. The expiry check takes a few seconds, so it fits in one foreground call.
-
-Decision: the live 900 s cut is not witnessed. A single browser session would need about 935 s for the seventeen 55 s sleeps that pass the limit, and a witness call is capped at 600000 ms. Nothing can carry the session across calls without a process that outlives the call, and the owner ruled that out. The accepted witness is the static check of the shipped 900 s value in `web/bash-shell.js`, plus the 10 s window through the same expiry path.
+The witness checks the expiry through the component's own window: the terminal page takes a `commandTimeoutMs` URL parameter, the shell worker passes it to `createShell`, and one-second sleeps are cut at a 10 s window with `execution timeout (10s)`. The witness also checks that `web/bash-shell.js` has no default value for it.
 
 ## In-page builtins
 

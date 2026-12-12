@@ -56,7 +56,6 @@ test('Bash decode failures and refusals use gmfx wording', async () => {
   assert.equal(await failure(t.Bash.execute({}, {})), 'Bash requires command.');
   assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 1.5 }, {})), 'Bash arguments must be a JSON object with command and the Bash fields only. Accepted fields: command, cwd, timeout, description, run_in_background, disable_timeout, name.');
   assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 0 }, {})), 'Bash timeout must be a positive number of seconds.');
-  assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 5000000 }, {})), 'Bash timeout is in seconds and must be at most 3600; you passed 5000000. Omit it, or pass a smaller number of seconds. A server started with node server.js returns at once and needs no timeout.');
   assert.equal(await failure(t.Bash.execute({ command: 'x', run_in_background: true }, {})), 'Bash run_in_background is not available on the thebird page; run the command in the foreground. A server started with node server.js already returns at once and keeps running, so call Bash again with the plain command and check it with curl http://localhost:<port>/.');
 });
 
@@ -110,4 +109,11 @@ test('run_code adds the batching notice after three single-verb bodies in a row'
   assert.equal((await run()).notice, undefined);
   assert.equal((await run()).notice, undefined);
   assert.equal((await run()).notice, "Three run_code bodies in a row each made one verb call; put a step's independent calls in one body, for example with Promise.all.");
+});
+
+test('Bash and run_code have no default time limit: a slow call is waited for', async () => {
+  const t = toolsFor(makeHost({ bash: async () => { await new Promise((resolve) => setTimeout(resolve, 80)); return { output: 'slow\n', exitCode: 0 }; } }));
+  assert.match(await t.Bash.execute({ command: 'x' }, {}), /slow/);
+  assert.equal(JSON.parse(await t.run_code.execute({ body: 'await new Promise((resolve) => setTimeout(resolve, 80)); return 7' }, {})).value, 7);
+  assert.match(await t.Bash.execute({ command: 'x', timeout: 5000000 }, {}), /slow/);
 });

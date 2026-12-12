@@ -120,13 +120,11 @@ function architectureStatic() {
     return outcome(false, 'cc242f5 is not in the repository');
   })());
 
-  record('`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000', all(
-    outcome(fileHas('web/bash-shell.js', 'COMMAND_TIMEOUT_MS = 900000'), 'bash-shell.js sets COMMAND_TIMEOUT_MS to 900000'),
-    outcome(fileHas('web/bash-shell.js', 'commandTimeoutMs = COMMAND_TIMEOUT_MS') && fileHas('web/bash-shell.js', 'timeoutMs: commandTimeoutMs'), 'bash-shell.js defaults commandTimeoutMs to it and passes it to Bash as timeoutMs'),
+  record('There is no default command limit', all(
+    outcome(!fileHas('web/bash-shell.js', 'COMMAND_TIMEOUT_MS'), 'bash-shell.js has no default command timeout'),
+    outcome(fileHas('web/bash-shell.js', 'timeoutMs: commandTimeoutMs'), 'bash-shell.js passes the optional commandTimeoutMs to Bash as timeoutMs'),
   ));
-  cites('In one of seven recorded witness runs', ['in-page bash runs a 40-second sleep without a timeout']);
   cites('The witness checks the expiry', ['a command past the expiry window is cut at the window with the expiry message']);
-  cites('With 900 s, a cold tabulate install completes', ['in-page pip installs a pure package from PyPI, and python3 imports it in the same page']);
 
   record('isomorphic-git 1.44.11', versionIn('web/vendor/isomorphic-git.mjs', '1.44.11'));
   record('Pyodide 314.0.7 core, unpacked in the page from the stripped bundle', all(
@@ -238,7 +236,6 @@ function agentsStatic() {
     outcome(witness.includes('xterm renders SGR colour: red-line uses palette 1'), 'witness: xterm renders SGR colour'),
     outcome(witness.includes('the terminal consumes the escape sequences'), 'witness: escape sequences are consumed by the terminal'),
   ));
-  record('`COMMAND_TIMEOUT_MS` in `web/bash-shell.js` is 900000 and is passed', outcome(fileHas('web/bash-shell.js', 'COMMAND_TIMEOUT_MS = 900000') && fileHas('web/bash-shell.js', 'timeoutMs: commandTimeoutMs'), 'bash-shell.js sets the value and passes it to Bash'));
   record('`web/commit-gate.js` is the in-page gate', outcome(fileHas('web/commit-gate.js', 'export function runCommitGate') || fileHas('web/commit-gate.js', 'export async function runCommitGate'), 'commit-gate.js exports runCommitGate'));
   record('`which`, `command -v` and `type` must agree for every in-page builtin', outcome(fileHas('web/node-engine.js', "defineCommand('which'") && !fileHas('web/shell-split.js', 'lookupAnswer'), 'node-engine.js defines which over the registered commands'));
   record('It answers GET and HEAD for static files', outcome(fileHas('src/relay.js', 'HEAD') && fileHas('src/relay.js', 'GET'), 'relay.js names GET and HEAD'));
