@@ -235,6 +235,12 @@ export const installBuiltins = () => {
   if (workerThreads && !workerThreads.markAsUncloneable) {
     builtinModules.worker_threads = { ...workerThreads, markAsUncloneable: () => {}, markAsUntransferable: () => {}, isMarkedAsUntransferable: () => false };
   }
+  const tls = builtinModules.tls;
+  if (tls?.TLSSocket && !('_handle' in tls.TLSSocket.prototype)) {
+    const slot = Symbol('handle');
+    class JSStreamSocket {}
+    Object.defineProperty(tls.TLSSocket.prototype, '_handle', { configurable: true, get() { return this[slot] ?? { _parentWrap: { constructor: JSStreamSocket } }; }, set(value) { this[slot] = value; } });
+  }
   define('repl', { start: () => { throw new Error('repl is not available in the page'); }, REPLServer: class REPLServer {}, builtinModules: [] });
 };
 

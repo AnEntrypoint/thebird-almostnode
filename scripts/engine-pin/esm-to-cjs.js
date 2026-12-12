@@ -6,7 +6,7 @@ const __thebird_star = (m) => {
   if (m === null || (typeof m !== 'object' && typeof m !== 'function')) return { default: m };
   if (m[__thebird_esm]) return m;
   const ns = __thebird_O.create(null);
-  for (const key of __thebird_O.keys(m)) __thebird_O.defineProperty(ns, key, { enumerable: true, get: () => m[key] });
+  for (const key of __thebird_O.keys(m)) if (key !== 'default') __thebird_O.defineProperty(ns, key, { enumerable: true, get: () => m[key] });
   ns.default = m;
   return ns;
 };
@@ -51,7 +51,7 @@ export const createEsmTransform = (parse) => (code) => {
   const imports = [];
   const getters = [];
   let counter = 0;
-  const getter = (exported, expression) => getters.push(`__thebird_O.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, get() { return ${expression}; } });`);
+  const getter = (exported, expression) => getters.push(`__thebird_O.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, get() { return ${expression}; }, set(value) { __thebird_O.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, writable: true, value }); } });`);
   const load = (source) => {
     const id = `__thebird_m${counter++}`;
     imports.push(`const ${id} = __thebird_require(${JSON.stringify(source)});`);

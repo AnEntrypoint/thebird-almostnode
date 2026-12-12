@@ -77,3 +77,16 @@ test('a module that imports a namespace named Object still exports its bindings'
   assert.equal(ns.kind(), 'obj');
   assert.equal(ns.Object.kind, 'obj');
 });
+
+test('an export can be reassigned by a CommonJS consumer', () => {
+  const ns = load({ a: 'export const x = 1; export default function f() {}' }, 'a');
+  ns.default = 5;
+  ns.x = 2;
+  assert.equal(ns.default, 5);
+  assert.equal(ns.x, 2);
+});
+
+test('a namespace import of a CommonJS module that exports default keeps the module as default', () => {
+  const ns = load({ a: "import * as ns from './b'; export const seen = () => ns.default;", './b': 'exports.default = 1; exports.other = 2;' }, 'a');
+  assert.equal(typeof ns.seen(), 'object');
+});
