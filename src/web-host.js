@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { readRegistry, registerServer, publishServer, unregisterServer, statusServers, serverFolder, validateId } from './webserver-registry.js';
-import { ensureCraftApps, readCraftConfig, craftDescriptor, callCraft, appForFile, appForIntent, createSamples, craftStatus, craftRuntime } from './craft-registry.js';
+import { ensureCraftApps, readCraftConfig, craftDescriptor, callCraft, appForFile, appForIntent, createSamples, craftStatus, craftRuntime, nativeTools, nativeCall } from './craft-registry.js';
 import { createSupervisor } from './app-supervisor.js';
 import { parseSitePath, siteBase, proxyHttp, proxyUpgrade } from './app-proxy.js';
 import { WISP_PATH, handleWispUpgrade } from './wisp.js';
@@ -95,6 +95,16 @@ export async function createThebirdHandler({ projectRoot, isolated = true } = {}
     if (pathname === '/__thebird/events' && req.method === 'GET') { const headers = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' }; if (isolated) { headers['cross-origin-opener-policy'] = 'same-origin'; headers['cross-origin-embedder-policy'] = 'require-corp'; } res.writeHead(200, headers); res.write('event: webservers\ndata: ' + JSON.stringify({ type: 'connected', servers: (await registrySnapshot()).servers }) + '\n\n'); clients.add(res); req.on('close', () => clients.delete(res)); return true; }
     if (pathname === '/__thebird/progress' && req.method === 'POST') { const body = await bodyJson(req); broadcast('progress', body); json(res, { ok: true, progress: body }, 200, isolated); return true; }
     if (pathname === '/__thebird/mcp' && req.method === 'GET') { json(res, { version: 1, endpoints: (await statusServers(projectRoot)).map((server) => '/__thebird/mcp/' + server.id) }, 200, isolated); return true; }
+    const native = pathname.match(/^\/__thebird\/craft\/native\/([a-z]+)\/(tools|call)$/);
+    if (native && req.method === (native[2] === 'tools' ? 'GET' : 'POST')) {
+      try {
+        const value = native[2] === 'tools' ? await nativeTools(projectRoot, native[1]) : await (async () => { const body = await bodyJson(req); return nativeCall(projectRoot, native[1], body.name, body.arguments ?? {}); })();
+        json(res, value, 200, isolated);
+      } catch (error) {
+        json(res, { error: String(error.message ?? error) }, 503, isolated);
+      }
+      return true;
+    }
     if (pathname === '/__thebird/craft' && req.method === 'GET') { json(res, { version: 1, lazy: true, status: await craftStatus(projectRoot), intent: { sheet: 'gridcraft', doc: 'wordcraft', pdf: 'pdfcraft' } }, 200, isolated); return true; }
     if (pathname === '/__thebird/craft/intent' && req.method === 'POST') { const body = await bodyJson(req); const app = appForIntent(body.text ?? body.file ?? ''); const suggestions = app ? [await craftDescriptor(projectRoot, app)] : []; json(res, { ok: Boolean(app), app: app?.id ?? null, descriptors: suggestions }, 200, isolated); return true; }
     if (pathname === '/__thebird/craft/task' && req.method === 'POST') { const body = await bodyJson(req); await createSamples(projectRoot); const app = appForIntent(body.text ?? body.file ?? '') ?? appForFile(body.file ?? ''); if (!app) { json(res, { error: 'no craft app for task' }, 400, isolated); return true; } const method = body.method ?? (app.kind === 'sheet' ? 'cat' : 'text'); const result = await callCraft(projectRoot, app.id, method, { file: body.file ? body.file.split('/').pop() : undefined }); broadcast('document', { id: app.id, file: result.file, status: 'open', preview: result.preview, stdout: result.stdout.slice(0, 500) }); json(res, { ok: result.ok, task: body.text ?? body.file, app: app.id, result }, 200, isolated); return true; }

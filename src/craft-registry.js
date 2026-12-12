@@ -146,3 +146,75 @@ export async function craftStatus(projectRoot = process.cwd()) {
 export async function craftRuntime(projectRoot = process.cwd()) {
   return { processes: [], lazy: true, reason: 'native CLI adapters spawn per task and exit' };
 }
+export const CRAFT_MCP_APP_IDS = ['cadcraft', 'deckcraft', 'designcraft', 'effectcraft', 'figcraft', 'filmcraft', 'gridcraft', 'lightcraft', 'pdfcraft', 'photocraft', 'soundcraft', 'vectorcraft', 'wordcraft'];
+
+export const nativeBinary = (id) => process.env[id.toUpperCase() + '_CLI'] ?? id + '-cli';
+
+const mcpRoot = (projectRoot, id) => join(projectRoot, '.thebird', 'craft-mcp', id);
+
+const rpcSession = (binary, args, cwd) => {
+  const child = spawn(binary, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  let buffer = '';
+  let stderr = '';
+  let next = 0;
+  const waiting = new Map();
+  const failAll = (error) => {
+    for (const [, { reject }] of waiting) reject(error);
+    waiting.clear();
+  };
+  child.stdout.on('data', (data) => {
+    buffer += data;
+    let at;
+    while ((at = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, at).trim();
+      buffer = buffer.slice(at + 1);
+      if (!line) continue;
+      let message;
+      try { message = JSON.parse(line); } catch { continue; }
+      const entry = waiting.get(message.id);
+      if (!entry) continue;
+      waiting.delete(message.id);
+      if (message.error) entry.reject(new Error(message.error.message ?? 'MCP error'));
+      else entry.resolve(message.result);
+    }
+  });
+  child.stderr.on('data', (data) => { stderr += data; });
+  child.on('error', (error) => failAll(new Error('native host not present: ' + binary + ' (' + error.message + ')')));
+  child.on('exit', (code) => failAll(new Error(binary + ' mcp exited with code ' + code + ': ' + stderr.trim().slice(0, 400))));
+  const request = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++next;
+    waiting.set(id, { resolve, reject });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  const notify = (method, params = {}) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+  const ready = async () => {
+    const init = await request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'thebird', version: '1' } });
+    notify('notifications/initialized');
+    return init;
+  };
+  return { ready, request, close: () => child.kill('SIGTERM') };
+};
+
+const withNative = async (projectRoot, id, work) => {
+  if (!CRAFT_MCP_APP_IDS.includes(id)) throw new Error('unknown craft app ' + id);
+  const root = mcpRoot(projectRoot, id);
+  await mkdir(root, { recursive: true });
+  const session = rpcSession(nativeBinary(id), ['mcp', '--automation-read-root', root, '--automation-write-root', root], root);
+  try {
+    const server = await session.ready();
+    return await work(session, server);
+  } finally {
+    session.close();
+  }
+};
+
+export async function nativeTools(projectRoot, id) {
+  return withNative(projectRoot, id, async (session, server) => {
+    const { tools } = await session.request('tools/list', {});
+    return { app: id, binary: nativeBinary(id), server: { name: server.serverInfo?.name, version: server.serverInfo?.version }, tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+  });
+}
+
+export async function nativeCall(projectRoot, id, name, args = {}) {
+  return withNative(projectRoot, id, async (session) => ({ app: id, name, result: await session.request('tools/call', { name, arguments: args }) }));
+}
