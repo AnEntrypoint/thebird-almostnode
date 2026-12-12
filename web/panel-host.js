@@ -51,7 +51,7 @@ const renderObservability = (doc) => {
     'tool-result': (e) => `${e.isError ? '✗' : '✓'} ${e.name} ${e.detail}`,
     file: (e) => `✎ ${e.path}`,
     wait: (e) => `⏳ ${e.seconds}s ${e.detail}`,
-    fallback: (e) => `↪ ${e.from} → ${e.to}`,
+    fallback: (e) => `↪ ${e.from} → ${e.to}: ${e.detail}`,
     response: (e) => `HTTP ${e.status} ${e.model ?? ''}`,
     model: (e) => `model ${e.model}: ${e.detail}`,
     warning: (e) => `⚠ ${e.detail}`,

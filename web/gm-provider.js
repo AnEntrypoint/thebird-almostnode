@@ -6,6 +6,8 @@ const MAX_OUTPUT_TOKENS = 16384;
 const RETRY_BASE_DELAY_MS = 150;
 const MAX_ATTEMPTS = 3;
 
+const keyRefused = (status, detail) => status === 402 || (status === 403 && /limit|credit|quota|billing/i.test(detail));
+
 const isRetryableStatus = (status) => status === 429 || (status >= 500 && status <= 599 && status !== 501 && status !== 505);
 
 const retryDelayMs = (response, attempt) => {
@@ -287,18 +289,37 @@ const paceForBudget = async (endpoint, onEvent, signal) => {
   }
 };
 
-const strongestModel = async ({ provider, apiKey, transport, onEvent, signal }) => {
-  const known = chosenByEndpoint.get(provider.endpoint);
+const AUTO_CANDIDATES = 4;
+
+const keyCanPay = (info) => {
+  if (!info || typeof info !== 'object' || Array.isArray(info)) return true;
+  if (info.is_free_tier === true) return false;
+  return info.limit_remaining === null || info.limit_remaining === undefined || Number(info.limit_remaining) > 0;
+};
+
+const isFreeModel = (model) => model.id.endsWith(':free') || (Number(model.pricing?.prompt) === 0 && Number(model.pricing?.completion) === 0);
+
+const callable = (models, paid) => models.filter((model) => (paid || isFreeModel(model)) && (!Array.isArray(model.supported_parameters) || model.supported_parameters.includes('tools')));
+
+const rankedModels = async ({ provider, apiKey, transport, onEvent, signal }) => {
+  const known = chosenByEndpoint.get(provider.endpoint + '|' + apiKey);
   if (known) return known;
   const base = provider.endpoint.replace(/\/(chat\/completions|messages)$/, '');
-  const response = await transport(base + '/models', { method: 'GET', headers: requestHeaders(provider, apiKey), signal });
+  const headers = requestHeaders(provider, apiKey);
+  const keyResponse = await transport(base + '/key', { method: 'GET', headers, signal }).catch(() => null);
+  const info = keyResponse?.ok ? (await keyResponse.json().catch(() => ({}))).data : null;
+  const paid = keyCanPay(info);
+  const response = await transport(base + '/models', { method: 'GET', headers, signal });
   if (!response.ok) throw new Error(`${provider.name} answered HTTP ${response.status} for the model list`);
-  const ids = ((await response.json()).data ?? []).map((model) => model.id).filter((id) => typeof id === 'string');
-  if (ids.length === 0) throw new Error(`${provider.name} lists no models: set a model in Settings`);
-  const [chosen] = rankModels(ids);
-  chosenByEndpoint.set(provider.endpoint, chosen);
-  onEvent({ type: 'model.selected', model: chosen, reason: `strongest of ${ids.length} models the gateway lists`, timestamp: performance.now() });
-  return chosen;
+  const models = ((await response.json()).data ?? []).filter((model) => typeof model.id === 'string');
+  if (models.length === 0) throw new Error(`${provider.name} lists no models: set a model in Settings`);
+  const pool = callable(models, paid);
+  if (pool.length === 0) throw new Error(`${provider.name} lists no model this key can call (it has no credit and no free model offers tools)`);
+  const ranked = rankModels(pool.map((model) => model.id)).slice(0, AUTO_CANDIDATES);
+  chosenByEndpoint.set(provider.endpoint + '|' + apiKey, ranked);
+  const why = paid ? 'the key can pay' : 'the key has no credit, so free models only';
+  onEvent({ type: 'model.selected', model: ranked[0], reason: `strongest of ${pool.length} callable models (${why}; ${models.length} listed)`, timestamp: performance.now() });
+  return ranked;
 };
 
 const attemptModel = async ({ provider, apiKey, system, messages, tools, effort, transport, signal, onDelta, onEvent }) => {
@@ -332,7 +353,8 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
       const detail = redact((await response.text().catch(() => '')).slice(0, 400), apiKey);
       failure = new Error(`${provider.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
       failure.status = response.status;
-      if (!isRetryableStatus(response.status)) throw failure;
+      if (!isRetryableStatus(response.status) && !keyRefused(response.status, detail)) throw failure;
+      if (keyRefused(response.status, detail)) return { failure, retryable: true };
       if (attempt < MAX_ATTEMPTS) {
         const waitMs = retryDelayMs(response, attempt);
         onEvent({ type: 'transport.retry', attempt, nextAttempt: attempt + 1, waitMs, elapsedMs: Math.round(performance.now() - started), error: failure.message, timestamp: performance.now() });
@@ -350,8 +372,8 @@ const attemptModel = async ({ provider, apiKey, system, messages, tools, effort,
 };
 
 export const callModel = async ({ provider, apiKey, system, messages, tools, effort, fetch: transport = globalThis.fetch.bind(globalThis), signal, onDelta = () => {}, onEvent = () => {} }) => {
-  const chosen = provider.model === 'auto' ? await strongestModel({ provider, apiKey, transport, onEvent, signal }) : provider.model;
-  const candidates = [chosen, ...(provider.fallbacks ?? [])];
+  const chosen = provider.model === 'auto' ? await rankedModels({ provider, apiKey, transport, onEvent, signal }) : [provider.model];
+  const candidates = [...new Set([...chosen, ...(provider.fallbacks ?? [])])];
   let failure = null;
   for (let index = 0; index < candidates.length; index++) {
     const current = { ...provider, model: candidates[index] };
@@ -360,5 +382,6 @@ export const callModel = async ({ provider, apiKey, system, messages, tools, eff
     failure = outcome.failure;
     if (index + 1 < candidates.length) onEvent({ type: 'transport.fallback', from: current.model, to: candidates[index + 1], reason: failure.message, timestamp: performance.now() });
   }
+  if (provider.model === 'auto') chosenByEndpoint.delete(provider.endpoint + '|' + apiKey);
   throw failure ?? new Error('the model request failed');
 };

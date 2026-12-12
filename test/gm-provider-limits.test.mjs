@@ -43,17 +43,47 @@ test('after the bounded tries on the primary model, the next fallback model is u
   assert.ok(events.some((e) => e.type === 'transport.fallback' && e.from === 'm1' && e.to === 'm2'));
 });
 
-test('auto resolves to the strongest model the gateway lists', async () => {
-  const bodies = [];
-  const transport = async (url, init) => {
-    if (init.method === 'GET') return new Response(JSON.stringify({ data: [{ id: 'small-lite' }, { id: 'claude-opus-5-5' }] }), { status: 200 });
-    bodies.push(JSON.parse(init.body).model);
-    return sse('ok');
-  };
+const gateway = ({ key, models, answer }) => async (url, init) => {
+  if (init.method === 'GET' && url.endsWith('/key')) return key ? new Response(JSON.stringify({ data: key }), { status: 200 }) : new Response('no', { status: 404 });
+  if (init.method === 'GET') return new Response(JSON.stringify({ data: models }), { status: 200 });
+  return answer(JSON.parse(init.body).model);
+};
+const MODELS = [
+  { id: 'big/opus-5', pricing: { prompt: '0.00001', completion: '0.00005' }, supported_parameters: ['tools'] },
+  { id: 'small/lite-1', pricing: { prompt: '0.000001', completion: '0.000002' }, supported_parameters: ['tools'] },
+  { id: 'free/pro-2:free', pricing: { prompt: '0', completion: '0' }, supported_parameters: ['tools'] },
+  { id: 'free/notools:free', pricing: { prompt: '0', completion: '0' }, supported_parameters: [] },
+];
+
+test('auto picks the strongest model when the key can pay', async () => {
+  const seen = [];
+  await run(provider('auto'), gateway({ key: { limit: null, limit_remaining: null, is_free_tier: false }, models: MODELS, answer: (m) => { seen.push(m); return sse('ok'); } }));
+  assert.equal(seen[0], 'big/opus-5');
+});
+
+test('auto limits itself to free models that offer tools when the key has no credit', async () => {
+  const seen = [];
   const events = [];
-  await run(provider('auto'), transport, (e) => events.push(e));
-  assert.equal(bodies[0], 'claude-opus-5-5');
-  assert.ok(events.some((e) => e.type === 'model.selected' && e.model === 'claude-opus-5-5'));
+  await run(provider('auto'), gateway({ key: { limit: 0, limit_remaining: 0, is_free_tier: true }, models: MODELS, answer: (m) => { seen.push(m); return sse('ok'); } }), (e) => events.push(e));
+  assert.deepEqual(seen, ['free/pro-2:free']);
+  assert.match(events.find((e) => e.type === 'model.selected').reason, /no credit/);
+});
+
+test('a 403 key-limit refusal falls back to the next callable model and says so', async () => {
+  const seen = [];
+  const events = [];
+  const answer = (m) => { seen.push(m); return m === 'big/opus-5' ? new Response('{"error":{"message":"Key limit exceeded (total limit)"}}', { status: 403 }) : sse('ok'); };
+  const result = await run(provider('auto'), gateway({ key: { limit: null, limit_remaining: 5, is_free_tier: false }, models: MODELS, answer }), (e) => events.push(e));
+  assert.equal(result.text, 'ok');
+  assert.equal(seen.filter((m) => m === 'big/opus-5').length, 1, 'a refused key is not retried');
+  const fallback = events.find((e) => e.type === 'transport.fallback');
+  assert.equal(fallback.from, 'big/opus-5');
+  assert.match(fallback.reason, /Key limit exceeded/);
+});
+
+test('a 403 that is not about limits still fails', async () => {
+  const answer = () => new Response('{"error":{"message":"forbidden"}}', { status: 403 });
+  await assert.rejects(run(provider('big/opus-5', ['small/lite-1']), gateway({ key: null, models: MODELS, answer })), /403/);
 });
 
 test('a budget of zero requests makes the next call wait for the reset first', async () => {

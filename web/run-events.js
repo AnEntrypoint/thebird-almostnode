@@ -50,7 +50,7 @@ const entryOf = (event) => {
   switch (event.type) {
     case 'transport.start': return { kind: 'request', step: 'thinking', model: event.model };
     case 'transport.retry': return { kind: 'wait', step: 'waiting', seconds: Math.round((event.waitMs ?? 0) / 100) / 10, detail: clip(event.error, 200) };
-    case 'transport.fallback': return { kind: 'fallback', step: 'thinking', from: event.from, to: event.to };
+    case 'transport.fallback': return { kind: 'fallback', step: 'thinking', from: event.from, to: event.to, detail: clip(event.reason, 160) };
     case 'transport.response': return { kind: 'response', status: event.status, model: event.model };
     case 'model.selected': return { kind: 'model', model: event.model, detail: event.reason ?? '' };
     case 'warning': return { kind: 'warning', detail: clip(event.text, 300) };

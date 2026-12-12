@@ -23,9 +23,10 @@ test('tool calls, retries and file writes land in the log with the current step'
   log.record({ type: 'tool_start', id: 'c1', name: 'write_file', input: { path: '/workspace/a.txt' } });
   log.record({ type: 'tool_end', id: 'c1', name: 'write_file', content: 'wrote 3 bytes', isError: false });
   log.record({ type: 'transport.retry', attempt: 1, waitMs: 2000, error: 'HTTP 429' });
+  log.record({ type: 'transport.fallback', from: 'a', to: 'b', reason: 'Key limit exceeded' });
   log.record({ type: 'turn_end', stopReason: 'end_turn' });
   const view = log.snapshot();
-  assert.deepEqual(view.entries.map((e) => e.kind), ['tool', 'tool-result', 'file', 'wait', 'turn']);
+  assert.deepEqual(view.entries.map((e) => e.kind), ['tool', 'tool-result', 'file', 'wait', 'fallback', 'turn']);
   assert.equal(view.entries.find((e) => e.kind === 'file').path, '/workspace/a.txt');
   assert.equal(view.entries.find((e) => e.kind === 'wait').seconds, 2);
   assert.equal(view.step, 'idle');
