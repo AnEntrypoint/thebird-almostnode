@@ -36,6 +36,7 @@ import './craft-workspace.js';
 import { gmSettings } from './gm-provider.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
+import { tileLayout } from './tile-layout.js';
 restoreGm();
 mountSettings(document);
 
@@ -271,6 +272,8 @@ const attach = (session, box, key) => {
     if (event.target === close) closeTab(index);
     else showTab(index);
   });
+  box.dataset.tile = 'term:' + key;
+  button.dataset.tileHandle = box.dataset.tile;
   tabBar.insertBefore(button, newTab);
   tabs.push({ key, session, box, button, closed: false });
   return index;
@@ -326,6 +329,7 @@ globalThis.thebirdTabs = {
   newSession: () => newSessionButton.click(),
 };
 
+tileLayout.start();
 Promise.all([featureBoot, primarySession.engineBoot]).then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';

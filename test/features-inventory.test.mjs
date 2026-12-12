@@ -7,8 +7,8 @@ const rows = readFileSync(new URL('../docs/features-inventory.md', import.meta.u
   .filter((line) => /^\| \d+ \|/.test(line))
   .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
 
-test('the inventory has a row for each of the 13 features', () => {
-  assert.deepEqual(rows.map(([n]) => Number(n)), Array.from({ length: 13 }, (_, i) => i + 1));
+test('the inventory has a row for each of the 14 features', () => {
+  assert.deepEqual(rows.map(([n]) => Number(n)), Array.from({ length: 14 }, (_, i) => i + 1));
 });
 
 test('every row names a status, a location or gap, and a witness or gap', () => {

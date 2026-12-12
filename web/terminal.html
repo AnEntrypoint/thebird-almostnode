@@ -13,9 +13,11 @@ html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
 #tabs button[data-active="true"] { background: #183c40; color: #edf5f7; border-color: #6fe1c6 }
 #tabs .tab-close { margin-left: 8px; color: #8eb5be }
 #tabs #tab-new { color: #edf5f7; font-size: 16px; line-height: 1 }
+#tile-area { position: fixed; left: calc(var(--webserver-shell-width, 17rem) + 8px); top: 44px; right: 8px; bottom: 44px; pointer-events: none }
+[data-tile-handle], .thebird-panel > header, .thebird-feature-header { user-select: none; -webkit-user-select: none; cursor: grab }
 #panels { position: fixed; z-index: 4; right: 12px; bottom: 76px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 130px); overflow-y: auto; width: min(24rem, calc(100vw - 24px)) }
 #panels:empty { display: none }
-.thebird-panel { display: flex; flex-direction: column; height: 240px; min-height: 36px; resize: vertical; border: 1px solid #31515a; border-radius: 10px; background: #0b1118; overflow: hidden; flex: none }
+.thebird-panel { display: flex; flex-direction: column; height: 240px; min-height: 36px; resize: none; border: 1px solid #31515a; border-radius: 10px; background: #0b1118; overflow: hidden; flex: none }
 .thebird-panel[hidden] { display: none }
 .thebird-panel header { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; font: 12px Menlo, Consolas, monospace; color: #6fe1c6; border-bottom: 1px solid #31515a }
 .thebird-panel header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

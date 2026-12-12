@@ -8,6 +8,7 @@ import { thebirdHub } from './mcp-core.js';
 import { createFileTools } from './gm-file-tools.js';
 import { createAskTool, createBashTool } from './gm-shell-tools.js';
 import { createRunCodeTool } from './gm-run-code.js';
+import { tileLayout } from './tile-layout.js';
 
 const THEBIRD_MCP = endpoint('mcp/thebird');
 
@@ -114,6 +115,7 @@ const thebirdGmTools = (host) => {
   const viaNode = (name, input, fallback) => reach.tool(name, '', {}, fallback).execute(input ?? {});
   return [
     ...readingTools(host, viaNode),
+    tileLayout.tool(),
     {
       name: 'thebird_register',
       description: 'Register a webserver with the thebird host. With dir (an existing folder, for example /workspace/ha), publish that folder so the page is served at /sites/<id>/; without dir, only the registry entry is created. Do not use it to create a new project: fix or edit the existing folder first.',
