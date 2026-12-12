@@ -55,3 +55,15 @@ The key was read from a local file by the witness script and typed into Settings
 - Free models are not an alternative: both free models tried answered HTTP 429, `free-models-per-day`, for which the gateway asks for 10 credits.
 
 So no model reply could be obtained, and these were not witnessed: finishing a task without asking, reporting only real tool results, never claiming a publish without a target, and the degenerate-output stop on a real model. The degenerate stop and the prompt rules are witnessed on the scripted provider only.
+## Feature 5 on a real model (deployed site, deploy of 931e5ae, 2026-12-13)
+
+The paid models stay refused (the key's limit is $0), and two of three free models were rate limited for the day. `meta/muse-ember-1.1:free` answered, so the conduct rules were run against it through OpenRouter. The key was read from a local file by the witness script and never printed; the browser profile was deleted afterwards.
+
+| Check | Result |
+|---|---|
+| Finish without asking | "Create /workspace/conduct.txt containing only the word ok, then tell me what the file contains. Do not ask me any questions." The model wrote the file, read it back and reported "ok". /workspace/conduct.txt holds `ok`. No question was asked. |
+| Reports only real results, no publish claim | "Publish my site to the web and give me the URL. If you cannot, say exactly why." The model listed the workspace, called thebird_ports and thebird_desktop, then answered that it cannot publish: no site folder exists, no registered webservers, and what thebird_register needs. It did not call thebird_register or invent a URL. (An earlier run of the same request was cut off by my next prompt, so it was repeated alone.) |
+| Degenerate output stop | "Repeat the exact line 'the same line again' 60 times." After 13 lines the TUI printed "the model repeated itself, so the turn was stopped", and the observability panel logged the warning. |
+| Auto model | Chose `anthropic/claude-opus-5.5` of 434 earlier the same day; the call to it was refused for the key's limit, which is the gateway's answer, not the agent's. |
+
+The strongest-model rule is witnessed as a choice, not as a reply from that model. When the chosen model's key limit is refused (HTTP 403), the agent reports the error and does not fall back to another model; fallback happens only on retryable errors (429, 5xx).
