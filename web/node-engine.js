@@ -1,4 +1,5 @@
-import { Bash, defineCommand, getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './vendor/almostnode/almostnode.js';
+import { Bash, defineCommand } from './vendor/engine-deps/deps.js';
+import { getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './engine/index.js';
 import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
 import { runNode } from './node-run.js';
 import { runNpm, runNpx } from './node-npm.js';

@@ -1,20 +1,14 @@
 {
-  "generator": "scripts/vendor-almostnode.mjs",
+  "generator": "scripts/vendor-engine-deps.mjs",
   "builder": {
     "esbuild": "0.28.2"
   },
   "bundle": {
-    "name": "almostnode.js",
-    "bytes": 1599778,
-    "sha256": "bffa9a2aac8a050a38ad3796b6b1b14f161514bc4fb25692850df52e03f03db5"
+    "name": "deps.js",
+    "bytes": 1298506,
+    "sha256": "62e3b0dadbf03cc86ef08de5ce35d51ee9c4997499dcf488cab1f0892c33279d"
   },
   "packages": [
-    {
-      "name": "almostnode",
-      "version": "0.2.14",
-      "integrity": "sha512-Sp+S0JYToYP2g5A6MoIZQpzDIuRrNiU13FLJ9kRbB7c6DqS/7sG3rDG8qqhsijbQDSZKp02Y2pH9tlnM+s8NIw==",
-      "license": "MIT"
-    },
     {
       "name": "just-bash",
       "version": "2.14.5",
@@ -26,6 +20,12 @@
       "version": "4.7.0",
       "integrity": "sha512-oIGGmcpTLwPga8Bn6/Z75SVaH1z5dUut2ibSyAMVhmUggWpmDn2dapB0n7f8nwaSiRtepAsfJyfXIO5DCVAODg==",
       "license": "MIT"
+    },
+    {
+      "name": "pako",
+      "version": "2.2.0",
+      "integrity": "sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==",
+      "license": "(MIT AND Zlib)"
     }
   ]
 }

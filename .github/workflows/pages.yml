@@ -36,7 +36,7 @@ jobs:
             pages-cache-
       - name: Check committed engine bundles against their manifests
         run: |
-          node scripts/vendor-almostnode.mjs --verify
+          node scripts/vendor-engine-deps.mjs --verify
           node scripts/vendor-sqlite.mjs --verify
       - name: Build floosie browser bundle from latest floosie main
         env:

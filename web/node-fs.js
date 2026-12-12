@@ -1,4 +1,4 @@
-import { VirtualFS, VirtualFSAdapter } from './vendor/almostnode/almostnode.js';
+import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
 import * as fs from './shims/fs.js';
 import { posix } from './shims/path.js';
 

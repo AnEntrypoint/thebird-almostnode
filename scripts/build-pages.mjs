@@ -24,7 +24,7 @@ const siteBuildId = (out) => {
 
 export async function buildPages(out = join(root, '_site')) {
   if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendorFloosie();
-  for (const name of ['almostnode', 'sqlite']) verifyBundle(name);
+  for (const name of ['engine-deps', 'sqlite']) verifyBundle(name);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   cpSync(join(root, 'web'), join(out, 'web'), { recursive: true, filter: (source) => !source.startsWith(join(root, 'web', 'vendor', 'floosie')) });
@@ -37,7 +37,20 @@ export async function buildPages(out = join(root, '_site')) {
     format: 'esm',
     target: 'es2022',
     outfile: join(out, 'web', 'terminal.bundle.js'),
+    minify: true,
+    legalComments: 'none',
   });
+  const workerPath = join(out, 'web', 'shell-worker.js');
+  const worker = await build({
+    entryPoints: [workerPath],
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    write: false,
+    minify: true,
+    legalComments: 'none',
+  });
+  writeFileSync(workerPath, worker.outputFiles[0].contents);
   rmSync(join(out, 'package.json'));
   writeFileSync(join(out, 'index.html'), readFileSync(join(out, 'index.html'), 'utf8').replace('src="web/terminal.js"', 'src="web/terminal.bundle.js"').replace('</head>', '<meta name="thebird-static" content="pages"></head>'));
   writeFileSync(join(out, '.nojekyll'), '');

@@ -1,4 +1,4 @@
-import { Runtime } from './vendor/almostnode/almostnode.js';
+import { Runtime } from './engine/index.js';
 import { extendFsShim } from './node-fs.js';
 import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';

@@ -181,12 +181,12 @@ function architectureStatic() {
   record('`scripts/witness.mjs`', outcome(existsSync(repo('scripts/lint-architecture.mjs')) && existsSync(repo('scripts/lint-comments.mjs')) && existsSync(repo('scripts/witness.mjs')), 'the three scripts exist'));
   record('Its live checks start headless Chromium', outcome(fileHas('scripts/lint-architecture.mjs', 'liveChecks') && fileHas('scripts/lint-architecture.mjs', 'staticOnly'), 'lint-architecture.mjs runs live probes unless --static is passed'));
   record('Pyodide is not vendored or generated', pyodideNotVendored());
-  record('- Committed and generated: `web/vendor/almostnode/`', all(
-    ...['almostnode', 'sqlite'].map((name) => outcome(!isIgnored(`web/vendor/${name}/`) && fileHas(`scripts/vendor-${name}.mjs`, 'engine-bundle') && fileHas('scripts/engine-bundle.mjs', 'sha256') && fileHas('.github/workflows/pages.yml', `scripts/vendor-${name}.mjs`), `web/vendor/${name}/ is tracked, its generator uses engine-bundle.mjs, and pages.yml verifies it`)),
+  record('- Committed and generated: `web/vendor/engine-deps/`', all(
+    ...['engine-deps', 'sqlite'].map((name) => outcome(!isIgnored(`web/vendor/${name}/`) && fileHas(`scripts/vendor-${name}.mjs`, 'engine-bundle') && fileHas('scripts/engine-bundle.mjs', 'sha256') && fileHas('.github/workflows/pages.yml', `scripts/vendor-${name}.mjs`), `web/vendor/${name}/ is tracked, its generator uses engine-bundle.mjs, and pages.yml verifies it`)),
   ));
-  record('| `node`, `qjs` | almostnode 0.2.14', all(
+  record('| `node`, `qjs` | the in-page runtime', all(
     outcome(fileHas('web/builtins.js', "'node'") && fileHas('web/node-engine.js', 'runNode') && fileHas('web/node-run.js', 'export async function runNode') || fileHas('web/node-run.js', 'runNode'), 'node-engine.js and node-run.js define node and qjs'),
-    outcome(fileHas('scripts/engine-pin/package.json', '"almostnode": "0.2.14"'), 'the engine pin names almostnode 0.2.14'),
+    outcome(fileHas('web/engine/runtime.js', 'class Runtime') && !fileHas('scripts/engine-pin/package.json', 'almostnode'), 'the runtime is repo-owned in web/engine and the pin holds no almostnode'),
     outcome(witness.includes('node -v and node -e answer at the prompt'), 'witness: node -v and node -e'),
   ));
   record('| `npm`, `npx` | the in-page installer', all(
@@ -240,7 +240,7 @@ function agentsStatic() {
   record('`which`, `command -v` and `type` must agree for every in-page builtin', outcome(fileHas('web/node-engine.js', "defineCommand('which'") && !fileHas('web/shell-split.js', 'lookupAnswer'), 'node-engine.js defines which over the registered commands'));
   record('It answers GET and HEAD for static files', outcome(fileHas('src/relay.js', 'HEAD') && fileHas('src/relay.js', 'GET'), 'relay.js names GET and HEAD'));
   cites('Ctrl-C ends a `curl`', ['in-page terminal Ctrl-C ends a curl waiting on a response, and the shell carries on']);
-  cites('`.github/workflows/pages.yml` builds `_site/`', ['the built GitHub Pages site runs bash and python3 without COOP/COEP headers', 'pages.yml verifies the committed almostnode and sqlite bundles against their manifests, checks out no private repository, and needs no token secret']);
+  cites('`.github/workflows/pages.yml` builds `_site/`', ['the built GitHub Pages site runs bash and python3 without COOP/COEP headers', 'pages.yml verifies the committed engine-deps and sqlite bundles against their manifests, checks out no private repository, and needs no token secret']);
   cites('The build job has `contents: read` only', ['pages.yml gives the build job contents read only, and the deploy job only pages and id-token write']);
   record('The actions in `pages.yml` are pinned', all(
     outcome(['11d5960a326750d5838078e36cf38b85af677262', '49933ea5288caeca8642d1e84afbd3f7d6820020', '56afc609e74202658d3ffba0e8f6dda462b719fa', 'd6db90164ac5ed86f2b6aed7e0febac5b3c0c03e'].every((sha) => fileHas('.github/workflows/pages.yml', sha) && docLines.join('\n').includes(sha)), 'each SHA in the AGENTS.md mapping is the one pages.yml uses'),

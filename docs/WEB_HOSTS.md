@@ -45,7 +45,7 @@ node bin/thebird-web-host.js stop --host 127.0.0.1 --port 4173 --root _site
 
 ## Browser runtime and vendor status
 
-The in-page runtime is almostnode with just-bash (`web/node-engine.js`), bundled into `web/vendor/almostnode/` by `scripts/vendor-almostnode.mjs`. `web/builtins.js` routes `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget`, `fx`, `playwriter` and `feature` to their in-page implementations, and `node`, `qjs`, `npm` and `npx` run on the engine.
+The in-page runtime is our own Node runtime in `web/engine/` with just-bash (`web/node-engine.js`); just-bash and the other third-party parts are bundled into `web/vendor/engine-deps/` by `scripts/vendor-engine-deps.mjs`. `web/builtins.js` routes `git`, `sqlite3`, `python3`, `pip`, `curl`, `wget`, `fx`, `playwriter` and `feature` to their in-page implementations, and `node`, `qjs`, `npm` and `npx` run on the engine.
 
 ## Visible feature API
 

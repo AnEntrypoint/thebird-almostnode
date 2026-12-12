@@ -16,7 +16,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/shims/*.js",
+    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js",
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
     "lint:architecture": "node scripts/lint-architecture.mjs",
     "lint:comments": "node scripts/lint-comments.mjs",
