@@ -1,3 +1,4 @@
+import { object } from './common.js';
 import { compileGlob, extractStaticBase, firstGlobChar, hiddenDirComponent } from './gm-glob.js';
 import { decodeArgs, failure, unescapeCarried } from './gm-tool-args.js';
 
@@ -20,8 +21,6 @@ const CANDIDATE_CAP = 100000;
 
 const encoder = new TextEncoder();
 const byteLength = (text) => encoder.encode(text).length;
-
-const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 export const normalizePath = (path) => {
   const out = [];

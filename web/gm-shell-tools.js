@@ -1,8 +1,7 @@
+import { object } from './common.js';
 import { failure } from './gm-tool-args.js';
 
 const UNAVAILABLE = (tool) => `${tool} is not available on the thebird page yet`;
-
-const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 export const BASH_FIELDS = ['command', 'cwd', 'timeout', 'description', 'run_in_background', 'disable_timeout', 'name'];
 

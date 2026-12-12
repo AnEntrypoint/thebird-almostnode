@@ -1,3 +1,4 @@
+import { messageOf } from './common.js';
 import { connect } from './vendor/birdman/client.js';
 import { runProgram, PROGRAM_CANCELLED as PROGRAM_CANCELLED_STATUS, PROGRAM_TIMED_OUT as PROGRAM_TIMED_OUT_STATUS } from './program-runner.js';
 
@@ -245,7 +246,7 @@ const builtin = async (name, argv, cwd, signal) => {
     const value = await bridgeCall(call, payload);
     return json({ code: 0, out: json({ value }), err: '' });
   } catch (error) {
-    return json({ code: 0, out: json({ error: error?.message ?? String(error) }), err: '' });
+    return json({ code: 0, out: json({ error: messageOf(error) }), err: '' });
   }
 };
 
@@ -348,7 +349,7 @@ export const playwriterHandle = async (message) => {
     try {
       return reply(id, await tool(params.arguments ?? {}));
     } catch (error) {
-      return reply(id, { ...content(`Error executing code: ${error?.stack ?? error?.message ?? String(error)}`), isError: true });
+      return reply(id, { ...content(`Error executing code: ${error?.stack ?? messageOf(error)}`), isError: true });
     }
   }
   return failure(id, -32601, `method not found: ${message.method}`);

@@ -1,3 +1,4 @@
+import { messageOf } from './common.js';
 import { createGmSession } from './gm-agent.js';
 import { helpText, resolveSubmission } from './gm-commands.js';
 import { renderFrame } from './gm-footer.js';
@@ -220,7 +221,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
       await session.prompt(text);
     } catch (error) {
       if (error?.cancelled) transcript.cancelled();
-      else transcript.error(error?.message ?? String(error));
+      else transcript.error(messageOf(error));
     }
     running = false;
     editor.setBusy(false);
@@ -237,7 +238,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
   };
 
   const act = (action) => {
-    if (action.type === 'submit') submit(action).catch((error) => say(error?.message ?? String(error), 'error'));
+    if (action.type === 'submit') submit(action).catch((error) => say(messageOf(error), 'error'));
     else if (action.type === 'steer') session.steer(action.text);
     else if (action.type === 'interrupt') session.abort();
     else if (action.type === 'exit') {

@@ -1,3 +1,4 @@
+import { messageOf, object } from './common.js';
 const UNAVAILABLE = (tool) => `${tool} is not available on the thebird page yet`;
 
 const failure = (content) => ({ content, isError: true });
@@ -30,42 +31,29 @@ const probeNodeHost = async () => {
   }
 };
 
-const callNodeThebird = async (name, args) => {
+const callNode = async (label, url, init, read) => {
   let reply;
   try {
     await serverReady();
-    const response = await fetch(THEBIRD_MCP, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-    });
-    if (!response.ok) return failure(`${name}: the thebird host at this origin answered HTTP ${response.status}`);
+    const response = await fetch(url, { ...init, headers: { 'content-type': 'application/json' } });
+    if (!response.ok) return failure(`${label}: the thebird host at this origin answered HTTP ${response.status}`);
     reply = await response.json();
   } catch (error) {
-    return failure(`${name}: the thebird host at this origin did not answer (${error?.message ?? String(error)})`);
+    return failure(`${label}: the thebird host at this origin did not answer (${messageOf(error)})`);
   }
-  if (reply?.error) return failure(`${name}: ${reply.error.message}`);
-  const text = reply?.result?.content?.[0]?.text;
-  if (typeof text !== 'string') return failure(`${name}: unexpected reply from the thebird host`);
-  return { content: text, isError: reply.result.isError === true };
+  return read(reply);
 };
 
-const callNodeRegistry = async (method, body) => {
-  let reply;
-  try {
-    await serverReady();
-    const response = await fetch(THEBIRD_REGISTRY, {
-      method,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) return failure(`thebird registry: the host at this origin answered HTTP ${response.status}`);
-    reply = await response.json();
-  } catch (error) {
-    return failure(`thebird registry: the host at this origin did not answer (${error?.message ?? String(error)})`);
-  }
-  return { content: JSON.stringify(reply) };
-};
+const callNodeThebird = (name, args) => callNode(name, THEBIRD_MCP, {
+  method: 'POST',
+  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+}, (reply) => {
+  if (reply?.error) return failure(`${name}: ${reply.error.message}`);
+  const text = reply?.result?.content?.[0]?.text;
+  return typeof text === 'string' ? { content: text, isError: reply.result.isError === true } : failure(`${name}: unexpected reply from the thebird host`);
+});
+
+const callNodeRegistry = (method, body) => callNode('thebird registry', THEBIRD_REGISTRY, { method, body: JSON.stringify(body) }, (reply) => ({ content: JSON.stringify(reply) }));
 
 const thebirdReach = () => {
   let probe = null;
@@ -91,7 +79,7 @@ const registerWebserver = async (input, publish) => {
     const { id, title, description, dir } = input;
     return { content: JSON.stringify(await publish({ id, title, description, dir })) };
   } catch (error) {
-    return failure(`thebird_register: ${error?.message ?? String(error)}`);
+    return failure(`thebird_register: ${messageOf(error)}`);
   }
 };
 
@@ -100,8 +88,6 @@ const textOf = (result) => {
   if (result?.isError) throw new Error(text);
   return text;
 };
-
-const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const MISSING = { thebird_pane: 'the page has no terminal screen yet', thebird_run: 'the page has no run state yet' };
 

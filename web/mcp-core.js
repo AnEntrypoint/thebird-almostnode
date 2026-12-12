@@ -1,3 +1,4 @@
+import { messageOf } from './common.js';
 const NONE = { type: 'object', properties: {}, additionalProperties: false };
 const DEFAULT_LINES = 60;
 const MAX_LINES = 500;
@@ -21,7 +22,7 @@ export const mcpServer = ({ info, tools, protocolVersion = '2024-11-05' }) => {
       try {
         return reply(id, text(await tools[name].run(message.params.arguments ?? {})));
       } catch (error) {
-        return reply(id, text({ error: error?.message ?? String(error) }, true));
+        return reply(id, text({ error: messageOf(error) }, true));
       }
     }
     return fault(id, -32601, `method not found: ${message.method}`);
