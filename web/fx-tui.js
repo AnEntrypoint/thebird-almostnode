@@ -61,15 +61,15 @@ export async function runFxTui(term, { settings = fxSettings(), resume = null, i
   const startedTools = new Map();
   const totals = { inputTokens: 0, outputTokens: 0, turns: 0 };
 
+  const eraseCode = () => (frame ? `\r${frame.cursorRow ? `\x1b[${frame.cursorRow}A` : ''}\x1b[J` : '');
+
   const erase = () => {
-    if (!frame) return;
-    write(`\r${frame.cursorRow ? `\x1b[${frame.cursorRow}A` : ''}\x1b[J`);
+    write(eraseCode());
     frame = null;
   };
 
   const paint = () => {
     if (running || !session) return;
-    erase();
     const provider = session.model();
     const next = renderFrame({
       input: editor.render({ cols }),
@@ -82,9 +82,8 @@ export async function runFxTui(term, { settings = fxSettings(), resume = null, i
       hasApiKey: Boolean(settings.apiKey) || provider.custom,
       editorState: editor.state(Date.now()),
     });
-    write(next.rows.join('\r\n'));
     const up = next.rows.length - 1 - next.cursorRow;
-    write(`${up > 0 ? `\x1b[${up}A` : ''}\r\x1b[${next.cursorCol}G`);
+    write(`\x1b[?2026h\x1b[?25l${eraseCode()}${next.rows.join('\r\n')}${up > 0 ? `\x1b[${up}A` : ''}\r\x1b[${next.cursorCol}G\x1b[?25h\x1b[?2026l`);
     frame = { cursorRow: next.cursorRow };
   };
 
