@@ -23,8 +23,8 @@ export const createSessionStore = (host) => {
   const path = (id) => `${ROOT}/${validateSessionId(id)}.json`;
   return {
     newId,
-    async save({ id, model, messages }) {
-      await host.fsOp({ op: 'write', path: path(id), content: jsonOf({ version: 1, id, model, updatedAt: new Date().toISOString(), messages }) });
+    async save({ id, model, messages, title }) {
+      await host.fsOp({ op: 'write', path: path(id), content: jsonOf({ version: 1, id, model, title, updatedAt: new Date().toISOString(), messages }) });
     },
     async load(id) {
       const { text } = await host.fsOp({ op: 'read', path: path(id) });
@@ -43,7 +43,7 @@ export const createSessionStore = (host) => {
           const record = await this.load(id);
           const first = record.messages.find((message) => message.role === 'user');
           const text = typeof first?.content === 'string' ? first.content : first?.content?.find((part) => part.type === 'text')?.text ?? '';
-          records.push({ id, updatedAt: record.updatedAt, model: record.model, turns: record.messages.filter((message) => message.role === 'user').length, title: text.replace(/\s+/g, ' ').slice(0, 60) });
+          records.push({ id, updatedAt: record.updatedAt, model: record.model, turns: record.messages.filter((message) => message.role === 'user').length, title: record.title ?? text.replace(/\s+/g, ' ').slice(0, 60) });
         } catch {}
       }
       return records.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)) || (a.id < b.id ? 1 : -1));

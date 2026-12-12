@@ -62,3 +62,90 @@ test('run_code host verbs read, write, copy and remove through the host', async 
     assert.match(stub.requests[1].messages.map((message) => message.text).join('\n'), /\[\\"verb\\",false,\\"EINVAL\\"\]|\["verb",false,"EINVAL"\]/);
   });
 });
+
+const writeThenDone = (path, content) => (_, count) => (count === 1 ? { toolCalls: [{ name: 'write_file', args: { path, content } }] } : { text: 'done' });
+
+test('ask mode denies a write when nobody can answer, and yolo allows it', async () => {
+  await withGm(writeThenDone('no.txt', 'x'), { permissionMode: 'ask' }, async ({ gm, root, stub }) => {
+    await gm.run('write');
+    assert.match(stub.requests[1].messages.map((message) => message.text).join('\n'), /permission denied/);
+    assert.throws(() => readFileSync(join(root, 'no.txt')));
+  });
+  await withGm(writeThenDone('yes.txt', 'x'), {}, async ({ gm, root }) => {
+    await gm.run('write');
+    assert.equal(readFileSync(join(root, 'yes.txt'), 'utf8'), 'x');
+  });
+});
+
+test('ask mode asks the host, and answering a allows the tool from then on', async () => {
+  const asked = [];
+  const ask = async (question) => (asked.push(question), 'a');
+  const root = mkdtempSync(join(tmpdir(), 'gm-sdk-'));
+  const stub = await startStubOpenAi({ respond: writeThenDone('ok.txt', 'y') });
+  const gm = await createGm({ host: createNodeHost({ root, ask }), interactive: true, permissionMode: 'ask', provider: { apiKey: 'k', model: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` } });
+  await gm.run('write');
+  assert.equal(readFileSync(join(root, 'ok.txt'), 'utf8'), 'y');
+  assert.match(asked[0], /Allow write_file ok\.txt\?/);
+  assert.ok(gm.session.permissions.allow.has('write_file'));
+  gm.close();
+  await stub.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('undo restores the previous file text and removes a file the turn created', async () => {
+  await withGm(writeThenDone('u.txt', 'new\n'), {}, async ({ gm, root }) => {
+    await gm.run('make it');
+    assert.match(await gm.session.undo.diff(), /\+new/);
+    assert.deepEqual(await gm.session.undoFiles(), ['u.txt']);
+    assert.throws(() => readFileSync(join(root, 'u.txt')));
+  });
+});
+
+test('rewind drops the last turn from the context and undoes its files', async () => {
+  await withGm(writeThenDone('r.txt', 'z'), {}, async ({ gm, root }) => {
+    await gm.run('one');
+    const result = await gm.session.rewind(1);
+    assert.equal(result.turns, 1);
+    assert.equal(gm.messages.length, 0);
+    assert.throws(() => readFileSync(join(root, 'r.txt')));
+  });
+});
+
+test('plan mode offers read-only tools only', async () => {
+  await withGm(() => ({ text: 'a plan' }), {}, async ({ gm, stub }) => {
+    gm.session.setPlan(true);
+    await gm.run('plan it');
+    assert.ok(!stub.requests[0].tools.includes('write_file') && stub.requests[0].tools.includes('read_file'));
+  });
+});
+
+test('fork and rename keep the messages under a new id, and export writes markdown', async () => {
+  await withGm(() => ({ text: 'answer' }), {}, async ({ gm, root }) => {
+    await gm.run('question');
+    const first = gm.id;
+    await gm.session.rename('my work');
+    const next = gm.session.fork();
+    assert.notEqual(next, first);
+    assert.equal(gm.session.title(), 'my work (fork)');
+    assert.equal(gm.messages.length, 2);
+    const path = await gm.session.exportMarkdown();
+    assert.match(readFileSync(join(root, path.replace('/workspace/', '')), 'utf8'), /## You\n\nquestion[\s\S]*## gm\n\nanswer/);
+  });
+});
+
+test('compact replaces the history with the summary the model returns', async () => {
+  await withGm((record) => ({ text: record.messages.at(-1).text.includes('Summarize this conversation') ? 'the summary' : 'ok' }), {}, async ({ gm }) => {
+    await gm.run('a');
+    await gm.run('b');
+    const result = await gm.session.compact();
+    assert.equal(result.after, 2);
+    assert.match(gm.messages[0].content, /the summary/);
+  });
+});
+
+test('unifiedDiff shows only the changed lines with context and ignores a trailing newline', async () => {
+  const { unifiedDiff } = await import('../web/gm-undo.js');
+  assert.equal(unifiedDiff('f', 'a\nb\n', 'a\nb\n'), '');
+  assert.equal(unifiedDiff('f', '', 'a\nb\n'), '--- f\n+++ f\n@@\n+a\n+b');
+  assert.equal(unifiedDiff('f', 'a\nb\nc\n', 'a\nB\nc\n'), '--- f\n+++ f\n@@\n a\n-b\n+B\n c');
+});

@@ -3,13 +3,13 @@ import { createGmSession } from './gm-agent.js';
 import { helpText, resolveSubmission } from './gm-commands.js';
 import { renderFrame } from './gm-footer.js';
 import { createEditor } from './gm-input.js';
-import { EFFORTS, gmSettings, modelLabel } from './gm-provider.js';
+import { gmSettings, modelLabel } from './gm-provider.js';
+import { createHandlers } from './gm-tui-commands.js';
 import { publishGmStatus } from './gm-status.js';
 import { createTranscript } from './gm-transcript.js';
 
 const HISTORY_KEY = 'thebird.gm.history';
 const HISTORY_LIMIT = 500;
-const SESSION_LIST_LIMIT = 20;
 
 const loadHistory = () => {
   try {
@@ -60,7 +60,6 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
   const transcript = createTranscript({ write, cols });
   const editor = createEditor({ history: loadHistory(), cols });
   const startedTools = new Map();
-  const totals = { inputTokens: 0, outputTokens: 0, turns: 0 };
 
   const eraseCode = () => (frame ? `\r${frame.cursorRow ? `\x1b[${frame.cursorRow}A` : ''}\x1b[J` : '');
 
@@ -79,7 +78,10 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
       model: provider.model,
       effort: session.effort(),
       modelSupportsEffort: true,
-      mode: 'yolo',
+      mode: session.permissions.mode,
+      planMode: session.planMode(),
+      sessionTitle: session.title(),
+      usage: { used: session.usage.lastInputTokens },
       editorState: editor.state(Date.now()),
     });
     const up = next.rows.length - 1 - next.cursorRow;
@@ -106,58 +108,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
     } else if (event.type === 'user_message') transcript.userMessage(event.text);
     else if (event.type === 'turn_end') {
       transcript.assistantEnd();
-      totals.turns += 1;
-      totals.inputTokens += event.usage?.inputTokens ?? 0;
-      totals.outputTokens += event.usage?.outputTokens ?? 0;
     }
-  };
-
-  const listSessions = async () => {
-    const records = await session.store.list();
-    if (!records.length) {
-      say('no saved sessions');
-      return records;
-    }
-    say(records.slice(0, SESSION_LIST_LIMIT).map((record, index) => `${String(index + 1).padStart(2)}  ${record.id}  ${record.turns} turns  ${record.title}`).join('\n'));
-    return records;
-  };
-
-  const modelCommand = (argument) => {
-    if (!argument) {
-      say(`model: ${modelLabel(session.model())}\neffort: ${session.effort()}`);
-      return;
-    }
-    if (argument === 'list') {
-      const known = Object.keys(session.model().models ?? {});
-      say(known.length ? known.join('\n') : 'this provider lists no models; use /model <id>');
-      return;
-    }
-    session.setModel(argument);
-    say(`model: ${modelLabel(session.model())}`, 'success');
-  };
-
-  const effortCommand = (argument) => {
-    if (!EFFORTS.includes(argument)) {
-      say(`effort is ${session.effort()}; choose ${EFFORTS.join(', ')}`);
-      return;
-    }
-    session.setEffort(argument);
-    say(`effort: ${argument}`, 'success');
-  };
-
-  const resumeCommand = async (argument) => {
-    if (!argument) {
-      await listSessions();
-      return;
-    }
-    const records = await session.store.list();
-    const target = /^\d+$/.test(argument) ? records[Number(argument) - 1]?.id : argument;
-    if (!target) {
-      say('usage: /resume <id|n> (see the list above)', 'warning');
-      return;
-    }
-    await session.resumeSession(target);
-    say(`resumed ${target} (${session.messageCount()} messages)`, 'success');
   };
 
   const newSession = () => {
@@ -170,36 +121,19 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
     paint();
   };
 
-  const copyLast = () => {
-    const last = [...session.engine.messages].reverse().find((message) => message.role === 'assistant' && message.text);
-    if (!last) {
-      say('there is no assistant response to copy', 'warning');
-      return;
-    }
-    globalThis.navigator?.clipboard?.writeText?.(last.text).catch(() => {});
-    say('copied the last assistant response', 'success');
-  };
-
-  const handlers = {
-    help: () => say(helpText({ cols, supportedOnly: true })),
-    new_session: newSession,
-    reset_session: newSession,
-    resume_session: (args) => resumeCommand(args),
-    model: (args) => modelCommand(args),
-    effort: (args) => effortCommand(args),
-    status: () => say(`session ${session.id}\nmodel: ${modelLabel(session.model())}\neffort: ${session.effort()}\nmessages: ${session.messageCount()}`),
-    version: () => say('gm (in-page engine, libfx surface)'),
-    usage: () => say(`turns: ${totals.turns}\ninput tokens: ${totals.inputTokens}\noutput tokens: ${totals.outputTokens}`),
-    context: () => say(`${session.messageCount()} messages in the context`),
-    copy: () => copyLast(),
-    permissions: () => say('the in-page agent runs with full access; there is no permission prompt'),
-    auto_mode: () => say('the in-page agent runs with full access; there is no permission prompt'),
-    yolo_mode: () => say('the in-page agent runs with full access; there is no permission prompt'),
+  const commands = createHandlers({
+    session: () => session,
+    say,
+    newSession,
+    prompt: (text) => runPrompt(text),
+    host,
+    helpText: () => helpText({ cols, supportedOnly: true }),
     quit: () => {
       erase();
       finish(0);
     },
-  };
+  });
+  const handlers = commands.handlers;
 
   const runCommand = async (submission) => {
     const handler = handlers[submission.command.handler];
@@ -249,9 +183,9 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
       erase();
       write('\x1b[2J\x1b[H');
       paint();
-    } else if (action.type === 'open-model-picker') modelCommand('list');
-    else if (action.type === 'open-effort-picker') say(`effort: ${session.effort()}\nchoose ${EFFORTS.join(', ')} with /effort <level>`);
-    else if (action.type === 'open-sessions') listSessions();
+    } else if (action.type === 'open-model-picker') handlers.model('list');
+    else if (action.type === 'open-effort-picker') handlers.effort('');
+    else if (action.type === 'open-sessions') commands.sessions();
     else if (action.type === 'copy' || action.type === 'cut') globalThis.navigator?.clipboard?.writeText?.(action.text).catch(() => {});
   };
 
