@@ -15,6 +15,7 @@ const option = (name, fallback) => {
 const site = resolve(args.find((arg) => !arg.startsWith('--') && arg !== option('--zips') && arg !== option('--apps')) ?? '_site');
 const zipDir = resolve(option('--zips', '.thebird/craft-zips'));
 const only = option('--apps', null)?.split(',') ?? CRAFT_APPS;
+const asVersion = option('--as-version', null);
 const CONCURRENCY = Number(option('--concurrency', 4));
 const BROTLI_QUALITY = 5;
 const token = process.env.GITHUB_TOKEN ?? '';
@@ -84,9 +85,10 @@ const mirrorOne = async (app) => {
 
 const mirrorApp = async (app) => {
   const release = await api('storytold/' + app + '/releases/latest');
-  const version = release.tag_name.replace(/^v/, '');
-  const asset = release.assets.find((entry) => entry.name === app + '-web-' + version + '.zip');
-  if (!asset) throw new Error(app + ': release ' + release.tag_name + ' has no ' + app + '-web-' + version + '.zip');
+  const releaseVersion = release.tag_name.replace(/^v/, '');
+  const version = asVersion ?? releaseVersion;
+  const asset = release.assets.find((entry) => entry.name === app + '-web-' + releaseVersion + '.zip');
+  if (!asset) throw new Error(app + ': release ' + release.tag_name + ' has no ' + app + '-web-' + releaseVersion + '.zip');
   for (const old of readdirSync(zipDir)) if (old.startsWith(app + '-web-') && old !== asset.name) rmSync(join(zipDir, old), { force: true });
   const zip = join(zipDir, asset.name);
   if (!existsSync(zip) || statSync(zip).size !== asset.size) await download(asset.browser_download_url, zip);

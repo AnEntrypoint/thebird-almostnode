@@ -27,3 +27,17 @@ The first Pages run (f8345ea) failed after the mirror: the package verify counte
 Bundle load failure: inside the esbuild bundle the brotli decoder's default wasm URL resolved next to the bundle and returned 404. The loader now passes the wasm URL explicitly. Repeat failures on the test site came after that fix, with a rebuilt site and an older service-worker package held by the browser; a fresh profile on the live site passes. Not isolated further.
 
 Not witnessed: a real newer release published by an app (the switch was witnessed on a simulated one).
+## Switch path with the real mirror script under a higher version (2026-12-13)
+
+`scripts/mirror-craft.mjs --as-version 0.20.1` mirrors a release's real files under another version, as the site would look after an app publishes a newer release (the previous version's files leave the site, as in CI). Run on a built site with gridcraft 0.20.0, fresh browser profile, one browser:
+
+| Step | Result |
+|---|---|
+| Load, open | 0.20.0 active, renders GridCraft |
+| Mirror as 0.20.1, reload, load | switch offered: row "0.20.0 · 0.20.1 ready"; cache holds both versions |
+| Open while the offer is pending | the running build is 0.20.0, served from the cache although the site no longer has its files |
+| Click switch | row "0.20.1"; old version removed from the cache (only 0.20.1 left) |
+| Open | craft-live/gridcraft/0.20.1/index.html renders GridCraft |
+| Reload and load | cache-hit, no download |
+
+The files of 0.20.1 are the real 0.20.0 files, so this proves the path, not a build that differs.
