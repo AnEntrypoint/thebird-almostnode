@@ -95,10 +95,10 @@ const decode = (input) => {
   return fields;
 };
 
-const profileFor = (type) => {
+const profileFor = (type, profiles) => {
   const wanted = type ?? 'coder';
-  const profile = PROFILES[ALIASES[wanted] ?? wanted];
-  if (!profile) reject('unknown_subagent_type', `no profile named '${wanted}'. Profiles: ${Object.keys(PROFILES).join(', ')}`);
+  const profile = profiles[ALIASES[wanted] ?? wanted];
+  if (!profile) reject('unknown_subagent_type', `no profile named '${wanted}'. Profiles: ${Object.keys(profiles).join(', ')}`);
   return profile;
 };
 
@@ -111,7 +111,8 @@ const finalText = (messages) => {
 
 const nameFor = (executionId) => `agent-${String(executionId ?? Math.random().toString(36).slice(2)).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
 
-export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () => {} }) => {
+export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () => {}, profiles: extra = {} }) => {
+  const profiles = { ...PROFILES, ...extra };
   const agents = new Map();
 
   const build = (profile, model) => {
@@ -137,7 +138,7 @@ export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () =
   return {
     name: 'Agent',
     get description() {
-      return `${AGENT_DESCRIPTION}\n\nAgent types:\n${Object.values(PROFILES).map((profile) => `- ${profile.name}: ${profile.description}`).join('\n')}`;
+      return `${AGENT_DESCRIPTION}\n\nAgent types:\n${Object.values(profiles).map((profile) => `- ${profile.name}: ${profile.description}`).join('\n')}`;
     },
     inputSchema: INPUT_SCHEMA,
     idempotent: false,
@@ -151,7 +152,7 @@ export const createAgentTool = ({ host, rootTools, engineOptions, deliver = () =
         agent = agents.get(name);
         if (!agent) reject('unknown_agent', `no subagent named '${name}'.`);
       } else {
-        const profile = profileFor(fields.type);
+        const profile = profileFor(fields.type, profiles);
         name = nameFor(context.executionId);
         agent = { name, profile, engine: build(profile, fields.model) };
         agents.set(name, agent);

@@ -52,6 +52,15 @@ export async function buildPages(out = join(root, '_site')) {
   });
   writeFileSync(workerPath, worker.outputFiles[0].contents);
   rmSync(join(out, 'package.json'));
+  await build({
+    entryPoints: [join(root, 'web', 'gm-sdk.js')],
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    outfile: join(out, 'gm.min.js'),
+    minify: true,
+    legalComments: 'none',
+  });
   writeFileSync(join(out, 'index.html'), readFileSync(join(out, 'index.html'), 'utf8').replace('src="web/terminal.js"', 'src="web/terminal.bundle.js"').replace('</head>', '<meta name="thebird-static" content="pages"></head>'));
   writeFileSync(join(out, '.nojekyll'), '');
   writeFileSync(join(out, 'sw.js'), `export const BUILD = '${siteBuildId(out)}';\nimport './web/package-sw.js';\n`);

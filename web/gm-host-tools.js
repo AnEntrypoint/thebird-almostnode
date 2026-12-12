@@ -136,8 +136,8 @@ const thebirdGmTools = (host) => {
   ];
 };
 
-export const createGmHostTools = (host = {}) => {
-  const tools = [...createFileTools(host), createBashTool(host), createAskTool(host), ...thebirdGmTools(host)];
+export const createGmHostTools = (host = {}, extraTools = []) => {
+  const tools = [...createFileTools(host), createBashTool(host), createAskTool(host), ...thebirdGmTools(host), ...extraTools];
   tools.push(createRunCodeTool(host, () => tools));
   return tools;
 };

@@ -29,18 +29,17 @@ const engineOptions = (settings, tools, instructions, extra = {}) => {
   };
 };
 
-export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, interactive = true, permissionMode = 'yolo' } = {}) => {
+export const createGmSession = async ({ host, settings = gmSettings(), resume = null, onEvent = () => {}, tools, extraTools, profiles, store = createSessionStore(host), interactive = true, permissionMode = 'yolo' } = {}) => {
   resolveProvider(settings);
-  const store = createSessionStore(host);
   const record = resume === null ? null : resume === 'latest' ? await store.latest().then((entry) => (entry ? store.load(entry.id) : null)) : await store.load(resume);
-  const hostTools = tools ?? createGmHostTools(interactive ? host : { ...host, ask: undefined });
+  const hostTools = tools ?? createGmHostTools(interactive ? host : { ...host, ask: undefined }, extraTools);
   let current = { ...settings };
   let active = null;
   const deliver = (text) => {
     if (active) active.steer(text);
     else session.prompt(text).catch(() => {});
   };
-  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => providerOptions(current, model), deliver }));
+  if (!tools) hostTools.push(createAgentTool({ host, rootTools: () => hostTools, engineOptions: (model) => providerOptions(current, model), deliver, profiles }));
   let id = record?.id ?? store.newId();
   const freshInstructions = () => createInstructionContext({ fsOp: host?.fsOp, localState: host?.localState, interactive, permissionMode });
   let instructions = freshInstructions();
@@ -63,8 +62,7 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
     effort: () => current.effort,
     tools: () => hostTools,
     messageCount: () => engine.messages.length,
-    async prompt(text) {
-      const before = engine.messages.length;
+    async *stream(text) {
       publishGmStatus({ state: 'running', activity: 'thinking', model: modelLabel(engine.provider) });
       const turn = engine.prompt(text);
       active = turn;
@@ -73,9 +71,12 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
         for await (const event of turn) {
           if (event.type === 'tool_start') publishGmStatus({ activity: event.name });
           onEvent(event);
+          yield event;
         }
         const result = await turn.result;
-        onEvent({ type: 'turn_end', stopReason: result.stopReason, usage: result.usage });
+        const end = { type: 'turn_end', stopReason: result.stopReason, usage: result.usage };
+        onEvent(end);
+        yield end;
         if (result.stopReason === 'cancelled') failure = Object.assign(new Error('cancelled'), { cancelled: true });
         else if (result.stopReason === 'refused') failure = new Error('the model refused the request');
       } catch (error) {
@@ -86,6 +87,10 @@ export const createGmSession = async ({ host, settings = gmSettings(), resume = 
         await save().catch(() => {});
       }
       if (failure) throw failure;
+    },
+    async prompt(text) {
+      const before = engine.messages.length;
+      for await (const event of this.stream(text)) void event;
       return lastAssistantText(engine.messages.slice(before));
     },
     abort: () => active?.cancel(),

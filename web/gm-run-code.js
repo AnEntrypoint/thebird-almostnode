@@ -35,64 +35,36 @@ const hostVerbImpl = (host) => {
     if (typeof host.fsOp !== 'function') throw new Error('file access is not available on the thebird page yet');
     return host.fsOp(payload);
   };
-  const withPath = (name, run) => async (args) => {
-    const path = stringField(args, name);
-    if (path === null) return invalidField(name, 'a string');
+  const withFields = (names, run) => async (args) => {
+    for (const name of names) if (stringField(args, name) === null) return invalidField(name, 'a string');
     try {
-      return await run(path, args);
+      return await run(args);
     } catch (error) {
       return hostError(error);
     }
   };
+  const flags = (args, names) => Object.fromEntries(names.map((name) => [name, args[name] === true]));
   return {
     process_info: async () => {
       const snapshot = host.localState?.();
       return reply({ cwd: snapshot?.run?.cwd ?? '/workspace', argv: [], execPath: 'gm', pid: 1, platform: 'browser', version: '', release: '', homedir: '/workspace', tmpdir: '/tmp', tz: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '', parallelism: globalThis.navigator?.hardwareConcurrency ?? 1, env: {} });
     },
-    fs_exists: withPath('path', async (path) => reply({ exists: (await op({ op: 'stat', path })).exists })),
-    fs_stat: withPath('path', async (path) => {
+    fs_exists: withFields(['path'], async ({ path }) => reply({ exists: (await op({ op: 'stat', path })).exists })),
+    fs_stat: withFields(['path'], async ({ path }) => {
       const info = await op({ op: 'stat', path });
       if (!info.exists) return { ok: false, code: 'ENOENT', error: `ENOENT: no such file or directory: ${info.path}` };
       return reply({ type: info.type, size: info.size, mode: info.mode, mtimeMs: info.mtimeMs });
     }),
-    fs_read: withPath('path', async (path) => reply({ base64: (await op({ op: 'readBase64', path })).base64 })),
-    fs_write: withPath('path', async (path, args) => {
-      if (typeof args.base64 !== 'string') return invalidField('base64', 'a string');
-      await op({ op: 'write', path, base64: args.base64, append: args.append === true });
-      return reply({});
-    }),
-    fs_readdir: withPath('path', async (path) => {
+    fs_read: withFields(['path'], async ({ path }) => reply({ base64: (await op({ op: 'readBase64', path })).base64 })),
+    fs_write: withFields(['path', 'base64'], async ({ path, base64, ...rest }) => reply(void (await op({ op: 'write', path, base64, ...flags(rest, ['append']) })))),
+    fs_readdir: withFields(['path'], async ({ path }) => {
       const listing = await op({ op: 'list', path });
       return reply({ entries: listing.entries.map((entry, index) => ({ name: entry.replace(/\/$/, ''), type: listing.kinds[index] })) });
     }),
-    fs_mkdir: withPath('path', async (path, args) => {
-      await op({ op: 'mkdir', path, recursive: args.recursive === true });
-      return reply({});
-    }),
-    fs_remove: withPath('path', async (path, args) => {
-      await op({ op: 'remove', path, recursive: args.recursive === true, force: args.force === true });
-      return reply({});
-    }),
-    fs_rename: async (args) => {
-      if (stringField(args, 'from') === null) return invalidField('from', 'a string');
-      if (stringField(args, 'to') === null) return invalidField('to', 'a string');
-      try {
-        await op({ op: 'rename', from: args.from, to: args.to });
-        return reply({});
-      } catch (error) {
-        return hostError(error);
-      }
-    },
-    fs_copy: async (args) => {
-      if (stringField(args, 'from') === null) return invalidField('from', 'a string');
-      if (stringField(args, 'to') === null) return invalidField('to', 'a string');
-      try {
-        await op({ op: 'copy', from: args.from, to: args.to, recursive: args.recursive === true });
-        return reply({});
-      } catch (error) {
-        return hostError(error);
-      }
-    },
+    fs_mkdir: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'mkdir', path, ...flags(rest, ['recursive']) })))),
+    fs_remove: withFields(['path'], async ({ path, ...rest }) => reply(void (await op({ op: 'remove', path, ...flags(rest, ['recursive', 'force']) })))),
+    fs_rename: withFields(['from', 'to'], async ({ from, to }) => reply(void (await op({ op: 'rename', from, to })))),
+    fs_copy: withFields(['from', 'to'], async ({ from, to, ...rest }) => reply(void (await op({ op: 'copy', from, to, ...flags(rest, ['recursive']) })))),
   };
 };
 
