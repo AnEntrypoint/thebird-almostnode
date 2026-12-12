@@ -59,3 +59,13 @@ test('the agent tool lists interfaces and reports errors as data', async () => {
   assert.equal(JSON.parse(await tool.execute({ action: 'list' })).interfaces[0].id, 'craft:wordcraft');
   assert.match(JSON.parse(await tool.execute({ action: 'close', id: 'x' })).error, /cannot close/);
 });
+test('an embedded page stays quiet toward its host', () => {
+  const sent = [];
+  globalThis.THEBIRD_EMBED = 'term';
+  globalThis.parent = { postMessage: (m) => sent.push(m) };
+  const bridge = createDesktopBridge();
+  bridge.register('term:primary', { kind: 'terminal' });
+  delete globalThis.THEBIRD_EMBED;
+  delete globalThis.parent;
+  assert.deepEqual(sent, []);
+});

@@ -22,6 +22,10 @@ Post `{ thebirdDesktop: 1, replyTo, op, id?, ... }` to the page window; the repl
 - `op: 'open', id` shows the tile (or switches to the terminal tab); `'focus'` shows it and activates its tab; `'close'` hides it. The last terminal cannot be closed (error reply).
 - `op: 'notify', title, body, level` echoes a notification event.
 
+## Windows
+
+Each registration has a `url` to load as a window; see docs/desktop-windows.md.
+
 ## Agent tool
 
 `thebird_desktop` with action `list`, `open`, `focus`, `close`, `notify`: the same commands, so the agent can open a widget it just wrote.

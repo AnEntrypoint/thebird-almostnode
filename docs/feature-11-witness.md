@@ -31,3 +31,6 @@ A scripted provider (local) turns `call <tool> <json>` into a tool call, so the 
 ## web-xfce
 
 The web-xfce repo already reads this protocol (web/js/backend-bridge.mjs: `thebirdDesktop: 1`, `notify`, `interface.registered`, `interface.updated`, `interface.removed`) and has its own hosted craft-live witness (test/craft-live-hosted.test.mjs). The message shapes match; I did not run web-xfce against this build.
+## Windows (local relay)
+
+`/?embed=panel:demo` showed only the panel (774x431 at 4,4) with the tab bar, side panel and settings hidden, and its srcdoc held the edited content; `/?embed=term` showed only the terminal, hid the same chrome and ran `echo embed-ok`. Contract: docs/desktop-windows.md.

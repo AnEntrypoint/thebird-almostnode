@@ -43,6 +43,16 @@ restoreGm();
 mountSettings(document);
 
 const params = new URLSearchParams(location.search);
+const embed = params.get('embed');
+if (embed) {
+  globalThis.THEBIRD_EMBED = embed;
+  document.documentElement.dataset.embed = embed.startsWith('panel:') ? 'panel' : 'term';
+  if (embed.startsWith('panel:')) {
+    const only = document.createElement('style');
+    only.textContent = '#terminal, .term-box, .thebird-panel:not([data-panel="' + CSS.escape(embed.slice(6)) + '"]) { display: none !important }';
+    document.head.append(only);
+  }
+}
 
 const TABS_KEY = 'thebird.tabs';
 const readJson = (text, fallback) => {
@@ -280,7 +290,7 @@ const attach = (session, box, key) => {
   button.dataset.tileHandle = box.dataset.tile;
   tabBar.insertBefore(button, newTab);
   tabs.push({ key, session, box, button, closed: false });
-  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent });
+  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent, url: new URL('?embed=term', document.baseURI).href });
   return index;
 };
 

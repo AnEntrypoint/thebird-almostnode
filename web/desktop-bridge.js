@@ -5,6 +5,7 @@ const CHANNEL = 'thebird-desktop';
 const OPENED = { open: 'window.opened', focus: 'window.focused', close: 'window.closed' };
 
 const defaultPost = (message) => {
+  if (globalThis.THEBIRD_EMBED) return;
   for (const target of new Set([globalThis.parent, globalThis.opener])) {
     if (target && target !== globalThis) target.postMessage(message, '*');
   }
