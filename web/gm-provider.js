@@ -123,7 +123,9 @@ const effortOf = (effort) => (effort && effort !== 'default' ? effort : null);
 export const requestBody = ({ provider, system, messages, tools, effort }) => {
   if (provider.protocol === 'anthropic-messages') {
     const limit = provider.models[provider.model]?.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
-    return { model: provider.model, max_tokens: limit, system, messages: anthropicMessages(messages), ...(tools.length ? { tools: toolsOf(tools, provider.protocol) } : {}), stream: true };
+    const cached = (block) => ({ ...block, cache_control: { type: 'ephemeral' } });
+    const described = toolsOf(tools, provider.protocol);
+    return { model: provider.model, max_tokens: limit, system: system ? [cached({ type: 'text', text: system })] : system, messages: anthropicMessages(messages), ...(described.length ? { tools: [...described.slice(0, -1), cached(described.at(-1))] } : {}), stream: true };
   }
   const level = effortOf(effort);
   return {

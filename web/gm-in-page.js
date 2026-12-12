@@ -1,6 +1,7 @@
 import { page } from './page-link.js';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from './shims/fs.js';
 
-const USAGE = 'usage: gm | gm -c | gm -p <prompt> | gm ask <prompt> | gm sessions | gm --version | gm --help | gm check';
+const USAGE = 'usage: gm | gm -c | gm -p <prompt> | gm ask <prompt> | gm sessions | gm panel list|new <name>|rm <name> | gm --version | gm --help | gm check';
 const HELP = `${USAGE}\n\ngm is a coding agent that runs libfx's engine surface (createGmEngine, sessions, turns, tools) in the page, with read_file, write_file, edit_file, glob_files, grep_files, Bash and run_code tools over the /workspace files. gm opens an interactive session; gm -p <prompt> runs one prompt and prints the answer; gm -c continues the latest session; gm --resume <id> continues a named one. Set window.THEBIRD_GM to { apiKey, model, provider, baseUrl } (or save them in Settings) first; the default is AI Gateway, and baseUrl (with provider and an optional protocol of openai-chat-completions or anthropic-messages) points gm at a custom provider. The key stays in this page and is never written to /workspace.`;
 
 const configOf = () => {
@@ -19,10 +20,25 @@ const flagValue = (argv, names) => {
   return index === -1 ? null : argv[index + 1] ?? null;
 };
 
+const PANELS = '/workspace/panels';
+
+const panelCommand = ([action, name]) => {
+  const dir = `${PANELS}/${name}`;
+  if (action === 'list') return `${(existsSync(PANELS) ? readdirSync(PANELS).filter((entry) => existsSync(`${PANELS}/${entry}/index.html`)) : []).join('\n')}\n`;
+  if (!/^[A-Za-z0-9._-]+$/.test(name ?? '')) throw new Error('usage: gm panel list | gm panel new <name> | gm panel rm <name>');
+  if (action === 'rm') return rmSync(dir, { recursive: true, force: true }) ?? `removed ${name}\n`;
+  if (action !== 'new') throw new Error('usage: gm panel list | gm panel new <name> | gm panel rm <name>');
+  if (existsSync(dir)) throw new Error(`panel ${name} already exists`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(`${dir}/index.html`, `<h1>${name}</h1>\n`);
+  return `created ${dir}/index.html\n`;
+};
+
 export async function gmBuiltin(argv, { signal, stdin } = {}) {
   const [command, ...rest] = argv;
   if (command === '--version' || command === '-v' || command === 'version') return 'gm (in-page engine, libfx surface)';
   if (command === '--help' || command === '-h' || command === 'help') return HELP;
+  if (command === 'panel') return panelCommand(rest);
   if (command === 'check') return askPage({ action: 'check' }, signal);
   if (command === 'sessions' || command === '--sessions') return askPage({ action: 'sessions' }, signal);
   const printIndex = argv.findIndex((arg) => arg === '-p' || arg === '--print' || arg === 'ask');

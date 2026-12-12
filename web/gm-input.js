@@ -1084,6 +1084,24 @@ class Editor {
     this.cols = cols;
   }
 
+  setFiles(files) {
+    this.files = files;
+  }
+
+  completeFile(out) {
+    const before = this.text.slice(0, this.cursor);
+    const token = /(^|\s)@([^\s]*)$/.exec(before);
+    if (!token) return false;
+    const again = this.pick && this.pick.inserted === token[2];
+    const partial = again ? this.pick.partial : token[2];
+    const hits = (this.files ?? []).filter((file) => file.includes(partial)).sort((a, b) => Number(b.startsWith(partial)) - Number(a.startsWith(partial)) || a.length - b.length);
+    if (!hits.length) return false;
+    const index = again ? (this.pick.index + 1) % hits.length : 0;
+    this.replace(this.cursor - token[2].length, this.cursor, hits[index]);
+    this.pick = { partial, index, inserted: hits[index] };
+    return true;
+  }
+
   setText(text) {
     this.reset();
     this.text = text;
@@ -1486,6 +1504,7 @@ class Editor {
   }
 
   tab(out) {
+    if (this.completeFile(out)) return;
     const bare = this.text.trim();
     if (this.cursor === this.text.length && bare === '/model') {
       out.push({ type: 'open-model-picker' });
@@ -1698,6 +1717,7 @@ export function createEditor(options = {}) {
     setBusy: (busy) => editor.setBusy(busy),
     setQueued: (count) => editor.setQueued(count),
     setText: (text) => editor.setText(text),
+    setFiles: (files) => editor.setFiles(files),
     resize: (cols) => editor.resize(cols),
   };
 }

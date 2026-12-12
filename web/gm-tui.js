@@ -7,6 +7,7 @@ import { gmSettings, modelLabel } from './gm-provider.js';
 import { createHandlers } from './gm-tui-commands.js';
 import { publishGmStatus } from './gm-status.js';
 import { createTranscript } from './gm-transcript.js';
+import { expandFileRefs, workspaceFiles } from './gm-refs.js';
 
 const HISTORY_KEY = 'thebird.gm.history';
 const HISTORY_LIMIT = 500;
@@ -60,6 +61,8 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
   const transcript = createTranscript({ write, cols });
   const editor = createEditor({ history: loadHistory(), cols });
   const startedTools = new Map();
+
+  const refreshFiles = () => workspaceFiles(host.fsOp).then((files) => editor.setFiles(files), () => {});
 
   const eraseCode = () => (frame ? `\r${frame.cursorRow ? `\x1b[${frame.cursorRow}A` : ''}\x1b[J` : '');
 
@@ -152,13 +155,14 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
     transcript.userMessage(text);
     transcript.thinking();
     try {
-      await session.prompt(text);
+      await session.prompt(await expandFileRefs(text, host.fsOp));
     } catch (error) {
       if (error?.cancelled) transcript.cancelled();
       else transcript.error(messageOf(error));
     }
     running = false;
     editor.setBusy(false);
+    refreshFiles();
     transcript.finish();
     paint();
   };
@@ -211,6 +215,7 @@ export async function runGmTui(term, { settings = gmSettings(), resume = null, i
     transcript.finish();
     return 1;
   }
+  refreshFiles();
   active = { feed, resize };
   publishGmStatus({ cols: term.cols, rows: term.rows, exitCode: null });
   write('\x1b[?2004h');
