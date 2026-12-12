@@ -13,7 +13,7 @@ test('the inventory has a row for each of the 13 features', () => {
 
 test('every row names a status, a location or gap, and a witness or gap', () => {
   for (const [n, , status, where, witness] of rows) {
-    assert.match(status, /^(has \(code\)|partial|gap)$/, `row ${n} status`);
+    assert.match(status, /^(witnessed|has \(code\)|partial|gap)$/, `row ${n} status`);
     assert.ok(where.length > 0, `row ${n} location`);
     assert.ok(witness.length > 0, `row ${n} witness or gap`);
   }
