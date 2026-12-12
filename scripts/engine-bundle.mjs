@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESBUILD_VERSION, loadEsbuild } from './esbuild-pin.mjs';
+import { enginePatches } from './engine-pin/engine-patches.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pinDir = join(root, 'scripts', 'engine-pin');
@@ -15,7 +16,7 @@ export const BUNDLES = {
     entry: 'almostnode-entry.js',
     out: join(root, 'web', 'vendor', 'almostnode'),
     file: 'almostnode.js',
-    packages: ['almostnode', 'just-bash'],
+    packages: ['almostnode', 'just-bash', 'readable-stream'],
     generator: 'scripts/vendor-almostnode.mjs',
   },
 
@@ -40,6 +41,7 @@ const lockedPackage = (lock, name) => {
 const alias = (work) => ({
   'node:zlib': join(work, 'zlib-shim.js'),
   'almostnode-src': join(work, 'node_modules', 'almostnode', 'src'),
+  'thebird-esm-transform': join(work, 'esm-to-cjs.js'),
 });
 
 const forbidden = /\bfrom\s*["']node:(?!zlib)|\brequire\(["'](?:node:)?(?:fs|child_process|net|tls|os)["']\)/;
@@ -50,7 +52,7 @@ export async function buildBundle(name) {
   const esbuild = await loadEsbuild();
   const work = mkdtempSync(join(tmpdir(), `thebird-${name}-vendor-`));
   try {
-    for (const file of ['package.json', 'package-lock.json', 'zlib-shim.js', spec.entry]) cpSync(join(pinDir, file), join(work, file));
+    for (const file of ['package.json', 'package-lock.json', 'zlib-shim.js', 'esm-to-cjs.js', 'rs-process.js', 'rs-buffer.js', spec.entry]) cpSync(join(pinDir, file), join(work, file));
     execFileSync(npm, ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: work, stdio: 'inherit' });
     mkdirSync(spec.out, { recursive: true });
     const bundle = join(spec.out, spec.file);
@@ -66,6 +68,7 @@ export async function buildBundle(name) {
       legalComments: 'none',
       sourcemap: false,
       alias: alias(work),
+      plugins: name === 'almostnode' ? [enginePatches(work)] : [],
       loader: { '.ts': 'ts' },
       logLevel: 'error',
     });

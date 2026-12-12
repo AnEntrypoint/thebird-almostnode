@@ -5,6 +5,7 @@
   "dependencies": {
     "almostnode": "0.2.14",
     "just-bash": "2.14.5",
+    "readable-stream": "4.7.0",
     "sql.js": "1.17.0"
   },
   "overrides": {

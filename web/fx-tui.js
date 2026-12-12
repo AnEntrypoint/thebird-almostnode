@@ -215,6 +215,7 @@ export async function runFxTui(term, { settings = fxSettings(), resume = null, i
     editor.setBusy(true);
     publishFxStatus({ state: 'running', activity: 'thinking' });
     transcript.userMessage(text);
+    transcript.thinking();
     try {
       await session.prompt(text);
     } catch (error) {

@@ -1,4 +1,3 @@
-const PAGE_DEADLINE_MS = 900000;
 let send = null;
 let nextId = 1;
 const waiting = new Map();
@@ -7,16 +6,16 @@ export const connectPage = (sink) => {
   send = sink;
 };
 
-export const requestPage = (payload, { timeoutMs = PAGE_DEADLINE_MS, signal } = {}) => new Promise((resolve, reject) => {
+export const requestPage = (payload, { timeoutMs, signal } = {}) => new Promise((resolve, reject) => {
   if (!send) {
     reject(new Error('the page is not connected'));
     return;
   }
   const id = nextId++;
-  const timer = setTimeout(() => {
+  const timer = timeoutMs ? setTimeout(() => {
     waiting.delete(id);
     reject(new Error(`${payload?.name ?? 'request'} did not answer within ${Math.round(timeoutMs / 1000)} s; it may still be running`));
-  }, timeoutMs);
+  }, Math.min(timeoutMs, 2147483647)) : null;
   const onAbort = () => {
     if (!waiting.has(id)) return;
     waiting.delete(id);

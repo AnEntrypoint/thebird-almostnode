@@ -2,16 +2,24 @@ const STORE = 'thebird.fx';
 const FIELDS = [
   { name: 'apiKey', label: 'API key', type: 'password' },
   { name: 'model', label: 'Model', type: 'text' },
-  { name: 'provider', label: 'Provider (anthropic, openai, openrouter, ...)', type: 'text' },
-  { name: 'baseUrl', label: 'Base URL (OpenAI-compatible, optional)', type: 'url' },
+  { name: 'provider', label: 'Provider name (optional label)', type: 'text' },
+  { name: 'baseUrl', label: 'Base URL (required, OpenAI-compatible, e.g. https://api.example.com/v1)', type: 'url' },
 ];
+
+const URL_LIKE = /^https?:\/\//i;
+
+const normalize = ({ gatewayChatUrl, ...rest }) => {
+  const baseUrl = [rest.baseUrl, gatewayChatUrl, rest.provider].find((value) => typeof value === 'string' && URL_LIKE.test(value));
+  if (!baseUrl) return rest;
+  const { provider, ...others } = rest;
+  return { ...others, ...(typeof provider === 'string' && !URL_LIKE.test(provider) ? { provider } : {}), baseUrl };
+};
 
 const readStored = () => {
   try {
     const value = JSON.parse(localStorage.getItem(STORE) ?? '{}');
     if (!value || typeof value !== 'object') return {};
-    const { gatewayChatUrl, ...rest } = value;
-    return gatewayChatUrl && !rest.baseUrl ? { ...rest, baseUrl: gatewayChatUrl } : rest;
+    return normalize(value);
   } catch {
     return {};
   }
@@ -23,12 +31,12 @@ export const maskKey = (key) => (typeof key === 'string' && key ? '\u2022'.repea
 
 export const applyFx = (patch) => {
   const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
-  const stored = { ...readStored(), ...patch };
+  const stored = normalize({ ...readStored(), ...patch });
   for (const field of FIELDS) if (!stored[field.name]) delete stored[field.name];
   localStorage.setItem(STORE, JSON.stringify(stored));
   const next = Object.fromEntries(FIELDS.map((field) => [
     field.name,
-    field.name in patch ? String(patch[field.name] ?? '') : (stored[field.name] ?? current[field.name] ?? ''),
+    field.name in patch ? String(stored[field.name] ?? '') : (stored[field.name] ?? current[field.name] ?? ''),
   ]));
   globalThis.THEBIRD_FX = { ...current, ...next };
   return globalThis.THEBIRD_FX;

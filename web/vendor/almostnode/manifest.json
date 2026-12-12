@@ -5,8 +5,8 @@
   },
   "bundle": {
     "name": "almostnode.js",
-    "bytes": 1484019,
-    "sha256": "358c357a5a15050f45eafcac44fc4b813fff569d9cc04f2d99ca7b0e2ec9e600"
+    "bytes": 1599778,
+    "sha256": "bffa9a2aac8a050a38ad3796b6b1b14f161514bc4fb25692850df52e03f03db5"
   },
   "packages": [
     {
@@ -20,6 +20,12 @@
       "version": "2.14.5",
       "integrity": "sha512-MCBGnRlDeZ/MM7mcw+ZuSGFMBsggajrmKz6e/hrOAN7syvVZkjiY+Vh2wyCwN/CdcnAX5SxbiQB51n5nrQuX+g==",
       "license": "Apache-2.0"
+    },
+    {
+      "name": "readable-stream",
+      "version": "4.7.0",
+      "integrity": "sha512-oIGGmcpTLwPga8Bn6/Z75SVaH1z5dUut2ibSyAMVhmUggWpmDn2dapB0n7f8nwaSiRtepAsfJyfXIO5DCVAODg==",
+      "license": "MIT"
     }
   ]
 }

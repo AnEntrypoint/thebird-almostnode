@@ -166,6 +166,7 @@ export const createTranscript = ({ write, cols = 80, light = false }) => {
     userMessage: (text) => block('user_turn', formatUserBlock(String(text ?? ''), { cols: width, light })),
     assistantDelta,
     assistantEnd: endAssistant,
+    thinking: showThinking,
     reasoningDelta: (text) => {
       if (typeof text === 'string' && text !== '') showThinking();
     },

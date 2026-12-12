@@ -1,7 +1,5 @@
 import { decodeArgs, failure } from './fx-tool-args.js';
 
-const DEFAULT_DEADLINE_MS = 120000;
-const MAX_DEADLINE_MS = 3600000;
 const MAX_CONSOLE_LINES = 200;
 const MAX_CONSOLE_LINE_BYTES = 512;
 const MAX_CONSOLE_BYTES = 8192;
@@ -136,11 +134,11 @@ const decodeRunCode = (input) => {
   const format = args.raw('format') ?? 'cjs';
   if (typeof format !== 'string') failure('run_code field "format" must be a string');
   if (format !== 'cjs' && format !== 'esm') failure('run_code field "format" must be cjs or esm');
-  let deadline = DEFAULT_DEADLINE_MS;
+  let deadline = null;
   if (args.raw('deadline_ms') !== undefined && args.raw('deadline_ms') !== null) {
     deadline = args.raw('deadline_ms');
     if (!Number.isInteger(deadline)) failure('run_code field "deadline_ms" must be an integer');
-    if (deadline < 1 || deadline > MAX_DEADLINE_MS) failure('run_code field "deadline_ms" must be between 1 and 3600000');
+    if (deadline < 1) failure('run_code field "deadline_ms" must be a positive number of milliseconds');
   }
   return { body, format, deadline };
 };
@@ -160,7 +158,7 @@ export const createRunCodeTool = (host, siblings) => {
       properties: {
         body: { type: 'string', description: 'Function body; the value it returns is the result.' },
         format: { type: 'string', description: 'cjs (default) or esm, which allows import statements at the top.' },
-        deadline_ms: { type: 'integer', description: 'Wall-clock budget for the whole body, verb calls included. Default 120000.' },
+        deadline_ms: { type: 'integer', description: 'Optional wall-clock budget for the whole body, verb calls included. Without it the body runs until it finishes.' },
       },
       required: ['body'],
       additionalProperties: false,
@@ -174,7 +172,7 @@ export const createRunCodeTool = (host, siblings) => {
       const sink = consoleSink();
       const started = performance.now();
       let calls = 0;
-      let remaining = () => deadline - (performance.now() - started);
+      let remaining = () => (deadline === null ? Infinity : deadline - (performance.now() - started));
       const deadlineMessage = `the body passed its JavaScript deadline of ${deadline} ms`;
       const callTool = async (tool, args) => {
         if (remaining() <= 0) throw new Error('the body passed its JavaScript deadline before this call');
@@ -223,9 +221,9 @@ export const createRunCodeTool = (host, siblings) => {
         const fn = new AsyncFunction('fx', 'console', 'require', `${body}\n`);
         const value = await Promise.race([
           fn(fx, sink.api, requireFx),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error(deadlineMessage)), deadline);
-          }),
+          ...(deadline === null ? [] : [new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(deadlineMessage)), Math.min(deadline, 2147483647));
+          })]),
         ]);
         outcome = { ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value) ?? 'null') };
       } catch (error) {
