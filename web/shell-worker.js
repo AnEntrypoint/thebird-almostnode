@@ -5,9 +5,9 @@ import { createShell } from './bash-shell.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
-import { fsOp } from './fx-fs-ops.js';
+import { fsOp } from './gm-fs-ops.js';
 import { page } from './page-link.js';
-import { runCodeOnEngine } from './fx-code-runner.js';
+import { runCodeOnEngine } from './gm-code-runner.js';
 
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
@@ -60,8 +60,8 @@ try {
     }
   };
   Object.assign(page.table, {
-    run: serial(flushed(async (command, fx) => {
-      globalThis.THEBIRD_FX = fx;
+    run: serial(flushed(async (command, gm) => {
+      globalThis.THEBIRD_GM = gm;
       return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
     })),
     complete: serial(flushed((prefix, { command = false } = {}) => (command ? shell.commands().filter((name) => name.startsWith(prefix)) : completions(prefix, shell.cwd())))),

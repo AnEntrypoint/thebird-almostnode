@@ -21,22 +21,22 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
-import { feedFxTui, resizeFxTui, runFxTui } from './fx-tui.js';
+import { feedGmTui, resizeGmTui, runGmTui } from './gm-tui.js';
 import './webserver-autostart.js';
-import { createFxHost } from './fx-host.js';
-import { handleFxRequest } from './fx-page.js';
-import { createPageAsk } from './fx-ask.js';
-import { THEBIRD_FX_CAPABILITIES, THEBIRD_FX_SYSTEM_PROMPT, assertNoHostRefusal } from './fx-capabilities.js';
-import { createFxHostTools } from './fx-host-tools.js';
+import { createGmHost } from './gm-host.js';
+import { handleGmRequest } from './gm-page.js';
+import { createPageAsk } from './gm-ask.js';
+import { THEBIRD_GM_CAPABILITIES, THEBIRD_GM_SYSTEM_PROMPT, assertNoHostRefusal } from './gm-capabilities.js';
+import { createGmHostTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
 import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
-import { fxSettings } from './fx-provider.js';
-import { mountSettings, restoreFx } from './settings-panel.js';
+import { gmSettings } from './gm-provider.js';
+import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
-restoreFx();
+restoreGm();
 mountSettings(document);
 
 const params = new URLSearchParams(location.search);
@@ -72,28 +72,28 @@ const mountSession = ({ box, primary }) => {
 
   const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
   const client = observed.client;
-  const fxHost = createFxHost({
+  const gmHost = createGmHost({
     client,
     ask: createPageAsk(),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
-  const fxTools = createFxHostTools(fxHost);
+  const gmTools = createGmHostTools(gmHost);
   client.serve({
     request(payload) {
-      if (payload.name === 'fx') return handleFxRequest(payload, fxHost, { signal: this.signal });
+      if (payload.name === 'gm') return handleGmRequest(payload, gmHost, { signal: this.signal });
       throw new Error(`the page does not handle ${payload.name}`);
     },
   });
   if (primary) {
-    globalThis.THEBIRD_FX_CAPABILITIES = THEBIRD_FX_CAPABILITIES;
-    globalThis.THEBIRD_FX_SYSTEM_PROMPT = THEBIRD_FX_SYSTEM_PROMPT;
-    globalThis.THEBIRD_FX_TOOLS = fxTools;
-    globalThis.THEBIRD_FX_HOST = fxHost;
+    globalThis.THEBIRD_GM_CAPABILITIES = THEBIRD_GM_CAPABILITIES;
+    globalThis.THEBIRD_GM_SYSTEM_PROMPT = THEBIRD_GM_SYSTEM_PROMPT;
+    globalThis.THEBIRD_GM_TOOLS = gmTools;
+    globalThis.THEBIRD_GM_HOST = gmHost;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
-    document.body.dataset.fxTools = 'wired';
-    document.body.dataset.fxPrompt = 'normal-computer';
-    document.body.dataset.fxRefusals = assertNoHostRefusal(THEBIRD_FX_SYSTEM_PROMPT).length ? 'present' : 'none';
+    document.body.dataset.gmTools = 'wired';
+    document.body.dataset.gmPrompt = 'normal-computer';
+    document.body.dataset.gmRefusals = assertNoHostRefusal(THEBIRD_GM_SYSTEM_PROMPT).length ? 'present' : 'none';
     navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
     globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
     client.serve({ feature: async (payload) => plainValue(await applyFeatureRequest(payload)) });
@@ -120,14 +120,14 @@ const mountSession = ({ box, primary }) => {
   });
 
   let takingOver = false;
-  client.serve({ takeover: async ({ fx, resume, initial }) => {
+  client.serve({ takeover: async ({ gm, resume, initial }) => {
     takingOver = true;
-    if (primary) document.body.dataset.tui = 'fx';
+    if (primary) document.body.dataset.tui = 'gm';
     let code = 0;
     try {
-      code = await runFxTui(term, { settings: fxSettings(fx), resume, initial }, fxHost);
+      code = await runGmTui(term, { settings: gmSettings(gm), resume, initial }, gmHost);
     } catch (error) {
-      term.write('fx: ' + error.message + '\r\n');
+      term.write('gm: ' + error.message + '\r\n');
       code = 1;
     }
     takingOver = false;
@@ -136,11 +136,11 @@ const mountSession = ({ box, primary }) => {
   } });
   term.onData((data) => {
     if (!takingOver) pty.onData(data);
-    else feedFxTui(data);
+    else feedGmTui(data);
   });
   term.onResize(({ cols, rows }) => {
     pty.resize(cols);
-    resizeFxTui(cols, rows);
+    resizeGmTui(cols, rows);
   });
   new ResizeObserver(() => fit.fit()).observe(box);
   box.addEventListener('paste', (event) => {

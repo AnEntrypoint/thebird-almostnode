@@ -1,7 +1,7 @@
 const NONE = { type: 'object', properties: {}, additionalProperties: false };
 const DEFAULT_LINES = 60;
 const MAX_LINES = 500;
-const SNAPSHOT_KEYS = ['pane', 'run', 'fx'];
+const SNAPSHOT_KEYS = ['pane', 'run', 'gm'];
 
 const reply = (id, result) => ({ jsonrpc: '2.0', id, result });
 const fault = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
@@ -53,11 +53,11 @@ export const thebirdHub = ({ ports, now = Date.now, staleMs = 5000 }) => {
       },
     },
     thebird_run: {
-      description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and fx status (read-only).',
+      description: 'Read the latest run snapshot: busy state, current command, cwd, last exit code, engine states and gm status (read-only).',
       run() {
         if (latest === null) return { updatedAt: null, current: false, stale: true, ageMs: null };
         const base = { ...(latest.run ?? {}), updatedAt: latest.updatedAt, ...fresh() };
-        return latest.fx === undefined ? base : { ...base, fx: latest.fx };
+        return latest.gm === undefined ? base : { ...base, gm: latest.gm };
       },
     },
     thebird_ports: {

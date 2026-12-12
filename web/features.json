@@ -5,27 +5,27 @@
   "requests": [
     {
       "op": "register",
-      "id": "fx-visible-demo",
-      "source": "fx",
+      "id": "gm-visible-demo",
+      "source": "gm",
       "spec": {
-        "title": "fx-programmed feature",
+        "title": "gm-programmed feature",
         "description": "Registered through the feature bridge and visible in a normal browser.",
         "status": "feature bridge active",
         "body": [
           {
             "type": "p",
-            "text": "This card is programmed by fx."
+            "text": "This card is programmed by gm."
           },
           {
             "type": "button",
-            "id": "fx-demo-button",
+            "id": "gm-demo-button",
             "label": "Feature ready"
           },
           {
             "type": "canvas",
             "width": 180,
             "height": 48,
-            "text": "fx canvas"
+            "text": "gm canvas"
           }
         ]
       }
@@ -64,10 +64,10 @@
     },
     {
       "op": "register",
-      "id": "fx-normal-computer-prompt",
+      "id": "gm-normal-computer-prompt",
       "source": "system",
       "spec": {
-        "title": "fx works on a normal computer",
+        "title": "gm works on a normal computer",
         "description": "Bash, node, npm, qjs, /workspace files, MCP/webserver routes, fetch and EventSource are available in-session.",
         "status": "terminal tools are available",
         "body": [

@@ -2,14 +2,14 @@ import { link } from './rpc.js';
 
 const CANCEL_GRACE_MS = 1500;
 
-const fxConfig = () => {
-  const value = globalThis.THEBIRD_FX;
+const gmConfig = () => {
+  const value = globalThis.THEBIRD_GM;
   if (!value || typeof value !== 'object') return undefined;
   return { apiKey: value.apiKey, model: value.model, baseUrl: value.baseUrl, api: value.api, provider: value.provider };
 };
 
 const journal = (entry) => {
-  const list = (globalThis.THEBIRD_FX_JOURNAL ??= []);
+  const list = (globalThis.THEBIRD_GM_JOURNAL ??= []);
   list.push(entry);
   if (list.length > 500) list.splice(0, list.length - 500);
 };
@@ -77,7 +77,7 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     ready,
     serve: (handlers) => Object.assign(table, handlers),
     run(command) {
-      const running = peer.run(command, fxConfig());
+      const running = peer.run(command, gmConfig());
       runId = running.id;
       running.then(() => runId === running.id && settleRun(), () => {});
       return running;

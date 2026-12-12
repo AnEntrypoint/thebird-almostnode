@@ -1,4 +1,4 @@
-const STORE = 'thebird.fx';
+const STORE = 'thebird.gm';
 const FIELDS = [
   { name: 'apiKey', label: 'API key', type: 'password' },
   { name: 'model', label: 'Model', type: 'text' },
@@ -17,7 +17,7 @@ const normalize = ({ gatewayChatUrl, ...rest }) => {
 
 const readStored = () => {
   try {
-    const value = JSON.parse(localStorage.getItem(STORE) ?? '{}');
+    const value = JSON.parse(localStorage.getItem(STORE) ?? localStorage.getItem('thebird.fx') ?? '{}');
     if (!value || typeof value !== 'object') return {};
     return normalize(value);
   } catch {
@@ -25,12 +25,12 @@ const readStored = () => {
   }
 };
 
-const liveFx = () => ({ ...readStored(), ...(globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {}) });
+const liveGm = () => ({ ...readStored(), ...(globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? globalThis.THEBIRD_GM : {}) });
 
 export const maskKey = (key) => (typeof key === 'string' && key ? '\u2022'.repeat(Math.max(0, key.length - 4)) + key.slice(-4) : 'not set');
 
-export const applyFx = (patch) => {
-  const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
+export const applyGm = (patch) => {
+  const current = globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? globalThis.THEBIRD_GM : {};
   const stored = normalize({ ...readStored(), ...patch });
   for (const field of FIELDS) if (!stored[field.name]) delete stored[field.name];
   localStorage.setItem(STORE, JSON.stringify(stored));
@@ -38,14 +38,14 @@ export const applyFx = (patch) => {
     field.name,
     field.name in patch ? String(stored[field.name] ?? '') : (stored[field.name] ?? current[field.name] ?? ''),
   ]));
-  globalThis.THEBIRD_FX = { ...current, ...next };
-  return globalThis.THEBIRD_FX;
+  globalThis.THEBIRD_GM = { ...current, ...next };
+  return globalThis.THEBIRD_GM;
 };
 
-export const restoreFx = () => {
-  const current = globalThis.THEBIRD_FX && typeof globalThis.THEBIRD_FX === 'object' ? globalThis.THEBIRD_FX : {};
-  globalThis.THEBIRD_FX = { apiKey: '', model: '', provider: '', baseUrl: '', ...current };
-  return applyFx({});
+export const restoreGm = () => {
+  const current = globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? globalThis.THEBIRD_GM : {};
+  globalThis.THEBIRD_GM = { apiKey: '', model: '', provider: '', baseUrl: '', ...current };
+  return applyGm({});
 };
 
 const STYLE = `
@@ -95,7 +95,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   const status = doc.createElement('div');
   status.dataset.role = 'status';
   const sync = () => {
-    const current = liveFx();
+    const current = liveGm();
     for (const field of FIELDS) inputs[field.name].value = typeof current[field.name] === 'string' ? current[field.name] : '';
     status.textContent = `API key: ${maskKey(current.apiKey)}`;
   };
@@ -141,15 +141,15 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   });
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
-    const next = applyFx({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim() });
-    status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next fx call uses it.`;
+    const next = applyGm({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim() });
+    status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next gm call uses it.`;
     close();
   });
 
   doc.body.append(toggle, featuresToggle, panel);
   globalThis.THEBIRD_SETTINGS = {
-    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_FX?.apiKey), model: globalThis.THEBIRD_FX?.model ?? null, provider: globalThis.THEBIRD_FX?.provider ?? null, baseUrl: globalThis.THEBIRD_FX?.baseUrl ?? null }),
-    save: (patch) => applyFx(patch),
+    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null }),
+    save: (patch) => applyGm(patch),
   };
   return { panel, status };
 };

@@ -1,9 +1,9 @@
-import { onFxStatus, fxStatus, fxStatusText } from './fx-status.js';
+import { onGmStatus, gmStatus, gmStatusText } from './gm-status.js';
 import { isPushDue } from './state-push.js';
 import { endpoint, serverReady } from './thebird-base.js';
 
 const PUSH_INTERVAL_MS = 2000;
-const FX_CARD_ID = 'fx-status';
+const GM_CARD_ID = 'gm-status';
 
 export function observeRuns(client, now = () => Date.now()) {
   const current = { command: null, startedAt: null, exitCode: null, cwd: null };
@@ -61,10 +61,10 @@ const runOf = (current, body) => ({
   },
 });
 
-const fxPayload = () => {
-  const status = fxStatus();
+const gmPayload = () => {
+  const status = gmStatus();
   return {
-    bottomLine: status.state === 'running' ? fxStatusText(status) : null,
+    bottomLine: status.state === 'running' ? gmStatusText(status) : null,
     activeRun: null,
     browser: null,
     updatedAt: status.updatedAt,
@@ -72,7 +72,7 @@ const fxPayload = () => {
 };
 
 export function localThebirdSnapshot({ term, current, body = document.body }) {
-  return { pane: paneOf(term), run: runOf(current, body), fx: fxPayload() };
+  return { pane: paneOf(term), run: runOf(current, body), gm: gmPayload() };
 }
 
 export function startThebirdState({ term, current, body = document.body }) {
@@ -101,15 +101,15 @@ export function startThebirdState({ term, current, body = document.body }) {
     }, stop).finally(() => { globalThis.__thebirdStatePosting = false; });
   };
 
-  const showFxStatus = (status) => {
+  const showGmStatus = (status) => {
     const features = globalThis.THEBIRD_FEATURES;
-    const spec = { title: 'fx', status: fxStatusText(status) };
-    if (features.list().some((feature) => feature.id === FX_CARD_ID)) features.update(FX_CARD_ID, spec);
-    else features.register(FX_CARD_ID, spec, { source: 'thebird' });
+    const spec = { title: 'gm', status: gmStatusText(status) };
+    if (features.list().some((feature) => feature.id === GM_CARD_ID)) features.update(GM_CARD_ID, spec);
+    else features.register(GM_CARD_ID, spec, { source: 'thebird' });
   };
 
-  showFxStatus(fxStatus());
-  onFxStatus(showFxStatus);
+  showGmStatus(gmStatus());
+  onGmStatus(showGmStatus);
   timer = setInterval(push, PUSH_INTERVAL_MS);
   push();
   return { push, stop };
