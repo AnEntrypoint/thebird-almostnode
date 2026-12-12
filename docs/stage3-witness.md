@@ -38,3 +38,11 @@ Run against https://anentrypoint.github.io/thebird-almostnode/ rather than a loc
 - Feature 4: the observability and craft panels mount; `gm panel new hot-demo` mounts a panel and editing its index.html reloads the frame (version 2).
 - Feature 8: an in-page server on port 3100 appears in the side panel with origin `http://localhost:3100`; Stop removes the card and `curl` then fails.
 - Not re-run on the deployed site: feature 9 (needs the scripted provider, which was witnessed on the local relay) and feature 5 (needs a real gateway).
+## Feature 9 on the deployed site (deploy of 6829104, fresh profile, scripted provider on 127.0.0.1)
+
+- A 429 with retry-after 2 showed "waiting 2s" twice, then the reply (4.1 s in all).
+- The footer showed "requests left 1" after a budget header.
+- A model that always returned 429 fell back to the next model; the reply came from stub-model.
+- Model `auto` picked stub-pro-large of 2 listed models, and the request used it.
+
+The scripted provider runs on this machine, so the browser needs permission to reach a local address from the https page. The witness browser ran with the local-network checks off (--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessSendPreflights); the stub also answers the private-network preflight. A real gateway is not on a local address and needs neither.
