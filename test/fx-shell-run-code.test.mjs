@@ -56,8 +56,8 @@ test('Bash decode failures and refusals use gmfx wording', async () => {
   assert.equal(await failure(t.Bash.execute({}, {})), 'Bash requires command.');
   assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 1.5 }, {})), 'Bash arguments must be a JSON object with command and the Bash fields only. Accepted fields: command, cwd, timeout, description, run_in_background, disable_timeout, name.');
   assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 0 }, {})), 'Bash timeout must be a positive number of seconds.');
-  assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 5000000 }, {})), 'Bash timeout must be at most 3600 seconds for a foreground command; use run_in_background for longer work.');
-  assert.equal(await failure(t.Bash.execute({ command: 'x', run_in_background: true }, {})), 'Bash run_in_background is not available on the thebird page; run the command in the foreground.');
+  assert.equal(await failure(t.Bash.execute({ command: 'x', timeout: 5000000 }, {})), 'Bash timeout is in seconds and must be at most 3600; you passed 5000000. Omit it, or pass a smaller number of seconds. A server started with node server.js returns at once and needs no timeout.');
+  assert.equal(await failure(t.Bash.execute({ command: 'x', run_in_background: true }, {})), 'Bash run_in_background is not available on the thebird page; run the command in the foreground. A server started with node server.js already returns at once and keeps running, so call Bash again with the plain command and check it with curl http://localhost:<port>/.');
 });
 
 test('Bash stops at the timeout with a stopped state and cancels the shell', async () => {

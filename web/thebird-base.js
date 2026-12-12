@@ -6,7 +6,9 @@ const registerWorker = async () => {
   return navigator.serviceWorker.register(new URL('sw.js', base), { type: 'module', scope: base.pathname }).then(() => navigator.serviceWorker.ready).then(() => ({ ok: true }), (error) => ({ ok: false, reason: `registering ${new URL('sw.js', base).pathname} failed: ${error?.message ?? error}` }));
 };
 
-const workerRegistration = registerWorker();
+const inWorker = typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope;
+
+const workerRegistration = inWorker ? Promise.resolve({ ok: true }) : registerWorker();
 
 export const baseHref = base.href;
 
@@ -28,6 +30,6 @@ const controllerOf = (worker) => worker.controller ?? new Promise((resolve) => w
 export const serverReady = () => {
   return within(workerRegistration.then((registered) => {
     if (!registered.ok) throw new Error(`the thebird service worker is not running: ${registered.reason}`);
-    return controllerOf(navigator.serviceWorker);
+    return inWorker ? true : controllerOf(navigator.serviceWorker);
   }), READY_CAP_MS);
 };

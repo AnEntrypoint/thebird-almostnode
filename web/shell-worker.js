@@ -2,7 +2,6 @@ import { Buffer } from './shims/buffer.js';
 import { existsSync, flushFs, hydrate, mkdirSync, readdirSync, writeFileSync } from './shims/fs.js';
 import { posix } from './shims/path.js';
 import { createShell } from './bash-shell.js';
-import { onPythonPhase } from './python-in-page.js';
 import { settleTakeover } from './takeover.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
@@ -31,7 +30,6 @@ const windowFromUrl = (search) => {
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 };
 globalThis.Buffer = Buffer;
-onPythonPhase((phase, detail) => postMessage({ phase, detail }));
 
 function completions(prefix, cwd) {
   const slash = prefix.lastIndexOf('/');

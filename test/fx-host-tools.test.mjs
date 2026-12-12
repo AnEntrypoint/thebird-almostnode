@@ -67,7 +67,7 @@ test('tool descriptions are the gmfx descriptions', () => {
   assert.equal(tools.edit_file.description, 'Replace old_string with new_string in an existing file. old_string must match the file exactly, including whitespace, and appear exactly once unless replace_all is true, which replaces every occurrence.');
   assert.equal(tools.read_file.description, 'Read a text file as numbered lines, or view an image file (PNG, JPEG, GIF, WebP). For part of a large file, pass start_line (or line_offset, negative to read from the end) and line_count (or n_lines).');
   assert.equal(tools.AskUserQuestion.description, 'Ask the user 1-4 multiple-choice questions when a decision blocks you, such as a preference the workspace cannot answer.');
-  assert.match(tools.Bash.description, /^Run a shell command in the workspace\. Each call starts a new shell with the user's startup files, so cd and export do not carry over\./);
+  assert.match(tools.Bash.description, /^Run a shell command in the workspace shell on this page\. The shell is one persistent just-bash session/);
   assert.match(tools.Bash.description, /To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat\.$/);
   assert.match(tools.grep_files.description, /^Search file contents for literal text, or with regex=true for a regular expression \(ripgrep-like syntax without inline flags such as \(\?i\), \\p classes, or lookaround\)\. A literal miss whose pattern has regex characters is retried as a regular expression, and the result says so\.$/);
   assert.deepEqual(tools.glob_files.inputSchema.required, ['pattern']);

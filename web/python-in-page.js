@@ -1,6 +1,6 @@
 import * as fs from './shims/fs.js';
 import { posix } from './shims/path.js';
-import { pythonBundle, pythonBundleReady } from './python-bundle.js';
+import { pythonBundle } from './python-bundle.js';
 
 const WORKSPACE = '/workspace';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
@@ -13,16 +13,11 @@ let nextId = 0;
 const pending = new Map();
 const known = new Map();
 let synced = 0;
-let phaseSink = () => {};
 
 const parentOf = (path) => path.slice(0, path.lastIndexOf('/'));
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 const inWorkspace = (path) => path.startsWith(`${WORKSPACE}/`) && !SKIPPED.test(path);
 const isFile = (path) => fs.lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
-
-export function onPythonPhase(sink) {
-  phaseSink = sink;
-}
 
 function spawn(bundle) {
   if (worker) return worker;
@@ -41,12 +36,8 @@ function spawn(bundle) {
 
 async function bundleFor(signal) {
   try {
-    if (!pythonBundleReady()) phaseSink('loading');
-    const bundle = await pythonBundle({ signal });
-    phaseSink('done');
-    return bundle;
+    return await pythonBundle({ signal });
   } catch (err) {
-    phaseSink(signal?.aborted ? 'done' : 'failed', err.message);
     if (signal?.aborted) throw new Error(CANCELLED);
     throw err;
   }

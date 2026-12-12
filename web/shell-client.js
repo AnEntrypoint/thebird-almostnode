@@ -22,7 +22,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
   });
 
   let outputSink = () => {};
-  let phaseSink = () => {};
   let takeoverSink = () => {};
   let featureSink = () => {};
   let pageSink = () => {
@@ -69,10 +68,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     }
     if (data.feature !== undefined) {
       featureSink(data.feature);
-      return;
-    }
-    if (data.phase !== undefined) {
-      phaseSink(data.phase, data.detail);
       return;
     }
     if ('ready' in data) {
@@ -157,9 +152,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     },
     onOutput(sink) {
       outputSink = sink;
-    },
-    onPhase(sink) {
-      phaseSink = sink;
     },
     onTakeover(sink) {
       takeoverSink = sink;

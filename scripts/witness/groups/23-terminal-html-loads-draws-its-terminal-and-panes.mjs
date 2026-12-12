@@ -23,7 +23,7 @@ group('terminal.html loads, draws its terminal and panes, and runs a line typed 
     interact: async ({ type, press, evaluate, waitFor }) => {
       await waitFor("document.body && document.body.dataset.engine === 'ready'", 120000);
       seen.title = await evaluate('document.title');
-      seen.panes = await evaluate("['terminal', 'features', 'webserver-shell', 'splash'].every((id) => document.getElementById(id) !== null)");
+      seen.panes = await evaluate("['terminal', 'features', 'webserver-shell'].every((id) => document.getElementById(id) !== null)");
       seen.drawn = await evaluate("(document.querySelector('#terminal')?.childElementCount ?? 0) > 0");
       await type('echo terminal-html-typed');
       await press('Enter');

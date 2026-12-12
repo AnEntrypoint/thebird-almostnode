@@ -65,10 +65,10 @@ const decodeBash = (input) => {
   for (const key of ['description', 'name']) if (input[key] !== undefined && input[key] !== null && typeof input[key] !== 'string') failure(BASH_SHAPE_FAILURE);
   if (input.command.length === 0) failure('Bash command cannot be empty.');
   const background = input.run_in_background === true;
-  if (background) failure('Bash run_in_background is not available on the thebird page; run the command in the foreground.');
+  if (background) failure('Bash run_in_background is not available on the thebird page; run the command in the foreground. A server started with node server.js already returns at once and keeps running, so call Bash again with the plain command and check it with curl http://localhost:<port>/.');
   if (typeof input.timeout === 'number') {
     if (input.timeout < 1) failure('Bash timeout must be a positive number of seconds.');
-    if (input.timeout > MAX_TIMEOUT_S) failure(`Bash timeout must be at most ${MAX_TIMEOUT_S} seconds for a foreground command; use run_in_background for longer work.`);
+    if (input.timeout > MAX_TIMEOUT_S) failure(`Bash timeout is in seconds and must be at most ${MAX_TIMEOUT_S}; you passed ${input.timeout}. Omit it, or pass a smaller number of seconds. A server started with node server.js returns at once and needs no timeout.`);
   }
   if (typeof input.name === 'string') failure('Bash name applies only when run_in_background is true.');
   return input;
@@ -76,17 +76,17 @@ const decodeBash = (input) => {
 
 export const createBashTool = (host) => ({
   name: 'Bash',
-  description: "Run a shell command in the workspace. Each call starts a new shell with the user's startup files, so cd and export do not carry over. A foreground call waits up to 30 seconds, or up to its timeout when one is set; a command still running then is returned as a running task. A foreground command is killed when its timeout expires (default 60 seconds, max 3600). For a long-running build, test, watcher, or server, set run_in_background=true with a short description, not `&`: the call returns a task ID at once. Do not poll it: block with WaitFor, read with TaskOutput, stop with TaskStop. Never rerun a command that is still running. To keep a service running, use `setsid <cmd> >log 2>&1 &` only when it must outlive the session. In zsh, quote globs meant for another program. To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat.",
+  description: "Run a shell command in the workspace shell on this page. The shell is one persistent just-bash session, so cd, export and shell variables carry over between calls. Every call runs in the foreground and returns when the command ends: there is no run_in_background, WaitFor, TaskOutput or TaskStop. `timeout` is in SECONDS (default 600, max 3600); do not pass milliseconds. A command killed at its timeout is reported as TimeoutExpired. To start a server, run `node server.js`: a script that calls listen returns at once and the server keeps running in the page, so do not wrap it in `&`, nohup or a big timeout. Reach it with `curl http://localhost:<port>/` from this tool; the browser itself has no localhost, so publish pages with thebird_register. A trailing `&` job works inside the shell (`jobs`, `wait`) and its output shows up on `wait` or a later call. A cold python3 or pip first run can take several minutes. To list, find, or read files, use glob_files, grep_files, and read_file, not ls, find, grep, or cat.",
   inputSchema: {
     type: 'object',
     properties: {
       command: { type: 'string', description: 'The command to execute.' },
       cwd: { type: 'string', description: 'Working directory. Defaults to the workspace.' },
-      timeout: { type: 'integer', description: 'Seconds before the command is killed. Foreground: default 60, max 3600; when set, the call waits that long for the result. Background: default 600, max 86400.' },
-      description: { type: 'string', description: 'Short description. Required when run_in_background is true.' },
-      run_in_background: { type: 'boolean', description: 'Run the command as a background task and return its task ID at once.' },
-      disable_timeout: { type: 'boolean', description: 'Never kill a background command for running too long.' },
-      name: { type: 'string', description: 'Optional task name, 1 to 64 characters from A-Z, a-z, 0-9, underscore and hyphen. Only with run_in_background.' },
+      timeout: { type: 'integer', description: 'Seconds (not milliseconds) before the command is killed. Default 600, max 3600. Not needed for node server.js, which returns at once.' },
+      description: { type: 'string', description: 'Short description of the command.' },
+      run_in_background: { type: 'boolean', description: 'Not available on this page; every command runs in the foreground.' },
+      disable_timeout: { type: 'boolean', description: 'Not available on this page.' },
+      name: { type: 'string', description: 'Not available on this page.' },
     },
     required: ['command'],
     additionalProperties: false,
