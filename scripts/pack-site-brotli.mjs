@@ -45,7 +45,7 @@ export async function packSiteBrotli(site = join(root, '_site'), out = join(root
   const siteAbs = resolve(site);
   const outAbs = resolve(out);
   if (!existsSync(siteAbs)) throw new Error(`site directory missing: ${siteAbs}`);
-  const entries = walk(siteAbs, siteAbs).filter((e) => e.rel !== 'thebird-package.tar.br' && e.rel !== 'thebird-package.json');
+  const entries = walk(siteAbs, siteAbs).filter((e) => e.rel !== 'thebird-package.tar.br' && e.rel !== 'thebird-package.json' && !e.rel.startsWith('craft/') && !e.rel.startsWith('.craft-tmp/'));
   const chunks = [];
   for (const e of entries) {
     const bytes = readFileSync(e.abs);
