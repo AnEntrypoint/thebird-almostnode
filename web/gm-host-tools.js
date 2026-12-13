@@ -7,6 +7,7 @@ import { endpoint, serverReady } from './thebird-base.js';
 import { thebirdHub } from './mcp-core.js';
 import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
+import { createBirdmanTool } from './birdman-browser.js';
 import { createCraftControl } from './craft-control.js';
 import { desktop } from './desktop-bridge.js';
 
@@ -116,6 +117,7 @@ export const thebirdGmTools = (host) => {
   return [
     ...readingTools(host, viaNode),
     tileLayout.tool(),
+    createBirdmanTool({ fsOp: host?.fsOp ?? null }),
     craftLoader.tool(globalThis.document ? createCraftControl({ fsOp: host?.fsOp ? (payload) => host.fsOp(payload) : null, show: () => tileLayout.act({ action: 'show', id: 'panel:craft' }) }) : null),
     desktop.tool(),
     {

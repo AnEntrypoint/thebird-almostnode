@@ -21,7 +21,7 @@ test('the page offers the same tools in the same order, with the thebird tools b
   const names = createGmHostTools(host, thebirdGmTools(host)).map((tool) => tool.name);
   assert.deepEqual(names, [
     'read_file', 'glob_files', 'grep_files', 'edit_file', 'write_file', 'Bash', 'AskUserQuestion',
-    'thebird_pane', 'thebird_run', 'thebird_ports', 'thebird_layout', 'thebird_craft', 'thebird_desktop',
+    'thebird_pane', 'thebird_run', 'thebird_ports', 'thebird_layout', 'thebird_browser', 'thebird_craft', 'thebird_desktop',
     'thebird_register', 'thebird_unregister', 'run_code',
   ]);
 });
