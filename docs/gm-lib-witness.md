@@ -43,3 +43,7 @@ Cold profile, deployed site, provider OpenRouter auto (free tier):
 | "use run_code to check whether /workspace exists and reply with exactly what it returned" | the body was return await call('fs_exists', {path: '/workspace'}); the reply was true. Ended at 329 s. |
 
 Known gap found on the way (not fixed here): every run_code call leaves a .thebird-run-code-N.js file in /workspace, so the folder collects one file per run. The runner writes it to the working folder and never removes it.
+
+## Update: gm-lib e4b1e98 (2026-12-13)
+
+- Bash success is judged by the tool not throwing, not by an exit_code field, so the baed619 line above is superseded. The default finish verification is `readback`: a successful read of a changed file after its last write, or a Bash call that does not throw, clears it. Set `host.verification = 'run'` for the old strictness. The page and Node hosts keep the default; no test or document of this repository expected the old refusal text.

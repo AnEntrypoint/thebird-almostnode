@@ -1,5 +1,5 @@
 import { Buffer } from './shims/buffer.js';
-import { existsSync, flushFs, hydrate, mkdirSync, readdirSync, writeFileSync } from './shims/fs.js';
+import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, writeFileSync } from './shims/fs.js';
 import { posix } from './shims/path.js';
 import { createShell } from './bash-shell.js';
 import { publishWebserver } from './publish-webserver.js';
@@ -10,6 +10,7 @@ import * as shimFs from './shims/fs.js';
 import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
+import { changesOf } from './agent-events.js';
 
 const fsOp = createFsOps(shimFs);
 const WORKSPACE = '/workspace';
@@ -48,6 +49,10 @@ try {
   mkdirSync(WORKSPACE, { recursive: true });
   seedWorkspace(baseHref);
   await flushFs();
+  onFlush((pending) => {
+    const changes = changesOf(pending);
+    if (changes.length) page.post.files(changes);
+  });
   const limit = windowFromUrl(self.location.search);
   const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
   let toolShell = null;

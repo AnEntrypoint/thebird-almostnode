@@ -1,8 +1,11 @@
-import { createBrowserHost, pageHostDefaults, systemPromptFor } from 'gm-lib/browser';
+import { createBrowserHost, createEventHub, createGmSession, pageHostDefaults, pageSettings, systemPromptFor } from 'gm-lib/browser';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { CAPABILITY_SHAPES } from './capability-shapes.js';
+import { agentEvents, sourceDefinitions } from './agent-events.js';
+import { desktop } from './desktop-bridge.js';
 
 const PAGE_OPTIONS = { surface: 'all', auditor: true };
+const TICK_LOCK = 'thebird-event-hub';
 const environmentPrompt = () => `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}`;
 
 export const pageSystemPrompt = () => systemPromptFor({ ...pageHostDefaults(), ...PAGE_OPTIONS, environmentPrompt: environmentPrompt() });
@@ -14,4 +17,44 @@ export const createGmHost = ({ client, ask, localState }) => createBrowserHost({
   ...PAGE_OPTIONS,
   environmentPrompt: environmentPrompt(),
   extraTools: (host) => thebirdGmTools(host),
+  notify: (message) => desktop.notify({ title: 'gm', body: message }),
 });
+
+const runHeadless = async (request) => {
+  const session = await request.open();
+  try {
+    if (request.kind === 'prompt') return await session.prompt(request.text);
+    return await session.tools().find((tool) => tool.name === 'run_code').execute({ body: request.body }, {});
+  } finally {
+    session.close();
+  }
+};
+
+export const createPageEventHub = (host, terminals) => {
+  let headless = Promise.resolve();
+  const hub = createEventHub({
+    host,
+    eventSources: sourceDefinitions(),
+    openSession: ({ sessionId }) => createGmSession({ host, settings: pageSettings(), hub, resume: sessionId ?? 'latest', interactive: false }),
+    wake: (request) => (request.kind === 'prompt' ? terminals.resume(request.session, request.text) : null) ?? (headless = headless.catch(() => {}).then(() => runHeadless(request))),
+  });
+  return hub;
+};
+
+let pageHub = null;
+
+export const attachEventHub = (host, terminals) => {
+  pageHub ??= createPageEventHub(host, terminals);
+  host.eventHub = pageHub;
+  agentEvents.bind(pageHub);
+  return pageHub;
+};
+
+export const startEventHub = (hub, locks = globalThis.navigator?.locks) => {
+  if (!locks) return hub.start();
+  return locks.request(TICK_LOCK, { ifAvailable: true }, async (lock) => {
+    if (!lock) return;
+    await hub.start();
+    await new Promise(() => {});
+  });
+};

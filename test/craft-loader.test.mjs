@@ -58,7 +58,8 @@ const memoryCache = () => {
   };
 };
 
-const loaderFor = (site, cache, storage = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } }) => createCraftLoader({
+const loaderFor = (site, cache, storage = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } }, events = { emit() {} }) => createCraftLoader({
+  events,
   base: BASE,
   fetchFn: site.fetchFn,
   openCache: () => cache.open(),
@@ -235,4 +236,23 @@ test('loading builds opens no panel: only open announces itself to onOpen listen
   off();
   await loader.open('wordcraft');
   assert.deepEqual(opened, ['wordcraft']);
+});
+
+test('a loaded app, a newer build waiting and a failed load fire craft events with the app as the value', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const fired = [];
+  const loader = loaderFor(s, memoryCache(), undefined, { emit: (...event) => fired.push(event) });
+  await loader.load('wordcraft');
+  s.put('wordcraft', '1.1.0');
+  await loader.load('wordcraft');
+  await loader.load('nosuchapp');
+  assert.deepEqual(fired.map(([source, type, value]) => [source, type, value]), [
+    ['craft', 'loaded', 'wordcraft'],
+    ['craft', 'newer-build', 'wordcraft'],
+    ['craft', 'loaded', 'wordcraft'],
+    ['craft', 'failed', 'nosuchapp'],
+  ]);
+  assert.deepEqual(fired[0][3], { version: '1.0.0' });
+  assert.deepEqual(fired[1][3].version, '1.1.0');
+  assert.match(fired[3][3].detail, /HTTP 404/);
 });

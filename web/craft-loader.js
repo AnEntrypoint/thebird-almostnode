@@ -1,5 +1,6 @@
 import init, { decompress } from './vendor/brotli/brotli_dec_wasm.js';
 import { desktop } from './desktop-bridge.js';
+import { agentEvents } from './agent-events.js';
 
 export const CRAFT_CACHE = 'thebird-craft-v1';
 const STATE_KEY = 'thebird.craft';
@@ -9,6 +10,8 @@ const STALL_MS = 30000;
 const STALL_RETRIES = 5;
 const PAINT_MS = 250;
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', wasm: 'application/wasm', css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', woff2: 'font/woff2', ttf: 'font/ttf' };
+
+const STEP_EVENTS = { 'switch-offered': 'newer-build', failed: 'failed' };
 
 const pageBase = () => globalThis.document?.baseURI ?? 'http://127.0.0.1/';
 const mimeOf = (path) => MIME[path.split('.').pop()] ?? 'application/octet-stream';
@@ -30,6 +33,7 @@ export const createCraftLoader = ({
   now = () => new Date().toISOString(),
   base = pageBase(),
   stallMs = STALL_MS,
+  events = agentEvents,
 } = {}) => {
   const at = (path) => new URL(path, base).href;
   const live = (app, version, file = 'index.html') => new URL(LIVE + app + '/' + version + '/' + file, base).href;
@@ -57,6 +61,7 @@ export const createCraftLoader = ({
     r.steps.push({ at: now(), step: name, detail });
     if (r.steps.length > LOG_LIMIT) r.steps.shift();
     if (name === 'switch-offered' || name === 'failed') desktop.notify({ title: app + ' ' + name, body: detail, level: name === 'failed' ? 'error' : 'info' });
+    if (Object.hasOwn(STEP_EVENTS, name)) events.emit('craft', STEP_EVENTS[name], app, { version: run(app).latest, detail });
     emit();
   };
 
@@ -205,6 +210,7 @@ export const createCraftLoader = ({
       }
       save();
       r.phase = 'ready';
+      events.emit('craft', 'loaded', app, { version: s.active });
     } catch (error) {
       r.phase = 'failed';
       r.error = String(error.message ?? error);
