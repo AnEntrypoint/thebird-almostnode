@@ -138,8 +138,13 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 const CRAFT_CACHE = 'thebird-craft-v1';
+const SNIPPET_BELOW_ROOT = /^(.*\/craft-live\/[^/]+\/[^/]+\/)(?:.+\/)(snippets\/.+)$/;
 const craftLive = async (request) => {
-  const hit = await (await caches.open(CRAFT_CACHE)).match(request.url, { ignoreSearch: true });
+  const cache = await caches.open(CRAFT_CACHE);
+  const url = new URL(request.url);
+  url.search = '';
+  const atRoot = SNIPPET_BELOW_ROOT.exec(url.href);
+  const hit = (await cache.match(url.href)) ?? (atRoot ? await cache.match(atRoot[1] + atRoot[2]) : undefined);
   return isolated(hit ?? new Response('not mirrored: ' + new URL(request.url).pathname, { status: 404 }));
 };
 
