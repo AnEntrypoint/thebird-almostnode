@@ -76,6 +76,9 @@ export const createAgentEvents = ({ onError = (error, source) => console.warn(`a
   const queued = [];
   const send = (source, event) => hub.emit(source, event).catch((error) => onError(error, source));
   return {
+    get bound() {
+      return hub !== null;
+    },
     bind(next) {
       hub = next;
       for (const [source, event] of queued.splice(0)) send(source, event);

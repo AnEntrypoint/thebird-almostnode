@@ -25,7 +25,8 @@ const desktop = fakeWindow({ origin: 'https://desk.test' });
 const page = fakeWindow({ origin: 'https://thebird.test', parent: desktop, ancestor: 'https://desk.test' });
 globalThis.window = page;
 const { embeddedBirdman, installEmbeddedBirdman } = await import('../web/birdman-frame.js');
-const { createBirdmanTool, probeBirdman } = await import('../web/birdman-browser.js');
+const { createBirdmanBrowser, createBirdmanTool, probeBirdman } = await import('../web/birdman-browser.js');
+const { agentEvents } = await import('../web/agent-events.js');
 const embed = (options = {}) => fakeWindow({ origin: 'https://thebird.test', parent: desktop, ancestor: 'https://desk.test', ...options });
 const hello = { channel: 'birdman', direction: 'down', kind: 'hello' };
 
@@ -140,4 +141,32 @@ test('the tool answers birdman-embedded and birdman-inactive for an embedded win
   const idle = await run(relayingParent({ relay: true, answer: 'idle' }));
   assert.equal(idle.error, 'birdman-inactive');
   assert.match(idle.next, /desktop tab/);
+});
+
+test('an embedded page hears the tab events the desktop relays, and fires them on its own hub', async () => {
+  const fired = [];
+  agentEvents.bind({ emit: async (source, event) => fired.push([source, event]) });
+  const frame = relayingParent({ relay: true, answer: 'ready' });
+  const tab = { targetId: 'T9', type: 'page', title: 'Desktop neighbour', url: 'https://other.test/' };
+  const sendUp = (message) => setTimeout(() => [...frame.listeners].forEach((fn) => fn(new FakeMessageEvent('message', { data: { channel: 'birdman', direction: 'up', kind: 'message', message }, source: desktop, origin: 'https://desk.test' }))), 0);
+  const post = frame.postMessage;
+  frame.postMessage = (data, targetOrigin) => {
+    post(data, targetOrigin);
+    if (data.kind !== 'message') return;
+    const { id, method } = data.message;
+    if (method === 'Browser.getVersion') sendUp({ id, result: { product: 'Chrome/158.0' } });
+    if (method === 'Target.getTargets') sendUp({ id, result: { targetInfos: [tab] } });
+  };
+  const browser = createBirdmanBrowser({ win: frame, probe: (options) => probeBirdman({ ...options, presenceMs: 400 }), storage: null, fsOp: null });
+  const link = await browser.connect();
+  assert.equal(link.state, 'ready');
+  await new Promise((done) => setTimeout(done, 30));
+  sendUp({ method: 'Target.targetInfoChanged', params: { targetInfo: { ...tab, url: 'https://other.test/next' } } });
+  sendUp({ method: 'Target.targetDestroyed', params: { targetId: 'T9' } });
+  await new Promise((done) => setTimeout(done, 30));
+  assert.deepEqual(fired, [
+    ['birdman', { type: 'url', value: 'https://other.test/next', targetId: 'T9', title: 'Desktop neighbour', url: 'https://other.test/next' }],
+    ['birdman', { type: 'closed', value: 'T9', targetId: 'T9', title: 'Desktop neighbour', url: 'https://other.test/next' }],
+  ]);
+  link.client.dispose();
 });

@@ -1,4 +1,5 @@
 import { embeddedBirdman } from './birdman-frame.js';
+import { adoptBirdmanSession, watchBirdman } from './birdman-events.js';
 
 const RELEASES = 'https://github.com/AnEntrypoint/birdman/releases/latest';
 const PRESENCE_MS = 3000;
@@ -121,6 +122,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     for (const id of [...owned]) if (!live.has(id)) owned.delete(id);
     saveOwned();
     link = { client, state, firefox: /Firefox/.test(version.product ?? ''), product: version.product };
+    watchBirdman(client);
     return link;
   };
 
@@ -137,6 +139,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
   const sessionOf = async (l, targetId) => {
     if (!sessions.has(targetId)) {
       const session = await l.client.attach(targetId);
+      adoptBirdmanSession(session.sessionId, targetId);
       await session.send('Page.enable');
       sessions.set(targetId, session);
     }
@@ -174,6 +177,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
 
     attach: async (input, l) => {
       const targetId = await resolve(l, input);
+      await sessionOf(l, targetId);
       const target = (await l.client.targets()).find((item) => item.targetId === targetId);
       return { targetId, title: target?.title ?? '', url: target?.url ?? '', owned: owned.has(targetId) };
     },
@@ -255,11 +259,17 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
   return { run, connect, actions: Object.keys(actions), owned: () => [...owned] };
 };
 
+export const rearmBirdmanEvents = async (hub, options) => {
+  if (!(await hub.bus.list()).some((sub) => sub.source === 'birdman')) return false;
+  await createBirdmanBrowser(options).connect();
+  return true;
+};
+
 export const createBirdmanTool = (options) => {
   const browser = createBirdmanBrowser(options);
   return {
     name: 'thebird_browser',
-    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab and returns its targetId); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?} (title, url, visible text); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
+    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?} (title, url, visible text); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
     inputSchema: {
       type: 'object',
       properties: {

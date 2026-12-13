@@ -11,7 +11,7 @@ import { setSessionServers } from '../web/local-servers.js';
 import { applyFeatureRequest } from '../web/features-bridge.js';
 import { startStubOpenAi } from './support/stub-openai.mjs';
 
-const SOURCES = ['terminal', 'files', 'servers', 'features', 'craft'];
+const SOURCES = ['terminal', 'files', 'servers', 'features', 'craft', 'birdman'];
 
 const recorder = () => {
   const fired = [];
@@ -42,7 +42,7 @@ test('every host source is a registry definition with a type, a value and a runn
   const instructions = sourceInstructions(createSourceRegistry(definitions));
   for (const name of SOURCES) assert.match(instructions, new RegExp(`- ${name}: .*Each event has a type and a value\\.`));
   assert.match(instructions, /terminal: .*Fields: type \(string: one of exit, output\); value \(number or string: exit: the exit code; output: /);
-  assert.throws(() => sourceDefinitions(['birdman']), /unknown host event source "birdman"/);
+  assert.throws(() => sourceDefinitions(['wifi']), /unknown host event source "wifi"/);
 });
 
 test('events fired before a hub exists wait, then reach it in order; a typo in a source or type throws', async () => {
@@ -58,7 +58,7 @@ test('events fired before a hub exists wait, then reach it in order; a typo in a
     ['servers', { type: 'listen', value: 8080, tab: 'primary' }],
     ['craft', { type: 'failed', value: 'wordcraft', detail: 'HTTP 404' }],
   ]);
-  assert.throws(() => events.emit('birdman', 'tab', 'x'), /unknown host event source "birdman"/);
+  assert.throws(() => events.emit('wifi', 'tab', 'x'), /unknown host event source "wifi"/);
   assert.throws(() => events.emit('files', 'rename', '/workspace/a'), /files has no type "rename"; types: write, remove/);
 });
 
@@ -227,7 +227,7 @@ test('the page hub hands a woken prompt to the terminal that resumes the session
   const terminals = { resume: (session, text) => (free ? (resumed.push([session, text]), Promise.resolve()) : null) };
   const hub = createPageEventHub(host, terminals);
   t.after(() => hub.close());
-  assert.deepEqual(hub.registry.names().slice(-5), SOURCES);
+  assert.deepEqual(hub.registry.names().slice(-SOURCES.length), SOURCES);
   await hub.bus.on({ id: 'watch', source: 'files', session: id, action: { type: 'prompt', prompt: 'read it' } });
   assert.equal(hub.sessionOpen(id), false);
   assert.deepEqual(await hub.emit('files', { type: 'write', value: '/workspace/a.txt' }), ['watch']);
@@ -275,4 +275,16 @@ test('a source defined after the hub is bound is added to its registry and can b
   assert.deepEqual(fired, [['tabs', { type: 'open', value: 'https://example.com/' }]]);
   assert.throws(() => events.define('tabs', spec), /already defined/);
   assert.throws(() => events.define('files', spec), /already defined/);
+});
+
+test('a birdman subscription matches on the type and on the tab fields of the event, and the page hub offers the source', async (t) => {
+  const root = sandbox(t);
+  const host = createNodeHost({ root });
+  const hub = createPageEventHub(host, { resume: () => Promise.resolve() });
+  t.after(() => hub.close());
+  assert.ok(hub.registry.has('birdman'));
+  await hub.bus.on({ id: 'tab-title', source: 'birdman', filter: { type: 'title', url: 'example.test' }, action: { type: 'notify', message: 'tab title changed' } });
+  assert.deepEqual(await hub.emit('birdman', { type: 'title', value: 'A', targetId: 'T1', title: 'A', url: 'https://example.test/a' }), ['tab-title']);
+  assert.deepEqual(await hub.emit('birdman', { type: 'title', value: 'B', targetId: 'T2', title: 'B', url: 'https://other.test/' }), []);
+  assert.deepEqual(await hub.emit('birdman', { type: 'url', value: 'https://example.test/c', targetId: 'T1', url: 'https://example.test/c' }), []);
 });

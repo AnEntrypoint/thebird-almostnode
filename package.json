@@ -34,6 +34,7 @@
     "craft:ensure": "node bin/thebird-craft.js ensure",
     "craft:samples": "node bin/thebird-craft.js sample",
     "craft:status": "node bin/thebird-craft.js status",
+    "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "repository": "https://github.com/AnEntrypoint/thebird.git",

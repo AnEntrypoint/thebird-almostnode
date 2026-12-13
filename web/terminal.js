@@ -37,6 +37,7 @@ import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
 import { desktop } from './desktop-bridge.js';
 import { installEmbeddedBirdman } from './birdman-frame.js';
+import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
 restoreGm();
 mountSettings(document);
@@ -232,7 +233,10 @@ const mountSession = ({ box, primary, key }) => {
     try {
       await client.ready;
       engineReady = true;
-      if (primary && eventHub) startEventHub(eventHub).catch((error) => pty.writeOutput('event hub: ' + error.message + '\n'));
+      if (primary && eventHub) {
+        startEventHub(eventHub).catch((error) => pty.writeOutput('event hub: ' + error.message + '\n'));
+        rearmBirdmanEvents(eventHub, { fsOp: gmHost.fsOp }).catch((error) => pty.writeOutput('birdman events: ' + error.message + '\n'));
+      }
       await pty.refreshPrompt();
       if (primary) {
         document.body.dataset.shellMs = String(Math.round(performance.now()));
