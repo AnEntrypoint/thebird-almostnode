@@ -139,10 +139,10 @@ export const createCraftLoader = ({
         return joined(parts, received);
       } catch (error) {
         clearTimeout(timer);
+        const reason = String((controller.signal.aborted ? controller.signal.reason?.message : null) ?? error.message ?? error);
         controller.abort();
         if (error.final) throw error;
         stalls = received > before ? 1 : stalls + 1;
-        const reason = String(controller.signal.reason?.message ?? error.message ?? error);
         if (stalls > STALL_RETRIES) throw new Error(file.path + ': ' + reason + ', ' + STALL_RETRIES + ' retries made no progress at ' + received + (size ? ' of ' + size : '') + ' bytes');
         step(app, 'retry', file.path + ': ' + reason + ' at ' + received + (size ? '/' + size : '') + ' bytes; ' + (resumable ? 'resuming with Range' : 'the host sends it encoded, so it starts again'));
       }

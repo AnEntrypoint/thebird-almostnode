@@ -1,4 +1,5 @@
 const CHANNEL = { commands: 'ui.commands', execute: 'ui.command', docInspect: 'ui.state', uiInspect: 'ui.inspect', screenshot: 'ui.screenshot' };
+const CALLABLE = ['request', 'execute', 'commands', 'command'];
 const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
 const OUTPUT_LIMIT = 24000;
 const POLL_MS = 250;
@@ -23,7 +24,8 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   const appWindow = () => view()?.contentWindow ?? null;
   const target = (app) => {
     try {
-      return appWindow()?.[app] ?? null;
+      const candidate = appWindow()?.[app];
+      return CALLABLE.some((name) => typeof candidate?.[name] === 'function') ? candidate : null;
     } catch {
       return null;
     }
