@@ -38,7 +38,7 @@ test('after the bounded tries on the primary model, the next fallback model is u
     return JSON.parse(init.body).model === 'm2' ? sse('from fallback') : limited(0);
   };
   await run(provider('m1', ['m2']), transport, (e) => events.push(e));
-  assert.equal(models.filter((m) => m === 'm1').length, 3);
+  assert.equal(models.filter((m) => m === 'm1').length, 5);
   assert.equal(models.at(-1), 'm2');
   assert.ok(events.some((e) => e.type === 'transport.fallback' && e.from === 'm1' && e.to === 'm2'));
 });

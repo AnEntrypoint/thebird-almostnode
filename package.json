@@ -41,6 +41,6 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "gm-lib": "github:AnEntrypoint/gm-lib#9655f27"
+    "gm-lib": "github:AnEntrypoint/gm-lib#e1f6466"
   }
 }
