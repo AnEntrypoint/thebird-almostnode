@@ -134,9 +134,10 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     return value;
   };
 
-  const waitLoaded = async (session) => {
+  const waitNavigated = async (session, before, url) => {
     for (;;) {
-      if ((await evaluate(session, 'document.readyState')) === 'complete') return;
+      const href = await evaluate(session, 'location.href');
+      if ((href !== before || href === url) && (await evaluate(session, 'document.readyState')) === 'complete') return;
       await new Promise((done) => setTimeout(done, POLL_MS));
     }
   };
@@ -174,8 +175,9 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     },
     navigate: async (input, l) => {
       const session = await sessionOf(l, input.target);
+      const before = await evaluate(session, 'location.href');
       await session.send('Page.navigate', { url: input.url });
-      await waitLoaded(session);
+      await waitNavigated(session, before, input.url);
       return { url: await evaluate(session, 'location.href'), title: await evaluate(session, 'document.title') };
     },
     read: async (input, l) => {
