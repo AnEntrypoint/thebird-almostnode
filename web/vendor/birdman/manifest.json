@@ -1,9 +1,9 @@
 {
   "generator": "scripts/vendor-birdman.mjs",
-  "source": "https://github.com/AnEntrypoint/birdman/releases/download/v0.3.0/birdman-client.js",
-  "release": "v0.3.0",
+  "source": "https://github.com/AnEntrypoint/birdman/releases/download/v0.3.1/birdman-client.js",
+  "release": "v0.3.1",
   "client": {
     "name": "client.js",
-    "sha256": "970252b1ea19c478a9083a8d9834119e96102bed3767be28934380e99cfad0fc"
+    "sha256": "29ed24f606bd8ada8aa89ab5fb9f4102393dd821402f022745f6941b561b0415"
   }
 }
