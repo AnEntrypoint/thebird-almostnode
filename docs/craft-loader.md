@@ -30,3 +30,20 @@ When a node host serves the origin, its tools come from the app's own server:
 - `POST <origin>/__thebird/craft/native/<app>/call` with `{ "name": "...", "arguments": {...} }` – `tools/call` on the same server.
 
 The binary is `<APP>_CLI` from the environment, else `<app>-cli` on PATH. Without a native host the route answers 503 and the loader's `native-tools` action reports that.
+## Downloads never hang, and the agent never waits on one (2026-12-13)
+
+- Every file streams with byte progress (the panel row reads `loading 25/26 12.3/30.9 MB`). A file that sends no bytes for 30 s is aborted and resumed from the bytes already received with a `Range` request (`retry` step in the log). A retry that makes progress resets the count, so a slow link never fails; five retries in a row with no new bytes fail the load, and the running build stays unchanged. An HTTP 4xx fails at once.
+- `thebird_craft open {app}` answers at once: the load phase, byte progress and the last steps. The download continues in the background. `wait {app, seconds}` (default 30) waits for the load and for the app's control API, then answers with the state. The agent can call it again or carry on.
+
+## Driving an opened app (same surface as web-xfce)
+
+Once cached, `open` runs the build in the craft panel as `craft-live/<app>/<version>/index.html?control`, which publishes `window.<app>` (`commands`, `execute`, `docInspect`, `uiInspect`, `screenshot`, or the `request` channel). The tool's actions on it:
+
+| Action | Does |
+|---|---|
+| `commands {app, filter}` | ids without a filter; id, label, parameters and enabled state with one |
+| `execute {app, id, params}` | runs one command |
+| `inspect {app, ui}` | the document, or the UI tree with `ui: true` |
+| `render {app, path}` | writes the window as a PNG to /workspace (default `/workspace/<app>-render.png`) |
+
+Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.

@@ -1,0 +1,136 @@
+const CHANNEL = { commands: 'ui.commands', execute: 'ui.command', docInspect: 'ui.state', uiInspect: 'ui.inspect', screenshot: 'ui.screenshot' };
+const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
+const OUTPUT_LIMIT = 24000;
+const POLL_MS = 250;
+const WAKE_MS = 150;
+
+const base64Of = (bytes) => {
+  let text = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+};
+const plain = (value) => JSON.parse(JSON.stringify(value ?? null));
+const clipped = (value) => {
+  const text = JSON.stringify(value);
+  return text.length <= OUTPUT_LIMIT ? value : { truncated: true, bytes: text.length, head: text.slice(0, OUTPUT_LIMIT) };
+};
+const baseName = (path) => String(path).split('/').pop();
+const inWorkspace = (path, name) => (String(path ?? '').startsWith('/') ? path : '/workspace/' + (path || name));
+
+export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {} } = {}) => {
+  let fallback = null;
+  const view = () => doc?.getElementById('craft-view') ?? (fallback ??= Object.assign(doc.body.appendChild(doc.createElement('iframe')), { id: 'craft-control-frame', style: 'position:fixed;left:-10000px;top:0;width:1000px;height:720px;border:0' }));
+  const appWindow = () => view()?.contentWindow ?? null;
+  const target = (app) => {
+    try {
+      return appWindow()?.[app] ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const instrument = (win) => {
+    if (win.__thebirdSaves) return win.__thebirdSaves;
+    const saves = [];
+    const blobs = new Map();
+    const create = win.URL.createObjectURL.bind(win.URL);
+    win.URL.createObjectURL = (object) => {
+      const url = create(object);
+      blobs.set(url, object);
+      return url;
+    };
+    const click = win.HTMLAnchorElement.prototype.click;
+    win.HTMLAnchorElement.prototype.click = function captured() {
+      if (this.download && blobs.has(this.href)) return void saves.push({ name: this.download, blob: blobs.get(this.href) });
+      return click.call(this);
+    };
+    win.__thebirdSaves = saves;
+    return saves;
+  };
+  const wake = (win) => {
+    const canvas = win?.document?.querySelector('canvas');
+    if (!canvas) return;
+    const box = canvas.getBoundingClientRect();
+    const at = { clientX: box.left + box.width / 2 + Math.random() * 4, clientY: box.top + box.height / 2 + Math.random() * 4, bubbles: true, pointerType: 'mouse' };
+    canvas.dispatchEvent(new win.PointerEvent('pointermove', at));
+  };
+  const call = async (app, method, ...args) => {
+    const api = target(app);
+    if (!api) throw new Error(app + ' is not running in the craft panel yet: call thebird_craft open, then wait');
+    const win = appWindow();
+    instrument(win);
+    const waking = setInterval(() => wake(win), WAKE_MS);
+    try {
+      if (typeof api[method] === 'function') return plain(await api[method](...args));
+      if (typeof api.request === 'function' && CHANNEL[method]) return plain(await api.request(CHANNEL[method], method === 'execute' ? { id: args[0], params: args[1] ?? {} } : {}));
+      if (method === 'execute' && typeof api.command === 'function') {
+        const text = await api.command(args[0], JSON.stringify(args[1] ?? {}));
+        try {
+          return JSON.parse(text);
+        } catch {
+          return text;
+        }
+      }
+      throw new Error(app + ' publishes no ' + method + ' in this build');
+    } finally {
+      clearInterval(waking);
+    }
+  };
+  const needFs = () => {
+    if (typeof fsOp !== 'function') throw new Error('file access is not available on this page');
+    return fsOp;
+  };
+
+  return {
+    async mount(app, url) {
+      const wanted = url + '?control';
+      const frame = view();
+      if (frame.getAttribute('src') !== wanted) frame.setAttribute('src', wanted);
+      frame.style.display = 'block';
+      try {
+        show(app);
+      } catch {}
+      return { url: wanted, ready: Boolean(target(app)) };
+    },
+    async ready(app, ms) {
+      const until = Date.now() + ms;
+      while (!target(app) && Date.now() < until) await new Promise((done) => setTimeout(done, POLL_MS));
+      return { ready: Boolean(target(app)), url: view()?.getAttribute('src') };
+    },
+    async commands({ app, filter }) {
+      const listed = await call(app, 'commands');
+      const all = Array.isArray(listed) ? listed : listed?.commands ?? [];
+      if (!filter) return { count: all.length, ids: all.map((command) => command.id ?? command), hint: 'pass filter for parameters' };
+      const word = filter.toLowerCase();
+      return clipped(all.filter((command) => JSON.stringify(command).toLowerCase().includes(word)).map(({ id, label, params, enabled }) => ({ id, label, params, enabled })));
+    },
+    async execute({ app, id, params = {} }) {
+      let sent = params;
+      if (OPENS_FILE.test(id) && String(params.path ?? '').startsWith('/') && params.data === undefined) {
+        const { base64 } = await needFs()({ op: 'readBase64', path: params.path });
+        sent = { ...params, path: baseName(params.path), data: base64 };
+      }
+      const saves = instrument(appWindow() ?? {});
+      const mark = saves.length;
+      const result = await call(app, 'execute', id, sent);
+      await new Promise((done) => setTimeout(done, 50));
+      const savedTo = [];
+      for (const save of saves.splice(mark)) {
+        const path = inWorkspace(params.path && baseName(params.path) === baseName(save.name) ? params.path : '', save.name);
+        const bytes = new Uint8Array(await save.blob.arrayBuffer());
+        await needFs()({ op: 'write', path, base64: base64Of(bytes) });
+        savedTo.push({ path, bytes: bytes.length });
+      }
+      return clipped(savedTo.length ? { result, savedTo } : { result });
+    },
+    async inspect({ app, ui }) {
+      return clipped(await call(app, ui ? 'uiInspect' : 'docInspect'));
+    },
+    async render({ app, path }) {
+      const shot = await call(app, 'screenshot');
+      const out = inWorkspace(path, app + '-render.png');
+      const data = shot?.base64 ?? String(shot?.data ?? '').replace(/^data:[^,]*,/, '');
+      await needFs()({ op: 'write', path: out, base64: data });
+      return { path: out, width: shot?.width, height: shot?.height, mime: shot?.mime ?? 'image/png' };
+    },
+  };
+};

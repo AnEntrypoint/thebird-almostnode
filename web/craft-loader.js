@@ -5,6 +5,9 @@ export const CRAFT_CACHE = 'thebird-craft-v1';
 const STATE_KEY = 'thebird.craft';
 const LOG_LIMIT = 400;
 const LIVE = 'craft-live/';
+const STALL_MS = 30000;
+const STALL_RETRIES = 5;
+const PAINT_MS = 250;
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', wasm: 'application/wasm', css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', woff2: 'font/woff2', ttf: 'font/ttf' };
 
 const pageBase = () => globalThis.document?.baseURI ?? 'http://127.0.0.1/';
@@ -26,6 +29,7 @@ export const createCraftLoader = ({
   decode = brotliDecode,
   now = () => new Date().toISOString(),
   base = pageBase(),
+  stallMs = STALL_MS,
 } = {}) => {
   const at = (path) => new URL(path, base).href;
   const live = (app, version, file = 'index.html') => new URL(LIVE + app + '/' + version + '/' + file, base).href;
@@ -65,17 +69,87 @@ export const createCraftLoader = ({
     return manifest;
   };
 
+  const joined = (parts, length) => {
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.length;
+    }
+    return bytes;
+  };
+
+  const download = async (app, url, file) => {
+    const r = run(app);
+    let parts = [];
+    let received = 0;
+    let size = null;
+    let stalls = 0;
+    let painted = 0;
+    for (;;) {
+      const controller = new AbortController();
+      let timer = null;
+      const arm = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(new Error('no bytes for ' + stallMs / 1000 + ' s')), stallMs);
+      };
+      const before = received;
+      const aborted = new Promise((_, fail) => controller.signal.addEventListener('abort', () => fail(controller.signal.reason)));
+      aborted.catch(() => {});
+      arm();
+      try {
+        const response = await Promise.race([fetchFn(url, { cache: 'no-cache', signal: controller.signal, headers: received ? { range: 'bytes=' + received + '-' } : {} }), aborted]);
+        if (!response.ok) throw Object.assign(new Error(file.path + ': HTTP ' + response.status), { final: response.status < 500 });
+        if (received && response.status !== 206) {
+          parts = [];
+          received = 0;
+        }
+        const length = Number(response.headers.get('content-length'));
+        size ??= length ? received + length : null;
+        if (!response.body) {
+          const whole = new Uint8Array(await response.arrayBuffer());
+          parts.push(whole);
+          received += whole.length;
+        } else {
+          const reader = response.body.getReader();
+          for (;;) {
+            const { done, value } = await Promise.race([reader.read(), aborted]);
+            if (done) break;
+            parts.push(value);
+            received += value.length;
+            arm();
+            r.progress.bytes = received;
+            r.progress.size = size;
+            if (Date.now() - painted > PAINT_MS) {
+              painted = Date.now();
+              emit();
+            }
+          }
+        }
+        clearTimeout(timer);
+        if (size && received < size) throw new Error('connection closed at ' + received + ' of ' + size + ' bytes');
+        return joined(parts, received);
+      } catch (error) {
+        clearTimeout(timer);
+        controller.abort();
+        if (error.final) throw error;
+        stalls = received > before ? 1 : stalls + 1;
+        const reason = String(controller.signal.reason?.message ?? error.message ?? error);
+        if (stalls > STALL_RETRIES) throw new Error(file.path + ': ' + reason + ', ' + STALL_RETRIES + ' retries made no progress at ' + received + (size ? ' of ' + size : '') + ' bytes');
+        step(app, 'retry', file.path + ': ' + reason + ' at ' + received + (size ? '/' + size : '') + ' bytes; resuming with Range');
+      }
+    }
+  };
+
   const install = async (app, manifest) => {
     const cache = await openCache();
     const total = manifest.files.length;
     const r = run(app);
     for (let index = 0; index < total; index++) {
       const file = manifest.files[index];
-      r.progress = { done: index, total, file: file.path };
+      r.progress = { done: index, total, file: file.path, bytes: 0, size: null };
       emit();
-      const response = await fetchFn(at('craft/' + app + '/' + manifest.version + '/' + file.storedPath), { cache: 'no-cache' });
-      if (!response.ok) throw new Error(file.path + ': HTTP ' + response.status);
-      const stored = new Uint8Array(await response.arrayBuffer());
+      const stored = await download(app, at('craft/' + app + '/' + manifest.version + '/' + file.storedPath), file);
       step(app, 'download', (index + 1) + '/' + total + ' ' + file.path + ' (' + stored.length + ' bytes' + (file.stored === 'br' ? ', brotli' : '') + ')');
       const bytes = file.stored === 'br' ? await decode(stored) : stored;
       const digest = await sha256Hex(bytes);
@@ -142,6 +216,17 @@ export const createCraftLoader = ({
       });
       return r.promise;
     },
+    started(app) {
+      if (!entry(app).active && run(app).phase !== 'failed') api.load(app).catch(() => {});
+      return api.status(app);
+    },
+    async settled(app, ms) {
+      const pending = run(app).promise;
+      let timer = null;
+      if (pending) await Promise.race([pending.catch(() => {}), new Promise((done) => (timer = setTimeout(done, ms)))]);
+      clearTimeout(timer);
+      return api.status(app);
+    },
     async open(app) {
       const s = entry(app);
       if (!s.active) await api.load(app);
@@ -173,18 +258,40 @@ export const createCraftLoader = ({
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    tool() {
+    tool(control = null) {
+      const CONTROL = ['commands', 'execute', 'inspect', 'render'];
       return {
         name: 'thebird_craft',
-        description: 'Craft web apps (gridcraft, wordcraft, pdfcraft and ten more). action list shows every app with its running build and any build waiting to be switched to. load {app} fetches the latest mirrored build into the persistent cache, verifies every file and returns the steps it took. open {app} loads it if needed and returns the URL of the running build. switch {app} moves to the waiting build once it is fully cached. status {app} returns the steps of the last loads. native-tools {app} lists the tools of the app\'s own MCP server (<app>-cli mcp) when a native host serves this origin.',
-        inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'status', 'load', 'open', 'switch', 'native-tools'] }, app: { type: 'string' } }, additionalProperties: false },
+        description: 'Craft web apps (gridcraft, wordcraft, pdfcraft and ten more), and driving them. list shows every app with its running build and any build waiting to be switched to. open {app} never waits for a download: it starts loading the app if needed and answers at once with the load phase and byte progress, and once the build is cached it runs the app in the craft panel. wait {app, seconds} waits up to seconds (default 30) for the load and for the app to start, then answers with the state; call it again while phase is loading. Once open and ready: commands {app, filter} lists the app\'s command ids and parameters (filter by a word such as file or text); execute {app, id, params} runs one command; inspect {app, ui} reads the document (or the UI tree with ui true); render {app, path} writes a PNG of the window to /workspace. A file the app saves or exports (file.save, file.saveAs, file.exportPdf) is written to the /workspace path given in params.path, and file.open {path} with a /workspace path reads that file into the app. wordcraft: execute file.new, then text.insert {text, paragraphs: true}, then file.saveAs {path: \'/workspace/name.docx\'}, then file.open {path: \'/workspace/name.docx\'} and inspect to read it back. load {app} fetches the build and waits; switch {app} moves to a waiting newer build; status {app} returns the load steps; native-tools {app} lists the app\'s own MCP tools when a native host serves this origin.',
+        inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'status', 'load', 'open', 'wait', 'switch', 'native-tools', ...CONTROL] }, app: { type: 'string' }, seconds: { type: 'number', minimum: 1, maximum: 600 }, id: { type: 'string' }, params: { type: 'object' }, filter: { type: 'string' }, ui: { type: 'boolean' }, path: { type: 'string' } }, additionalProperties: false },
         idempotent: false,
         execute: async (input = {}) => {
           try {
+            const brief = (app) => {
+              const s = api.status(app);
+              return { app, phase: s.phase, active: s.active, latest: s.latest, progress: s.progress, error: s.error, recent: s.steps.slice(-3).map((x) => x.step + ': ' + x.detail) };
+            };
+            const opened = async (app) => (entry(app).active && control ? { ...brief(app), control: await control.mount(app, live(app, entry(app).active)) } : brief(app));
             if (input.action === 'list') return JSON.stringify({ apps: await api.apps(), state: Object.keys(state).map((app) => api.status(app)) });
             if (input.action === 'status') return JSON.stringify(api.status(input.app));
             if (input.action === 'load') return JSON.stringify(await api.load(input.app));
-            if (input.action === 'open') return JSON.stringify(await api.open(input.app));
+            if (input.action === 'open') {
+              api.started(input.app);
+              return JSON.stringify({ ...(await opened(input.app)), next: entry(input.app).active ? 'call wait until control is ready, then commands or execute' : 'loading in the background; call wait {app} to follow it, or carry on' });
+            }
+            if (input.action === 'wait') {
+              const ms = (input.seconds ?? 30) * 1000;
+              const startedAt = Date.now();
+              api.started(input.app);
+              await api.settled(input.app, ms);
+              if (!entry(input.app).active || !control) return JSON.stringify(brief(input.app));
+              await control.mount(input.app, live(input.app, entry(input.app).active));
+              return JSON.stringify({ ...brief(input.app), control: await control.ready(input.app, Math.max(0, ms - (Date.now() - startedAt))) });
+            }
+            if (CONTROL.includes(input.action)) {
+              if (!control) return JSON.stringify({ error: 'app control needs the thebird page' });
+              return JSON.stringify(await control[input.action](input));
+            }
             if (input.action === 'switch') return JSON.stringify(await api.switch(input.app));
             if (input.action === 'native-tools') {
               const response = await fetchFn(new URL('__thebird/craft/native/' + input.app + '/tools', pageBase()).href, { cache: 'no-store' });
@@ -218,7 +325,9 @@ const row = (doc, app, loader) => {
   };
   const paint = () => {
     const s = loader.status(app);
-    const progress = s.progress ? ' ' + s.progress.done + '/' + s.progress.total : '';
+    const mb = (n) => (n / 1048576).toFixed(1);
+    const bytes = s.progress?.bytes ? ' ' + mb(s.progress.bytes) + (s.progress.size ? '/' + mb(s.progress.size) : '') + ' MB' : '';
+    const progress = s.progress ? ' ' + s.progress.done + '/' + s.progress.total + bytes : '';
     label.textContent = app + ' · ' + (s.active ?? 'not loaded') + (s.pending ? ' · ' + s.pending + ' ready' : '') + ' · ' + s.phase + progress;
     switchButton.hidden = !s.pending;
   };
@@ -237,7 +346,7 @@ export const renderCraftPanel = (doc, loader = craftLoader) => {
   log.style.cssText = 'margin:6px 0 0;white-space:pre-wrap;max-height:9rem;overflow:auto;color:#8eb5be';
   const view = doc.createElement('iframe');
   view.id = 'craft-view';
-  view.style.cssText = 'display:none;width:100%;height:60%;border:0;background:#fff;margin-top:6px';
+  view.style.cssText = 'display:none;width:100%;height:max(60%, 520px);border:0;background:#fff;margin-top:6px';
   const rows = new Map();
   const paintLog = () => {
     const lines = [];

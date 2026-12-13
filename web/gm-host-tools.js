@@ -10,6 +10,7 @@ import { createAskTool, createBashTool } from './gm-shell-tools.js';
 import { createRunCodeTool } from './gm-run-code.js';
 import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
+import { createCraftControl } from './craft-control.js';
 import { desktop } from './desktop-bridge.js';
 
 const THEBIRD_MCP = endpoint('mcp/thebird');
@@ -118,7 +119,7 @@ const thebirdGmTools = (host) => {
   return [
     ...readingTools(host, viaNode),
     tileLayout.tool(),
-    craftLoader.tool(),
+    craftLoader.tool(globalThis.document ? createCraftControl({ fsOp: host?.fsOp ? (payload) => host.fsOp(payload) : null, show: () => tileLayout.act({ action: 'show', id: 'panel:craft' }) }) : null),
     desktop.tool(),
     {
       name: 'thebird_register',

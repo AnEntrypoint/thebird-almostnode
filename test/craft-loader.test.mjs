@@ -134,3 +134,57 @@ test('a missing app reports the HTTP status and changes nothing', async () => {
   assert.match(status.error, /HTTP 404/);
   assert.equal(status.active, null);
 });
+const stallingSite = (s, { stallAt = 10, holdBig = null } = {}) => {
+  const ranges = [];
+  let stalled = false;
+  const fetchFn = async (url, init = {}) => {
+    if (!url.endsWith('.br')) return s.fetchFn(url);
+    if (holdBig) await holdBig;
+    const whole = Buffer.from(await (await s.fetchFn(url)).arrayBuffer());
+    const range = init.headers?.range;
+    ranges.push(range ?? null);
+    if (range) {
+      const from = Number(/bytes=(\d+)-/.exec(range)[1]);
+      return new Response(whole.subarray(from), { status: 206, headers: { 'content-length': String(whole.length - from) } });
+    }
+    if (stalled) return new Response(whole, { status: 200, headers: { 'content-length': String(whole.length) } });
+    stalled = true;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(whole.subarray(0, stallAt)));
+        init.signal?.addEventListener('abort', () => controller.error(init.signal.reason));
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-length': String(whole.length) } });
+  };
+  return { fetchFn, ranges };
+};
+
+test('a stalled file is resumed with a Range request and still verifies', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const stall = stallingSite(s);
+  const loader = createCraftLoader({ base: BASE, fetchFn: stall.fetchFn, openCache: () => memoryCache().open(), storage: null, decode: async (bytes) => brotliDecompressSync(bytes), stallMs: 40 });
+  const status = await loader.load('wordcraft');
+  assert.equal(status.phase, 'ready', status.error);
+  assert.deepEqual(stall.ranges, [null, 'bytes=10-']);
+  const retry = status.steps.find((x) => x.step === 'retry');
+  assert.match(retry.detail, /no bytes for .* at 10\/\d+ bytes; resuming with Range/);
+});
+
+test('open through the tool answers at once while the build downloads, and wait follows it', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  let release;
+  const stall = stallingSite(s, { holdBig: new Promise((done) => (release = done)) });
+  const loader = createCraftLoader({ base: BASE, fetchFn: stall.fetchFn, openCache: () => memoryCache().open(), storage: null, decode: async (bytes) => brotliDecompressSync(bytes), stallMs: 40 });
+  const tool = loader.tool();
+  const opened = JSON.parse(await tool.execute({ action: 'open', app: 'wordcraft' }));
+  assert.equal(opened.phase, 'loading');
+  assert.equal(opened.active, null);
+  assert.match(opened.next, /wait/);
+  const early = JSON.parse(await tool.execute({ action: 'wait', app: 'wordcraft', seconds: 0.05 }));
+  assert.equal(early.phase, 'loading');
+  release();
+  const done = JSON.parse(await tool.execute({ action: 'wait', app: 'wordcraft', seconds: 10 }));
+  assert.equal(done.phase, 'ready');
+  assert.equal(done.active, '1.0.0');
+});
