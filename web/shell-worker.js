@@ -15,6 +15,7 @@ const fsOp = createFsOps(shimFs);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
 const seedWorkspace = (origin) => {
+  mkdirSync('/tmp', { recursive: true });
   if (existsSync(`${WORKSPACE}/package.json`)) return;
   mkdirSync(WORKSPACE, { recursive: true });
   writeFileSync(`${WORKSPACE}/package.json`, `${JSON.stringify(WORKSPACE_PACKAGE, null, 2)}\n`);
@@ -46,6 +47,7 @@ try {
   await hydrate();
   mkdirSync(WORKSPACE, { recursive: true });
   seedWorkspace(baseHref);
+  await flushFs();
   const limit = windowFromUrl(self.location.search);
   const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
   let toolShell = null;
