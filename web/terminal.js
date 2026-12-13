@@ -5,7 +5,7 @@ const settled = (work, ms) => Promise.race([work, new Promise((resolve) => setTi
 
 const isolateThroughWorker = async () => {
   if (globalThis.crossOriginIsolated || !('serviceWorker' in navigator) || sessionStorage.getItem(ISOLATION_RELOAD)) return;
-  await settled(navigator.serviceWorker.register('sw.js', { type: 'module' }).then(() => navigator.serviceWorker.ready), SETTLE_MS);
+  await settled(navigator.serviceWorker.register('sw.js', { type: 'module', updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready), SETTLE_MS);
   if (!navigator.serviceWorker.controller) await settled(new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })), SETTLE_MS);
   if (!navigator.serviceWorker.controller) return;
   sessionStorage.setItem(ISOLATION_RELOAD, '1');

@@ -3,7 +3,7 @@ const READY_CAP_MS = 30000;
 
 const registerWorker = async () => {
   if (!globalThis.navigator?.serviceWorker) return { ok: false, reason: 'this browser exposes no service worker API (a private window, an insecure origin or service workers disabled)' };
-  return navigator.serviceWorker.register(new URL('sw.js', base), { type: 'module', scope: base.pathname }).then(() => navigator.serviceWorker.ready).then(() => ({ ok: true }), (error) => ({ ok: false, reason: `registering ${new URL('sw.js', base).pathname} failed: ${error?.message ?? error}` }));
+  return navigator.serviceWorker.register(new URL('sw.js', base), { type: 'module', scope: base.pathname, updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready).then(() => ({ ok: true }), (error) => ({ ok: false, reason: `registering ${new URL('sw.js', base).pathname} failed: ${error?.message ?? error}` }));
 };
 
 const inWorker = typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope;
