@@ -352,7 +352,12 @@ const termTab = (id) => {
   if (index === -1) throw new Error('no open terminal ' + id);
   return index;
 };
+const DESKTOP_FS_OPS = new Set(['write', 'mkdir', 'remove', 'rename', 'copy', 'stat', 'readBase64', 'list']);
 desktop.handle({
+  fs: (request) => {
+    if (!DESKTOP_FS_OPS.has(request.op)) throw new Error('the desktop may not ' + request.op);
+    return primarySession.client.fsOp(request);
+  },
   open: async (id) => {
     if (id.startsWith('term:')) showTab(termTab(id));
     else tileLayout.act({ action: 'show', id });

@@ -46,6 +46,10 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
       notify(message);
       return { ok: true };
     }
+    if (op === 'fs') {
+      if (!handlers.fs) throw new Error('this page has no file system');
+      return handlers.fs(message.request ?? {});
+    }
     if (!OPENED[op]) throw new Error('unknown desktop op ' + op);
     if (typeof id !== 'string' || !id) throw new Error(op + ' needs the id of an interface');
     if (!handlers[op]) throw new Error('this page cannot ' + op + ' a window');
