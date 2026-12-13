@@ -34,6 +34,7 @@ import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
 import { desktop } from './desktop-bridge.js';
+import { installEmbeddedBirdman } from './birdman-frame.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
 restoreGm();
 mountSettings(document);
@@ -379,6 +380,7 @@ desktop.handle({
   },
 });
 desktop.listen();
+installEmbeddedBirdman();
 Promise.all([featureBoot, primarySession.engineBoot]).then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';
