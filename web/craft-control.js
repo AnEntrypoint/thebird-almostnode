@@ -54,6 +54,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     const box = canvas.getBoundingClientRect();
     const at = { clientX: box.left + box.width / 2 + Math.random() * 4, clientY: box.top + box.height / 2 + Math.random() * 4, bubbles: true, pointerType: 'mouse' };
     canvas.dispatchEvent(new win.PointerEvent('pointermove', at));
+    canvas.dispatchEvent(new win.MouseEvent('mousemove', at));
   };
   const call = async (app, method, ...args) => {
     const api = target(app);
@@ -88,6 +89,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       const frame = view();
       if (frame.getAttribute('src') !== wanted) frame.setAttribute('src', wanted);
       frame.style.display = 'block';
+      frame.scrollIntoView?.({ block: 'nearest' });
       try {
         show(app);
       } catch {}
