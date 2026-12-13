@@ -63,8 +63,16 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     instrument(win);
     const waking = setInterval(() => wake(win), WAKE_MS);
     try {
-      if (typeof api[method] === 'function') return plain(await api[method](...args));
-      if (typeof api.request === 'function' && CHANNEL[method]) return plain(await api.request(CHANNEL[method], method === 'execute' ? { id: args[0], params: args[1] ?? {} } : {}));
+      const channel = typeof api.request === 'function' && CHANNEL[method] ? () => api.request(CHANNEL[method], method === 'execute' ? { id: args[0], params: args[1] ?? {} } : {}) : null;
+      if (typeof api[method] === 'function') {
+        try {
+          return plain(await api[method](...args));
+        } catch (error) {
+          if (!channel) throw error;
+          return plain(await channel().catch(() => Promise.reject(error)));
+        }
+      }
+      if (channel) return plain(await channel());
       if (method === 'execute' && typeof api.command === 'function') {
         const text = await api.command(args[0], JSON.stringify(args[1] ?? {}));
         try {
