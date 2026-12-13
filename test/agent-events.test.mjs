@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createGmSession, createSourceRegistry, gmSettings, sourceInstructions } from 'gm-lib';
 import { createGm, createNodeHost } from '../sdk/gm/index.js';
 import { agentEvents, changesOf, createAgentEvents, createWakeQueue, outputTail, sourceDefinitions, terminalRunReporter } from '../web/agent-events.js';
-import { createPageEventHub } from '../web/gm-host.js';
+import { createPageEventHub, startEventHub } from '../web/gm-host.js';
 import { setSessionServers } from '../web/local-servers.js';
 import { applyFeatureRequest } from '../web/features-bridge.js';
 import { startStubOpenAi } from './support/stub-openai.mjs';
@@ -243,6 +243,22 @@ test('the page hub hands a woken prompt to the terminal that resumes the session
   assert.match(stub.requests[1].messages.filter((message) => message.role === 'user').at(-1).text, /read it/);
   assert.equal(hub.sessionOpen(id), false);
   await assert.rejects(hub.emit('birdman-tab', { type: 'open' }), /unknown event source "birdman-tab"/);
+});
+
+test('the hub clock starts under a Web Lock, queued behind any other window of the site, so no two windows tick the same subscriptions', async () => {
+  const started = [];
+  const hub = { start: async () => started.push('start') };
+  const holders = [];
+  const locks = { request: (name, callback) => new Promise((release) => holders.push({ name, take: () => callback().then(release) })) };
+  startEventHub(hub, locks);
+  startEventHub(hub, locks);
+  assert.deepEqual(holders.map((holder) => holder.name), ['thebird-event-hub', 'thebird-event-hub']);
+  assert.deepEqual(started, []);
+  holders[0].take();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(started, ['start']);
+  await startEventHub(hub, null);
+  assert.deepEqual(started, ['start', 'start']);
 });
 
 test('a source defined after the hub is bound is added to its registry and can be fired; defining a name twice throws', async () => {
