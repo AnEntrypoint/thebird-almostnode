@@ -273,3 +273,14 @@ test('an unknown action names the actions that exist; the install record names b
   assert.ok(answer.actions.includes('submit') && answer.actions.includes('close'));
   assert.equal(INSTALL.firefox.zip.endsWith('birdman-firefox.zip'), true);
 });
+test('every browser instance on the same storage shares what the agent opened, so close owned sees it', async () => {
+  fakeBrowser();
+  const storage = memoryStorage();
+  const first = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage });
+  const second = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage });
+  const made = await first.run({ action: 'open', url: 'https://example.test/shared' });
+  assert.deepEqual(second.owned(), [made.targetId]);
+  assert.equal((await second.run({ action: 'tabs' })).tabs.find((tab) => tab.targetId === made.targetId).owned, true);
+  assert.deepEqual(await second.run({ action: 'close', target: 'owned' }), { closed: [made.targetId] });
+  assert.deepEqual(first.owned(), []);
+});

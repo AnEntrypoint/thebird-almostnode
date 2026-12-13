@@ -63,11 +63,18 @@ const readPage = ({ selector }) => {
   return { title: document.title, url: location.href, readyState: document.readyState, text: element ? element.innerText : null };
 };
 
+const OWNED = new Map();
+const ownedRegistry = (storage) => {
+  const key = storage ?? OWNED;
+  if (!OWNED.has(key)) OWNED.set(key, new Set(JSON.parse(storage?.getItem(OWNED_KEY) ?? '[]')));
+  return OWNED.get(key);
+};
+
 export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, probe = probeBirdman, storage = globalThis.localStorage ?? null, openWindow = (url) => win.open(url, '_blank', 'noopener') } = {}) => {
   let link = null;
   const sessions = new Map();
   let shots = 0;
-  const owned = new Set(JSON.parse(storage?.getItem(OWNED_KEY) ?? '[]'));
+  const owned = ownedRegistry(storage);
   const saveOwned = () => storage?.setItem(OWNED_KEY, JSON.stringify([...owned]));
   const forgetOwned = () => {
     owned.clear();
