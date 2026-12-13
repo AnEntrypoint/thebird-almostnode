@@ -23,12 +23,15 @@ const NEXT = {
   released: 'The grant on this tab was released, and the tabs the agent opened were closed. Click the Birdman toolbar button on this tab again.',
 };
 
-export const unavailable = (state) => ({ error: 'birdman-unreachable', state, next: NEXT[state] ?? NEXT.unreachable, install: INSTALL });
+export const unavailable = (state, reason = null) => ({ error: state === 'inactive' ? 'birdman-inactive' : 'birdman-unreachable', state, next: state === 'inactive' ? reason : NEXT[state] ?? NEXT.unreachable, install: INSTALL });
 
 export const probeBirdman = async ({ win = globalThis.window, presenceMs = PRESENCE_MS } = {}) => {
   const { Birdman } = await import('./vendor/birdman/client.js');
   return new Promise((resolve) => presence(win, Birdman, presenceMs, resolve));
 };
+
+const NOT_ACTIVE = -32010;
+const reasonOf = (client) => client.whenReady(0).then(() => ({ code: null, message: '' }), (error) => ({ code: error.code, message: error.message }));
 
 const presence = (win, Birdman, presenceMs, resolve) => {
   const origin = win.location.origin === 'null' ? '*' : win.location.origin;
@@ -40,8 +43,15 @@ const presence = (win, Birdman, presenceMs, resolve) => {
     clearInterval(hello);
     clearTimeout(bound);
     stopListening();
-    if (state !== 'ready') client.dispose();
-    resolve({ state, client: state === 'ready' ? client : null });
+    if (state === 'ready') return resolve({ state, client });
+    if (state === 'released') {
+      client.dispose();
+      return resolve({ state, client: null });
+    }
+    reasonOf(client).then((reason) => {
+      client.dispose();
+      resolve({ state: reason.code === NOT_ACTIVE ? 'inactive' : state, reason: reason.message, client: null });
+    });
   };
   const stopListening = client.onStateChange((kind) => {
     if (kind === 'ready') finish('ready');
@@ -85,9 +95,9 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     if (link?.client.ready) return link;
     link = null;
     sessions.clear();
-    const { state, client } = await probe({ win });
+    const { state, client, reason } = await probe({ win });
     if (state === 'released') forgetOwned();
-    if (state !== 'ready') return { state, client: null };
+    if (state !== 'ready') return { state, client: null, reason };
     const version = await client.send('Browser.getVersion');
     const live = new Set((await client.targets()).map((target) => target.targetId));
     for (const id of [...owned]) if (!live.has(id)) owned.delete(id);
@@ -219,7 +229,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     const l = await connect();
     if (!l.client) {
       if (input.action === 'open') return { controllable: false, opened: Boolean(openWindow(input.url ?? 'about:blank')), note: 'Birdman is not connected, so the page was opened in a plain window the agent cannot drive.' };
-      return unavailable(l.state);
+      return unavailable(l.state, l.reason);
     }
     return actions[input.action](input, l);
   };

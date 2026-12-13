@@ -38,7 +38,7 @@ const memoryStorage = () => {
   return { getItem: (key) => (data.has(key) ? data.get(key) : null), setItem: (key, value) => data.set(key, value) };
 };
 
-const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = false, presence = true, inputs = true } = {}) => {
+const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = false, presence = true, inputs = true, idle = false } = {}) => {
   const events = { mouse: [], text: [], activated: [], closed: [], created: [], navigated: [] };
   const targets = [{ targetId: 'T1', type: 'page', title: 'Fake page', url: 'https://example.test/page' }];
   const forms = [];
@@ -73,12 +73,13 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
   forms.push(form);
   elements.get('#name').form = form;
   const navigateTo = (url) => { doc.readyState = 'loading'; setTimeout(() => { doc.readyState = 'complete'; location.href = url; doc.title = 'Went there'; }, 30); };
-  const mode = { granted, released, presence };
+  const mode = { granted, released, presence, idle };
   const post = (data) => setTimeout(() => {
     if (data.kind === 'hello') {
       if (!mode.presence) return;
       if (mode.granted) return up('ready');
       if (mode.released) return up('closed');
+      if (mode.idle) return up('idle');
       return;
     }
     if (data.kind === 'message' && mode.granted) return up('message', handle(data.message));
@@ -283,4 +284,17 @@ test('every browser instance on the same storage shares what the agent opened, s
   assert.equal((await second.run({ action: 'tabs' })).tabs.find((tab) => tab.targetId === made.targetId).owned, true);
   assert.deepEqual(await second.run({ action: 'close', target: 'owned' }), { closed: [made.targetId] });
   assert.deepEqual(first.owned(), []);
+});
+test('an installed extension that is not active on this tab says so, with its activation message', async () => {
+  fakeBrowser({ granted: false, idle: true });
+  const { state, reason, client } = await probeBirdman({ win, presenceMs: 500 });
+  assert.equal(state, 'inactive');
+  assert.equal(client, null);
+  assert.match(reason, /installed but not active on this tab/);
+  assert.match(reason, /toolbar button/);
+  const tool = createBirdmanTool({ fsOp: fsRecorder([]), probe: (options) => probeBirdman({ ...options, presenceMs: 500 }), storage: memoryStorage() });
+  const answer = JSON.parse(await tool.execute({ action: 'tabs' }));
+  assert.equal(answer.error, 'birdman-inactive');
+  assert.equal(answer.state, 'inactive');
+  assert.match(answer.next, /installed but not active on this tab/);
 });
