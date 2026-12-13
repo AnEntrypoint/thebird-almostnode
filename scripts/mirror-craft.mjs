@@ -108,16 +108,19 @@ const mirrorApp = async (app) => {
   rmSync(extract, { recursive: true, force: true });
 
   const files = [];
-  for (const entry of walk(dest)) {
+  const entries = walk(dest);
+  const shipped = new Set(entries.map((entry) => entry.rel));
+  for (const entry of entries) {
     const bytes = readFileSync(entry.path);
     const digest = createHash('sha256').update(bytes).digest('hex');
     const item = { path: entry.rel, size: bytes.length, sha256: digest, stored: 'raw', storedPath: entry.rel };
     if (bytes.length > STORE_BROTLI_OVER) {
       const packed = brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
-      writeFileSync(entry.path + '.br', packed);
+      const suffix = shipped.has(entry.rel + '.br') ? '.thebird.br' : '.br';
+      writeFileSync(entry.path + suffix, packed);
       rmSync(entry.path);
       item.stored = 'br';
-      item.storedPath = entry.rel + '.br';
+      item.storedPath = entry.rel + suffix;
       item.storedSize = packed.length;
     }
     files.push(item);
