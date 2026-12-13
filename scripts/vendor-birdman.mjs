@@ -1,36 +1,59 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const source = process.env.BIRDMAN_REPO ? join(process.env.BIRDMAN_REPO, 'client', 'birdman.js') : join(root, '..', 'birdman', 'client', 'birdman.js');
 const out = join(root, 'web', 'vendor', 'birdman');
-const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const LATEST_RELEASE = 'https://api.github.com/repos/AnEntrypoint/birdman/releases/latest';
+const TIMEOUT_MS = 30000;
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-export function vendorBirdman() {
-  if (!existsSync(source)) throw new Error(`Birdman client is missing at ${source}: set BIRDMAN_REPO to a Birdman checkout`);
-  mkdirSync(out, { recursive: true });
-  const upstream = readFileSync(source, 'utf8');
-  const workerClient = upstream
-    .replace("const CHANNEL = 'birdman';", "const pageWindow = globalThis.window ?? { location: globalThis.location, addEventListener: globalThis.addEventListener.bind(globalThis), removeEventListener: globalThis.removeEventListener.bind(globalThis), postMessage: (message) => globalThis.postMessage(message) };\nconst CHANNEL = 'birdman';")
+const get = async (url, init = {}) => {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`GET ${url} answered ${response.status}`);
+  return response;
+};
+
+const fromRelease = async () => {
+  const release = await (await get(LATEST_RELEASE, { headers: { accept: 'application/vnd.github+json' } })).json();
+  const asset = release.assets.find(({ name }) => name === 'birdman-client.js');
+  if (!asset) throw new Error(`Birdman ${release.tag_name} attaches no birdman-client.js`);
+  return { text: await (await get(asset.browser_download_url)).text(), release: release.tag_name, source: asset.browser_download_url };
+};
+
+const fromFile = (path) => ({ text: readFileSync(path, 'utf8'), release: null, source: path });
+
+const WINDOW_SHIM = "const pageWindow = globalThis.window ?? { location: globalThis.location, addEventListener: globalThis.addEventListener.bind(globalThis), removeEventListener: globalThis.removeEventListener.bind(globalThis), postMessage: (message) => globalThis.postMessage(message) };";
+
+const toWorkerClient = (upstream) => {
+  const client = upstream
+    .replace("const CHANNEL = 'birdman';", `${WINDOW_SHIM}\nconst CHANNEL = 'birdman';`)
     .replace(/#targetOrigin = window\.location\.origin === 'null' \? '\*' : window\.location\.origin;/, "#targetOrigin = pageWindow.location.origin === 'null' ? '*' : pageWindow.location.origin;")
     .replace(/window\.addEventListener\(/g, 'pageWindow.addEventListener(')
     .replace(/window\.postMessage\(/g, 'pageWindow.postMessage(')
     .replace(/if \(event\.source !== window\) return;/, 'if (globalThis.window && event.source !== pageWindow) return;')
     .replace(/window\.removeEventListener\(/g, 'pageWindow.removeEventListener(');
-  if (workerClient.includes('window.')) throw new Error('the Birdman client still references window directly');
-  writeFileSync(join(out, 'client.js'), workerClient);
+  if (client.includes('window.')) throw new Error('the Birdman client still references window directly');
+  return client;
+};
+
+export async function vendorBirdman({ localClient = process.env.BIRDMAN_CLIENT } = {}) {
+  const upstream = localClient ? fromFile(localClient) : await fromRelease();
+  const client = toWorkerClient(upstream.text);
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'client.js'), client);
   const manifest = {
     generator: 'scripts/vendor-birdman.mjs',
-    source: 'AnEntrypoint/birdman client/birdman.js',
-    client: { name: 'client.js', sha256: sha256(join(out, 'client.js')) },
+    source: upstream.source,
+    release: upstream.release,
+    client: { name: 'client.js', sha256: sha256(client) },
   };
   writeFileSync(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  return { out, manifest };
+  return manifest;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const result = vendorBirdman();
-  console.log(`birdman vendor written to ${result.out}: ${result.manifest.client.sha256.slice(0, 12)}`);
+  const manifest = await vendorBirdman();
+  console.log(`birdman ${manifest.release ?? 'local'} vendored to ${out}: ${manifest.client.sha256.slice(0, 12)}`);
 }
