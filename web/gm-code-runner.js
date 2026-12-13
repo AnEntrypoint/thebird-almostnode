@@ -4,18 +4,34 @@ import { consoleSink, gmModuleId, gmRunId, plainValue, wrapBody } from 'gm-lib';
 
 let counter = 0;
 
+const RESERVED = new Set(['console', 'require']);
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+
+const verbsOf = (names, call) => {
+  const verbs = new Map();
+  for (const name of names) if (IDENT.test(name) && !RESERVED.has(name)) verbs.set(name, (args) => call(name, args ?? {}));
+  verbs.set('call', (name, args) => call(name, args ?? {}));
+  return verbs;
+};
+
+const bodySource = ({ body, format, id, own, internal, verbs }) => {
+  if (format === 'esm') return wrapBody({ body, format, id });
+  const params = [...verbs.keys(), 'console', 'require'];
+  const args = [...verbs.keys()].map((name) => `require(${JSON.stringify(own)})[${JSON.stringify(name)}]`);
+  return `const __gmrun = require(${JSON.stringify(internal)});
+((${params.join(', ')}) => (async () => {
+${body}
+})().then(__gmrun.done, __gmrun.fail))(${[...args, '__gmrun.console', '__gmrun.shadow(require)'].join(', ')});
+`;
+};
+
 export const runCodeOnEngine = async ({ vfs, cwd = '/workspace', id, body, format = 'cjs', names, call, signal }) => {
   const own = gmModuleId(id);
   const internal = gmRunId(id);
   const sink = consoleSink();
-  const known = new Set(names);
-  const verb = (name) => (args) => call(name, args ?? {});
-  const gm = new Proxy({}, {
-    get: (_, key) => (typeof key === 'string' && known.has(key) ? verb(key) : undefined),
-    has: (_, key) => typeof key === 'string' && known.has(key),
-    ownKeys: () => [...known],
-    getOwnPropertyDescriptor: (_, key) => (known.has(key) ? { enumerable: true, configurable: true, value: verb(key) } : undefined),
-  });
+  const verbs = verbsOf(names, call);
+  builtinModules[own] = Object.fromEntries(verbs);
+  for (const [name, verb] of verbs) builtinModules[`${own}/${name}`] = verb;
   let outcome = null;
   const stop = new AbortController();
   signal?.addEventListener('abort', () => stop.abort(), { once: true });
@@ -23,9 +39,6 @@ export const runCodeOnEngine = async ({ vfs, cwd = '/workspace', id, body, forma
     if (outcome === null) outcome = result;
     stop.abort();
   };
-  const real = (spec) => builtinModules[spec];
-  builtinModules[own] = gm;
-  for (const name of known) builtinModules[`${own}/${name}`] = verb(name);
   builtinModules[internal] = {
     console: sink.api,
     done: (value) => {
@@ -36,24 +49,17 @@ export const runCodeOnEngine = async ({ vfs, cwd = '/workspace', id, body, forma
       }
     },
     fail: (error) => finish({ ok: false, error: String(error?.message ?? error) }),
-    shadow: (original) => (spec) => {
-      if (spec === 'gm') return real(own);
-      if (typeof spec === 'string' && spec.startsWith('gm/')) {
-        const found = real(`${own}${spec.slice(2)}`);
-        if (found === undefined) throw new Error(`Cannot find verb '${spec.slice(3)}'`);
-        return found;
-      }
-      return original(spec);
-    },
+    shadow: (original) => original,
   };
   const file = `${cwd}/.thebird-run-code-${counter++}.${format === 'esm' ? 'mjs' : 'js'}`;
   try {
-    const run = await runNodeProgram({ vfs, file, source: wrapBody({ body, format, id }), cwd, env: {}, signal: stop.signal, keepAlive: () => outcome === null });
+    const source = bodySource({ body, format, id, own, internal, verbs });
+    const run = await runNodeProgram({ vfs, file, source, cwd, env: {}, signal: stop.signal, keepAlive: () => outcome === null });
     if (outcome === null) finish({ ok: false, error: signal?.aborted ? 'cancelled' : run.stderr.trim() || `the body ended with exit code ${run.exitCode} before it returned` });
   } finally {
     delete builtinModules[own];
     delete builtinModules[internal];
-    for (const name of known) delete builtinModules[`${own}/${name}`];
+    for (const name of verbs.keys()) delete builtinModules[`${own}/${name}`];
   }
   return { ...outcome, console: sink.text(), console_dropped: sink.dropped() };
 };

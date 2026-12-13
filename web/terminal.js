@@ -21,9 +21,9 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
-import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES, THEBIRD_GM_SYSTEM_PROMPT } from 'gm-lib/browser';
+import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES } from 'gm-lib/browser';
 import './webserver-autostart.js';
-import { createGmHost } from './gm-host.js';
+import { createGmHost, pageSystemPrompt } from './gm-host.js';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
@@ -109,14 +109,14 @@ const mountSession = ({ box, primary, key }) => {
   });
   if (primary) {
     globalThis.THEBIRD_GM_CAPABILITIES = THEBIRD_GM_CAPABILITIES;
-    globalThis.THEBIRD_GM_SYSTEM_PROMPT = THEBIRD_GM_SYSTEM_PROMPT;
+    globalThis.THEBIRD_GM_SYSTEM_PROMPT = pageSystemPrompt();
     globalThis.THEBIRD_GM_TOOLS = gmTools;
     globalThis.THEBIRD_GM_HOST = gmHost;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
     document.body.dataset.gmTools = 'wired';
     document.body.dataset.gmPrompt = 'normal-computer';
-    document.body.dataset.gmRefusals = assertNoHostRefusal(THEBIRD_GM_SYSTEM_PROMPT).length ? 'present' : 'none';
+    document.body.dataset.gmRefusals = assertNoHostRefusal(pageSystemPrompt()).length ? 'present' : 'none';
     navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
     globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
     client.serve({ feature: async (payload) => plainValue(await applyFeatureRequest(payload)) });

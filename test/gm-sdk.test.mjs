@@ -55,7 +55,7 @@ test('a custom subagent profile is offered through the Agent tool description', 
 });
 
 test('run_code host verbs read, write, copy and remove through the host', async () => {
-  const body = "await gm.fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await gm.fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await gm.fs_read({ path: '/workspace/w.txt' }); await gm.fs_remove({ path: '/workspace/v.txt' }); const gone = await gm.fs_exists({ path: '/workspace/v.txt' }); const bad = await gm.fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read), gone.exists, bad]);";
+  const body = "await fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await fs_read({ path: '/workspace/w.txt' }); await fs_remove({ path: '/workspace/v.txt' }); const gone = await fs_exists({ path: '/workspace/v.txt' }); const bad = await fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read), gone.exists, bad, typeof gm]);";
   const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'run_code', args: { body } }] } : { text: 'ok' });
   await withGm(respond, {}, async ({ gm, stub }) => {
     await gm.run('go');
@@ -63,6 +63,7 @@ test('run_code host verbs read, write, copy and remove through the host', async 
     assert.match(reply, /verb/);
     assert.match(reply, /EINVAL/);
     assert.match(reply, /must be a string/);
+    assert.match(reply, /undefined/);
   });
 });
 
@@ -105,7 +106,8 @@ test('undo restores the previous file text and removes a file the turn created',
 });
 
 test('rewind drops the last turn from the context and undoes its files', async () => {
-  await withGm(writeThenDone('r.txt', 'z'), {}, async ({ gm, root }) => {
+  const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'write_file', args: { path: 'r.txt', content: 'z' } }] } : count === 2 ? { toolCalls: [{ name: 'Bash', args: { command: 'true' } }] } : { text: 'done' });
+  await withGm(respond, {}, async ({ gm, root }) => {
     await gm.run('one');
     const result = await gm.session.rewind(1);
     assert.equal(result.turns, 1);

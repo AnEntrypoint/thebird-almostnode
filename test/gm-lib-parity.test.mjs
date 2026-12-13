@@ -1,17 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createGmHostTools, pageHostDefaults, systemPromptFor } from 'gm-lib/browser';
+import { createGmHostTools, pageHostDefaults, systemPromptFor, THEBIRD_GM_SYSTEM_PROMPT } from 'gm-lib/browser';
 import { thebirdGmTools } from '../web/gm-host-tools.js';
-import { THEBIRD_GM_SYSTEM_PROMPT } from 'gm-lib/browser';
+import { pageSystemPrompt } from '../web/gm-host.js';
 
 const hash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
-test('the offered system prompt is the thebird page prompt, byte for byte', () => {
-  const prompt = systemPromptFor(pageHostDefaults());
-  assert.equal(prompt.length, 16956);
-  assert.equal(hash(prompt), '699025d6e6286f7f');
-  assert.equal(prompt, THEBIRD_GM_SYSTEM_PROMPT);
+test('the page prompt is gm-lib\'s prompt with the audit discipline on, for the browser host', () => {
+  const prompt = pageSystemPrompt();
+  assert.equal(prompt, systemPromptFor({ ...pageHostDefaults(), surface: 'all', auditor: true }));
+  assert.match(prompt, /# Audit discipline/);
+  assert.equal(prompt.length, 17681);
+  assert.equal(hash(prompt), '2857cec95e7a54e4');
+  assert.notEqual(prompt, THEBIRD_GM_SYSTEM_PROMPT);
 });
 
 test('the page offers the same tools in the same order, with the thebird tools before run_code', () => {
