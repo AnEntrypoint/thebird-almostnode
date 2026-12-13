@@ -19,7 +19,7 @@ const build = (app, version, { corrupt = false } = {}) => {
     app, version, tag: 'v' + version,
     files: [
       { path: 'index.html', size: raw.length, sha256: sha(raw), stored: 'raw', storedPath: 'index.html' },
-      { path: 'app.wasm', size: big.length, sha256: sha(corrupt ? Buffer.from('tampered') : big), stored: 'br', storedPath: 'app.wasm.br' },
+      { path: 'app.wasm', size: big.length, sha256: sha(corrupt ? Buffer.from('tampered') : big), stored: 'br', storedPath: 'app.wasm.br', storedSize: packed.length },
     ],
   };
   const stored = { ['craft/' + app + '/' + version + '/index.html']: raw, ['craft/' + app + '/' + version + '/app.wasm.br']: packed };
@@ -187,4 +187,37 @@ test('open through the tool answers at once while the build downloads, and wait 
   const done = JSON.parse(await tool.execute({ action: 'wait', app: 'wordcraft', seconds: 10 }));
   assert.equal(done.phase, 'ready');
   assert.equal(done.active, '1.0.0');
+});
+test('a file the host sends gzip-encoded is not resumed with a Range it cannot honour, and a 416 restarts the file', async () => {
+  const s = site(); s.put('pdfcraft', '1.0.0');
+  const ranges = [];
+  let calls = 0;
+  const fetchFn = async (url, init = {}) => {
+    if (!url.endsWith('.br')) return s.fetchFn(url);
+    const whole = Buffer.from(await (await s.fetchFn(url)).arrayBuffer());
+    ranges.push(init.headers?.range ?? null);
+    calls++;
+    if (init.headers?.range) return new Response('', { status: 416 });
+    const headers = { 'content-encoding': 'gzip', 'content-length': String(whole.length + 2773) };
+    if (calls > 1) return new Response(whole, { status: 200, headers });
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(whole.subarray(0, 10)));
+        init.signal?.addEventListener('abort', () => controller.error(init.signal.reason));
+      },
+    });
+    return new Response(body, { status: 200, headers });
+  };
+  const loader = createCraftLoader({ base: BASE, fetchFn, openCache: () => memoryCache().open(), storage: null, decode: async (bytes) => brotliDecompressSync(bytes), stallMs: 40 });
+  const status = await loader.load('pdfcraft');
+  assert.equal(status.phase, 'ready', status.error);
+  assert.deepEqual(ranges, [null, null]);
+  assert.match(status.steps.find((x) => x.step === 'retry').detail, /starts again/);
+  const ranged = createCraftLoader({ base: BASE, fetchFn: async (url, init = {}) => {
+    if (!url.endsWith('.br')) return s.fetchFn(url);
+    if (init.headers?.range) return new Response('', { status: 416 });
+    const whole = Buffer.from(await (await s.fetchFn(url)).arrayBuffer());
+    return new Response(whole, { status: 200, headers: { 'content-length': String(whole.length + 1) } });
+  }, openCache: () => memoryCache().open(), storage: null, decode: async (bytes) => brotliDecompressSync(bytes), stallMs: 40 });
+  assert.equal((await ranged.load('pdfcraft')).phase, 'ready');
 });

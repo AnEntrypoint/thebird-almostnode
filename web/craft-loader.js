@@ -83,7 +83,8 @@ export const createCraftLoader = ({
     const r = run(app);
     let parts = [];
     let received = 0;
-    let size = null;
+    const size = file.storedSize ?? (file.stored === 'br' ? null : file.size ?? null);
+    let resumable = true;
     let stalls = 0;
     let painted = 0;
     for (;;) {
@@ -98,14 +99,21 @@ export const createCraftLoader = ({
       aborted.catch(() => {});
       arm();
       try {
+        if (!resumable) {
+          parts = [];
+          received = 0;
+        }
         const response = await Promise.race([fetchFn(url, { cache: 'no-cache', signal: controller.signal, headers: received ? { range: 'bytes=' + received + '-' } : {} }), aborted]);
+        if (response.status === 416) {
+          resumable = false;
+          throw new Error('the host refused the range (HTTP 416), restarting the file');
+        }
         if (!response.ok) throw Object.assign(new Error(file.path + ': HTTP ' + response.status), { final: response.status < 500 });
         if (received && response.status !== 206) {
           parts = [];
           received = 0;
         }
-        const length = Number(response.headers.get('content-length'));
-        size ??= length ? received + length : null;
+        if (response.headers.get('content-encoding')) resumable = false;
         if (!response.body) {
           const whole = new Uint8Array(await response.arrayBuffer());
           parts.push(whole);
@@ -127,7 +135,7 @@ export const createCraftLoader = ({
           }
         }
         clearTimeout(timer);
-        if (size && received < size) throw new Error('connection closed at ' + received + ' of ' + size + ' bytes');
+        if (size !== null && received < size) throw new Error('connection closed at ' + received + ' of ' + size + ' bytes');
         return joined(parts, received);
       } catch (error) {
         clearTimeout(timer);
@@ -136,7 +144,7 @@ export const createCraftLoader = ({
         stalls = received > before ? 1 : stalls + 1;
         const reason = String(controller.signal.reason?.message ?? error.message ?? error);
         if (stalls > STALL_RETRIES) throw new Error(file.path + ': ' + reason + ', ' + STALL_RETRIES + ' retries made no progress at ' + received + (size ? ' of ' + size : '') + ' bytes');
-        step(app, 'retry', file.path + ': ' + reason + ' at ' + received + (size ? '/' + size : '') + ' bytes; resuming with Range');
+        step(app, 'retry', file.path + ': ' + reason + ' at ' + received + (size ? '/' + size : '') + ' bytes; ' + (resumable ? 'resuming with Range' : 'the host sends it encoded, so it starts again'));
       }
     }
   };
