@@ -5,11 +5,13 @@ import { createShell } from './bash-shell.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
-import { fsOp } from './gm-fs-ops.js';
+import { createFsOps } from 'gm-lib';
+import * as shimFs from './shims/fs.js';
 import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 
+const fsOp = createFsOps(shimFs);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
 const seedWorkspace = (origin) => {

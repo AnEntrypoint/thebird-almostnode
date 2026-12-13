@@ -21,19 +21,15 @@ import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
 import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
-import { feedGmTui, resizeGmTui, runGmTui } from './gm-tui.js';
+import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES, THEBIRD_GM_SYSTEM_PROMPT } from 'gm-lib/browser';
 import './webserver-autostart.js';
 import { createGmHost } from './gm-host.js';
-import { handleGmRequest } from './gm-page.js';
-import { createPageAsk } from './gm-ask.js';
-import { THEBIRD_GM_CAPABILITIES, THEBIRD_GM_SYSTEM_PROMPT, assertNoHostRefusal } from './gm-capabilities.js';
-import { createGmHostTools } from './gm-host-tools.js';
+import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
 import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
 import './webserver-shell.js';
 import './craft-workspace.js';
-import { gmSettings } from './gm-provider.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
@@ -104,7 +100,7 @@ const mountSession = ({ box, primary, key }) => {
     ask: createPageAsk(),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
-  const gmTools = createGmHostTools(gmHost);
+  const gmTools = createGmHostTools(gmHost, thebirdGmTools(gmHost));
   client.serve({
     request(payload) {
       if (payload.name === 'gm') return handleGmRequest(payload, gmHost, { signal: this.signal });

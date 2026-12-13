@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requestBody } from '../web/gm-provider.js';
-import { expandFileRefs } from '../web/gm-refs.js';
+import { expandFileRefs, requestBody } from 'gm-lib';
 
 test('the anthropic request marks the system prompt and the last tool as cacheable', () => {
   const tool = (name) => ({ name, description: '', inputSchema: {} });

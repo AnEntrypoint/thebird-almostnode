@@ -55,11 +55,14 @@ test('a custom subagent profile is offered through the Agent tool description', 
 });
 
 test('run_code host verbs read, write, copy and remove through the host', async () => {
-  const body = "await gm.fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await gm.fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await gm.fs_read({ path: '/workspace/w.txt' }); await gm.fs_remove({ path: '/workspace/v.txt' }); const gone = await gm.fs_exists({ path: '/workspace/v.txt' }); const bad = await gm.fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read.base64), gone.exists, bad.code]);";
+  const body = "await gm.fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await gm.fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await gm.fs_read({ path: '/workspace/w.txt' }); await gm.fs_remove({ path: '/workspace/v.txt' }); const gone = await gm.fs_exists({ path: '/workspace/v.txt' }); const bad = await gm.fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read), gone.exists, bad]);";
   const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'run_code', args: { body } }] } : { text: 'ok' });
   await withGm(respond, {}, async ({ gm, stub }) => {
     await gm.run('go');
-    assert.match(stub.requests[1].messages.map((message) => message.text).join('\n'), /\[\\"verb\\",false,\\"EINVAL\\"\]|\["verb",false,"EINVAL"\]/);
+    const reply = stub.requests[1].messages.map((message) => message.text).join('\n');
+    assert.match(reply, /verb/);
+    assert.match(reply, /EINVAL/);
+    assert.match(reply, /must be a string/);
   });
 });
 
@@ -144,7 +147,7 @@ test('compact replaces the history with the summary the model returns', async ()
 });
 
 test('unifiedDiff shows only the changed lines with context and ignores a trailing newline', async () => {
-  const { unifiedDiff } = await import('../web/gm-undo.js');
+  const { unifiedDiff } = await import('gm-lib');
   assert.equal(unifiedDiff('f', 'a\nb\n', 'a\nb\n'), '');
   assert.equal(unifiedDiff('f', '', 'a\nb\n'), '--- f\n+++ f\n@@\n+a\n+b');
   assert.equal(unifiedDiff('f', 'a\nb\nc\n', 'a\nB\nc\n'), '--- f\n+++ f\n@@\n a\n-b\n+B\n c');

@@ -1,7 +1,7 @@
 import * as nodeFs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { createFsOps } from '../../web/gm-fs-ops.js';
+import { createFsOps } from 'gm-lib';
 
 const WORKSPACE = '/workspace';
 const ONE_PATH = ['existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'rmSync', 'statSync', 'writeFileSync'];

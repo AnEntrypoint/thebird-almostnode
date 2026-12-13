@@ -39,6 +39,7 @@ export async function buildPages(out = join(root, '_site')) {
     outfile: join(out, 'web', 'terminal.bundle.js'),
     minify: true,
     legalComments: 'none',
+    nodePaths: [join(root, 'node_modules')],
   });
   const workerPath = join(out, 'web', 'shell-worker.js');
   const worker = await build({
@@ -49,6 +50,7 @@ export async function buildPages(out = join(root, '_site')) {
     write: false,
     minify: true,
     legalComments: 'none',
+    nodePaths: [join(root, 'node_modules')],
   });
   writeFileSync(workerPath, worker.outputFiles[0].contents);
   rmSync(join(out, 'package.json'));
@@ -60,6 +62,7 @@ export async function buildPages(out = join(root, '_site')) {
     outfile: join(out, 'gm.min.js'),
     minify: true,
     legalComments: 'none',
+    nodePaths: [join(root, 'node_modules')],
   });
   writeFileSync(join(out, 'index.html'), readFileSync(join(out, 'index.html'), 'utf8').replace('src="web/terminal.js"', 'src="web/terminal.bundle.js"').replace('</head>', '<meta name="thebird-static" content="pages"></head>'));
   writeFileSync(join(out, '.nojekyll'), '');

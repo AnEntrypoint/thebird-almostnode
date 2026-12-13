@@ -1,4 +1,4 @@
-import { onGmStatus, gmStatus, gmStatusText } from './gm-status.js';
+import { onGmStatus, gmStatus, gmStatusText } from 'gm-lib';
 import { isPushDue } from './state-push.js';
 import { endpoint, serverReady } from './thebird-base.js';
 

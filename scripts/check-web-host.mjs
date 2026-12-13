@@ -150,7 +150,7 @@ try {
   check('gm prompt has normal-computer semantics', dom.stdout.includes('data-gm-prompt="normal-computer"'), 'data-gm-prompt="normal-computer"');
   check('gm prompt has no host refusal markers', dom.stdout.includes('data-gm-refusals="none"'), 'data-gm-refusals="none"');
   const gmPrompt = JSON.parse(readFileSync(join(root, 'web', 'prompts.json'), 'utf8'));
-  const refusalDetector = await import(new URL('file://' + join(root, 'web', 'gm-capabilities.js')).href);
+  const refusalDetector = await import('gm-lib');
   const commandQuestion = 'Create a normal Node server, inspect files, and run npm install and npm start.';
   check('gm command-oriented self-check has no refusal phrases', refusalDetector.assertNoHostRefusal(refusalDetector.gmPromptFor(commandQuestion)).length === 0, 'no refusal phrases');
   check('user-wide prompt declares terminal tools available', gmPrompt.gmCapabilities?.toolAvailability?.includes('terminal tools are available') === true, 'toolAvailability');

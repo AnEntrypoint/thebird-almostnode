@@ -5,9 +5,6 @@ const failure = (content) => ({ content, isError: true });
 
 import { endpoint, serverReady } from './thebird-base.js';
 import { thebirdHub } from './mcp-core.js';
-import { createFileTools } from './gm-file-tools.js';
-import { createAskTool, createBashTool } from './gm-shell-tools.js';
-import { createRunCodeTool } from './gm-run-code.js';
 import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
 import { createCraftControl } from './craft-control.js';
@@ -113,7 +110,7 @@ const readingTools = (host, viaNode) => {
   }));
 };
 
-const thebirdGmTools = (host) => {
+export const thebirdGmTools = (host) => {
   const reach = thebirdReach();
   const viaNode = (name, input, fallback) => reach.tool(name, '', {}, fallback).execute(input ?? {});
   return [
@@ -142,13 +139,3 @@ const thebirdGmTools = (host) => {
     },
   ];
 };
-
-export const createGmHostTools = (host = {}, extraTools = []) => {
-  const tools = [...createFileTools(host), createBashTool(host), createAskTool(host), ...thebirdGmTools(host), ...extraTools];
-  tools.push(createRunCodeTool(host, () => tools));
-  return tools;
-};
-
-export { applyEdit } from './gm-file-tools.js';
-
-export const GM_TOOL_NAMES = createGmHostTools().map((tool) => tool.name);

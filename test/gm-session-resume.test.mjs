@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSessionStore } from '../web/gm-session.js';
+import { createSessionStore } from 'gm-lib';
 
 const memoryHost = () => {
   const files = new Map();

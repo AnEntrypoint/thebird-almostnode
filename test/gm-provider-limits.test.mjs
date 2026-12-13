@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { budgetOf, callModel, parseResetMs } from '../web/gm-provider.js';
+import { budgetOf, callModel, parseResetMs } from 'gm-lib';
 
 const sse = (text) => new Response('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] }) + '\n\ndata: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
 const limited = (retryAfter) => new Response('slow down', { status: 429, headers: retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) } });

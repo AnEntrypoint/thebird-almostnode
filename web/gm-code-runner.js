@@ -1,6 +1,6 @@
 import { builtinModules } from './engine/index.js';
 import { runNodeProgram } from './node-run.js';
-import { consoleSink, gmModuleId, gmRunId, plainValue, wrapBody } from './gm-code-source.js';
+import { consoleSink, gmModuleId, gmRunId, plainValue, wrapBody } from 'gm-lib';
 
 let counter = 0;
 
