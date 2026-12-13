@@ -1,8 +1,9 @@
 const RELEASES = 'https://github.com/AnEntrypoint/birdman/releases/latest';
 const PRESENCE_MS = 3000;
-const HELLO_MS = 200;
 const POLL_MS = 250;
 const TEXT_LIMIT = 16384;
+const OWNED_KEY = 'thebird.birdman.owned';
+const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
 export const INSTALL = {
   releases: RELEASES,
@@ -19,7 +20,7 @@ export const INSTALL = {
 
 const NEXT = {
   unreachable: 'Birdman does not answer on this tab: it is not installed, or it is installed but this tab has not been granted. Install it, then click its toolbar button on this tab.',
-  released: 'The grant on this tab was released. Click the Birdman toolbar button on this tab again.',
+  released: 'The grant on this tab was released, and the tabs the agent opened were closed. Click the Birdman toolbar button on this tab again.',
 };
 
 export const unavailable = (state) => ({ error: 'birdman-unreachable', state, next: NEXT[state] ?? NEXT.unreachable, install: INSTALL });
@@ -47,7 +48,7 @@ const presence = (win, Birdman, presenceMs, resolve) => {
     else if (kind === 'closed') finish('released');
   });
   const say = () => win.postMessage({ channel: 'birdman', direction: 'down', kind: 'hello' }, origin);
-  const hello = setInterval(say, HELLO_MS);
+  const hello = setInterval(say, 200);
   const bound = setTimeout(() => finish('unreachable'), presenceMs);
   say();
 };
@@ -57,162 +58,152 @@ const clip = (text) => {
   return value.length > TEXT_LIMIT ? { truncated: true, length: value.length, text: value.slice(0, TEXT_LIMIT) } : { truncated: false, length: value.length, text: value };
 };
 
-const inPage = (fn, args) => '(' + fn.toString() + ')(' + JSON.stringify(args) + ')';
-
-const elementBox = ({ selector }) => {
-  const element = document.querySelector(selector);
-  if (!element) return { error: 'no element matches ' + selector };
-  element.scrollIntoView({ block: 'center', inline: 'center' });
-  const box = element.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2, width: box.width, height: box.height };
-};
-
-const focusElement = ({ selector }) => {
-  const element = document.querySelector(selector);
-  if (!element) return { error: 'no element matches ' + selector };
-  element.focus();
-  return { focused: document.activeElement === element };
-};
-
-const clickElement = ({ selector }) => {
-  const element = document.querySelector(selector);
-  if (!element) return { error: 'no element matches ' + selector };
-  element.click();
-  return { clicked: true };
-};
-
-const setValue = ({ selector, text, clear }) => {
-  const element = document.querySelector(selector);
-  if (!element) return { error: 'no element matches ' + selector };
-  element.focus();
-  element.value = clear ? text : (element.value ?? '') + text;
-  element.dispatchEvent(new Event('input', { bubbles: true }));
-  element.dispatchEvent(new Event('change', { bubbles: true }));
-  return { typed: true, value: element.value };
-};
-
 const readPage = ({ selector }) => {
   const element = selector ? document.querySelector(selector) : document.body;
   return { title: document.title, url: location.href, readyState: document.readyState, text: element ? element.innerText : null };
 };
 
-export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, probe = probeBirdman, openWindow = (url) => win.open(url, '_blank', 'noopener') } = {}) => {
+export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, probe = probeBirdman, storage = globalThis.localStorage ?? null, openWindow = (url) => win.open(url, '_blank', 'noopener') } = {}) => {
   let link = null;
   const sessions = new Map();
   let shots = 0;
+  const owned = new Set(JSON.parse(storage?.getItem(OWNED_KEY) ?? '[]'));
+  const saveOwned = () => storage?.setItem(OWNED_KEY, JSON.stringify([...owned]));
+  const forgetOwned = () => {
+    owned.clear();
+    saveOwned();
+  };
 
   const connect = async () => {
     if (link?.client.ready) return link;
     link = null;
     sessions.clear();
     const { state, client } = await probe({ win });
+    if (state === 'released') forgetOwned();
     if (state !== 'ready') return { state, client: null };
     const version = await client.send('Browser.getVersion');
+    const live = new Set((await client.targets()).map((target) => target.targetId));
+    for (const id of [...owned]) if (!live.has(id)) owned.delete(id);
+    saveOwned();
     link = { client, state, firefox: /Firefox/.test(version.product ?? ''), product: version.product };
     return link;
   };
 
-  const sessionOf = async (l, target) => {
-    if (!target) throw new Error('this action needs target: a targetId from tabs or open');
-    if (!sessions.has(target)) {
-      const session = await l.client.attach(target);
-      await session.send('Page.enable');
-      sessions.set(target, session);
+  const resolve = async (l, input) => {
+    if (typeof input.target === 'string' && input.target !== '') return input.target;
+    if (input.match && typeof input.match === 'object') {
+      const found = await l.client.find(input.match);
+      if (found.length === 0) throw new Error('no tab matches ' + JSON.stringify(input.match) + '; list the tabs with action tabs');
+      return found[0].targetId;
     }
-    return sessions.get(target);
+    throw new Error('this action needs target (a targetId from tabs or open) or match ({ title } or { url })');
   };
 
-  const evaluate = async (session, expression, awaitPromise = true) => {
-    const answer = await session.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise });
-    if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.text ?? 'evaluation failed');
-    return answer.result?.value ?? null;
+  const sessionOf = async (l, targetId) => {
+    if (!sessions.has(targetId)) {
+      const session = await l.client.attach(targetId);
+      await session.send('Page.enable');
+      sessions.set(targetId, session);
+    }
+    return sessions.get(targetId);
   };
 
-  const pageCall = async (session, fn, args) => {
-    const value = await evaluate(session, inPage(fn, args));
+  const withTarget = async (l, input, run) => {
+    const targetId = await resolve(l, input);
+    return run(await sessionOf(l, targetId), targetId);
+  };
+
+  const evaluate = async (session, fn, args) => {
+    const value = await session.evaluate(fn, ...args);
     if (value?.error) throw new Error(value.error);
     return value;
   };
 
   const waitNavigated = async (session, before, url) => {
     for (;;) {
-      const href = await evaluate(session, 'location.href');
-      if ((href !== before || href === url) && (await evaluate(session, 'document.readyState')) === 'complete') return;
+      const href = await session.evaluate('location.href');
+      if ((href !== before || href === url) && (await session.evaluate('document.readyState')) === 'complete') return;
       await new Promise((done) => setTimeout(done, POLL_MS));
     }
   };
 
-  const clickAt = async (l, session, selector) => {
-    const box = await pageCall(session, elementBox, { selector });
-    if (l.firefox) {
-      await pageCall(session, clickElement, { selector });
-      return 'dom';
-    }
-    const at = { x: box.x, y: box.y, button: 'left', clickCount: 1 };
-    await session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
-    await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
-    await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
-    return 'input';
-  };
-
-  const typeInto = async (l, session, { selector, text, clear }) => {
-    if (l.firefox) {
-      await pageCall(session, setValue, { selector, text, clear });
-      return 'dom';
-    }
-    await pageCall(session, focusElement, { selector });
-    if (clear) await pageCall(session, setValue, { selector, text: '', clear: true });
-    await session.send('Input.insertText', { text });
-    return 'input';
-  };
-
   const actions = {
-    status: async (input, l) => ({ connected: true, product: l.product, backend: l.firefox ? 'firefox-emulated' : 'chrome-debugger' }),
-    tabs: async (input, l) => ({ tabs: (await l.client.targets()).filter((tab) => tab.type === 'page').map(({ targetId, title, url }) => ({ targetId, title, url })) }),
-    open: async (input, l) => {
-      const targetId = await l.client.open(input.url ?? 'about:blank', { background: true });
-      return { targetId, url: input.url ?? 'about:blank' };
+    status: async (input, l) => ({ connected: true, product: l.product, backend: l.firefox ? 'firefox-emulated' : 'chrome-debugger', owned: [...owned] }),
+
+    tabs: async (input, l) => {
+      const targets = (await l.client.targets()).filter((target) => target.type === 'page');
+      return { tabs: targets.map(({ targetId, title, url }) => ({ targetId, title, url, owned: owned.has(targetId) })) };
     },
-    navigate: async (input, l) => {
-      const session = await sessionOf(l, input.target);
-      const before = await evaluate(session, 'location.href');
+
+    find: async (input, l) => ({ tabs: (await l.client.find(input.match ?? {})).map(({ targetId, title, url }) => ({ targetId, title, url })) }),
+
+    attach: async (input, l) => {
+      const targetId = await resolve(l, input);
+      const target = (await l.client.targets()).find((item) => item.targetId === targetId);
+      return { targetId, title: target?.title ?? '', url: target?.url ?? '', owned: owned.has(targetId) };
+    },
+
+    open: async (input, l) => {
+      const url = input.url ?? 'about:blank';
+      if (input.reuse !== false) {
+        const existing = (await l.client.targets()).find((target) => owned.has(target.targetId) && target.url === url);
+        if (existing) return { targetId: existing.targetId, url, reused: true };
+      }
+      const targetId = await l.client.open(url, { background: true });
+      owned.add(targetId);
+      saveOwned();
+      return { targetId, url, reused: false };
+    },
+
+    navigate: async (input, l) => withTarget(l, input, async (session) => {
+      const before = await session.evaluate('location.href');
       await session.send('Page.navigate', { url: input.url });
       await waitNavigated(session, before, input.url);
-      return { url: await evaluate(session, 'location.href'), title: await evaluate(session, 'document.title') };
-    },
-    read: async (input, l) => {
-      const session = await sessionOf(l, input.target);
-      const page = await pageCall(session, readPage, { selector: input.selector ?? null });
+      return { url: await session.evaluate('location.href'), title: await session.evaluate('document.title') };
+    }),
+
+    read: async (input, l) => withTarget(l, input, async (session) => {
+      const page = await evaluate(session, readPage, [{ selector: input.selector ?? null }]);
       return { title: page.title, url: page.url, readyState: page.readyState, ...clip(page.text) };
-    },
-    evaluate: async (input, l) => {
-      const session = await sessionOf(l, input.target);
-      return { value: clip(await evaluate(session, input.expression)) };
-    },
-    click: async (input, l) => {
-      const session = await sessionOf(l, input.target);
-      return { method: await clickAt(l, session, input.selector) };
-    },
-    type: async (input, l) => {
-      const session = await sessionOf(l, input.target);
-      return { method: await typeInto(l, session, { selector: input.selector, text: String(input.text ?? ''), clear: input.clear === true }) };
-    },
-    screenshot: async (input, l) => {
-      const session = await sessionOf(l, input.target);
+    }),
+
+    evaluate: async (input, l) => withTarget(l, input, async (session) => ({ value: clip(await session.evaluate(input.expression)) })),
+
+    click: async (input, l) => withTarget(l, input, async (session) => session.click(input.selector)),
+
+    type: async (input, l) => withTarget(l, input, async (session) => session.type(input.selector, String(input.text ?? ''))),
+
+    submit: async (input, l) => withTarget(l, input, async (session) => session.submit(input.selector, { confirm: input.confirm, timeoutMs: UNBOUNDED })),
+
+    screenshot: async (input, l) => withTarget(l, input, async (session, targetId) => {
       const shot = await session.send('Page.captureScreenshot', { format: 'png' });
       shots += 1;
-      const path = input.path ?? '/workspace/birdman/' + String(input.target).replace(/[^\w.-]/g, '_') + '-' + shots + '.png';
+      const path = input.path ?? '/workspace/birdman/' + String(targetId).replace(/[^\w.-]/g, '_') + '-' + shots + '.png';
       await fsOp({ op: 'write', path, base64: shot.data });
       return { path, bytes: Math.floor(shot.data.length * 3 / 4) };
-    },
-    switch: async (input, l) => {
-      await l.client.send('Target.activateTarget', { targetId: input.target });
-      return { active: input.target };
-    },
+    }),
+
+    switch: async (input, l) => withTarget(l, input, async (session, targetId) => {
+      await l.client.send('Target.activateTarget', { targetId });
+      return { active: targetId };
+    }),
+
     close: async (input, l) => {
-      await l.client.close(input.target);
-      sessions.delete(input.target);
-      return { closed: input.target };
+      if (input.target === 'owned') {
+        const closed = [...owned];
+        for (const targetId of closed) {
+          await l.client.close(targetId).catch(() => {});
+          sessions.delete(targetId);
+        }
+        forgetOwned();
+        return { closed };
+      }
+      const targetId = await resolve(l, input);
+      await l.client.close(targetId);
+      sessions.delete(targetId);
+      owned.delete(targetId);
+      saveOwned();
+      return { closed: [targetId] };
     },
   };
 
@@ -226,24 +217,26 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     return actions[input.action](input, l);
   };
 
-  return { run, connect, actions: Object.keys(actions) };
+  return { run, connect, actions: Object.keys(actions), owned: () => [...owned] };
 };
 
 export const createBirdmanTool = (options) => {
   const browser = createBirdmanBrowser(options);
   return {
     name: 'thebird_browser',
-    description: 'Drive the browser through Birdman, the extension that controls the other tabs of this browser. Actions: status; tabs (list targetIds); open {url} (new background tab, returns targetId); navigate {target, url} (waits for the page to load); read {target, selector?} (title, url and visible text); evaluate {target, expression} (JavaScript value); click {target, selector}; type {target, selector, text, clear?}; screenshot {target, path?} (PNG written under /workspace/birdman); switch {target} (bring the tab to front); close {target}. target is a targetId from tabs or open. Without Birdman the tool answers birdman-unreachable with install steps; open then opens a plain window the agent cannot drive.',
+    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab and returns its targetId); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?} (title, url, visible text); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; open then opens a plain window the agent cannot drive.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: browser.actions },
         target: { type: 'string' },
+        match: { type: 'object', properties: { title: { type: 'string' }, url: { type: 'string' } }, additionalProperties: false },
         url: { type: 'string' },
+        reuse: { type: 'boolean' },
         selector: { type: 'string' },
         expression: { type: 'string' },
         text: { type: 'string' },
-        clear: { type: 'boolean' },
+        confirm: { type: 'string' },
         path: { type: 'string' },
       },
       required: ['action'],
