@@ -139,7 +139,7 @@ self.addEventListener('activate', (event) => {
 });
 const CRAFT_CACHE = 'thebird-craft-v1';
 const craftLive = async (request) => {
-  const hit = await (await caches.open(CRAFT_CACHE)).match(request.url);
+  const hit = await (await caches.open(CRAFT_CACHE)).match(request.url, { ignoreSearch: true });
   return isolated(hit ?? new Response('not mirrored: ' + new URL(request.url).pathname, { status: 404 }));
 };
 
