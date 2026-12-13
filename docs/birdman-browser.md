@@ -1,6 +1,6 @@
 # The agent's browser operations through Birdman
 
-The agent drives the other tabs with `thebird_browser` (web/birdman-browser.js). The page talks to Birdman with the vendored client (web/vendor/birdman/client.js, Birdman 0.3.0 from its release, see its manifest). Each action addresses a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring).
+The agent drives the other tabs with `thebird_browser` (web/birdman-browser.js). The page talks to Birdman with the vendored client (web/vendor/birdman/client.js, see its manifest for the release). Each action addresses a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring).
 
 ## Actions
 
@@ -29,6 +29,22 @@ The agent's opened tabs are one registry per storage (localStorage key thebird.b
 - A presence probe posts hello and waits up to 3 s. `ready` means granted; `released` means the grant was dropped on this tab; no answer means `unreachable`.
 - Unreachable and released tabs answer every action except open with `{error: 'birdman-unreachable', state, next, install}`, where install names the release zips and the steps. Without a grant, open falls back to a plain window the agent cannot drive.
 - The 3 s bound is for detection only; no action has a time limit.
+- Birdman installed but not active on the tab (it answers `idle`): every action answers `{error: 'birdman-inactive', state: 'inactive', next, install}`, where `next` is Birdman's own activation message (click its toolbar button on this tab, or list the site under its options).
+
+## Embedded in a desktop
+
+When thebird is an iframe (web-xfce's Thebird window), the extension answers only the top window of the tab, so web/birdman-frame.js carries the page's Birdman messages up to the parent and re-dispatches the parent's replies with this window as the source; the parent must relay them (web-xfce does, web/js/birdman-relay.mjs) and announces itself with `{channel: 'birdman-relay', kind: 'ready'}`. The parent origin is `location.ancestorOrigins[0]`, else the referrer's origin; with neither, nothing is carried.
+
+| Embedded, and | Answer |
+|---|---|
+| the desktop tab is granted | the action runs through the desktop |
+| Birdman answers `idle` on the desktop tab | `birdman-inactive`; `next` says to click the toolbar button on the desktop tab, not inside this window |
+| the parent does not relay | `birdman-embedded`; `next` says to open thebird in its own tab, or embed it in a desktop that relays Birdman |
+| the parent relays and nothing answers | `birdman-embedded`; `next` says to install or enable Birdman, activate it on the desktop tab and reload the desktop page |
+
+The playwriter builtin runs in the shell worker, which cannot see whether the page is embedded, so it still reports Birdman's own message there.
+
+Witness (2026-12-13, Chrome 158, Birdman 0.3.2, desktop from web-xfce): web-xfce `npm run test:birdman-embedded`, see its docs/birdman-embedded.md. A `gm -p` turn in the embedded window read the `#secret` of another tab through the desktop on a scripted provider and on `meta/muse-ember-1.1:free` through OpenRouter.
 
 ## Witnesses
 
