@@ -141,8 +141,10 @@ const precachedResponse = async (request) => {
 };
 
 self.addEventListener('install', (event) => event.waitUntil(precache().catch(() => {}).then(() => self.skipWaiting())));
+const COLD_PACKAGE_DELAY_MS = 8000;
+
 self.addEventListener('activate', (event) => {
-  packageFiles().catch(() => {});
+  packageIsCached().then((cached) => setTimeout(() => packageFiles().catch(() => {}), cached ? 0 : COLD_PACKAGE_DELAY_MS));
   event.waitUntil(self.clients.claim());
 });
 const CRAFT_CACHE = 'thebird-craft-v1';
