@@ -1,6 +1,6 @@
 # Craft loader: contract for the web-xfce craft windows
 
-The page loads the 13 craft web builds lazily, from a copy this repo mirrors to its Pages site in CI. Nothing is fetched until a craft app is loaded or opened.
+The page loads the 13 craft web builds lazily, from a copy this repo mirrors to its Pages site in CI. Nothing is fetched until a craft app is loaded or opened, and no craft panel is on the page until an app is opened or the user asks for it.
 
 ## Entry point (in the page)
 
@@ -47,3 +47,14 @@ Once cached, `open` runs the build in the craft panel as `craft-live/<app>/<vers
 | `render {app, path}` | writes the window as a PNG to /workspace (default `/workspace/<app>-render.png`) |
 
 Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.
+
+## The craft panel is not on screen until it is needed (2026-12-13)
+
+The page mounts the `observability` panel on load and leaves `craft` out. `panel:craft` is created, un-hidden and placed by the tile layout when:
+
+- an app is opened: `thebird_craft` `open` or `wait` (the control mount asks for the tile before it looks for the app frame), or `THEBIRD_CRAFT_LOADER.open(app)`;
+- the user asks for it: the `craft` button in the tab bar, or `thebird_layout` `show {id: 'panel:craft'}` (the tile layout runs the tile's provider before it shows a tile, `tileLayout.provide(id, ensure)`).
+
+Loading a build (`load`, `status`, `list`, the background download that `open` starts) does not mount it. The panel's `×` hides it again until one of the above happens. The tools `thebird_craft` and `thebird_layout` are unchanged for the agent; `thebird_layout` `get` lists `panel:craft` only once it is mounted.
+
+Witness (local web host serving the built site, headless Chromium, a one-file wordcraft stand-in mirrored under `craft/`): on load `.thebird-panel` was `["observability"]`, no `#craft-view`, `thebird_layout get` listed `term:primary` and `panel:observability`; `THEBIRD_CRAFT_LOADER.load('wordcraft')` left it that way; `thebird_craft open` mounted `craft` and `get` then listed `panel:craft`; `commands`, `execute text.insert` and `inspect` answered `{"text":"hello"}`; `×` hid the panel and the `craft` button brought it back; on a fresh page `thebird_layout show panel:craft` mounted it; `THEBIRD_CRAFT_LOADER.open('wordcraft')` mounted it. A real agent turn (`gm -p` on `meta/muse-ember-1.1:free` through OpenRouter) opened wordcraft, inserted text and answered `{"text":"agent wrote this"}`, with the panel absent before the turn and present after.

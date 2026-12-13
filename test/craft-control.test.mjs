@@ -53,3 +53,12 @@ test('a call to an app that is not running says how to start it', async () => {
   const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp });
   await assert.rejects(control.commands({ app: 'pdfcraft' }), /not running in the craft panel yet/);
 });
+
+test('mount asks for the craft panel before it looks for the frame inside it', async () => {
+  const page = fakePage('wordcraft');
+  const order = [];
+  const doc = { getElementById: (id) => (order.push('frame'), id === 'craft-view' ? page.frame : null) };
+  const control = createCraftControl({ doc, fsOp: page.fsOp, show: (app) => order.push('show ' + app) });
+  await control.mount('wordcraft', 'http://site/craft-live/wordcraft/1/index.html');
+  assert.deepEqual(order.slice(0, 2), ['show wordcraft', 'frame']);
+});

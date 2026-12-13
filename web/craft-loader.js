@@ -42,6 +42,7 @@ export const createCraftLoader = ({
   })();
   const runs = new Map();
   const listeners = new Set();
+  const openers = new Set();
   const emit = () => {
     for (const fn of listeners) fn();
   };
@@ -242,6 +243,7 @@ export const createCraftLoader = ({
       if (!current.active) throw new Error(app + ' has no cached build: ' + (run(app).error ?? 'load it first'));
       const url = live(app, current.active);
       desktop.register('craft:' + app, { kind: 'craft', title: app, url, version: current.active });
+      for (const fn of openers) fn(app);
       return { app, url, version: current.active, latest: run(app).latest, switchOffered: current.pending };
     },
     async switch(app) {
@@ -265,6 +267,10 @@ export const createCraftLoader = ({
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
+    },
+    onOpen(fn) {
+      openers.add(fn);
+      return () => openers.delete(fn);
     },
     tool(control = null) {
       const CONTROL = ['commands', 'execute', 'inspect', 'render'];

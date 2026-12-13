@@ -221,3 +221,18 @@ test('a file the host sends gzip-encoded is not resumed with a Range it cannot h
   }, openCache: () => memoryCache().open(), storage: null, decode: async (bytes) => brotliDecompressSync(bytes), stallMs: 40 });
   assert.equal((await ranged.load('pdfcraft')).phase, 'ready');
 });
+
+test('loading builds opens no panel: only open announces itself to onOpen listeners', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const loader = loaderFor(s, memoryCache());
+  const opened = [];
+  const off = loader.onOpen((app) => opened.push(app));
+  await loader.load('wordcraft');
+  loader.status('wordcraft');
+  assert.deepEqual(opened, []);
+  await loader.open('wordcraft');
+  assert.deepEqual(opened, ['wordcraft']);
+  off();
+  await loader.open('wordcraft');
+  assert.deepEqual(opened, ['wordcraft']);
+});

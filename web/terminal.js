@@ -33,6 +33,7 @@ import './craft-workspace.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
+import { craftLoader } from './craft-loader.js';
 import { desktop } from './desktop-bridge.js';
 import { installEmbeddedBirdman } from './birdman-frame.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
@@ -219,7 +220,9 @@ const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stri
 
 const primaryBox = document.getElementById('terminal');
 const primarySession = mountSession({ box: primaryBox, primary: true, key: 'primary' });
-startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
+const panelHost = startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
+for (const name of panelHost.lazy) tileLayout.provide('panel:' + name, () => panelHost.open(name));
+craftLoader.onOpen(() => tileLayout.act({ action: 'show', id: 'panel:craft' }));
 
 const featureBoot = (async () => {
   const requestCount = await globalThis.THEBIRD_FEATURE_READY.catch((error) => {
@@ -242,7 +245,9 @@ const control = (id, text, title) => {
 };
 const newTab = control('tab-new', '+', 'new terminal');
 const newSessionButton = control('tab-new-session', 'New session', 'start a fresh gm session in this terminal');
-tabBar.append(newTab, newSessionButton);
+const craftButton = control('craft-toggle', 'craft', 'show the craft apps panel');
+craftButton.addEventListener('click', () => tileLayout.act({ action: 'show', id: 'panel:craft' }));
+tabBar.append(newTab, newSessionButton, craftButton);
 
 const tabs = [];
 let activeTab = 0;
