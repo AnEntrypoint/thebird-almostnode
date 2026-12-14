@@ -8,6 +8,7 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 - Repo-owned code has no comments. `npm run lint:comments` lists each one and exits non-zero when there are any. Vendored bundles keep their upstream comments and are not edited.
 - Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
 - Use Conventional Commits.
+- Design constraint: Buildless to iterate, built to distribute: source runs as written under plain `node` or the browser (no transpile, bundle or generate step between an edit and a run), while every distributed artifact (Pages site, package, binary) is produced by a separate CI build that bundles, tree-shakes, minifies and precompresses it, and no checkout ever needs that build to run.
 
 ## Boundaries
 
