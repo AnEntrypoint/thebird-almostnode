@@ -28,7 +28,6 @@ const rooted = (root) => {
 };
 
 const boot = (store, stub, root) => start({
-  desktop: async () => ({ interfaces: [] }),
   host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
   gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
   store,

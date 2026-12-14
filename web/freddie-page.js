@@ -1,4 +1,4 @@
-import { desktop } from './desktop-bridge.js';
+import { thebirdGmTools } from './gm-host-tools.js';
 import { openFreddieStore } from './freddie/store.js';
 
 const HOST_URL = new URL('./vendor/freddie/host.js', import.meta.url).href;
@@ -9,7 +9,7 @@ const started = new Map();
 
 export const startPageFreddie = (gmHost, { ui = false } = {}) => {
   if (!started.has(ui)) {
-    const booting = import(HOST_URL).then(async ({ start }) => start({ host: gmHost, desktop: (input) => desktop.command(input), ui, gm: () => globalThis.THEBIRD_GM ?? {}, store: ui ? await openFreddieStore() : undefined }));
+    const booting = import(HOST_URL).then(async ({ start }) => start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, store: ui ? await openFreddieStore() : undefined }));
     booting.catch(() => started.delete(ui));
     started.set(ui, booting);
   }

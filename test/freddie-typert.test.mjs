@@ -23,7 +23,6 @@ test('the page host answers the typert routes the Freddie UI calls, over the rea
   mkdirSync(join(root, 'sub'));
   const stub = await startProviderServer(() => ({ usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, text: 'ok' }));
   const freddie = await start({
-    desktop: async () => ({}),
     host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
     gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
     store: fakeStore(),

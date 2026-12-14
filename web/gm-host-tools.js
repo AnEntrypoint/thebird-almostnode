@@ -85,7 +85,9 @@ const readingTools = (host, viaNode) => {
   }));
 };
 
-export const thebirdGmTools = (host) => {
+const surfaces = new WeakMap();
+
+const buildGmTools = (host) => {
   const reach = thebirdReach();
   const viaNode = (name, input, fallback) => reach.tool(name, '', {}, fallback).execute(input ?? {});
   return [
@@ -95,4 +97,10 @@ export const thebirdGmTools = (host) => {
     craftLoader.tool(globalThis.document ? createCraftControl({ fsOp: host?.fsOp ? (payload) => host.fsOp(payload) : null, show: () => tileLayout.act({ action: 'show', id: 'panel:craft' }) }) : null),
     desktop.tool(),
   ];
+};
+
+export const thebirdGmTools = (host) => {
+  if (host === null || typeof host !== 'object') return buildGmTools(host);
+  if (!surfaces.has(host)) surfaces.set(host, buildGmTools(host));
+  return surfaces.get(host);
 };

@@ -28,7 +28,6 @@ const workspaceHost = (root) => {
 };
 
 const boot = (host, opfs, stub) => start({
-  desktop: async () => ({ interfaces: [] }),
   host,
   gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
   store: fakeStore(opfs),

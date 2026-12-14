@@ -6,7 +6,6 @@ import { SettingsProvider } from '@freddie/freddie-settings';
 import { AttachmentStore, AttachmentId } from '@freddie/freddie-attachment';
 import { Service } from '@freddie/cordis';
 import { LlmAdapter } from '@freddie/freddie-llm';
-import { defineTool } from '@freddie/freddie-tools';
 
 const openUnit = async (store, descriptor) => {
   const path = `storage/${encodeURIComponent(descriptor.name)}.json`;
@@ -249,37 +248,5 @@ export class PageModelCatalog {
 
   constructor(ctx, config) {
     ctx.llm.registerAdapter([config.provider], new CatalogAdapter(config.provider, config.name ?? config.provider, config.models));
-  }
-}
-
-const DESKTOP_ACTIONS = ['list', 'open', 'focus', 'close', 'notify'];
-
-export class PageDesktopTool {
-  static inject = ['tools', 'thebirdHost'];
-
-  constructor(ctx) {
-    const { desktop } = ctx.thebirdHost;
-    ctx.tools.register(defineTool({
-      name: 'thebird_desktop',
-      description: 'Talk to the desktop that hosts this page. list returns the interfaces (panels, webservers, craft apps, terminals) the page has registered as desktop windows. open, focus and close {id} ask the page and the desktop to open, raise or close that interface; the terminal cannot be closed. notify {title, body, level} shows a notification on the desktop.',
-      parameters: {
-        action: { type: 'string', required: true, enum: DESKTOP_ACTIONS, description: 'what to ask the desktop' },
-        id: { type: 'string', description: 'interface id for open, focus and close' },
-        title: { type: 'string', description: 'notification title' },
-        body: { type: 'string', description: 'notification body' },
-        level: { type: 'string', enum: ['info', 'warning', 'error'] },
-      },
-      output: {
-        schema: { type: 'string' },
-        render: (_args, value) => [{ type: 'text', text: value }],
-      },
-      async execute(args) {
-        try {
-          return JSON.stringify(await desktop({ ...args, op: args.action }));
-        } catch (error) {
-          return JSON.stringify({ error: String(error?.message ?? error) });
-        }
-      },
-    }));
   }
 }
