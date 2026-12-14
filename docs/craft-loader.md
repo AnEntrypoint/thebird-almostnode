@@ -46,6 +46,8 @@ Once cached, `open` runs the build in the craft panel as `craft-live/<app>/<vers
 | `inspect {app, ui}` | the document, or the UI tree with `ui: true` |
 | `render {app, path}` | writes the window as a PNG to /workspace (default `/workspace/<app>-render.png`) |
 
+A craft app paints only while its panel is on screen and focused. `render` shows the panel and focuses its frame before it asks for the screenshot; when the app still presents no frame, the error says to show or focus the craft panel (`thebird_layout show panel:craft`) and call `render` again.
+
 Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. An app that saves through the browser file picker (`showSaveFilePicker`, which the page does not otherwise provide) is served by the same capture: the handle is named after `params.path`, its bytes are written there through the page file system, and without `params.path` the app's suggested name lands in /workspace. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.
 
 ## The craft panel is not on screen until it is needed (2026-12-13)

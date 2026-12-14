@@ -85,3 +85,17 @@ test('an app that saves through the browser file picker lands in the /workspace 
   const plain = await control.execute({ app: 'gridcraft', id: 'file.save', params: {} });
   assert.deepEqual(plain.savedTo.map((s) => s.path), ['/workspace/Book1.csv']);
 });
+
+test('render shows and focuses the craft panel first, and a refused screenshot says how to get a frame', async () => {
+  const page = fakePage('gridcraft');
+  const shown = [];
+  let focused = 0;
+  page.frame.focus = () => focused++;
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, show: (app) => shown.push(app) });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  shown.length = 0;
+  Object.assign(page.win.gridcraft, { execute: async () => null, screenshot: async () => { throw new Error('no frame presented'); } });
+  await assert.rejects(control.render({ app: 'gridcraft' }), /no frame presented: gridcraft paints only while its craft panel is on screen and focused/);
+  assert.deepEqual(shown, ['gridcraft']);
+  assert.equal(focused, 1);
+});

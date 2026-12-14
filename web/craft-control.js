@@ -159,7 +159,14 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       return clipped(await call(app, ui ? 'uiInspect' : 'docInspect'));
     },
     async render({ app, path }) {
-      const shot = await call(app, 'screenshot');
+      try {
+        show(app);
+      } catch {}
+      view()?.focus?.();
+      const shot = await call(app, 'screenshot').catch((error) => {
+        if (!target(app)) throw error;
+        throw new Error(String(error.message ?? error) + ': ' + app + ' paints only while its craft panel is on screen and focused. Show it (thebird_layout show panel:craft, or focus the craft panel) and call render again.');
+      });
       const out = inWorkspace(path, app + '-render.png');
       const data = shot?.base64 ?? String(shot?.data ?? '').replace(/^data:[^,]*,/, '');
       await needFs()({ op: 'write', path: out, base64: data });
