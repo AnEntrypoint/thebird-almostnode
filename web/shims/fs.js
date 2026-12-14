@@ -1,5 +1,5 @@
 import { Buffer } from './buffer.js';
-import { posix } from './path.js';
+import { posix } from 'gm-lib';
 import { workspaceMount } from './sandbox.js';
 
 export const MOUNT = workspaceMount();

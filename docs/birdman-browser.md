@@ -1,6 +1,6 @@
 # The agent's browser operations through Birdman
 
-The agent drives the other tabs with `thebird_browser` (web/birdman-browser.js). The page talks to Birdman with the vendored client (web/vendor/birdman/client.js, see its manifest for the release). Each action addresses a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring).
+The agent drives the other tabs with `thebird_browser` (web/birdman-browser.js). The page talks to Birdman with the vendored client (web/vendor/birdman/client.js, its manifest names the birdman commit). Each action addresses a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring).
 
 ## Actions
 

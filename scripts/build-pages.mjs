@@ -52,6 +52,20 @@ export async function buildPages(out = join(root, '_site')) {
     nodePaths: [join(root, 'node_modules')],
   });
   writeFileSync(workerPath, worker.outputFiles[0].contents);
+  const routesPath = join(out, 'web', 'thebird-sw-routes.js');
+  const routes = await build({
+    entryPoints: [routesPath],
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    write: false,
+    minify: true,
+    legalComments: 'none',
+    nodePaths: [join(root, 'node_modules')],
+  });
+  const routesText = routes.outputFiles[0].text;
+  if (/\b(?:from|import)\s*\(?\s*["'][^./"']/.test(routesText)) throw new Error('web/thebird-sw-routes.js still has a bare import: the service worker cannot resolve it');
+  writeFileSync(routesPath, routesText);
   rmSync(join(out, 'package.json'));
   await build({
     entryPoints: [join(root, 'web', 'gm-sdk.js')],

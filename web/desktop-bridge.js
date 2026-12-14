@@ -1,4 +1,4 @@
-import { object } from './common.js';
+import { object } from 'gm-lib';
 
 const SIGN = 'thebirdDesktop';
 const CHANNEL = 'thebird-desktop';

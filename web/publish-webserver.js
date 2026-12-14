@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from './shims/fs.js';
-import { posix } from './shims/path.js';
+import { posix } from 'gm-lib';
 import { endpoint, serverReady } from './thebird-base.js';
 
 const WORKSPACE = '/workspace';

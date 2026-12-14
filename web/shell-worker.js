@@ -1,11 +1,10 @@
 import { Buffer } from './shims/buffer.js';
 import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, writeFileSync } from './shims/fs.js';
-import { posix } from './shims/path.js';
 import { createShell } from './bash-shell.js';
 import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
 import { startBackgroundServer } from './node-server.js';
-import { createFsOps } from 'gm-lib';
+import { createFsOps, posix } from 'gm-lib';
 import * as shimFs from './shims/fs.js';
 import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';

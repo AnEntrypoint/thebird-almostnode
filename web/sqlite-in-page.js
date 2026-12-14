@@ -1,5 +1,5 @@
 import * as fs from './shims/fs.js';
-import { posix } from './shims/path.js';
+import { posix } from 'gm-lib';
 
 const WASM_URL = new URL('./vendor/sqlite/sql-wasm.wasm', import.meta.url);
 const MODES = ['list', 'csv', 'json', 'line', 'column', 'tabs'];

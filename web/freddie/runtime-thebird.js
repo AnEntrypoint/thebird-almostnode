@@ -1,6 +1,6 @@
 import { Buffer } from '../shims/buffer.js';
 import * as crypto from '../shims/crypto.js';
-import { posix } from '../shims/path.js';
+import { posix } from 'gm-lib';
 import * as os from '../engine/shims/os.js';
 import { fileURLToPath, pathToFileURL } from '../engine/shims/url.js';
 import { AsyncLocalStorage } from './async-local-storage.js';

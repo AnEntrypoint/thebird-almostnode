@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunEvents, degenerate, rankModels } from '../web/run-events.js';
+import { createRunEvents, degenerate, rankModels } from 'gm-lib';
 
 test('a repeated line is degenerate, normal prose is not', () => {
   assert.equal(degenerate(Array.from({ length: 12 }, () => 'the same line again').join('\n')), true);

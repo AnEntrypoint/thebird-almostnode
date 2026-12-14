@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { posix, join } from 'node:path';
 import { createFsOps } from 'gm-lib';
-import { startStubOpenAi } from './support/stub-openai.mjs';
+import { startProviderServer } from 'gm-lib/testing';
 import { fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
 
@@ -21,11 +21,11 @@ test('the page host answers the typert routes the Freddie UI calls, over the rea
   const root = mkdtempSync(join(tmpdir(), 'freddie-typert-'));
   writeFileSync(join(root, 'known.txt'), 'LISTME');
   mkdirSync(join(root, 'sub'));
-  const stub = await startStubOpenAi({ respond: () => ({ usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, text: 'ok' }) });
+  const stub = await startProviderServer(() => ({ usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }, text: 'ok' }));
   const freddie = await start({
     desktop: async () => ({}),
     host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
-    gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` }),
+    gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
     store: fakeStore(),
     ui: true,
   });

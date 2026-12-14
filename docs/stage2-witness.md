@@ -1,6 +1,6 @@
 # Stage 2 witness: features 1 to 3 and 6 to 7
 
-Run on the final tree of the stage 2 commit, on a local relay (`node scripts/start-thebird.mjs --port 8790`), in the project browser (open-source Chromium at /usr/lib/chromium/chromium, driven by playwriter). Every step is a click or a key press on the page; no state was written from outside. The agent used a scripted OpenAI-compatible stub (`test/support/stub-openai.mjs`, one run on 2026-12-12), not a real gateway.
+Run on the final tree of the stage 2 commit, on a local relay (`node scripts/start-thebird.mjs --port 8790`), in the project browser (open-source Chromium at /usr/lib/chromium/chromium, driven by playwriter). Every step is a click or a key press on the page; no state was written from outside. The agent used a scripted OpenAI-compatible stub (`gm-lib/testing`, one run on 2026-12-12), not a real gateway.
 
 | Feature | Step on the live page | Result |
 |---|---|---|

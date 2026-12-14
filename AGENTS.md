@@ -6,12 +6,12 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 
 - Maximum black magic, minimum code: when two pieces of code do nearly the same thing, they become one parametrised piece. Prefer a table, a derived value or a generic walker over a repeated block.
 - Repo-owned code has no comments. `npm run lint:comments` lists each one and exits non-zero when there are any. Vendored bundles keep their upstream comments and are not edited.
-- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `test/support/stub-openai.mjs` is a scripted OpenAI-compatible provider for driving `gm` end to end.
+- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
 - Use Conventional Commits.
 
 ## Boundaries
 
-- Everything under `web/` is browser-only and imports nothing from Node. `web/shims/` modules import only each other. Add a shim before adding a `node:` import to in-page code.
+- Everything under `web/` is browser-only and imports nothing from Node. `web/shims/` modules import only each other and `gm-lib`. Add a shim before adding a `node:` import to in-page code.
 - `src/` and `bin/` are Node-only. The relay binds `127.0.0.1` and must keep sending `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
 - Every URL in `web/` is relative to its file: the Pages site sits under `/thebird/`.
 - `/__thebird/wisp` is the owner's decision (2026-11-28): public addresses only by default, loopback, private and local-port access only through the `THEBIRD_WISP_ALLOW_*` variables. Do not loosen it without asking.

@@ -1,4 +1,4 @@
-const pageWindow = globalThis.window ?? { location: globalThis.location, addEventListener: globalThis.addEventListener.bind(globalThis), removeEventListener: globalThis.removeEventListener.bind(globalThis), postMessage: (message) => globalThis.postMessage(message) };
+const pageWindow = globalThis.window ?? globalThis;
 const CHANNEL = 'birdman';
 const HELLO_INTERVAL_MS = 200;
 const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
@@ -180,7 +180,9 @@ export class Birdman {
   }
 
   #post(kind, message) {
-    pageWindow.postMessage({ channel: CHANNEL, direction: 'down', kind, message }, this.#targetOrigin);
+    const envelope = { channel: CHANNEL, direction: 'down', kind, message };
+    if (globalThis.window) pageWindow.postMessage(envelope, this.#targetOrigin);
+    else pageWindow.postMessage(envelope);
   }
 
   #receive = (event) => {

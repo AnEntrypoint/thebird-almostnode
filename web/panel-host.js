@@ -1,4 +1,4 @@
-import { runEvents } from './run-events.js';
+import { runEvents } from 'gm-lib';
 import { desktop } from './desktop-bridge.js';
 import { renderCraftPanel } from './craft-loader.js';
 import { withSandbox } from './shims/sandbox.js';

@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { posix, join } from 'node:path';
 import { createFsOps } from 'gm-lib';
-import { startStubOpenAi } from './support/stub-openai.mjs';
+import { startProviderServer } from 'gm-lib/testing';
 import { fakeDirectory, fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
 
@@ -30,13 +30,13 @@ const rooted = (root) => {
 const boot = (store, stub, root) => start({
   desktop: async () => ({ interfaces: [] }),
   host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
-  gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` }),
+  gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
   store,
   ui: true,
 });
 
 test('sessions, workspaces and settings written through the page store come back after a reboot, and a second store sees none', async () => {
-  const stub = await startStubOpenAi({ respond: () => ({ usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 }, text: 'persisted reply' }) });
+  const stub = await startProviderServer(() => ({ usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 }, text: 'persisted reply' }));
   const root = fakeDirectory();
   const dir = mkdtempSync(join(tmpdir(), 'freddie-persist-'));
   const first = await boot(fakeStore(root), stub, dir);

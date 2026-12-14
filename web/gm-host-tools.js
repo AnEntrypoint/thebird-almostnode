@@ -1,4 +1,4 @@
-import { messageOf, object } from './common.js';
+import { messageOf, object } from 'gm-lib';
 const UNAVAILABLE = (tool) => `${tool} is not available on the thebird page yet`;
 
 const failure = (content) => ({ content, isError: true });

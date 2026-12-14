@@ -1,4 +1,4 @@
-import { messageOf } from './common.js';
+import { messageOf } from 'gm-lib';
 import { connect } from './vendor/birdman/client.js';
 import { runProgram, PROGRAM_CANCELLED as PROGRAM_CANCELLED_STATUS, PROGRAM_TIMED_OUT as PROGRAM_TIMED_OUT_STATUS } from './program-runner.js';
 

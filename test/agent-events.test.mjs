@@ -9,7 +9,7 @@ import { agentEvents, changesOf, createAgentEvents, createWakeQueue, outputTail,
 import { createPageEventHub, startEventHub } from '../web/gm-host.js';
 import { setSessionServers } from '../web/local-servers.js';
 import { applyFeatureRequest } from '../web/features-bridge.js';
-import { startStubOpenAi } from './support/stub-openai.mjs';
+import { requestView, startProviderServer } from 'gm-lib/testing';
 
 const SOURCES = ['terminal', 'files', 'servers', 'features', 'craft', 'birdman'];
 
@@ -24,9 +24,9 @@ const sandbox = (t) => {
   return root;
 };
 
-const provider = (stub) => ({ apiKey: 'k', model: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` });
+const provider = (stub) => ({ apiKey: 'k', model: 'stub', baseUrl: stub.url });
 
-const subscribeFiles = { toolCalls: [{ name: 'events_on', args: { source: 'files', filter: { type: 'write', value: '/workspace/notes/' }, action: { type: 'prompt', prompt: 'read the note that changed' } } }] };
+const subscribeFiles = { tools: [{ name: 'events_on', args: { source: 'files', filter: { type: 'write', value: '/workspace/notes/' }, action: { type: 'prompt', prompt: 'read the note that changed' } } }] };
 
 test('every host source is a registry definition with a type, a value and a runnable example, and the generated instructions list them all', () => {
   const definitions = sourceDefinitions();
@@ -189,7 +189,7 @@ test('the node host fires a file event for a write and a remove through the host
 
 test('on the node host a file write wakes the saved session that subscribed with no session open, and the hub closes it again', async (t) => {
   const root = sandbox(t);
-  const stub = await startStubOpenAi({ respond: (_, count) => (count === 1 ? subscribeFiles : count === 2 ? { text: 'subscribed' } : { text: 'note read' }) });
+  const stub = await startProviderServer((_, index) => (index === 0 ? subscribeFiles : index === 1 ? { text: 'subscribed' } : { text: 'note read' }));
   t.after(() => stub.close());
   const host = createNodeHost({ root, provider: provider(stub) });
   t.after(() => host.eventHub.close());
@@ -197,14 +197,14 @@ test('on the node host a file write wakes the saved session that subscribed with
   assert.equal(await gm.run('watch my notes'), 'subscribed');
   const id = gm.id;
   assert.ok(host.eventHub.registry.has('files') && !host.eventHub.registry.has('craft'));
-  assert.ok(stub.requests[0].tools.includes('events_on'));
+  assert.ok(requestView(stub.requests[0]).tools.includes('events_on'));
   gm.close();
   assert.equal(host.eventHub.sessionOpen(id), false);
   await host.fsOp({ op: 'write', path: '/workspace/other/x.txt', content: 'no match' });
   await host.fsOp({ op: 'write', path: '/workspace/notes/a.txt', content: 'hello' });
   await host.eventHub.idle();
   assert.equal(stub.requests.length, 3);
-  const last = stub.requests[2].messages.filter((message) => message.role === 'user').at(-1).text;
+  const last = requestView(stub.requests[2]).messages.filter((message) => message.role === 'user').at(-1).text;
   assert.match(last, /<scheduled-follow-up job="ev-[a-z0-9-]+" reason="event:files">\nread the note that changed\n<\/scheduled-follow-up>/);
   assert.equal(host.eventHub.sessionOpen(id), false);
   assert.match(readFileSync(join(root, '.gm', 'sessions', `${id}.json`), 'utf8'), /note read/);
@@ -212,7 +212,7 @@ test('on the node host a file write wakes the saved session that subscribed with
 
 test('the page hub hands a woken prompt to the terminal that resumes the session; with no free terminal it runs headless and closes', async (t) => {
   const root = sandbox(t);
-  const stub = await startStubOpenAi({ respond: (_, count) => (count === 1 ? { text: 'first' } : { text: `answer ${count}` }) });
+  const stub = await startProviderServer((_, index) => (index === 0 ? { text: 'first' } : { text: `answer ${index + 1}` }));
   t.after(() => stub.close());
   const config = globalThis.THEBIRD_GM;
   globalThis.THEBIRD_GM = provider(stub);
@@ -240,7 +240,7 @@ test('the page hub hands a woken prompt to the terminal that resumes the session
   await hub.emit('files', { type: 'write', value: '/workspace/b.txt' });
   await hub.idle();
   assert.equal(stub.requests.length, 2);
-  assert.match(stub.requests[1].messages.filter((message) => message.role === 'user').at(-1).text, /read it/);
+  assert.match(requestView(stub.requests[1]).messages.filter((message) => message.role === 'user').at(-1).text, /read it/);
   assert.equal(hub.sessionOpen(id), false);
   await assert.rejects(hub.emit('birdman-tab', { type: 'open' }), /unknown event source "birdman-tab"/);
 });

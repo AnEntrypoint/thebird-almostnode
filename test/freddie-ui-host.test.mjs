@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { posix, join } from 'node:path';
 import { createFsOps } from 'gm-lib';
-import { startStubOpenAi } from './support/stub-openai.mjs';
+import { requestView, startProviderServer } from 'gm-lib/testing';
 import { fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
 
@@ -33,12 +33,10 @@ const call = async (freddie, method, payload) => {
 test('the page host serves the Freddie web API: a prompt sent over the fetch tunnel writes a file and streams its events', async () => {
   const root = mkdtempSync(join(tmpdir(), 'freddie-ui-host-'));
   const usage = { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 };
-  const stub = await startStubOpenAi({
-    respond: (_request, count) => {
-      if (count === 1) return { usage, toolCalls: [{ name: 'write', args: { file_path: 'ui.txt', content: 'FROM-UI' } }] };
-      if (count === 2) return { usage, toolCalls: [{ name: 'thebird_desktop', args: { action: 'list' } }] };
-      return { usage, text: 'wrote ui.txt' };
-    },
+  const stub = await startProviderServer((_request, index) => {
+    if (index === 0) return { usage, tools: [{ name: 'write', args: { file_path: 'ui.txt', content: 'FROM-UI' } }] };
+    if (index === 1) return { usage, tools: [{ name: 'thebird_desktop', args: { action: 'list' } }] };
+    return { usage, text: 'wrote ui.txt' };
   });
   const desktopCalls = [];
   const freddie = await start({
@@ -47,7 +45,7 @@ test('the page host serves the Freddie web API: a prompt sent over the fetch tun
       return { interfaces: [{ id: 'term:primary', kind: 'terminal' }] };
     },
     host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
-    gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` }),
+    gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
     store: fakeStore(),
     ui: true,
   });
@@ -74,7 +72,7 @@ test('the page host serves the Freddie web API: a prompt sent over the fetch tun
     assert.match(seen, /wrote ui\.txt/);
     assert.deepEqual(desktopCalls, [{ action: 'list', op: 'list' }]);
     assert.match(seen, /term:primary/);
-    assert.ok(stub.requests[0].tools.includes('thebird_desktop'));
+    assert.ok(requestView(stub.requests[0]).tools.includes('thebird_desktop'));
     assert.equal(readFileSync(join(root, 'ui.txt'), 'utf8'), 'FROM-UI');
     const listed = await call(freddie, 'session.list', {});
     assert.equal(listed.ok, true);
