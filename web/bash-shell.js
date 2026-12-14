@@ -65,14 +65,19 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: result.output };
   };
 
+  const spawnLine = (line) => {
+    const executor = engine.fork();
+    const own = new AbortController();
+    const done = executor.ready().then(() => runLine(executor, line, 0, own));
+    return { done, kill: () => own.abort() };
+  };
+
   const startJob = (line) => {
     jobCount += 1;
     const id = jobCount;
     const job = { id, command: line, state: 'running', exitCode: null, output: '' };
     jobs.set(id, job);
-    const executor = engine.fork();
-    const own = new AbortController();
-    job.done = executor.ready().then(() => runLine(executor, line, 0, own)).then((result) => {
+    job.done = spawnLine(line).done.then((result) => {
       job.state = 'done';
       job.exitCode = result.exitCode;
       job.reaped = result.exitCode === 124;
@@ -227,6 +232,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       if (!running) return;
       abort.abort();
     },
+    spawn: spawnLine,
     resize({ cols, rows: nextRows }) {
       columns = cols;
       rows = nextRows;
