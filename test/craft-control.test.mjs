@@ -86,6 +86,81 @@ test('an app that saves through the browser file picker lands in the /workspace 
   assert.deepEqual(plain.savedTo.map((s) => s.path), ['/workspace/Book1.csv']);
 });
 
+test('a save the app refuses because it has no file system for the path is run again without the path', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  const seen = [];
+  Object.assign(page.win.gridcraft, {
+    execute: async (id, params) => {
+      seen.push([id, params]);
+      if ('path' in params) throw new Error('no file system in the browser');
+      const handle = await page.win.showSaveFilePicker({ suggestedName: 'Book1.csv' });
+      const writable = await handle.createWritable();
+      await writable.write('x,y\n');
+      await writable.close();
+      return { exported: 'csv' };
+    },
+  });
+  page.win.Blob = Blob;
+  const saved = await control.execute({ app: 'gridcraft', id: 'file.exportCsv', params: { path: '/workspace/out/cells.csv', delimiter: ',' } });
+  assert.deepEqual(seen.map(([, params]) => Object.keys(params)), [['path', 'delimiter'], ['delimiter']]);
+  assert.deepEqual(saved.savedTo, [{ path: '/workspace/out/cells.csv', bytes: 4 }]);
+  assert.equal(page.files.get('/workspace/out/cells.csv').toString(), 'x,y\n');
+  await assert.rejects(control.execute({ app: 'gridcraft', id: 'cell.set', params: { path: 'A1' } }), /no file system/);
+});
+
+test('a save command that answers with base64 is written to the path asked for', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  Object.assign(page.win.gridcraft, { execute: async () => ({ format: 'xlsx', base64: Buffer.from('PK-sheet').toString('base64') }) });
+  const saved = await control.execute({ app: 'gridcraft', id: 'file.saveBytes', params: { path: '/workspace/out/book.xlsx' } });
+  assert.deepEqual(saved.savedTo, [{ path: '/workspace/out/book.xlsx', bytes: 8 }]);
+  assert.equal(saved.result.base64, undefined);
+  assert.equal(saved.result.format, 'xlsx');
+  assert.equal(page.files.get('/workspace/out/book.xlsx').toString(), 'PK-sheet');
+});
+
+test('the save shim is in place as soon as the app answers, before any command runs', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  assert.equal(typeof page.win.showSaveFilePicker, 'undefined');
+  Object.assign(page.win.gridcraft, { execute: async () => null });
+  assert.equal((await control.ready('gridcraft', 10)).ready, true);
+  assert.equal(typeof page.win.showSaveFilePicker, 'function');
+});
+
+test('commands pages its answer: ids, a filtered page with detail, and a brief form', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  const all = Array.from({ length: 250 }, (_, at) => ({ id: at < 100 ? `cell.op${at}` : `sheet.op${at}`, label: `Operation ${at}`, params: { target: { type: 'string', description: 'x'.repeat(400) } }, enabled: true }));
+  Object.assign(page.win.gridcraft, { commands: async () => all });
+  const ids = await control.commands({ app: 'gridcraft' });
+  assert.equal(ids.total, 250);
+  assert.equal(ids.count, 100);
+  assert.equal(ids.next, 100);
+  assert.equal(ids.ids[0], 'cell.op0');
+  const first = await control.commands({ app: 'gridcraft', filter: 'cell' });
+  assert.equal(first.total, 100);
+  assert.equal(first.count, 20);
+  assert.equal(first.next, 20);
+  assert.deepEqual(Object.keys(first.commands[0]), ['id', 'label', 'params', 'enabled']);
+  assert.ok(JSON.stringify(first).length < 24000);
+  const last = await control.commands({ app: 'gridcraft', filter: 'cell', offset: 80, limit: 20 });
+  assert.deepEqual([last.offset, last.count, last.next], [80, 20, null]);
+  assert.equal(last.commands[19].id, 'cell.op99');
+  const brief = await control.commands({ app: 'gridcraft', filter: 'cell', brief: true });
+  assert.deepEqual([brief.count, brief.next], [100, null]);
+  assert.deepEqual(brief.commands[0], { id: 'cell.op0', label: 'Operation 0' });
+  const big = await control.commands({ app: 'gridcraft', filter: 'cell', limit: 100 });
+  assert.ok(JSON.stringify(big).length <= 24000 + 400);
+  assert.equal(big.next, big.count);
+  assert.ok(big.count < 100);
+});
+
 test('render shows and focuses the craft panel first, and a refused screenshot says how to get a frame', async () => {
   const page = fakePage('gridcraft');
   const shown = [];

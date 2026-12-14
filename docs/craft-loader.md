@@ -41,14 +41,14 @@ Once cached, `open` runs the build in the craft panel as `craft-live/<app>/<vers
 
 | Action | Does |
 |---|---|
-| `commands {app, filter}` | ids without a filter; id, label, parameters and enabled state with one |
+| `commands {app, filter, offset, limit, brief}` | ids without a filter; id, label, parameters and enabled state with one, a page at a time: at most 20 matches with detail, 100 as ids or with `brief: true` (id and label only). The answer is `{ total, offset, count, next, ids \| commands }`; `next` is the offset of the following page, `null` on the last, and a page is cut short before it passes 24,000 characters, so it is never truncated mid-entry |
 | `execute {app, id, params}` | runs one command |
 | `inspect {app, ui}` | the document, or the UI tree with `ui: true` |
 | `render {app, path}` | writes the window as a PNG to /workspace (default `/workspace/<app>-render.png`) |
 
 A craft app paints only while its panel is on screen and focused. `render` shows the panel and focuses its frame before it asks for the screenshot; when the app still presents no frame, the error says to show or focus the craft panel (`thebird_layout show panel:craft`) and call `render` again.
 
-Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. An app that saves through the browser file picker (`showSaveFilePicker`, which the page does not otherwise provide) is served by the same capture: the handle is named after `params.path`, its bytes are written there through the page file system, and without `params.path` the app's suggested name lands in /workspace. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.
+Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportCsv`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. When the app answers a `file.save*` or `file.export*` command that has a `path` with `no file system in the browser`, the command runs once more without `path`, so the app takes its download or file-picker route, and the capture writes the result to `params.path`; a command of those names that answers with a `base64` string (`file.saveBytes`) has its bytes written to `params.path` and the string replaced by its length. The file-picker capture is installed as soon as the app answers `ready`, before any command. An app that saves through the browser file picker (`showSaveFilePicker`, which the page does not otherwise provide) is served by the same capture: the handle is named after `params.path`, its bytes are written there through the page file system, and without `params.path` the app's suggested name lands in /workspace. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.
 
 ## The craft panel is not on screen until it is needed (2026-12-13)
 
