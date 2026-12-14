@@ -7,6 +7,13 @@ const PAGE_SIZE = { detail: 20, brief: 100 };
 const OUTPUT_LIMIT = 24000;
 const POLL_MS = 250;
 const WAKE_MS = 150;
+const PROBE_MS = 2000;
+const CAPTURE_MS = 1000;
+const CAPTURE_POLL_MS = 25;
+const BYTE_FORMATS = new Set(['xlsx', 'csv', 'tsv', 'json', 'html']);
+const FORMAT_OF_COMMAND = { 'file.exportCsv': 'csv', 'file.exportHtml': 'html' };
+const PANEL_APP = /craft-live\/([^/]+)\//;
+const TIMED_OUT = Symbol('timed out');
 
 const base64Of = (bytes) => {
   let text = '';
@@ -20,12 +27,18 @@ const clipped = (value) => {
 };
 const baseName = (path) => String(path).split('/').pop();
 const inWorkspace = (path, name) => (String(path ?? '').startsWith('/') ? path : '/workspace/' + (path || name));
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const bytesOfBase64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+const extensionOf = (path) => (/\.([A-Za-z0-9]+)$/.exec(String(path ?? ''))?.[1] ?? '').toLowerCase();
 
-export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {} } = {}) => {
+export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS } = {}) => {
   let fallback = null;
   const view = () => doc?.getElementById('craft-view') ?? (fallback ??= Object.assign(doc.body.appendChild(doc.createElement('iframe')), { id: 'craft-control-frame', style: 'position:fixed;left:-10000px;top:0;width:1000px;height:720px;border:0' }));
   const appWindow = () => view()?.contentWindow ?? null;
+  const shownApp = () => PANEL_APP.exec(view()?.getAttribute?.('src') ?? '')?.[1] ?? null;
   const target = (app) => {
+    const shown = shownApp();
+    if (shown && shown !== app) return null;
     try {
       const candidate = appWindow()?.[app];
       return CALLABLE.some((name) => typeof candidate?.[name] === 'function') ? candidate : null;
@@ -70,11 +83,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     win.__thebirdSaves = saves;
     return saves;
   };
-  const running = (app) => {
-    const present = target(app) !== null;
-    if (present) instrument(appWindow());
-    return present;
-  };
+  const answered = (app) => target(app) !== null && appWindow()?.__thebirdAnswered === app;
   const wake = (win) => {
     const canvas = win?.document?.querySelector('canvas');
     if (!canvas) return;
@@ -83,35 +92,75 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     canvas.dispatchEvent(new win.PointerEvent('pointermove', at));
     canvas.dispatchEvent(new win.MouseEvent('mousemove', at));
   };
-  const call = async (app, method, ...args) => {
+  const notRunning = (app) => {
+    const shown = shownApp();
+    const replaced = shown && shown !== app ? ' The craft panel holds one app at a time and now shows ' + shown + ', which replaced ' + app + ' when it was opened: call thebird_craft open ' + app + ' to bring it back (that closes ' + shown + '), then wait.' : '';
+    return new Error(app + ' is not running in the craft panel yet: call thebird_craft open, then wait.' + replaced);
+  };
+  const dispatch = async (app, method, args, limit = 0) => {
     const api = target(app);
-    if (!api) throw new Error(app + ' is not running in the craft panel yet: call thebird_craft open, then wait');
+    if (!api) throw notRunning(app);
     const win = appWindow();
     instrument(win);
     const waking = setInterval(() => wake(win), WAKE_MS);
+    let timer = null;
     try {
       const channel = typeof api.request === 'function' && CHANNEL[method] ? () => api.request(CHANNEL[method], method === 'execute' ? { id: args[0], params: args[1] ?? {} } : {}) : null;
-      if (typeof api[method] === 'function') {
-        try {
-          return plain(await api[method](...args));
-        } catch (error) {
-          if (!channel) throw error;
-          return plain(await channel().catch(() => Promise.reject(error)));
+      const run = async () => {
+        if (typeof api[method] === 'function') {
+          try {
+            return plain(await api[method](...args));
+          } catch (error) {
+            if (!channel) throw error;
+            return plain(await channel().catch(() => Promise.reject(error)));
+          }
         }
-      }
-      if (channel) return plain(await channel());
-      if (method === 'execute' && typeof api.command === 'function') {
-        const text = await api.command(args[0], JSON.stringify(args[1] ?? {}));
-        try {
-          return JSON.parse(text);
-        } catch {
-          return text;
+        if (channel) return plain(await channel());
+        if (method === 'execute' && typeof api.command === 'function') {
+          const text = await api.command(args[0], JSON.stringify(args[1] ?? {}));
+          try {
+            return JSON.parse(text);
+          } catch {
+            return text;
+          }
         }
-      }
-      throw new Error(app + ' publishes no ' + method + ' in this build');
+        throw new Error(app + ' publishes no ' + method + ' in this build');
+      };
+      if (!limit) return await run();
+      const expiry = new Promise((_, reject) => (timer = setTimeout(() => reject(TIMED_OUT), limit)));
+      return await Promise.race([run(), expiry]);
     } finally {
+      clearTimeout(timer);
       clearInterval(waking);
     }
+  };
+  const probe = async (app, limit = probeMs) => {
+    if (!target(app)) return false;
+    const win = appWindow();
+    if (win.__thebirdAnswered === app) return true;
+    try {
+      await dispatch(app, 'commands', [], limit);
+    } catch (error) {
+      if (error === TIMED_OUT) return false;
+    }
+    win.__thebirdAnswered = app;
+    instrument(win);
+    return true;
+  };
+  const gate = async (app) => {
+    if (!target(app)) throw notRunning(app);
+    if (!(await probe(app))) {
+      try {
+        show(app);
+      } catch {}
+      view()?.focus?.();
+      if (!(await probe(app))) throw new Error(app + ' is loaded in the craft panel but its command channel does not answer (no reply within ' + (probeMs / 1000) + ' s, twice). It paints and answers only while its craft panel is on screen and focused: call thebird_layout show panel:craft, then thebird_craft wait {app}; if it still does not answer, call thebird_craft open {app} again to reload it.');
+    }
+    return appWindow();
+  };
+  const call = async (app, method, ...args) => {
+    await gate(app);
+    return dispatch(app, method, args);
   };
   const needFs = () => {
     if (typeof fsOp !== 'function') throw new Error('file access is not available on this page');
@@ -119,21 +168,33 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   };
 
   return {
-    async mount(app, url) {
+    async mount(app, url, { recover = false } = {}) {
       const wanted = url + '?control';
       try {
         show(app);
       } catch {}
       const frame = view();
-      if (frame.getAttribute('src') !== wanted) frame.setAttribute('src', wanted);
+      const previous = shownApp();
+      const unchanged = frame.getAttribute('src') === wanted;
+      let reloaded = false;
+      if (!unchanged) frame.setAttribute('src', wanted);
+      else if (recover && target(app) && !(await probe(app))) {
+        frame.setAttribute('src', wanted);
+        reloaded = true;
+      }
       frame.style.display = 'block';
       frame.scrollIntoView?.({ block: 'nearest' });
-      return { url: wanted, ready: running(app) };
+      return { url: wanted, ready: answered(app), ...(previous && previous !== app ? { replaced: previous } : {}), ...(reloaded ? { reloaded } : {}) };
     },
     async ready(app, ms) {
       const until = Date.now() + ms;
-      while (!running(app) && Date.now() < until) await new Promise((done) => setTimeout(done, POLL_MS));
-      return { ready: running(app), url: view()?.getAttribute('src') };
+      let ready = await probe(app);
+      while (!ready && Date.now() < until) {
+        await pause(POLL_MS);
+        ready = await probe(app);
+      }
+      const callable = target(app) !== null;
+      return { ready, url: view()?.getAttribute('src'), ...(callable && !ready ? { error: app + ' is loaded but its command channel does not answer yet; the craft panel must be on screen and focused (thebird_layout show panel:craft). Call wait again, or open {app} to reload it.' } : {}) };
     },
     async commands({ app, filter, offset = 0, limit, brief = false }) {
       const listed = await call(app, 'commands');
@@ -154,34 +215,62 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         const { base64 } = await needFs()({ op: 'readBase64', path: params.path });
         sent = { ...params, path: baseName(params.path), data: base64 };
       }
-      const win = appWindow() ?? {};
+      const win = await gate(app);
       const saves = instrument(win);
-      const mark = saves.length;
       win.__thebirdSaveName = params.path ? baseName(params.path) : '';
-      let result;
-      try {
-        result = await call(app, 'execute', id, sent);
-      } catch (error) {
-        if (!(SAVES_FILE.test(id) && 'path' in sent && NO_FILE_SYSTEM.test(String(error.message ?? error)))) throw error;
+      const saving = SAVES_FILE.test(id);
+      const asked = saving && Boolean(params.path);
+      const store = async (path, base64) => {
+        const bytes = bytesOfBase64(base64);
+        await needFs()({ op: 'write', path, base64 });
+        const info = await needFs()({ op: 'stat', path });
+        if (!info?.exists || info.size !== bytes.length) throw new Error('wrote ' + path + ' but the sandbox file system reports ' + (info?.exists ? info.size + ' bytes, not ' + bytes.length : 'no such file'));
+        return { path, bytes: info.size };
+      };
+      const perform = async (commandId, args) => {
+        const mark = saves.length;
+        const outcome = { written: [] };
+        try {
+          outcome.result = await call(app, 'execute', commandId, args);
+        } catch (error) {
+          outcome.error = error;
+        }
+        const wanted = saving && typeof outcome.result?.base64 !== 'string';
+        for (const until = Date.now() + captureMs; wanted && saves.length === mark && !outcome.error && Date.now() < until; ) await pause(CAPTURE_POLL_MS);
+        await pause(50);
+        if (asked && typeof outcome.result?.base64 === 'string') {
+          outcome.written.push(await store(inWorkspace(params.path), outcome.result.base64));
+          outcome.result = { ...outcome.result, base64: undefined, base64Chars: outcome.result.base64.length };
+        }
+        const caught = saves.splice(mark);
+        for (const save of caught) {
+          const lone = caught.length === 1 && params.path;
+          const path = inWorkspace(lone || (params.path && baseName(params.path) === baseName(save.name)) ? params.path : '', save.name);
+          outcome.written.push(await store(path, base64Of(new Uint8Array(await save.blob.arrayBuffer()))));
+        }
+        return outcome;
+      };
+      let outcome = await perform(id, sent);
+      const tried = [id + (outcome.error ? ' failed: ' + String(outcome.error.message ?? outcome.error) : ' answered ' + (JSON.stringify(outcome.result) ?? 'nothing') + ' and handed the page no file')];
+      if (asked && !outcome.written.length) {
+        const refused = outcome.error && NO_FILE_SYSTEM.test(String(outcome.error.message ?? outcome.error));
+        if (outcome.error && !refused) throw outcome.error;
         const { path, ...bare } = sent;
-        result = await call(app, 'execute', id, bare);
+        const format = BYTE_FORMATS.has(extensionOf(params.path)) ? extensionOf(params.path) : FORMAT_OF_COMMAND[id];
+        const fallbacks = [...(refused ? [[id, bare]] : []), ...(format && id !== 'file.saveBytes' ? [['file.saveBytes', { format }]] : [])];
+        for (const [commandId, args] of fallbacks) {
+          const next = await perform(commandId, args);
+          tried.push(commandId + (next.error ? ' failed: ' + String(next.error.message ?? next.error) : ' answered ' + (JSON.stringify(next.result) ?? 'nothing') + (next.written.length ? '' : ' and handed the page no file')));
+          if (next.written.length) {
+            outcome = { ...next, via: commandId === id ? undefined : commandId };
+            break;
+          }
+        }
       }
-      await new Promise((done) => setTimeout(done, 50));
-      const savedTo = [];
-      if (SAVES_FILE.test(id) && params.path && typeof result?.base64 === 'string') {
-        const bytes = Uint8Array.from(atob(result.base64), (char) => char.charCodeAt(0));
-        const path = inWorkspace(params.path);
-        await needFs()({ op: 'write', path, base64: result.base64 });
-        savedTo.push({ path, bytes: bytes.length });
-        result = { ...result, base64: undefined, base64Chars: result.base64.length };
-      }
-      for (const save of saves.splice(mark)) {
-        const path = inWorkspace(params.path && baseName(params.path) === baseName(save.name) ? params.path : '', save.name);
-        const bytes = new Uint8Array(await save.blob.arrayBuffer());
-        await needFs()({ op: 'write', path, base64: base64Of(bytes) });
-        savedTo.push({ path, bytes: bytes.length });
-      }
-      return clipped(savedTo.length ? { result, savedTo } : { result });
+      if (outcome.error && !outcome.written.length && !asked) throw outcome.error;
+      if (saving && !outcome.written.length && (asked || outcome.result == null)) throw new Error(id + ' wrote no file' + (params.path ? ' at ' + params.path : '') + ': ' + tried.join('; ') + '. The app has no file system in the browser; a path is written only when the app hands the page its bytes (a download, the file picker or a base64 answer).');
+      const { result, written, via } = outcome;
+      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}) } : { result });
     },
     async inspect({ app, ui }) {
       return clipped(await call(app, ui ? 'uiInspect' : 'docInspect'));
