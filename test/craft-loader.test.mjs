@@ -256,3 +256,12 @@ test('a loaded app, a newer build waiting and a failed load fire craft events wi
   assert.deepEqual(fired[1][3].version, '1.1.0');
   assert.match(fired[3][3].detail, /HTTP 404/);
 });
+
+test('native-tools on a site with no native host says that is expected, and names the status', async () => {
+  const s = site();
+  const loader = createCraftLoader({ base: BASE, fetchFn: async (url) => (url.includes('__thebird/craft/native/') ? new Response('', { status: 404 }) : s.fetchFn(url)), openCache: () => memoryCache().open(), storage: null });
+  const answer = JSON.parse(await loader.tool().execute({ action: 'native-tools', app: 'gridcraft' }));
+  assert.match(answer.error, /not served by a thebird node host/);
+  assert.match(answer.error, /expected on a static site/);
+  assert.match(answer.error, /HTTP 404/);
+});

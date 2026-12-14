@@ -8,6 +8,7 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 - Repo-owned code has no comments. `npm run lint:comments` lists each one and exits non-zero when there are any. Vendored bundles keep their upstream comments and are not edited.
 - Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
 - Use Conventional Commits.
+- Design constraint: Buildless to iterate, built to distribute: source runs as written under plain `node` or the browser (no transpile, bundle or generate step between an edit and a run), while every distributed artifact (Pages site, package, binary) is produced by a separate CI build that bundles, tree-shakes, minifies and precompresses it, and no checkout ever needs that build to run.
 
 ## Boundaries
 
@@ -35,7 +36,8 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 
 - No command, page request, `gm` tool call or `run_code` body has a default time limit. Do not add one back.
 - Ctrl-C aborts the running command; a loop that never yields is stopped by replacing the worker.
-- `which`, `command -v` and `type` agree for every in-page builtin: `git`, `sqlite3`, `python3`, `pip`, `qjs`, `node`, `npm`, `npx`, `curl`, `wget`, `gm`, `playwriter`.
+- `which`, `command -v` and `type` agree for every in-page builtin: `git`, `sqlite3`, `python3`, `pip`, `qjs`, `node`, `npm`, `npx`, `curl`, `wget`, `gm`, `playwriter`, and so does the shell's file system: `/usr/bin` and `/bin` are synthetic read-only directories (`WorkspaceAdapter` in `web/node-fs.js`) that list, `stat`, `test -x` and `cat` one stub per registered command, with the same `#!/bin/bash` / `# Built-in command: <name>` text as just-bash's own. They exist only in the shell's view: the `fs` module of a `node` program and `fsOp` do not see them, nothing can be written there, and `/usr/bin/<name>` runs the in-page command, never a file.
+- The in-page shell's own limits, kept because they come from the isomorphic design: `hash` is just-bash's and lists the two helper commands the engine appends to every line (`__thebird_state`, `__thebird_commands`); `hash -t` with no name is bash's own "option requires an argument"; `python3` runs Pyodide (`-c`, a file under `/workspace`, `-V`, `-h`; no `-m`, `-i`, stdin or script arguments) and `python3 --version` reads the version from the Pyodide bundle's lock, so the first call in a session loads the bundle; `date` is just-bash's through `web/shell-date.js`, which fills `%N` and `%<width>N` (and the `%s` beside it) from one clock reading, at the page clock's resolution.
 - The page is a plain terminal with its tabs and the API-key settings. A server a command keeps listening on is announced to the desktop as a `port:<n>` interface by `web/local-servers.js` and served at `__thebird/port/<n>/` by the service worker; nothing is registered.
 - `gm` reads its provider from `window.THEBIRD_GM`; there is no default provider. Its key is never committed or written to OPFS.
 - The panel host mounts `/workspace/panels/<name>/index.html` as a sandboxed panel, reading through the shell worker.

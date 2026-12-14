@@ -1,7 +1,7 @@
 {
   "generator": "scripts/vendor-freddie.mjs",
   "source": "freddie",
-  "commit": "cd3cd96d567afc8c0d159b37dfaefdf710e9901e",
+  "commit": "8aad380132b4a7848f9f4299b2105bdf56677e8c",
   "dirty": false,
   "builder": {
     "esbuild": "0.28.2"
@@ -21,7 +21,9 @@
     "@freddie/freddie-tool-fs",
     "@thebird/freddie-shell",
     "@freddie/freddie-shell-env",
+    "@freddie/freddie-jobs-local",
     "@freddie/freddie-tool-bash",
+    "@freddie/freddie-tool-jobs",
     "@freddie/freddie-agent-loop",
     "@freddie/freddie-agent-gm",
     "@thebird/freddie-settings",
@@ -66,7 +68,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1118896,
-    "sha256": "b7ff06ce0e30816f42a59e563bf93fb933579f81af19bf846e57bca7888201ab"
+    "bytes": 1143513,
+    "sha256": "5a556fc9509d2dcfddb4f60905f28685e6825a8a170b4c29040a2ee1e8cd1663"
   }
 }

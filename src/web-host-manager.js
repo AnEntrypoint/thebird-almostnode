@@ -111,6 +111,7 @@ export async function startManagedHost(options) {
   const child = spawn(process.execPath, childArgs, {
     cwd: m.projectRoot,
     detached: true,
+    windowsHide: true,
     env: { ...process.env, THEBIRD_WEB_HOST_TAG: m.identity },
     stdio: ['ignore', log.fd, log.fd],
   });

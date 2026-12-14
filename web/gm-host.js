@@ -17,6 +17,9 @@ export const createGmHost = ({ client, ask, localState }) => createBrowserHost({
   ...PAGE_OPTIONS,
   environmentPrompt: environmentPrompt(),
   extraTools: (host) => thebirdGmTools(host),
+  bashStart: (command) => client.toolStart(command),
+  bashWait: (id) => client.toolWait(id),
+  bashKill: (id) => client.toolKill(id),
   notify: (message) => desktop.notify({ title: 'gm', body: message }),
 });
 

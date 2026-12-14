@@ -178,6 +178,9 @@ function ensureMicropip(py) {
 }
 
 const handlers = {
+  pythonVersion() {
+    return { output: JSON.parse(bundle.lock).info.python, error: null };
+  },
   async version() {
     const py = await pythonRuntime();
     await ensureMicropip(py);

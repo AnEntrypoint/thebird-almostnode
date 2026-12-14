@@ -2,6 +2,7 @@ import { Bash, defineCommand } from './vendor/engine-deps/deps.js';
 import { getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './engine/index.js';
 import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
 import { runNode } from './node-run.js';
+import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
@@ -52,6 +53,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     }),
     defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs, argv: args, cwd: ctx.cwd, context: ctx }))),
     defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs, argv: args, cwd: ctx.cwd, context: ctx, signal: bound.signal }))),
+    defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
     defineCommand(STATE_COMMAND, async (args, ctx) => {
       state.cwd = ctx.cwd;
       state.env = envObject(ctx);
@@ -100,7 +102,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   ];
 
   const bash = new Bash({
-    fs: new WorkspaceAdapter(vfs),
+    fs: new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND]),
     cwd,
     env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
     customCommands: commands,

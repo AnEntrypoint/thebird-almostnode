@@ -66,10 +66,13 @@ const checksumFor = async (release, assetName) => {
   return line ? line.trim().split(/\s+/)[0] : null;
 };
 
+const SERVER_ONLY = /(^|\/)\.htaccess$/;
+
 const walk = (dir, base = dir, out = []) => {
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) walk(path, base, out);
+    else if (SERVER_ONLY.test(name)) rmSync(path);
     else out.push({ rel: relative(base, path).split(sep).join('/'), path });
   }
   return out;

@@ -13,7 +13,7 @@ The agent drives the other tabs with `thebird_browser` (web/birdman-browser.js).
 | open {url, reuse?} | Target.createTarget (background) | reuses an owned tab at the same url unless reuse is false |
 | navigate | Page.navigate, then waits for the location to change and the document to complete | |
 | read / evaluate | Runtime.evaluate | read returns title, url, readyState and visible text, capped at 16 KiB |
-| click | the client's click: trusted Input events; on Firefox a page script | confirms the element exists |
+| click | the client's click: trusted Input events; on Firefox a page script. A hidden (background) tab is brought to the front first (`Page.bringToFront`), because a headed browser drops mouse input aimed at a hidden tab; the result carries `activated: true` when it did, and the click fails when the tab cannot be shown | confirms the element exists |
 | type | the client's type: trusted insertText, falling back to the page; replaces the field text and checks it reads back | |
 | submit {selector, confirm?} | the client's submit: confirms by navigation, or by the confirm expression becoming true | without confirm, a submit that stays on the page waits until the run is interrupted (no default time limit) |
 | screenshot | Page.captureScreenshot | PNG written to /workspace/birdman/ |

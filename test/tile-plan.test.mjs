@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GRID, computeLayout, defaultState, describeLayout, planGrid, reduceLayout } from '../web/tile-plan.js';
+import { GRID, computeLayout, defaultState, describeLayout, planGrid, pxOf, reduceLayout } from '../web/tile-plan.js';
 
 const tiles = (...ids) => ids.map((id) => ({ id }));
 const TERM = 'term:primary';
@@ -129,4 +129,13 @@ test('size keeps the corner, and order sets the auto placement order', () => {
   s = reduceLayout(s, { action: 'order', ids: ['panel:status', 'panel:weather'] }, SET);
   assert.deepEqual(s.order.slice(0, 2), ['panel:status', 'panel:weather']);
   assertClean(s);
+});
+
+test('a tile rectangle in pixels is never negative, even in an area smaller than the gap', () => {
+  const rect = { x: 12, y: 0, w: 12, h: 24 };
+  assert.deepEqual(pxOf(rect, { left: 8, top: 44, width: 1264, height: 712 }, 8), { left: 644, top: 48, width: 624, height: 704 });
+  for (const size of [0, 1, 7, 8]) {
+    const px = pxOf(rect, { left: 8, top: 44, width: size, height: size }, 8);
+    assert.ok(px.width >= 0 && px.height >= 0, JSON.stringify(px));
+  }
 });

@@ -2,6 +2,13 @@ export const GRID = 24;
 export const MIN_TERMINAL = 6;
 const AUTO_SIZES = [[12, 12], [24, 12], [12, 24], [8, 12], [12, 8], [6, 12], [12, 6], [6, 6], [24, 6], [6, 24], [4, 4]];
 
+export const pxOf = (rect, area, gap) => ({
+  left: area.left + (rect.x * area.width) / GRID + gap / 2,
+  top: area.top + (rect.y * area.height) / GRID + gap / 2,
+  width: Math.max(0, (rect.w * area.width) / GRID - gap),
+  height: Math.max(0, (rect.h * area.height) / GRID - gap),
+});
+
 export const defaultState = () => ({ order: [], rects: {}, hidden: [], tabs: [], fullscreen: null });
 
 export const rectsOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

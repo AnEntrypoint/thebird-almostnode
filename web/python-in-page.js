@@ -9,6 +9,10 @@ const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const CANCELLED = 'cancelled';
 const PIP_USAGE = 'usage: pip install <package>...\n       pip --version\n       pip --help';
 
+export class UsageError extends Error {
+  exitCode = 2;
+}
+
 let python = null;
 const known = new Map();
 let synced = 0;
@@ -108,25 +112,29 @@ function finish({ output, error }) {
   throw new Error([output, error].filter(Boolean).join('\n').replace(/https?:\/\//g, ''));
 }
 
+const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file]\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i, - (stdin), arguments after the file';
+
 export async function pythonBuiltin(argv, signal) {
   const [first, ...rest] = argv;
   let source;
   let filename;
+  if (first === '--version' || first === '-V') return `Python ${finish(await request('pythonVersion', {}, signal)).trim()}`;
+  if (first === '-h' || first === '--help') return PYTHON_USAGE;
   if (first === '-c') {
-    if (rest.length === 0) throw new Error('python3 -c <code>');
+    if (rest.length === 0) throw new UsageError('Argument expected for the -c option\n' + PYTHON_USAGE);
     source = rest.join(' ');
     filename = '<string>';
+  } else if (first?.startsWith('-') && first !== '-') {
+    throw new UsageError(`${first === '-m' ? 'python3: -m is not available in the page' : `Unknown option: ${first}`}\n${PYTHON_USAGE}`);
+  } else if (first === '-') {
+    throw new UsageError(`python3: reading the program from stdin is not available in the page\n${PYTHON_USAGE}`);
   } else if (first) {
     filename = posix.resolve(WORKSPACE, first);
     source = fs.readFileSync(filename, 'utf8');
   } else {
-    throw new Error('python3 -c <code> or python3 <file>');
+    throw new UsageError(PYTHON_USAGE);
   }
   return finish(await runPython({ source, filename }, signal));
-}
-
-export class UsageError extends Error {
-  exitCode = 2;
 }
 
 export async function pipBuiltin(argv, signal) {

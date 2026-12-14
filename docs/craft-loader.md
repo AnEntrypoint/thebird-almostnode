@@ -29,7 +29,7 @@ When a node host serves the origin, its tools come from the app's own server:
 - `GET <origin>/__thebird/craft/native/<app>/tools` – runs `<app>-cli mcp` with the read and write roots set to a per-app folder, and returns the `tools/list` result.
 - `POST <origin>/__thebird/craft/native/<app>/call` with `{ "name": "...", "arguments": {...} }` – `tools/call` on the same server.
 
-The binary is `<APP>_CLI` from the environment, else `<app>-cli` on PATH. Without a native host the route answers 503 and the loader's `native-tools` action reports that.
+The binary is `<APP>_CLI` from the environment, else `<app>-cli` on PATH. Without a native host (a static site such as Pages answers 404, a node host without the CLI answers 503) the loader's `native-tools` action says plainly that it is not available at this origin and that this is expected; the app itself is still driven in the page with `commands`, `execute`, `inspect` and `render`.
 ## Downloads never hang, and the agent never waits on one (2026-12-13)
 
 - Every file streams with byte progress (the panel row reads `loading 25/26 12.3/30.9 MB`). A file that sends no bytes for 30 s is aborted and resumed from the bytes already received with a `Range` request (`retry` step in the log). A retry that makes progress resets the count, so a slow link never fails; five retries in a row with no new bytes fail the load, and the running build stays unchanged. An HTTP 4xx fails at once.
@@ -46,7 +46,9 @@ Once cached, `open` runs the build in the craft panel as `craft-live/<app>/<vers
 | `inspect {app, ui}` | the document, or the UI tree with `ui: true` |
 | `render {app, path}` | writes the window as a PNG to /workspace (default `/workspace/<app>-render.png`) |
 
-Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.
+A craft app paints only while its panel is on screen and focused. `render` shows the panel and focuses its frame before it asks for the screenshot; when the app still presents no frame, the error says to show or focus the craft panel (`thebird_layout show panel:craft`) and call `render` again.
+
+Files: a save or export that the app hands to the browser as a download (`file.save`, `file.saveAs`, `file.exportPdf`, ...) is captured and written to `params.path` in /workspace instead. An app that saves through the browser file picker (`showSaveFilePicker`, which the page does not otherwise provide) is served by the same capture: the handle is named after `params.path`, its bytes are written there through the page file system, and without `params.path` the app's suggested name lands in /workspace. `file.open {path}` with a /workspace path sends that file's bytes to the app. For wordcraft: `file.new`, `text.insert {text, paragraphs: true}`, `file.saveAs {path: '/workspace/a.docx'}`, `file.open {path: '/workspace/a.docx'}`, `document.text`.
 
 ## The craft panel is not on screen until it is needed (2026-12-13)
 

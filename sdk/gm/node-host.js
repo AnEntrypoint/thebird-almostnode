@@ -28,7 +28,7 @@ export const createNodeHost = ({ root = process.cwd(), shell = 'bash', ask, loca
   const host = {
     fsOp: watched(createFsOps(rooted(nodeFs, base)), events),
     bash: (command) => new Promise((done) => {
-      const child = spawn(shell, ['-c', command], { cwd: base });
+      const child = spawn(shell, ['-c', command], { cwd: base, windowsHide: true });
       running = child;
       let output = '';
       child.stdout.on('data', (chunk) => { output += chunk; });

@@ -62,7 +62,7 @@ export async function ensureCraftApps(projectRoot = process.cwd()) {
 
 const run = (binary, args, cwd) => new Promise((ok) => {
   const startedAt = Date.now();
-  const child = spawn(binary, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(binary, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let stdout = ''; let stderr = '';
   child.stdout.on('data', (data) => { stdout += data; });
   child.stderr.on('data', (data) => { stderr += data; });
@@ -151,7 +151,7 @@ export const nativeBinary = (id) => process.env[id.toUpperCase() + '_CLI'] ?? id
 const mcpRoot = (projectRoot, id) => join(projectRoot, '.thebird', 'craft-mcp', id);
 
 const rpcSession = (binary, args, cwd) => {
-  const child = spawn(binary, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(binary, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   let buffer = '';
   let stderr = '';
   let next = 0;

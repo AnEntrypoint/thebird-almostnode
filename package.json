@@ -36,13 +36,13 @@
     "vendor:freddie": "node scripts/vendor-freddie.mjs",
     "vendor:freddie-fresh": "node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json",
     "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-force-exit test/*.test.mjs"
   },
   "repository": "https://github.com/AnEntrypoint/thebird.git",
   "devDependencies": {
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "gm-lib": "github:AnEntrypoint/gm-lib#8d3205599d2ced8d0cc78bf379cad4d927fb613e"
+    "gm-lib": "github:AnEntrypoint/gm-lib#ddce0e50d7b9084eadc70b0e206af893f4fef23f"
   }
 }

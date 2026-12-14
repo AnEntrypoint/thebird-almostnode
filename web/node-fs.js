@@ -157,14 +157,43 @@ const fsStat = (info, path) => ({
 
 const NULL = '/dev/null';
 const NULL_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, mode: 0o666, size: 0, mtime: new Date(0) };
+const COMMAND_DIRS = new Set(['/usr/bin', '/bin']);
+const SYNTHETIC_DIRS = new Map([['/', ['usr', 'bin']], ['/usr', ['bin']]]);
+const stubOf = (name) => `#!/bin/bash\n# Built-in command: ${name}\n`;
+const directoryStat = { isFile: false, isDirectory: true, isSymbolicLink: false, mode: 0o755, size: 0, mtime: new Date(0) };
+const commandStat = (name) => ({ isFile: true, isDirectory: false, isSymbolicLink: false, mode: 0o755, size: stubOf(name).length, mtime: new Date(0) });
 
 export class WorkspaceAdapter extends VirtualFSAdapter {
+  constructor(vfs, commands = () => [], internal = []) {
+    super(vfs);
+    this.commands = commands;
+    this.internal = internal;
+  }
+
+  synthetic(path) {
+    const clean = posix.normalize(path).replace(/(.)\/$/, '$1');
+    if (SYNTHETIC_DIRS.has(clean) || COMMAND_DIRS.has(clean)) return { directory: true, path: clean };
+    const name = posix.basename(clean);
+    return COMMAND_DIRS.has(posix.dirname(clean)) && (this.commands().includes(name) || this.internal.includes(name)) ? { directory: false, name } : null;
+  }
+
+  entries(path) {
+    const clean = posix.normalize(path).replace(/(.)\/$/, '$1');
+    const added = COMMAND_DIRS.has(clean) ? this.commands() : SYNTHETIC_DIRS.get(clean);
+    const real = added && !fs.statSync(clean, { throwIfNoEntry: false }) ? [] : fs.readdirSync(clean);
+    return [...new Set([...real, ...(added ?? [])])];
+  }
+
   async readFile(path, options) {
-    return path === NULL ? '' : super.readFile(path, options);
+    if (path === NULL) return '';
+    const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
+    return entry && !entry.directory ? stubOf(entry.name) : super.readFile(path, options);
   }
 
   async readFileBuffer(path) {
-    return path === NULL ? new Uint8Array(0) : super.readFileBuffer(path);
+    if (path === NULL) return new Uint8Array(0);
+    const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
+    return entry && !entry.directory ? new TextEncoder().encode(stubOf(entry.name)) : super.readFileBuffer(path);
   }
 
   async writeFile(path, content, options) {
@@ -172,22 +201,32 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 
   async exists(path) {
-    return path === NULL || super.exists(path);
+    return path === NULL || (await super.exists(path)) || this.synthetic(path) !== null;
   }
 
   async stat(path) {
-    return path === NULL ? NULL_STAT : fsStat(fs.statSync(path), path);
+    if (path === NULL) return NULL_STAT;
+    const real = fs.statSync(path, { throwIfNoEntry: false });
+    if (real) return fsStat(real, path);
+    const entry = this.synthetic(path);
+    if (!entry) return fsStat(fs.statSync(path), path);
+    return entry.directory ? directoryStat : commandStat(entry.name);
   }
 
   async lstat(path) {
-    return fsStat(fs.lstatSync(path), path);
+    const real = fs.lstatSync(path, { throwIfNoEntry: false });
+    return real ? fsStat(real, path) : this.stat(path);
+  }
+
+  async readdir(path) {
+    return this.entries(path);
   }
 
   async readdirWithFileTypes(path) {
-    return fs.readdirSync(path).map((name) => {
-      const info = fs.lstatSync(`${path === '/' ? '' : path}/${name}`);
-      return { name, isFile: info.isFile(), isDirectory: info.isDirectory(), isSymbolicLink: info.isSymbolicLink() };
-    });
+    return Promise.all(this.entries(path).map(async (name) => {
+      const info = await this.lstat(`${path === '/' ? '' : path}/${name}`);
+      return { name, isFile: info.isFile, isDirectory: info.isDirectory, isSymbolicLink: info.isSymbolicLink };
+    }));
   }
 
   async appendFile(path, content) {

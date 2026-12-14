@@ -52,6 +52,8 @@ try {
   const limit = windowFromUrl(self.location.search);
   const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
   let toolShell = null;
+  const toolJobs = new Map();
+  let toolJobCount = 0;
   let queue = Promise.resolve();
   const serial = (work) => (...args) => {
     const turn = queue.then(() => work(...args));
@@ -80,6 +82,26 @@ try {
       page.post.stage(this.id, 'flushed', Math.round(performance.now()));
       return result;
     },
+    async toolStart(command) {
+      toolShell ??= await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+      toolJobCount += 1;
+      toolJobs.set(toolJobCount, toolShell.spawn(command));
+      return toolJobCount;
+    },
+    async toolWait(id) {
+      const job = toolJobs.get(id);
+      if (!job) throw new Error(`no background command ${id}`);
+      try {
+        const { exitCode, output } = await job.done;
+        return { exitCode, output };
+      } catch (error) {
+        return { exitCode: 1, output: String(error?.message ?? error) };
+      } finally {
+        toolJobs.delete(id);
+        await flushFs();
+      }
+    },
+    toolKill: (id) => toolJobs.get(id)?.kill(),
     cancel: () => shell.cancel(),
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => shell.resize({ cols, rows }),
