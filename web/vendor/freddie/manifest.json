@@ -1,0 +1,46 @@
+{
+  "generator": "scripts/vendor-freddie.mjs",
+  "source": "freddie",
+  "commit": "d5b64bcd8cc54a18e9de48da205cf919d2bf5f73",
+  "dirty": false,
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "roster": [
+    "@freddie/freddie-llm",
+    "@freddie/freddie-session",
+    "@freddie/freddie-agent",
+    "@freddie/freddie-agent-default-model",
+    "@thebird/freddie-credentials",
+    "@freddie/freddie-tools",
+    "@freddie/freddie-system-prompt",
+    "@thebird/freddie-fs",
+    "@freddie/freddie-fs-observation-policy",
+    "@freddie/freddie-tool-fs",
+    "@thebird/freddie-shell",
+    "@freddie/freddie-shell-env",
+    "@freddie/freddie-tool-bash",
+    "@freddie/freddie-agent-loop",
+    "@freddie/freddie-agent-gm"
+  ],
+  "runtimeModules": [
+    "async-hooks",
+    "buffer",
+    "child-process",
+    "crypto",
+    "fs",
+    "fs-promises",
+    "module",
+    "os",
+    "path",
+    "process",
+    "runtime",
+    "url",
+    "util-types"
+  ],
+  "bundle": {
+    "name": "host.js",
+    "bytes": 430574,
+    "sha256": "3dc8b1412e0b953014602be60c65ef369d1767c07346837a03ee09682f9dc217"
+  }
+}

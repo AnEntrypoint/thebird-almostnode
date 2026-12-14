@@ -12,7 +12,15 @@ const frame = (value) => `data: ${JSON.stringify(value)}\n\n`;
 
 const chunk = (delta, finish = null) => ({ id: 'chatcmpl-stub', object: 'chat.completion.chunk', created: 0, model: 'stub', choices: [{ index: 0, delta, finish_reason: finish }] });
 
+const usageFrame = (usage) => ({ id: 'chatcmpl-stub', object: 'chat.completion.chunk', created: 0, model: 'stub', choices: [], usage });
+
 export const framesFor = (reply) => {
+  const frames = framesBody(reply);
+  if (reply.usage) frames.push(usageFrame(reply.usage));
+  return frames;
+};
+
+const framesBody = (reply) => {
   if (reply.toolCalls?.length) {
     const frames = [chunk({ role: 'assistant', content: reply.text ?? null })];
     reply.toolCalls.forEach((call, index) => {
