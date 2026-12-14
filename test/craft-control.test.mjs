@@ -62,3 +62,26 @@ test('mount asks for the craft panel before it looks for the frame inside it', a
   await control.mount('wordcraft', 'http://site/craft-live/wordcraft/1/index.html');
   assert.deepEqual(order.slice(0, 2), ['show wordcraft', 'frame']);
 });
+
+test('an app that saves through the browser file picker lands in the /workspace path asked for', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  Object.assign(page.win.gridcraft, {
+    execute: async () => {
+      if (typeof page.win.showSaveFilePicker !== 'function') throw new Error('no file system in the browser');
+      const handle = await page.win.showSaveFilePicker({ suggestedName: 'Book1.csv' });
+      const writable = await handle.createWritable();
+      await writable.write('a,b\n1,2\n');
+      await writable.write({ type: 'write', data: new Uint8Array([51, 44, 52]) });
+      await writable.close();
+      return { saved: handle.name };
+    },
+  });
+  page.win.Blob = Blob;
+  const saved = await control.execute({ app: 'gridcraft', id: 'file.saveAs', params: { path: '/workspace/out/sheet.csv' } });
+  assert.deepEqual(saved.savedTo, [{ path: '/workspace/out/sheet.csv', bytes: 11 }]);
+  assert.equal(page.files.get('/workspace/out/sheet.csv').toString(), 'a,b\n1,2\n3,4');
+  const plain = await control.execute({ app: 'gridcraft', id: 'file.save', params: {} });
+  assert.deepEqual(plain.savedTo.map((s) => s.path), ['/workspace/Book1.csv']);
+});

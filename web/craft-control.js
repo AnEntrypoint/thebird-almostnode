@@ -45,6 +45,25 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       if (this.download && blobs.has(this.href)) return void saves.push({ name: this.download, blob: blobs.get(this.href) });
       return click.call(this);
     };
+    win.showSaveFilePicker = async (options = {}) => {
+      const name = win.__thebirdSaveName || options.suggestedName || 'Untitled';
+      return {
+        kind: 'file',
+        name,
+        queryPermission: async () => 'granted',
+        requestPermission: async () => 'granted',
+        createWritable: async () => {
+          const chunks = [];
+          return {
+            write: async (chunk) => void chunks.push(chunk?.type === 'write' ? chunk.data : chunk),
+            seek: async () => {},
+            truncate: async () => {},
+            close: async () => void saves.push({ name, blob: new win.Blob(chunks) }),
+            abort: async () => {},
+          };
+        },
+      };
+    };
     win.__thebirdSaves = saves;
     return saves;
   };
@@ -121,8 +140,10 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         const { base64 } = await needFs()({ op: 'readBase64', path: params.path });
         sent = { ...params, path: baseName(params.path), data: base64 };
       }
-      const saves = instrument(appWindow() ?? {});
+      const win = appWindow() ?? {};
+      const saves = instrument(win);
       const mark = saves.length;
+      win.__thebirdSaveName = params.path ? baseName(params.path) : '';
       const result = await call(app, 'execute', id, sent);
       await new Promise((done) => setTimeout(done, 50));
       const savedTo = [];
