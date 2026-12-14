@@ -7,6 +7,7 @@ import { posix, join } from 'node:path';
 import { createFsOps } from 'gm-lib';
 import { requestView, startProviderServer } from 'gm-lib/testing';
 import { fakeStore } from './support/fake-opfs.mjs';
+import { createDesktopBridge } from '../web/desktop-bridge.js';
 import { start } from '../web/vendor/freddie/host.js';
 
 const BASE = 'http://freddie.internal';
@@ -38,12 +39,10 @@ test('the page host serves the Freddie web API: a prompt sent over the fetch tun
     if (index === 1) return { usage, tools: [{ name: 'thebird_desktop', args: { action: 'list' } }] };
     return { usage, text: 'wrote ui.txt' };
   });
-  const desktopCalls = [];
+  const desktop = createDesktopBridge({ post: () => {} });
+  desktop.register('term:primary', { kind: 'terminal' });
   const freddie = await start({
-    desktop: async (command) => {
-      desktopCalls.push(command);
-      return { interfaces: [{ id: 'term:primary', kind: 'terminal' }] };
-    },
+    tools: [desktop.tool()],
     host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
     gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
     store: fakeStore(),
@@ -70,7 +69,6 @@ test('the page host serves the Freddie web API: a prompt sent over the fetch tun
       seen += decoder.decode(value, { stream: true });
     }
     assert.match(seen, /wrote ui\.txt/);
-    assert.deepEqual(desktopCalls, [{ action: 'list', op: 'list' }]);
     assert.match(seen, /term:primary/);
     assert.ok(requestView(stub.requests[0]).tools.includes('thebird_desktop'));
     assert.equal(readFileSync(join(root, 'ui.txt'), 'utf8'), 'FROM-UI');

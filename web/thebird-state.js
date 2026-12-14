@@ -1,9 +1,8 @@
-import { onGmStatus, gmStatus, gmStatusText } from 'gm-lib';
+import { gmStatus, gmStatusText } from 'gm-lib';
 import { isPushDue } from './state-push.js';
 import { endpoint, serverReady } from './thebird-base.js';
 
 const PUSH_INTERVAL_MS = 2000;
-const GM_CARD_ID = 'gm-status';
 
 export function observeRuns(client, { now = () => Date.now(), onFinish = () => {} } = {}) {
   const current = { command: null, startedAt: null, exitCode: null, cwd: null };
@@ -102,15 +101,6 @@ export function startThebirdState({ term, current, body = document.body }) {
     }, stop).finally(() => { globalThis.__thebirdStatePosting = false; });
   };
 
-  const showGmStatus = (status) => {
-    const features = globalThis.THEBIRD_FEATURES;
-    const spec = { title: 'gm', status: gmStatusText(status) };
-    if (features.list().some((feature) => feature.id === GM_CARD_ID)) features.update(GM_CARD_ID, spec);
-    else features.register(GM_CARD_ID, spec, { source: 'thebird' });
-  };
-
-  showGmStatus(gmStatus());
-  onGmStatus(showGmStatus);
   timer = setInterval(push, PUSH_INTERVAL_MS);
   push();
   return { push, stop };

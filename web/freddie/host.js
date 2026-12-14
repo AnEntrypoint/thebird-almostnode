@@ -9,11 +9,12 @@ import { bindRuntimeHost } from './runtime-thebird.js';
 
 const CREDENTIAL_REF = 'THEBIRD_GM_API_KEY';
 
-export const startFreddieHost = async ({ modules, host, desktop, gm, store, ui = false }) => {
+export const startFreddieHost = async ({ modules, host, tools = [], gm, store, ui = false }) => {
   if (ui && store === undefined) throw new Error('freddie page host: the web UI roster needs a store');
   bindRuntimeHost(host);
   const ctx = new Context();
-  ctx.provide('thebirdHost', { ...host, desktop, store, credentials: (ref) => (ref === CREDENTIAL_REF ? gm().apiKey : undefined) });
+  ctx.provide('gmSessionHost', host);
+  ctx.provide('thebirdHost', { ...host, tools, store, credentials: (ref) => (ref === CREDENTIAL_REF ? gm().apiKey : undefined) });
   await ctx.plugin(Loader);
   ctx.loader.internal = {
     import: async (name) => {
@@ -34,6 +35,10 @@ export const startFreddieHost = async ({ modules, host, desktop, gm, store, ui =
       return `${entry.options.name}: ${fiber ? `state ${fiber.state}` : 'import failed'}${missing.length ? ` waiting for ${missing.join(', ')}` : ''}${fiber?._error ? ` ${fiber._error.message}` : ''}`;
     });
     throw new Error(`freddie page host: ${failures.length} entries did not activate\n${lines.join('\n')}`);
+  }
+  if (ui) {
+    const workspaces = ctx.get('workspaceRegistry');
+    if (workspaces.list().length === 0) await workspaces.create('/workspace', 'workspace');
   }
   const prompt = async (text, { cwd = '/workspace' } = {}) => {
     const agents = ctx.get('agents');

@@ -87,9 +87,15 @@ const clip = (text) => {
   return value.length > TEXT_LIMIT ? { truncated: true, length: value.length, text: value.slice(0, TEXT_LIMIT) } : { truncated: false, length: value.length, text: value };
 };
 
-const readPage = ({ selector }) => {
+const readPage = ({ selector, source }) => {
   const element = selector ? document.querySelector(selector) : document.body;
-  return { title: document.title, url: location.href, readyState: document.readyState, text: element ? element.innerText : null };
+  if (!element) return { title: document.title, url: location.href, readyState: document.readyState, text: null };
+  const rendered = element.innerText;
+  const markup = element.textContent;
+  const base = { title: document.title, url: location.href, readyState: document.readyState, hidden: document.hidden };
+  if (source === 'textContent') return { ...base, text: markup };
+  const collapsed = markup.length > 2 * rendered.length + 200;
+  return collapsed ? { ...base, text: rendered, collapsed: { innerText: rendered.length, textContent: markup.length, note: 'the page renders far less than it holds (a background tab or a collapsed panel); read again with source "textContent" for everything in the document, or activate the tab with switch' } } : { ...base, text: rendered };
 };
 
 const OWNED = new Map();
@@ -202,8 +208,8 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     }),
 
     read: async (input, l) => withTarget(l, input, async (session) => {
-      const page = await evaluate(session, readPage, [{ selector: input.selector ?? null }]);
-      return { title: page.title, url: page.url, readyState: page.readyState, ...clip(page.text) };
+      const page = await evaluate(session, readPage, [{ selector: input.selector ?? null, source: input.source ?? null }]);
+      return { title: page.title, url: page.url, readyState: page.readyState, hidden: page.hidden, ...(page.collapsed ? { collapsed: page.collapsed } : {}), ...clip(page.text) };
     }),
 
     evaluate: async (input, l) => withTarget(l, input, async (session) => ({ value: clip(await session.evaluate(input.expression)) })),
@@ -269,7 +275,7 @@ export const createBirdmanTool = (options) => {
   const browser = createBirdmanBrowser(options);
   return {
     name: 'thebird_browser',
-    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?} (title, url, visible text); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
+    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?, source?} (title, url, visible text; hidden is true for a background tab; when the page renders far less than it holds, collapsed says so and source \"textContent\" reads everything in the document); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back; a multi-line text goes in line by line with Shift+Enter between lines, so a chat editor where a bare Enter sends receives the whole text); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
     inputSchema: {
       type: 'object',
       properties: {

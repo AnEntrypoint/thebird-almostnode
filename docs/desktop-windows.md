@@ -4,14 +4,13 @@ Contract for web-xfce (and any other desktop). It extends docs/web-xfce-hooks.md
 
 ## What a window is
 
-Every interface the page registers carries a `url` a desktop can load in a frame or window, on the thebird origin. Loading the same site with an `embed` query makes it a bare window: no tab bar, side panel, settings or feature cards, and the content fills the viewport.
+Every interface the page registers carries a `url` a desktop can load in a frame or window, on the thebird origin. Loading the same site with an `embed` query makes it a bare window: no tab bar, settings or panels beyond the one asked for, and the content fills the viewport.
 
 | Interface id | kind | window `url` | What it shows |
 |---|---|---|---|
 | `term:<key>` | terminal | `<site>/?embed=term` | a terminal with its own new shell session (the shell lives in the page's worker, so a window is a new session, not a view of `term:<key>`) |
 | `panel:<name>` | panel | `<site>/?embed=panel:<name>` | the generated interface alone, hot-reloading from `/workspace/panels/<name>` |
-| `site:<id>` | webserver | `<site>/sites/<id>/` | the registered folder |
-| `port:<n>` | webserver | `<site>/__thebird/port/<n>/` | a server listening in the page (Node relay only) |
+| `port:<n>` | webserver | `<site>/__thebird/port/<n>/` | a server listening in any terminal tab, listed on its own as it starts |
 | `craft:<app>` | craft | `<site>/craft-live/<app>/<version>/index.html` | the running craft build (docs/craft-loader.md) |
 
 A panel's registration also carries `html`, a complete srcdoc, for a desktop that prefers to render it itself. A panel that posts its height to its parent (`thebirdPanel.height`) only does so inside the page's own frame.

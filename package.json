@@ -5,12 +5,9 @@
   "type": "module",
   "bin": {
     "thebird-relay": "./bin/thebird-relay.js",
-    "thebird-web-host": "./bin/thebird-web-host.js",
-    "thebird-webserver": "./bin/thebird-webserver.js"
+    "thebird-web-host": "./bin/thebird-web-host.js"
   },
   "exports": {
-    "./sdk/node": "./sdk/node/index.js",
-    "./sdk/browser": "./sdk/browser/index.js",
     "./sdk/gm": "./sdk/gm/index.js"
   },
   "engines": {
@@ -26,10 +23,6 @@
     "host:stop": "node bin/thebird-web-host.js stop",
     "host:status": "node bin/thebird-web-host.js status",
     "host:check": "node scripts/check-web-host.mjs",
-    "webserver": "node bin/thebird-webserver.js",
-    "webserver:register": "node bin/thebird-webserver.js register",
-    "webserver:list": "node bin/thebird-webserver.js list",
-    "webserver:status": "node bin/thebird-webserver.js status",
     "craft": "node bin/thebird-craft.js",
     "craft:ensure": "node bin/thebird-craft.js ensure",
     "craft:samples": "node bin/thebird-craft.js sample",
@@ -50,6 +43,6 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "gm-lib": "github:AnEntrypoint/gm-lib#bcb68038907222b7d93792ad57b8ca730414982e"
+    "gm-lib": "github:AnEntrypoint/gm-lib#8d3205599d2ced8d0cc78bf379cad4d927fb613e"
   }
 }

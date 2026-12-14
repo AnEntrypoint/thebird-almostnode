@@ -48,9 +48,6 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     request() {
       throw new Error('the page answers no requests');
     },
-    feature() {
-      throw new Error('the page applies no feature requests');
-    },
     verb() {
       throw new Error('the page runs no code body');
     },

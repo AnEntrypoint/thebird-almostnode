@@ -3,7 +3,7 @@ const DEFAULT_LINES = 60;
 const MAX_LINES = 500;
 const SNAPSHOT_KEYS = ['pane', 'run', 'gm'];
 
-export const thebirdHub = ({ ports, now = Date.now, staleMs = 5000 }) => {
+export const thebirdHub = ({ now = Date.now, staleMs = 5000 } = {}) => {
   let latest = null;
   const fresh = () => {
     const ageMs = now() - latest.updatedAt;
@@ -28,10 +28,6 @@ export const thebirdHub = ({ ports, now = Date.now, staleMs = 5000 }) => {
         const base = { ...(latest.run ?? {}), updatedAt: latest.updatedAt, ...fresh() };
         return latest.gm === undefined ? base : { ...base, gm: latest.gm };
       },
-    },
-    thebird_ports: {
-      description: 'List the apps and open ports that the Node app supervisor reports (read-only).',
-      run: async () => ({ apps: await ports() }),
     },
   };
   return {

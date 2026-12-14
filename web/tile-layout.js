@@ -44,7 +44,6 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
 
   const elements = () => {
     for (const el of doc.querySelectorAll('.thebird-panel')) el.dataset.tile ??= 'panel:' + el.dataset.panel;
-    for (const el of doc.querySelectorAll('.thebird-feature-card')) el.dataset.tile ??= 'feature:' + el.dataset.featureId;
     return [...doc.querySelectorAll('[data-tile]')].filter(rendered);
   };
 
@@ -61,15 +60,6 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
     width: (rect.w * area.width) / GRID - GAP,
     height: (rect.h * area.height) / GRID - GAP,
   });
-
-  const decorate = (els) => {
-    for (const el of els) {
-      const header = el.querySelector('.thebird-feature-header');
-      if (!header || header.querySelector('.thebird-feature-expand')) continue;
-      const enlarge = button(doc, '⤢', 'full screen', () => toggleFullscreen(el.dataset.tile), 'thebird-feature-expand');
-      header.querySelector('.thebird-feature-close')?.before(enlarge) ?? header.append(enlarge);
-    }
-  };
 
   const syncExpandedAttributes = (els) => {
     for (const el of els) {
@@ -132,7 +122,6 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
   const reflow = () => {
     scheduled = false;
     const els = elements();
-    decorate(els);
     followUserEnlarge(els);
     syncExpandedAttributes(els);
     const layout = computeLayout(state, tilesOf(els));
@@ -209,7 +198,7 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
     tool() {
       return {
         name: 'thebird_layout',
-        description: 'Lay out the terminal and every panel and card on the page. The agent controls the whole layout; the page only enters and leaves full screen. The layout is a 24 by 24 grid. Tiles never overlap and the terminal is always visible. Actions: get (tiles, rectangles, overlaps, unplaced); place {id,x,y,w,h} (overlap is refused); size {id,w,h}; show {id}; hide {id} (not the terminal); split {id, with, dir row|col, ratio}; tabs {ids, active} (stack tiles, the terminal is always the active one); activate {id}; grid {columns, order} (repack visible tiles into equal cells); order {ids}; fullscreen {id} (empty id leaves); reset. Tile ids: term:primary, panel:<name>, feature:<id>.',
+        description: 'Lay out the terminal and every panel on the page. The agent controls the whole layout; the page only enters and leaves full screen. The layout is a 24 by 24 grid. Tiles never overlap and the terminal is always visible. Actions: get (tiles, rectangles, overlaps, unplaced); place {id,x,y,w,h} (overlap is refused); size {id,w,h}; show {id}; hide {id} (not the terminal); split {id, with, dir row|col, ratio}; tabs {ids, active} (stack tiles, the terminal is always the active one); activate {id}; grid {columns, order} (repack visible tiles into equal cells); order {ids}; fullscreen {id} (empty id leaves); reset. Tile ids: term:primary, panel:<name>.',
         inputSchema: object({
           action: { type: 'string', enum: ['get', 'place', 'size', 'show', 'hide', 'split', 'tabs', 'activate', 'grid', 'order', 'fullscreen', 'reset'] },
           id: { type: 'string' },

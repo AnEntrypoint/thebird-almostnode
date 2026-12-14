@@ -61,7 +61,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
   };
   const doc = {
     title: 'Fake page', readyState: 'complete', activeElement: null,
-    body: { innerText: 'Visible body text', scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) },
+    body: { innerText: 'Visible body text', textContent: 'Visible body text', scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) },
     querySelector: (selector) => (selector === 'body' ? null : elements.get(selector) ?? null),
   };
   const location = { href: 'https://example.test/page' };
@@ -188,6 +188,18 @@ test('every Chrome operation runs as Birdman CDP calls and writes the screenshot
   assert.equal(Buffer.from(writes[0].base64, 'base64').toString(), 'png-bytes');
   assert.deepEqual(await browser.run({ action: 'switch', target: two.targetId }), { active: two.targetId });
   assert.deepEqual(fake.events.activated, [two.targetId]);
+});
+
+test('a page that renders far less than it holds says so, and source textContent reads all of it', async () => {
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  fake.doc.body.textContent = 'x'.repeat(2000);
+  const rendered = await browser.run({ action: 'read', target: 'T1' });
+  assert.equal(rendered.text, 'Visible body text');
+  assert.deepEqual(rendered.collapsed && [rendered.collapsed.innerText, rendered.collapsed.textContent], [17, 2000]);
+  const whole = await browser.run({ action: 'read', target: 'T1', source: 'textContent' });
+  assert.equal(whole.length, 2000);
+  assert.equal(whole.collapsed, undefined);
 });
 
 test('a tab is attached by title or url, and a match with no tab says so', async () => {

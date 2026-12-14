@@ -50,15 +50,13 @@ export const restoreGm = () => {
 };
 
 const STYLE = `
-#settings-toggle, #features-toggle { position: fixed; right: 8px; z-index: 20; font: 12px monospace; background: #1b1b1b; color: #ddd; border: 1px solid #444; padding: 3px 8px; cursor: pointer; }
+#settings-toggle { position: fixed; right: 8px; z-index: 20; font: 12px monospace; background: #1b1b1b; color: #ddd; border: 1px solid #444; padding: 3px 8px; cursor: pointer; }
 #settings-toggle { bottom: 40px; }
-#features-toggle { bottom: 8px; }
 #settings-panel { position: fixed; bottom: 72px; right: 8px; z-index: 20; display: grid; gap: 6px; padding: 10px; background: #111; color: #ddd; border: 1px solid #444; font: 12px monospace; width: 320px; }
 #settings-panel[hidden] { display: none }
 #settings-panel label { display: grid; gap: 2px; }
 #settings-panel input { font: inherit; background: #000; color: #eee; border: 1px solid #555; padding: 3px; }
 #settings-panel [data-role="status"] { color: #9c9; min-height: 1em; }
-#features[data-collapsed="1"] > * { display: none; }
 `;
 
 const focusActiveTerminal = (doc) => {
@@ -109,17 +107,6 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   cancel.textContent = 'Close';
   panel.append(status, save, cancel);
 
-  const featuresToggle = doc.createElement('button');
-  featuresToggle.id = 'features-toggle';
-  featuresToggle.type = 'button';
-  featuresToggle.textContent = 'Features';
-  const features = doc.getElementById('features');
-  if (features) features.dataset.collapsed = '1';
-  const countCards = () => (features ? features.children.length : 0);
-  const showCount = () => { featuresToggle.textContent = `Features (${countCards()})`; };
-  showCount();
-  if (features) new MutationObserver(showCount).observe(features, { childList: true });
-
   const open = () => {
     panel.hidden = false;
     sync();
@@ -137,9 +124,6 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   doc.addEventListener('pointerdown', (event) => {
     if (!panel.hidden && !panel.contains(event.target) && event.target !== toggle) close();
   });
-  featuresToggle.addEventListener('click', () => {
-    if (features) features.dataset.collapsed = features.dataset.collapsed === '1' ? '0' : '1';
-  });
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
     const next = applyGm({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim(), fallbackModels: inputs.fallbackModels.value.trim() });
@@ -147,9 +131,9 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
     close();
   });
 
-  doc.body.append(toggle, featuresToggle, panel);
+  doc.body.append(toggle, panel);
   globalThis.THEBIRD_SETTINGS = {
-    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null }),
+    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null, fallbackModels: globalThis.THEBIRD_GM?.fallbackModels ?? null }),
     save: (patch) => applyGm(patch),
   };
   return { panel, status };

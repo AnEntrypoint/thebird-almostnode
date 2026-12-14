@@ -8,10 +8,9 @@ import { createGm, createNodeHost } from '../sdk/gm/index.js';
 import { agentEvents, changesOf, createAgentEvents, createWakeQueue, outputTail, sourceDefinitions, terminalRunReporter } from '../web/agent-events.js';
 import { createPageEventHub, startEventHub } from '../web/gm-host.js';
 import { setSessionServers } from '../web/local-servers.js';
-import { applyFeatureRequest } from '../web/features-bridge.js';
 import { requestView, startProviderServer } from 'gm-lib/testing';
 
-const SOURCES = ['terminal', 'files', 'servers', 'features', 'craft', 'birdman'];
+const SOURCES = ['terminal', 'files', 'servers', 'craft', 'birdman'];
 
 const recorder = () => {
   const fired = [];
@@ -120,33 +119,6 @@ test('a server starting or stopping in a tab fires listen and close with the por
     ['servers', 'listen', 3001, 'tab-9'],
     ['servers', 'close', 3000, 'tab-9'],
     ['servers', 'close', 3001, 'tab-9'],
-  ]);
-});
-
-test('feature requests that change a card fire a features event with the id; a list, or a request that throws, fires nothing', async () => {
-  const { fired, hub } = recorder();
-  agentEvents.bind(hub);
-  const calls = [];
-  globalThis.THEBIRD_FEATURES = {
-    register: (id) => calls.push(['register', id]),
-    update: (id) => { if (id === 'missing') throw new Error('no such feature'); },
-    remove: () => {},
-    list: () => [],
-    clear: () => {},
-  };
-  try {
-    await applyFeatureRequest({ version: 1, op: 'register', id: 'build', spec: {} });
-    await applyFeatureRequest({ version: 1, op: 'update', id: 'build', patch: {} });
-    await applyFeatureRequest({ version: 1, op: 'list' });
-    await assert.rejects(applyFeatureRequest({ version: 1, op: 'update', id: 'missing', patch: {} }), /no such feature/);
-    await applyFeatureRequest({ version: 1, op: 'clear' });
-  } finally {
-    delete globalThis.THEBIRD_FEATURES;
-  }
-  assert.deepEqual(fired, [
-    ['features', { type: 'register', value: 'build' }],
-    ['features', { type: 'update', value: 'build' }],
-    ['features', { type: 'clear', value: '' }],
   ]);
 });
 

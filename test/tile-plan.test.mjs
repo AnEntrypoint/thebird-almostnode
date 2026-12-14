@@ -4,7 +4,7 @@ import { GRID, computeLayout, defaultState, describeLayout, planGrid, reduceLayo
 
 const tiles = (...ids) => ids.map((id) => ({ id }));
 const TERM = 'term:primary';
-const SET = tiles(TERM, 'panel:weather', 'panel:widget', 'feature:gm-status');
+const SET = tiles(TERM, 'panel:weather', 'panel:widget', 'panel:status');
 
 const assertClean = (state, set = SET) => {
   const d = describeLayout(state, set);
@@ -112,7 +112,7 @@ test('fullscreen shows one tile over the whole grid and leaving restores the lay
 
 test('state survives a JSON round trip, as a refresh would', () => {
   let s = reduceLayout(defaultState(), { action: 'place', id: TERM, x: 0, y: 0, w: 12, h: 24 }, SET);
-  s = reduceLayout(s, { action: 'hide', id: 'feature:gm-status' }, SET);
+  s = reduceLayout(s, { action: 'hide', id: 'panel:status' }, SET);
   const restored = JSON.parse(JSON.stringify(s));
   assert.deepEqual(describeLayout(restored, SET), describeLayout(s, SET));
 });
@@ -126,7 +126,7 @@ test('size keeps the corner, and order sets the auto placement order', () => {
   s = reduceLayout(s, { action: 'size', id: TERM, w: 10, h: 20 }, SET);
   const term = describeLayout(s, SET).tiles.find((t) => t.id === TERM);
   assert.deepEqual([term.x, term.y, term.w, term.h], [0, 0, 10, 20]);
-  s = reduceLayout(s, { action: 'order', ids: ['feature:gm-status', 'panel:weather'] }, SET);
-  assert.deepEqual(s.order.slice(0, 2), ['feature:gm-status', 'panel:weather']);
+  s = reduceLayout(s, { action: 'order', ids: ['panel:status', 'panel:weather'] }, SET);
+  assert.deepEqual(s.order.slice(0, 2), ['panel:status', 'panel:weather']);
   assertClean(s);
 });

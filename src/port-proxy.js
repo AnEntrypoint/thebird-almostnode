@@ -2,24 +2,12 @@ import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
-const SITE_ID = /^[a-z0-9_-]+$/;
-const SITE_PATH = /^\/sites\/([^/]+)(\/.*)?$/;
 const UPSTREAM_TIMEOUT_MS = 30000;
 const BAD_GATEWAY = 'HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n';
 
 const dropHop = (headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => !HOP.has(name)));
 const splitUrl = (url) => { const at = url.indexOf('?'); return at < 0 ? [url, ''] : [url.slice(0, at), url.slice(at)]; };
 const targetPath = (url, basePath) => { const rest = url.slice(basePath.length); return rest.startsWith('/') ? rest : '/' + rest; };
-
-export function siteBase(id) { return '/sites/' + id; }
-
-export function parseSitePath(pathname) {
-  const match = SITE_PATH.exec(pathname);
-  if (!match) return null;
-  let id;
-  try { id = decodeURIComponent(match[1]); } catch { return null; }
-  return SITE_ID.test(id) ? { id, rest: match[2] ?? '/' } : null;
-}
 
 export function proxyHttp(req, res, { port, basePath, extraHeaders = {} }) {
   const [pathname, query] = splitUrl(req.url);

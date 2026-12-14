@@ -93,7 +93,6 @@ export async function startRelay({ host = '127.0.0.1', port = 0, projectRoot = r
   return {
     url: `http://${host}:${bound}/`,
     close: async () => {
-      await handler.close();
       server.closeAllConnections();
       await new Promise((ok) => server.close(ok));
     },

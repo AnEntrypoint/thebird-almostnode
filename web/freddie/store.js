@@ -24,7 +24,7 @@ export const createStore = (root) => {
     return (await dirOf(names, create))?.getFileHandle(leaf, { create }).catch(absent);
   };
   const snapshot = async (path) => {
-    const file = await (await handleOf(path, false))?.getFile();
+    const file = await (await handleOf(path, false))?.getFile().catch(absent);
     return file && { file, revision: `${file.size}:${file.lastModified}` };
   };
   const edit = async (path, work) => {

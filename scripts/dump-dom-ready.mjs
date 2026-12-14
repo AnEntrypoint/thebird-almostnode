@@ -14,7 +14,7 @@ try {
   for (let i = 0; i < 240 && !ready; i++) {
     const { result } = await browser.send('Runtime.evaluate', { expression: 'document.documentElement.outerHTML', returnByValue: true }, sessionId);
     dom = result?.value ?? '';
-    ready = dom.includes('data-boot="ready"') && dom.includes('data-engine="ready"') && dom.includes('data-feature-count="5"');
+    ready = dom.includes('data-boot="ready"') && dom.includes('data-engine="ready"');
     if (!ready) await sleep(250);
   }
   process.stdout.write(dom);

@@ -6,7 +6,6 @@ import { promisify } from 'node:util';
 import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_ROOT, resolveSiteRoot } from './web-host.js';
 
 const run = promisify(execFile);
-const REQUIRED_SITE_FILES = ['web/features.json', 'web/features.js', 'web/features-bridge.js'];
 
 async function newestSource(projectRoot) {
   let newest = 0;
@@ -20,10 +19,6 @@ async function newestSource(projectRoot) {
 }
 
 export async function siteProblem(projectRoot, siteRoot) {
-  for (const path of REQUIRED_SITE_FILES) {
-    const present = await stat(join(siteRoot, path)).catch(() => null);
-    if (!present?.isFile()) return path;
-  }
   const built = await stat(join(siteRoot, 'thebird-package.json')).catch(() => null);
   if (!built) return 'thebird-package.json';
   if ((await newestSource(projectRoot)) > built.mtimeMs) return 'web sources newer than the site';
