@@ -39,24 +39,23 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
 
   const COMPOUND = /(^|[;&|(]\s*)(for|while|until|if|case|select|function)\b|\{/;
 
-  const timedOut = Symbol('timed out');
-
   const runLine = async (executor, command, last, controller = abort) => {
-    let timer = null;
-    const work = executor.exec(command, { signal: controller.signal, status: last, env: { COLUMNS: String(columns), LINES: String(rows) } });
-    work.catch(() => {});
-    const expiry = commandTimeoutMs ? new Promise((resolve) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        resolve(timedOut);
-      }, Math.min(commandTimeoutMs, 2147483647));
-    }) : null;
-    const result = await (expiry ? Promise.race([work, expiry]) : work);
-    clearTimeout(timer);
-    if (result === timedOut) return { exitCode: 124, output: `error: resource limit exceeded: execution timeout (${commandTimeoutMs / 1000}s)\n` };
+    let timedOut = false;
+    const timer = commandTimeoutMs ? setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, Math.min(commandTimeoutMs, 2147483647)) : null;
+    let result;
+    try {
+      result = await executor.exec(command, { signal: controller.signal, status: last, env: { COLUMNS: String(columns), LINES: String(rows) } });
+    } finally {
+      clearTimeout(timer);
+    }
     const text = result.stdout + result.stderr;
+    const then = (message) => `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${message}\n`;
+    if (timedOut) return { exitCode: 124, output: then(`error: resource limit exceeded: execution timeout (${commandTimeoutMs / 1000}s)`) };
     if (!controller.signal.aborted) return { exitCode: result.exitCode, output: text };
-    return { exitCode: 130, output: text.includes('cancelled') ? text : `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}cancelled\n` };
+    return { exitCode: 130, output: text.includes('cancelled') ? text : then('cancelled') };
   };
 
   const runForeground = async (command) => {
