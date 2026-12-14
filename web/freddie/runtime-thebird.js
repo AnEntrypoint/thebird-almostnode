@@ -1,0 +1,115 @@
+import { Buffer } from '../shims/buffer.js';
+import * as crypto from '../shims/crypto.js';
+import { posix } from '../shims/path.js';
+import * as os from '../engine/shims/os.js';
+import { fileURLToPath, pathToFileURL } from '../engine/shims/url.js';
+import { AsyncLocalStorage } from './async-local-storage.js';
+import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
+
+const unavailable = (module, present = {}) => new Proxy({ constants: {}, ...present }, {
+  get: (target, name) => {
+    if (name in target || typeof name === 'symbol') return target[name];
+    return () => {
+      throw new Error(`${module}.${name} is not available in the page host: go through the thebird file system and shell providers`);
+    };
+  },
+});
+
+let boundHost;
+export const bindRuntimeHost = (host) => {
+  boundHost = host;
+};
+
+const fsOp = (payload) => {
+  if (!boundHost) throw new Error('fs/promises is not available before the page host is bound');
+  return boundHost.fsOp(payload);
+};
+
+const statOf = async (path) => {
+  const info = await fsOp({ op: 'stat', path });
+  if (!info.exists) throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${path}'`), { code: 'ENOENT' });
+  const type = typeOf(info);
+  return { size: info.size ?? 0, mtimeMs: info.mtimeMs ?? 0, isDirectory: () => type === 'directory', isFile: () => type === 'file', isSymbolicLink: () => type === 'symlink' };
+};
+
+const fsPromises = {
+  stat: statOf,
+  lstat: statOf,
+  realpath: async (path) => {
+    const resolved = posix.resolve(WORKSPACE, String(path));
+    await statOf(resolved);
+    return resolved;
+  },
+  mkdir: async (path, options) => {
+    await fsOp({ op: 'mkdir', path, recursive: options?.recursive === true });
+  },
+  opendir: async (path) => {
+    const entries = entriesOf(await fsOp({ op: 'list', path })).map(({ name, directory }) => ({ name, isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false }));
+    let at = 0;
+    return { read: async () => entries[at++] ?? null, close: async () => {} };
+  },
+};
+
+const sleep = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value));
+
+const printer = (level) => ({ write: (text) => console[level](String(text).replace(/\n$/, '')), isTTY: false });
+
+const hrtime = Object.assign((previous) => {
+  const now = performance.now();
+  const seconds = Math.floor(now / 1000);
+  const nanoseconds = Math.floor((now % 1000) * 1e6);
+  return previous ? [seconds - previous[0], nanoseconds - previous[1]] : [seconds, nanoseconds];
+}, { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) });
+
+const listeners = new Map();
+const listening = (event) => listeners.get(event) ?? [];
+
+const pageProcess = {
+  env: {},
+  argv: ['freddie-page-host'],
+  execArgv: [],
+  execPath: 'freddie-page-host',
+  platform: 'browser',
+  versions: { node: '0.0.0' },
+  pid: 1,
+  cwd: () => WORKSPACE,
+  exit: (code) => {
+    throw new Error(`process.exit(${code}) called in the page host`);
+  },
+  nextTick: (callback, ...args) => queueMicrotask(() => callback(...args)),
+  hrtime,
+  uptime: () => performance.now() / 1000,
+  memoryUsage: () => ({ rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }),
+  stdout: printer('log'),
+  stderr: printer('error'),
+  stdin: { isTTY: false },
+  on(event, listener) {
+    listeners.set(event, [...listening(event), listener]);
+    return this;
+  },
+  off(event, listener) {
+    listeners.set(event, listening(event).filter((candidate) => candidate !== listener));
+    return this;
+  },
+  emit(event, ...args) {
+    listening(event).forEach((listener) => listener(...args));
+    return listening(event).length > 0;
+  },
+};
+
+export const thebirdRuntime = {
+  buffer: { Buffer, constants: { MAX_LENGTH: 2 ** 32, MAX_STRING_LENGTH: 2 ** 29 - 24 } },
+  path: { ...posix, posix, win32: posix, toNamespacedPath: (path) => path },
+  crypto,
+  os: { ...os, homedir: () => WORKSPACE },
+  url: { fileURLToPath, pathToFileURL },
+  utilTypes: { isPromise: (value) => value instanceof Promise },
+  asyncHooks: { AsyncLocalStorage },
+  timersPromises: { scheduler: { yield: () => sleep(0), wait: sleep }, setTimeout: sleep },
+  fsPromises: unavailable('fs/promises', fsPromises),
+  process: pageProcess,
+  fs: unavailable('fs'),
+  childProcess: unavailable('child_process'),
+  module: unavailable('module'),
+  vm: unavailable('vm'),
+};

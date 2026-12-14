@@ -1,7 +1,6 @@
-import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runNode, sleep } from './witness-kit.mjs';
 
 const root = process.cwd();
 const chrome = process.env.CHROME_BIN ?? '/data/cache/bin/chromium';
@@ -18,18 +17,9 @@ const check = (name, ok, value) => {
   if (!ok) failures++;
 };
 
-const command = (script, args) => new Promise((ok) => {
-  const child = spawn(process.execPath, [join(root, script), ...args], { cwd: root, env: { ...process.env, CHROME_BIN: chrome }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let output = '';
-  child.stdout.on('data', (data) => { output += data; });
-  child.stderr.on('data', (data) => { output += data; });
-  child.on('exit', (code) => ok({ code, output: output.trim() }));
-  child.on('error', (error) => ok({ code: 1, output: error.message }));
-});
+const command = (script, args) => runNode(script, args, { ...process.env, CHROME_BIN: chrome });
 
 const cli = (args) => command('bin/thebird-web-host.js', args);
-
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 const untilServed = async (url, { deadlineMs = 120000, attemptMs = 10000, everyMs = 500 } = {}) => {
   const deadline = performance.now() + deadlineMs;
@@ -43,7 +33,7 @@ const untilServed = async (url, { deadlineMs = 120000, attemptMs = 10000, everyM
     } catch (error) {
       last = { status: 0, error: `${error.name}: ${error.message}` };
     }
-    await pause(everyMs);
+    await sleep(everyMs);
   }
   return last;
 };

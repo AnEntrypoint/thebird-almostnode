@@ -3,8 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { vendorFloosie } from './vendor-floosie.mjs';
-import { verifyBundle } from './engine-bundle.mjs';
+import { vendor, verify } from './vendor.mjs';
 import { packSiteBrotli, verifySiteBrotli } from './pack-site-brotli.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,8 +22,8 @@ const siteBuildId = (out) => {
 };
 
 export async function buildPages(out = join(root, '_site')) {
-  if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendorFloosie();
-  for (const name of ['engine-deps', 'sqlite']) verifyBundle(name);
+  if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendor('floosie');
+  for (const name of ['engine-deps', 'sqlite']) verify(name);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   cpSync(join(root, 'web'), join(out, 'web'), { recursive: true, filter: (source) => !source.startsWith(join(root, 'web', 'vendor', 'floosie')) });

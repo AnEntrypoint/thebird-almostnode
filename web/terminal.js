@@ -19,6 +19,7 @@ import { Terminal } from './vendor/xterm/xterm.mjs';
 import { FitAddon } from './vendor/xterm/addon-fit.mjs';
 import { Unicode11Addon } from './vendor/xterm/addon-unicode11.mjs';
 import { shellClient } from './shell-client.js';
+import { createFreddieBridge } from './freddie-page.js';
 import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES } from 'gm-lib/browser';
@@ -39,6 +40,7 @@ import { desktop } from './desktop-bridge.js';
 import { installEmbeddedBirdman } from './birdman-frame.js';
 import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
+import { withSandbox } from './shims/sandbox.js';
 restoreGm();
 mountSettings(document);
 
@@ -131,6 +133,7 @@ const mountSession = ({ box, primary, key }) => {
     globalThis.THEBIRD_GM_SYSTEM_PROMPT = pageSystemPrompt();
     globalThis.THEBIRD_GM_TOOLS = gmTools;
     globalThis.THEBIRD_GM_HOST = gmHost;
+    globalThis.THEBIRD_FREDDIE = createFreddieBridge(gmHost);
     globalThis.THEBIRD_EVENT_HUB = eventHub;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
@@ -330,7 +333,7 @@ const attach = (session, box, key) => {
   button.dataset.tileHandle = box.dataset.tile;
   tabBar.insertBefore(button, newTab);
   tabs.push({ key, session, box, button, closed: false });
-  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent, url: new URL('?embed=term', document.baseURI).href });
+  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent, url: withSandbox('?embed=term', document.baseURI) });
   return index;
 };
 

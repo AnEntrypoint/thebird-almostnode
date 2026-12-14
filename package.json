@@ -17,7 +17,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js",
+    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/freddie/*.js web/freddie/stubs/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js",
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
     "lint:comments": "node scripts/lint-comments.mjs",
     "start": "node scripts/start-thebird.mjs",
@@ -34,6 +34,13 @@
     "craft:ensure": "node bin/thebird-craft.js ensure",
     "craft:samples": "node bin/thebird-craft.js sample",
     "craft:status": "node bin/thebird-craft.js status",
+    "vendor": "node scripts/vendor.mjs",
+    "vendor:birdman": "node scripts/vendor.mjs birdman",
+    "vendor:floosie": "node scripts/vendor.mjs floosie",
+    "vendor:engine-deps": "node scripts/vendor.mjs engine-deps",
+    "vendor:sqlite": "node scripts/vendor.mjs sqlite",
+    "vendor:verify": "node scripts/vendor.mjs --verify",
+    "vendor:freddie": "node scripts/vendor-freddie.mjs",
     "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
     "test": "node --test test/*.test.mjs"
   },
@@ -42,6 +49,6 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "gm-lib": "github:AnEntrypoint/gm-lib#e4b1e98d87942602610f5763139711cc1d47faf1"
+    "gm-lib": "github:AnEntrypoint/gm-lib#ffcdf8dfe582aeb065e46ce78f661890b83dfed7"
   }
 }

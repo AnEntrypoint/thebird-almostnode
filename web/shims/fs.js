@@ -1,7 +1,8 @@
 import { Buffer } from './buffer.js';
 import { posix } from './path.js';
+import { workspaceMount } from './sandbox.js';
 
-const MOUNT = 'thebird-workspace';
+export const MOUNT = workspaceMount();
 const LINKS_FILE = '/.thebird/links.json';
 const ATTR_FILE = '/.thebird/attrs.json';
 const MAX_LINKS = 40;
