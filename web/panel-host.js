@@ -36,6 +36,18 @@ export const buildSrcdoc = (files) => files['index.html']
   .replace(/<link[^>]*\shref="([^"]+)"[^>]*>/g, (tag, href) => (typeof files[href] === 'string' ? '<style>' + files[href] + '</style>' : tag))
   .replace(/<script[^>]*\ssrc="([^"]+)"[^>]*><\/script>/g, (tag, src) => (typeof files[src] === 'string' ? '<script>' + files[src] + '</script>' : tag));
 
+const NO_SERVER = "Object.defineProperties(window,{WebSocket:{value:function(){throw new Error('WebSocket is unavailable in a panel: a panel has no server')}},EventSource:{value:function(){throw new Error('EventSource is unavailable in a panel: a panel has no server')}}})";
+const GUARD = `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'"><script>${NO_SERVER}</script>`;
+
+export const isolatePanel = (html) => {
+  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (tag) => tag + GUARD);
+  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (tag) => `${tag}<head>${GUARD}</head>`);
+  if (/^\s*<!doctype[^>]*>/i.test(html)) return html.replace(/^\s*<!doctype[^>]*>/i, (tag) => tag + GUARD);
+  return GUARD + html;
+};
+
+const panelDocument = (files) => isolatePanel(buildSrcdoc(files));
+
 const fingerprint = (files) => JSON.stringify(Object.keys(files).sort().map((name) => [name, files[name]]));
 
 const renderObservability = (doc) => {
@@ -129,13 +141,13 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
       const next = fingerprint(files);
       if (next === entry.fingerprint) continue;
       entry.fingerprint = next;
-      entry.frame.srcdoc = buildSrcdoc(files);
+      entry.frame.srcdoc = panelDocument(files);
       entry.section.dataset.version = String(Number(entry.section.dataset.version ?? 0) + 1);
       dismissed.delete(name);
       entry.section.hidden = false;
     }
     host.dataset.count = String(mounted.size);
-    desktop.syncKind('panel', new Map(Object.entries(panels).map(([name, files]) => ['panel:' + name, { kind: 'panel', title: name, html: buildSrcdoc(files), url: withSandbox('?embed=panel:' + name, doc.baseURI) }])));
+    desktop.syncKind('panel', new Map(Object.entries(panels).map(([name, files]) => ['panel:' + name, { kind: 'panel', title: name, html: panelDocument(files), url: withSandbox('?embed=panel:' + name, doc.baseURI) }])));
   };
 
   doc.defaultView?.addEventListener('message', ({ source, data }) => {
