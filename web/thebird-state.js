@@ -5,7 +5,7 @@ import { endpoint, serverReady } from './thebird-base.js';
 const PUSH_INTERVAL_MS = 2000;
 const GM_CARD_ID = 'gm-status';
 
-export function observeRuns(client, now = () => Date.now()) {
+export function observeRuns(client, { now = () => Date.now(), onFinish = () => {} } = {}) {
   const current = { command: null, startedAt: null, exitCode: null, cwd: null };
   const finish = () => {
     current.command = null;
@@ -18,6 +18,7 @@ export function observeRuns(client, now = () => Date.now()) {
       return client.run(command).then((result) => {
         current.exitCode = result?.exitCode ?? null;
         finish();
+        onFinish(command, result);
         return result;
       }, (error) => {
         current.exitCode = null;

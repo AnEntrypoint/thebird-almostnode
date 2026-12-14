@@ -1,4 +1,5 @@
 import { endpoint } from './thebird-base.js';
+import { agentEvents } from './agent-events.js';
 const API_URL = new URL('./features.json', import.meta.url).href;
 
 const OPERATIONS = {
@@ -19,6 +20,8 @@ const call = async (payload) => {
   return OPERATIONS[payload.op](features, payload);
 };
 
+const FEATURE_EVENTS = new Set(['register', 'update', 'remove', 'clear']);
+
 const manifest = {
   version: 1,
   api: 'THEBIRD_FEATURES',
@@ -31,7 +34,9 @@ const manifest = {
 
 export async function applyFeatureRequest(payload) {
   if (payload?.version && payload.version !== manifest.version) throw new Error(`feature API version ${payload.version} is not supported`);
-  return call(payload ?? {});
+  const result = await call(payload ?? {});
+  if (FEATURE_EVENTS.has(payload?.op)) agentEvents.emit('features', payload.op, payload.id ?? '');
+  return result;
 }
 
 export async function loadFeatureRequests(url = API_URL) {

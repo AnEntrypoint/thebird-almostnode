@@ -94,13 +94,13 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   return {
     async mount(app, url) {
       const wanted = url + '?control';
+      try {
+        show(app);
+      } catch {}
       const frame = view();
       if (frame.getAttribute('src') !== wanted) frame.setAttribute('src', wanted);
       frame.style.display = 'block';
       frame.scrollIntoView?.({ block: 'nearest' });
-      try {
-        show(app);
-      } catch {}
       return { url: wanted, ready: Boolean(target(app)) };
     },
     async ready(app, ms) {

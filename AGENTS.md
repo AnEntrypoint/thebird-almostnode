@@ -25,10 +25,10 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 
 ## The gm SDK
 
-- `sdk/gm/index.js` (package export `thebird/sdk/gm`) exposes `createGm({ provider, host, extraTools, profiles, store, permissionMode })`, `defineTool` and `createNodeHost({ root })`. `web/gm-sdk.js` is the browser entry and the source of the one-file `gm.min.js` that Pages builds; it wraps gm-lib's `createGm` and offers every tool at top level (`surface: 'all'`).
+- `sdk/gm/index.js` (package export `thebird/sdk/gm`) exposes `createGm({ provider, host, extraTools, profiles, store, permissionMode })`, `defineTool` and `createNodeHost({ root, provider })`. `web/gm-sdk.js` is the browser entry and the source of the one-file `gm.min.js` that Pages builds; it wraps gm-lib's `createGm` and offers every tool at top level (`surface: 'all'`).
 - The gm agent is the `gm-lib` package (a pinned git dependency, `github:AnEntrypoint/gm-lib#<commit>`): sessions, provider, engine, permissions, undo, instructions, the file, shell and `run_code` tools, subagents, the run ledger and the TUI all come from it. Its browser adapter is `gm-lib/browser`; its prompt is `THEBIRD_GM_SYSTEM_PROMPT` there.
 - thebird keeps only its adapter: `web/gm-host.js` (the page host, `surface: 'all'`), `web/gm-host-tools.js` (the thebird tools `thebird_layout`, `thebird_craft`, `thebird_desktop`, `thebird_register` and the reading tools), `web/gm-in-page.js` (the `gm` shell command), `web/gm-code-runner.js` (`run_code` bodies on the shell worker's engine) and `web/gm-sdk.js`. Gaps in gm-lib are recorded in `hyperagent/specs/queue/gm-lib.md`.
-- A host supplies `fsOp`, `bash`, `ask`: the page host goes through the shell worker, the Node host maps `/workspace` onto a directory.
+- A host supplies `fsOp`, `bash`, `ask`: the page host goes through the shell worker, the Node host maps `/workspace` onto a directory. Each host also carries one event hub (`host.eventHub`, gm-lib `createEventHub`) whose sources are the table in `web/agent-events.js`; see `docs/agent-events.md`.
 
 ## Behaviour that must hold
 

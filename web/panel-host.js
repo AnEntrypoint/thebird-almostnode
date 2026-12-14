@@ -143,11 +143,20 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
     if (entry && height > 0) entry.section.style.height = `${Math.min(Math.max(height + 34, 120), doc.defaultView.innerHeight * 0.6)}px`;
   });
 
+  const LAZY = { craft: (doc) => renderCraftPanel(doc) };
+  const open = (name) => {
+    if (!LAZY[name]) throw new Error('no built-in panel named ' + name);
+    if (!mounted.has(name)) mountBuiltin(name, LAZY[name]);
+    const { section } = mounted.get(name);
+    dismissed.delete(name);
+    section.hidden = false;
+    return section;
+  };
+
   mountBuiltin('observability', renderObservability);
-  mountBuiltin('craft', (doc) => renderCraftPanel(doc));
 
   const tick = () => sync().catch((error) => { host.dataset.error = String(error?.message ?? error).slice(0, 200); });
   tick();
   const timer = setInterval(tick, intervalMs);
-  return { sync, stop: () => clearInterval(timer), names: () => [...mounted.keys()] };
+  return { sync, open, lazy: Object.keys(LAZY), stop: () => clearInterval(timer), names: () => [...mounted.keys()] };
 };

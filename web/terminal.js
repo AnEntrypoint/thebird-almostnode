@@ -23,7 +23,8 @@ import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES } from 'gm-lib/browser';
 import './webserver-autostart.js';
-import { createGmHost, pageSystemPrompt } from './gm-host.js';
+import { attachEventHub, createGmHost, pageSystemPrompt, startEventHub } from './gm-host.js';
+import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-events.js';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import './features.js';
@@ -33,8 +34,10 @@ import './craft-workspace.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
+import { craftLoader } from './craft-loader.js';
 import { desktop } from './desktop-bridge.js';
 import { installEmbeddedBirdman } from './birdman-frame.js';
+import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
 restoreGm();
 mountSettings(document);
@@ -62,6 +65,15 @@ const readJson = (text, fallback) => {
 const tabStateKey = (key) => 'thebird.tab.' + key;
 const gmOf = (key) => readJson(sessionStorage.getItem(tabStateKey(key)), {}).gm ?? null;
 const rememberGm = (key, gm) => sessionStorage.setItem(tabStateKey(key), JSON.stringify({ gm }));
+
+const gmTerminals = {
+  resume(sessionId, text) {
+    const free = tabs.filter((tab) => !tab.closed && !tab.session.inGm());
+    const rules = [(tab) => tab.session.queued(sessionId), (tab) => tab.session.lastGm() === sessionId, (tab) => tab === tabs[activeTab], () => true];
+    const tab = rules.map((rule) => free.find(rule)).find(Boolean);
+    return tab ? tab.session.resumeGm(sessionId, text) : null;
+  },
+};
 
 const mountSession = ({ box, primary, key }) => {
   const term = new Terminal({
@@ -92,15 +104,21 @@ const mountSession = ({ box, primary, key }) => {
   fit.fit();
   if (primary) document.body.dataset.renderer = 'dom';
 
-  const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }));
+  const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }), { onFinish: terminalRunReporter(agentEvents, key) });
   const client = observed.client;
-  client.serve({ servers: (ports) => setSessionServers(key, ports) });
+  client.serve({
+    servers: (ports) => setSessionServers(key, ports),
+    files: (changes) => {
+      for (const { type, path } of changes) agentEvents.emit('files', type, path);
+    },
+  });
   controlSession(key, { stop: (port) => client.stopServer(port) });
   const gmHost = createGmHost({
     client,
     ask: createPageAsk(),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
+  const eventHub = embed ? null : attachEventHub(gmHost, gmTerminals);
   const gmTools = createGmHostTools(gmHost, thebirdGmTools(gmHost));
   client.serve({
     request(payload) {
@@ -113,6 +131,7 @@ const mountSession = ({ box, primary, key }) => {
     globalThis.THEBIRD_GM_SYSTEM_PROMPT = pageSystemPrompt();
     globalThis.THEBIRD_GM_TOOLS = gmTools;
     globalThis.THEBIRD_GM_HOST = gmHost;
+    globalThis.THEBIRD_EVENT_HUB = eventHub;
     globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
     globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
     document.body.dataset.gmTools = 'wired';
@@ -144,16 +163,32 @@ const mountSession = ({ box, primary, key }) => {
   });
 
   let takingOver = false;
+  let lastGm = null;
+  const wakes = createWakeQueue((line) => pty.runLine(line));
   client.serve({ takeover: async ({ gm, resume, initial }) => {
     takingOver = true;
     if (primary) document.body.dataset.tui = 'gm';
+    const queued = wakes.take(resume);
+    let started = false;
     let code = 0;
     try {
-      code = await runGmTui(term, { settings: gmSettings(gm), resume, initial, onSession: (id) => rememberGm(key, id) }, gmHost);
+      code = await runGmTui(term, {
+        settings: gmSettings(gm),
+        resume,
+        initial: [initial, ...queued.texts].filter(Boolean).join('\n\n'),
+        onSession: (id) => {
+          rememberGm(key, id);
+          if (!id) return;
+          lastGm = id;
+          started = true;
+          queued.settle();
+        },
+      }, gmHost);
     } catch (error) {
       term.write('gm: ' + error.message + '\r\n');
       code = 1;
     }
+    if (!started) queued.settle(new Error('the gm session did not open in terminal tab ' + key + '; its terminal shows why'));
     takingOver = false;
     if (primary) delete document.body.dataset.tui;
     return code;
@@ -198,6 +233,10 @@ const mountSession = ({ box, primary, key }) => {
     try {
       await client.ready;
       engineReady = true;
+      if (primary && eventHub) {
+        startEventHub(eventHub).catch((error) => pty.writeOutput('event hub: ' + error.message + '\n'));
+        rearmBirdmanEvents(eventHub, { fsOp: gmHost.fsOp }).catch((error) => pty.writeOutput('birdman events: ' + error.message + '\n'));
+      }
       await pty.refreshPrompt();
       if (primary) {
         document.body.dataset.shellMs = String(Math.round(performance.now()));
@@ -212,14 +251,16 @@ const mountSession = ({ box, primary, key }) => {
     await pty.whenIdle();
   })();
 
-  return { term, fit, box, client, pty, screenText, engineBoot, inGm: () => takingOver, runLine: (line) => pty.runLine(line) };
+  return { term, fit, box, client, pty, screenText, engineBoot, inGm: () => takingOver, lastGm: () => lastGm, queued: (sessionId) => wakes.has(sessionId), resumeGm: (sessionId, text) => wakes.add(sessionId, text), runLine: (line) => pty.runLine(line) };
 };
 
 const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
 
 const primaryBox = document.getElementById('terminal');
 const primarySession = mountSession({ box: primaryBox, primary: true, key: 'primary' });
-startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
+const panelHost = startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
+for (const name of panelHost.lazy) tileLayout.provide('panel:' + name, () => panelHost.open(name));
+craftLoader.onOpen(() => tileLayout.act({ action: 'show', id: 'panel:craft' }));
 
 const featureBoot = (async () => {
   const requestCount = await globalThis.THEBIRD_FEATURE_READY.catch((error) => {
@@ -242,7 +283,9 @@ const control = (id, text, title) => {
 };
 const newTab = control('tab-new', '+', 'new terminal');
 const newSessionButton = control('tab-new-session', 'New session', 'start a fresh gm session in this terminal');
-tabBar.append(newTab, newSessionButton);
+const craftButton = control('craft-toggle', 'craft', 'show the craft apps panel');
+craftButton.addEventListener('click', () => tileLayout.act({ action: 'show', id: 'panel:craft' }));
+tabBar.append(newTab, newSessionButton, craftButton);
 
 const tabs = [];
 let activeTab = 0;

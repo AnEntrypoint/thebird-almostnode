@@ -671,8 +671,17 @@ async function loadTree() {
   }
 }
 
+const flushListeners = new Set();
+
+export function onFlush(listener) {
+  flushListeners.add(listener);
+  return () => flushListeners.delete(listener);
+}
+
 export async function flushFs() {
   const pending = [...dirty];
   dirty.clear();
+  const changes = pending.map(([path, op]) => ({ path, op, dir: dirs.has(path) }));
   for (const [path, op] of pending) await writeOne(path, op);
+  for (const listener of flushListeners) listener(changes);
 }

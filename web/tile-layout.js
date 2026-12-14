@@ -31,6 +31,7 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
   let lastExpanded = null;
   let placed = [];
   let unplaced = [];
+  const providers = new Map();
 
   const save = () => storage.setItem(STATE_KEY, JSON.stringify(state));
 
@@ -192,7 +193,12 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
       reflow();
       return api;
     },
+    provide(id, ensure) {
+      providers.set(id, ensure);
+      return () => providers.delete(id);
+    },
     act(input = {}) {
+      if (input.action === 'show') providers.get(input.id)?.();
       const els = elements();
       syncExpandedAttributes(els);
       state = reduceLayout(state, input, tilesOf(els));

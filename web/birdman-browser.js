@@ -1,3 +1,6 @@
+import { embeddedBirdman } from './birdman-frame.js';
+import { adoptBirdmanSession, watchBirdman } from './birdman-events.js';
+
 const RELEASES = 'https://github.com/AnEntrypoint/birdman/releases/latest';
 const PRESENCE_MS = 3000;
 const POLL_MS = 250;
@@ -21,9 +24,18 @@ export const INSTALL = {
 const NEXT = {
   unreachable: 'Birdman does not answer on this tab: it is not installed, or it is installed but this tab has not been granted. Install it, then click its toolbar button on this tab.',
   released: 'The grant on this tab was released, and the tabs the agent opened were closed. Click the Birdman toolbar button on this tab again.',
+  embedded: 'This thebird window is embedded in another page and that page does not carry Birdman messages for it, so the extension cannot see this window. Open thebird in its own tab, or embed it in a desktop that relays Birdman (web-xfce does).',
 };
 
-export const unavailable = (state, reason = null) => ({ error: state === 'inactive' ? 'birdman-inactive' : 'birdman-unreachable', state, next: state === 'inactive' ? reason : NEXT[state] ?? NEXT.unreachable, install: INSTALL });
+const EMBEDDED_NEXT = {
+  inactive: 'Birdman is installed but not active on the desktop tab that embeds this window: click its toolbar button on the desktop tab (not inside this window), or list the desktop site under Birdman options so it activates by itself.',
+  unreachable: 'Birdman did not answer on the desktop tab that embeds this window: install or enable Birdman, then click its toolbar button on the desktop tab (not inside this window) and reload the desktop page.',
+  released: 'The grant on the desktop tab that embeds this window was released, and the tabs the agent opened were closed. Click the Birdman toolbar button on the desktop tab again.',
+};
+
+const ERRORS = { inactive: 'birdman-inactive', embedded: 'birdman-embedded' };
+
+export const unavailable = (state, reason = null) => ({ error: ERRORS[state] ?? 'birdman-unreachable', state, next: reason ?? NEXT[state] ?? NEXT.unreachable, install: INSTALL });
 
 export const probeBirdman = async ({ win = globalThis.window, presenceMs = PRESENCE_MS } = {}) => {
   const { Birdman } = await import('./vendor/birdman/client.js');
@@ -32,6 +44,13 @@ export const probeBirdman = async ({ win = globalThis.window, presenceMs = PRESE
 
 const NOT_ACTIVE = -32010;
 const reasonOf = (client) => client.whenReady(0).then(() => ({ code: null, message: '' }), (error) => ({ code: error.code, message: error.message }));
+
+const outcome = (state, reason, embed) => {
+  if (reason?.code === NOT_ACTIVE) return embed.embedded ? { state: 'inactive', reason: EMBEDDED_NEXT.inactive } : { state: 'inactive', reason: reason.message };
+  if (!embed.embedded) return { state };
+  if (state === 'released') return { state, reason: EMBEDDED_NEXT.released };
+  return { state: 'embedded', reason: embed.relayed ? EMBEDDED_NEXT.unreachable : NEXT.embedded };
+};
 
 const presence = (win, Birdman, presenceMs, resolve) => {
   const origin = win.location.origin === 'null' ? '*' : win.location.origin;
@@ -46,11 +65,11 @@ const presence = (win, Birdman, presenceMs, resolve) => {
     if (state === 'ready') return resolve({ state, client });
     if (state === 'released') {
       client.dispose();
-      return resolve({ state, client: null });
+      return resolve({ ...outcome(state, null, embeddedBirdman(win)), client: null });
     }
     reasonOf(client).then((reason) => {
       client.dispose();
-      resolve({ state: reason.code === NOT_ACTIVE ? 'inactive' : state, reason: reason.message, client: null });
+      resolve({ ...outcome(state, reason, embeddedBirdman(win)), client: null });
     });
   };
   const stopListening = client.onStateChange((kind) => {
@@ -103,6 +122,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     for (const id of [...owned]) if (!live.has(id)) owned.delete(id);
     saveOwned();
     link = { client, state, firefox: /Firefox/.test(version.product ?? ''), product: version.product };
+    watchBirdman(client);
     return link;
   };
 
@@ -119,6 +139,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
   const sessionOf = async (l, targetId) => {
     if (!sessions.has(targetId)) {
       const session = await l.client.attach(targetId);
+      adoptBirdmanSession(session.sessionId, targetId);
       await session.send('Page.enable');
       sessions.set(targetId, session);
     }
@@ -156,6 +177,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
 
     attach: async (input, l) => {
       const targetId = await resolve(l, input);
+      await sessionOf(l, targetId);
       const target = (await l.client.targets()).find((item) => item.targetId === targetId);
       return { targetId, title: target?.title ?? '', url: target?.url ?? '', owned: owned.has(targetId) };
     },
@@ -237,11 +259,17 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
   return { run, connect, actions: Object.keys(actions), owned: () => [...owned] };
 };
 
+export const rearmBirdmanEvents = async (hub, options) => {
+  if (!(await hub.bus.list()).some((sub) => sub.source === 'birdman')) return false;
+  await createBirdmanBrowser(options).connect();
+  return true;
+};
+
 export const createBirdmanTool = (options) => {
   const browser = createBirdmanBrowser(options);
   return {
     name: 'thebird_browser',
-    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab and returns its targetId); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?} (title, url, visible text); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; open then opens a plain window the agent cannot drive.',
+    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?} (title, url, visible text); evaluate {target, expression}; click {target, selector}; type {target, selector, text} (replaces the field text and checks it reads back); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
     inputSchema: {
       type: 'object',
       properties: {

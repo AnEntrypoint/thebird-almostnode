@@ -22,7 +22,8 @@ globalThis.HTMLInputElement = HTMLInputElement;
 globalThis.HTMLTextAreaElement = HTMLTextAreaElement;
 globalThis.Event = FakeEvent;
 
-const { createBirdmanBrowser, createBirdmanTool, probeBirdman, INSTALL } = await import('../web/birdman-browser.js');
+const { createBirdmanBrowser, createBirdmanTool, probeBirdman, rearmBirdmanEvents, INSTALL } = await import('../web/birdman-browser.js');
+const { agentEvents } = await import('../web/agent-events.js');
 
 const saved = { document: globalThis.document, location: globalThis.location };
 afterEach(() => {
@@ -123,8 +124,10 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
     }
   };
   current = { events, post, targets };
+  for (const fn of win.listeners) fn({ source: win, data: { channel: 'birdman', direction: 'up', kind: 'closed' } });
   win.listeners = [];
-  return { events, doc, elements, targets, forms, input, location, mode };
+  const push = (method, params, sessionId) => up('message', sessionId === undefined ? { method, params } : { method, params, sessionId });
+  return { events, doc, elements, targets, forms, input, location, mode, push };
 };
 
 test('a granted tab answers the presence probe with ready', async () => {
@@ -297,4 +300,128 @@ test('an installed extension that is not active on this tab says so, with its ac
   assert.equal(answer.error, 'birdman-inactive');
   assert.equal(answer.state, 'inactive');
   assert.match(answer.next, /installed but not active on this tab/);
+});
+
+const recorded = () => {
+  const fired = [];
+  agentEvents.bind({ emit: async (source, event) => fired.push([source, event]) });
+  return fired;
+};
+const info = (overrides = {}) => ({ targetId: 'T1', type: 'page', title: 'Fake page', url: 'https://example.test/page', ...overrides });
+const settle = () => new Promise((done) => setTimeout(done, 20));
+
+test('an attached tab fires birdman events for its title, address, load and close, each with the tab fields', async () => {
+  const fired = recorded();
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const attached = await browser.run({ action: 'attach', target: 'T1' });
+  assert.equal(attached.targetId, 'T1');
+  fake.push('Target.targetInfoChanged', { targetInfo: info({ title: 'New title' }) });
+  fake.push('Target.targetInfoChanged', { targetInfo: info({ title: 'New title', url: 'https://example.test/two' }) });
+  fake.push('Page.frameNavigated', { frame: { id: 'F', url: 'https://example.test/two' }, type: 'Navigation' }, 'S:T1');
+  fake.push('Page.frameNavigated', { frame: { id: 'child', parentId: 'F', url: 'https://ads.test/' }, type: 'Navigation' }, 'S:T1');
+  fake.push('Page.loadEventFired', { timestamp: 1 }, 'S:T1');
+  fake.push('Target.targetDestroyed', { targetId: 'T1' });
+  await settle();
+  assert.deepEqual(fired, [
+    ['birdman', { type: 'title', value: 'New title', targetId: 'T1', title: 'New title', url: 'https://example.test/page' }],
+    ['birdman', { type: 'url', value: 'https://example.test/two', targetId: 'T1', title: 'New title', url: 'https://example.test/two' }],
+    ['birdman', { type: 'load', value: 'https://example.test/two', targetId: 'T1', title: 'New title', url: 'https://example.test/two' }],
+    ['birdman', { type: 'closed', value: 'T1', targetId: 'T1', title: 'New title', url: 'https://example.test/two' }],
+  ]);
+});
+
+test('an unchanged target info, a page event from an unknown session and a close of an unknown tab fire nothing', async () => {
+  const fired = recorded();
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  await browser.run({ action: 'status' });
+  await settle();
+  fake.push('Target.targetInfoChanged', { targetInfo: info() });
+  fake.push('Page.loadEventFired', { timestamp: 1 }, 'S:nobody');
+  fake.push('Target.targetDestroyed', { targetId: 'T404' });
+  fake.push('Target.targetInfoChanged', { targetInfo: info({ targetId: 'W1', type: 'worker', title: 'w', url: 'https://example.test/w.js' }) });
+  await settle();
+  assert.deepEqual(fired, []);
+});
+
+test('two tool instances on one page fire each Birdman event once, and a tab attached by one is heard by the page', async () => {
+  const fired = recorded();
+  const fake = fakeBrowser();
+  const first = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const second = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  await first.run({ action: 'status' });
+  await second.run({ action: 'attach', target: 'T1' });
+  fake.push('Target.targetInfoChanged', { targetInfo: info({ title: 'Once' }) });
+  fake.push('Page.loadEventFired', { timestamp: 1 }, 'S:T1');
+  await settle();
+  assert.deepEqual(fired.map(([, event]) => [event.type, event.value]), [['title', 'Once'], ['load', 'https://example.test/page']]);
+});
+
+test('without Birdman, or with it inactive, nothing is listened to and nothing fires', async () => {
+  const fired = recorded();
+  fakeBrowser({ granted: false, presence: false });
+  const silent = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: (options) => probeBirdman({ ...options, presenceMs: 60 }), storage: memoryStorage() });
+  assert.equal((await silent.run({ action: 'tabs' })).error, 'birdman-unreachable');
+  fakeBrowser({ granted: false, idle: true });
+  const idle = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: (options) => probeBirdman({ ...options, presenceMs: 60 }), storage: memoryStorage() });
+  assert.equal((await idle.run({ action: 'tabs' })).error, 'birdman-inactive');
+  assert.deepEqual(win.listeners, []);
+  assert.deepEqual(fired, []);
+});
+
+test('a page with no hub (an embedded term window) does not listen', async () => {
+  const fake = fakeBrowser();
+  const events = (await import('../web/agent-events.js')).createAgentEvents();
+  const { watchBirdman } = await import('../web/birdman-events.js');
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const link = await browser.connect();
+  assert.equal(watchBirdman(link.client, events), false);
+  fake.push('Target.targetInfoChanged', { targetInfo: info({ title: 'Nobody hears' }) });
+  await settle();
+  assert.equal(events.bound, false);
+});
+
+test('rearming probes Birdman only when a birdman subscription exists, and then listens', async () => {
+  const fired = recorded();
+  const fake = fakeBrowser();
+  const subs = [{ source: 'files' }];
+  const hub = { bus: { list: async () => subs } };
+  const sent = [];
+  const post = current.post;
+  current.post = (data) => { sent.push(data.kind); post(data); };
+  assert.equal(await rearmBirdmanEvents(hub, { probe: fastProbe, storage: memoryStorage() }), false);
+  assert.deepEqual(sent, []);
+  subs.push({ source: 'birdman' });
+  assert.equal(await rearmBirdmanEvents(hub, { probe: fastProbe, storage: memoryStorage() }), true);
+  assert.ok(sent.includes('hello'));
+  await settle();
+  fake.push('Target.targetInfoChanged', { targetInfo: info({ url: 'https://example.test/after-reload' }) });
+  await settle();
+  assert.deepEqual(fired.map(([, event]) => [event.type, event.value]), [['url', 'https://example.test/after-reload']]);
+});
+
+test('a load that arrives before the tab info catches up reports the loaded address and no stale title', async () => {
+  const fired = recorded();
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  await browser.run({ action: 'attach', target: 'T1' });
+  await settle();
+  fake.push('Page.frameNavigated', { frame: { id: 'F', url: 'https://example.test/next' }, type: 'Navigation' }, 'S:T1');
+  fake.push('Page.loadEventFired', { timestamp: 1 }, 'S:T1');
+  await settle();
+  assert.deepEqual(fired, [['birdman', { type: 'load', value: 'https://example.test/next', targetId: 'T1', url: 'https://example.test/next' }]]);
+});
+
+test('a tab Birdman already holds attached from before the page loaded reports its load without being attached again by the agent', async () => {
+  const fired = recorded();
+  const fake = fakeBrowser();
+  fake.targets[0].attached = true;
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  await browser.run({ action: 'status' });
+  await settle();
+  fake.push('Page.frameNavigated', { frame: { id: 'F', url: 'https://example.test/after' }, type: 'Navigation' }, 'S:T1');
+  fake.push('Page.loadEventFired', { timestamp: 1 }, 'S:T1');
+  await settle();
+  assert.deepEqual(fired.map(([, event]) => [event.type, event.value]), [['load', 'https://example.test/after']]);
 });
