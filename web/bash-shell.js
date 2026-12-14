@@ -23,6 +23,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   const heredocs = createHeredocCollector();
   let quotePending = null;
   let jobCount = 0;
+  let call = 0;
   let abort = new AbortController();
   let running = false;
   let columns = 80;
@@ -74,9 +75,11 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   const startJob = (line) => {
     jobCount += 1;
     const id = jobCount;
-    const job = { id, command: line, state: 'running', exitCode: null, output: '' };
+    const job = { id, command: line, call, state: 'running', exitCode: null, output: '' };
     jobs.set(id, job);
-    job.done = spawnLine(line).done.then((result) => {
+    const spawned = spawnLine(line);
+    job.kill = spawned.kill;
+    job.done = spawned.done.then((result) => {
       job.state = 'done';
       job.exitCode = result.exitCode;
       job.reaped = result.exitCode === 124;
@@ -183,6 +186,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
 
   return {
     async run(command, options = {}) {
+      call += 1;
       const lines = command.endsWith('\n') ? command.slice(0, -1).split('\n') : command.split('\n');
       if (lines.length === 1) return this.runOne(command, options);
       let whole = true;
@@ -218,7 +222,9 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       running = true;
       abort = new AbortController();
       try {
-        const outcome = await runText(text);
+        const result = await runText(text);
+        const interrupted = abort.signal.aborted && result.ok !== false;
+        const outcome = interrupted ? { ...result, ok: false, exitCode: 130, output: `${result.output ?? ''}cancelled\n` } : result;
         const late = drainJobs();
         return late === '' ? outcome : { ...outcome, output: (outcome.output ?? '') + late };
       } finally {
@@ -230,6 +236,12 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       quotePending = null;
       if (!running) return;
       abort.abort();
+      for (const job of jobs.values()) {
+        if (job.call !== call || job.state !== 'running') continue;
+        job.delivered = true;
+        job.kill();
+        job.done.then(() => jobs.delete(job.id));
+      }
     },
     spawn: spawnLine,
     resize({ cols, rows: nextRows }) {

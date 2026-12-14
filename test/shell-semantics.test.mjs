@@ -8,7 +8,7 @@ globalThis.fetch = async (url) => (String(url).startsWith('file:') ? { ok: true,
 
 const { createShell } = await import('../web/bash-shell.js');
 const { JUST_BASH_VERSION } = await import('../web/shell-wrap.js');
-const { mkdirSync } = await import('../web/shims/fs.js');
+const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
 
 mkdirSync('/workspace', { recursive: true });
 
@@ -110,4 +110,52 @@ test('a failing git command exits non-zero with the error on stderr, so set -e s
   const script = await shell.run("printf 'set -e\\ngit status\\necho SAILED\\n' > /workspace/run.sh; bash /workspace/run.sh; echo rc=$?");
   assert.match(script.output, /^rc=1\n/);
   assert.doesNotMatch(script.output, /SAILED/);
+});
+
+const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const leftBehind = (names) => names.filter((name) => existsSync(`/workspace/${name}`));
+
+test('a cancelled call stops the background subshells it started, so none of them writes after the stop', async () => {
+  const shell = await createShell();
+  const shapes = {
+    'fg-wait.txt': '(sleep 2; echo SUBSURVIVED > /workspace/fg-wait.txt) & wait',
+    'fg-sleep.txt': '(sleep 2; echo SUBSURVIVED >/workspace/fg-sleep.txt) &\nsleep 30',
+    'fg-group.txt': '(cd /workspace; (sleep 2; echo SUBSURVIVED > fg-group.txt) &) & wait',
+    'fg-child.txt': 'bash -c "sleep 2; echo SUBSURVIVED > /workspace/fg-child.txt" & sleep 30',
+  };
+  for (const command of Object.values(shapes)) {
+    const result = await cancelAfter(shell, 300, command);
+    assert.equal(result.exitCode, 130, command);
+    assert.equal(result.ok, false, command);
+  }
+  await settle(2600);
+  assert.deepEqual(leftBehind(Object.keys(shapes)), []);
+  assert.equal((await shell.run('jobs')).output, '');
+  assert.equal((await shell.run('echo alive')).output, 'alive\n');
+});
+
+test('a killed spawned job leaves no file behind, not even an empty one, and does not truncate an existing one', async () => {
+  const shell = await createShell();
+  await shell.run('echo KEEP > /workspace/job-keep.txt');
+  const commands = [
+    '(sleep 2; echo SUBSURVIVED >/workspace/job-sub.txt) & wait',
+    'cd /workspace\n(sleep 2; echo SUBSURVIVED >job-sub2.txt) &\nsleep 30',
+    '(sleep 2; echo SUBSURVIVED > /workspace/job-keep.txt) & wait',
+  ];
+  const jobs = commands.map((command) => shell.spawn(command));
+  await settle(300);
+  for (const job of jobs) job.kill();
+  for (const job of jobs) assert.equal((await job.done).exitCode, 130);
+  await settle(2600);
+  assert.deepEqual(leftBehind(['job-sub.txt', 'job-sub2.txt']), []);
+  assert.equal((await shell.run('cat /workspace/job-keep.txt')).output, 'KEEP\n');
+});
+
+test('a cancelled call leaves a background job of an earlier call running', async () => {
+  const shell = await createShell();
+  await shell.run('(sleep 1; echo EARLIER > /workspace/earlier.txt) &');
+  await cancelAfter(shell, 200, 'sleep 5');
+  await settle(1400);
+  assert.equal((await shell.run('cat /workspace/earlier.txt')).output, 'EARLIER\n');
 });
