@@ -1,7 +1,7 @@
 {
   "generator": "scripts/vendor-freddie.mjs",
   "source": "freddie",
-  "commit": "e952bd31b3201c39ddb50212425408d40b6b5493",
+  "commit": "8aad380132b4a7848f9f4299b2105bdf56677e8c",
   "dirty": false,
   "builder": {
     "esbuild": "0.28.2"
