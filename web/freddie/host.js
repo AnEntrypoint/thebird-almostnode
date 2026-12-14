@@ -35,6 +35,10 @@ export const startFreddieHost = async ({ modules, host, desktop, gm, store, ui =
     });
     throw new Error(`freddie page host: ${failures.length} entries did not activate\n${lines.join('\n')}`);
   }
+  if (ui) {
+    const workspaces = ctx.get('workspaceRegistry');
+    if (workspaces.list().length === 0) await workspaces.create('/workspace', 'workspace');
+  }
   const prompt = async (text, { cwd = '/workspace' } = {}) => {
     const agents = ctx.get('agents');
     const selection = ctx.get('agentDefaultModel').currentSelection();
