@@ -34,6 +34,12 @@
     "craft:ensure": "node bin/thebird-craft.js ensure",
     "craft:samples": "node bin/thebird-craft.js sample",
     "craft:status": "node bin/thebird-craft.js status",
+    "vendor": "node scripts/vendor.mjs",
+    "vendor:birdman": "node scripts/vendor.mjs birdman",
+    "vendor:floosie": "node scripts/vendor.mjs floosie",
+    "vendor:engine-deps": "node scripts/vendor.mjs engine-deps",
+    "vendor:sqlite": "node scripts/vendor.mjs sqlite",
+    "vendor:verify": "node scripts/vendor.mjs --verify",
     "vendor:freddie": "node scripts/vendor-freddie.mjs",
     "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
     "test": "node --test test/*.test.mjs"
