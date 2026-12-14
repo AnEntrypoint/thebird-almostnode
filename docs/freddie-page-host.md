@@ -45,3 +45,5 @@ The host returns `fetch(request)`: Freddie's `connection.createSharedFetchHandle
 `test/freddie-fs.test.mjs` drives `ctx.fs` of the bundled page host through guarded writes, stale and ambiguous edits, CRLF edits and listings over a temporary directory.
 
 `test/freddie-host.test.mjs` boots the bundle under Node against `test/support/stub-openai.mjs` and a temporary directory standing in for the workspace, and asserts a `write` and a `bash` tool call through the providers.
+
+- A real model needs the provider in `thebird.gm` (localStorage) or `window.THEBIRD_GM` before the host boots; set after boot, the UI answers "no provider/model". Witnesses set it with an init script, and the key goes in at run time only.
