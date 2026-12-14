@@ -1,6 +1,9 @@
 const CHANNEL = { commands: 'ui.commands', execute: 'ui.command', docInspect: 'ui.state', uiInspect: 'ui.inspect', screenshot: 'ui.screenshot' };
 const CALLABLE = ['request', 'execute', 'commands', 'command'];
 const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
+const SAVES_FILE = /^file\.(save|export)/;
+const NO_FILE_SYSTEM = /no file system/i;
+const PAGE_SIZE = { detail: 20, brief: 100 };
 const OUTPUT_LIMIT = 24000;
 const POLL_MS = 250;
 const WAKE_MS = 150;
@@ -67,6 +70,11 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     win.__thebirdSaves = saves;
     return saves;
   };
+  const running = (app) => {
+    const present = target(app) !== null;
+    if (present) instrument(appWindow());
+    return present;
+  };
   const wake = (win) => {
     const canvas = win?.document?.querySelector('canvas');
     if (!canvas) return;
@@ -120,19 +128,25 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       if (frame.getAttribute('src') !== wanted) frame.setAttribute('src', wanted);
       frame.style.display = 'block';
       frame.scrollIntoView?.({ block: 'nearest' });
-      return { url: wanted, ready: Boolean(target(app)) };
+      return { url: wanted, ready: running(app) };
     },
     async ready(app, ms) {
       const until = Date.now() + ms;
-      while (!target(app) && Date.now() < until) await new Promise((done) => setTimeout(done, POLL_MS));
-      return { ready: Boolean(target(app)), url: view()?.getAttribute('src') };
+      while (!running(app) && Date.now() < until) await new Promise((done) => setTimeout(done, POLL_MS));
+      return { ready: running(app), url: view()?.getAttribute('src') };
     },
-    async commands({ app, filter }) {
+    async commands({ app, filter, offset = 0, limit, brief = false }) {
       const listed = await call(app, 'commands');
       const all = Array.isArray(listed) ? listed : listed?.commands ?? [];
-      if (!filter) return { count: all.length, ids: all.map((command) => command.id ?? command), hint: 'pass filter for parameters' };
-      const word = filter.toLowerCase();
-      return clipped(all.filter((command) => JSON.stringify(command).toLowerCase().includes(word)).map(({ id, label, params, enabled }) => ({ id, label, params, enabled })));
+      const word = filter?.toLowerCase();
+      const matches = word ? all.filter((command) => JSON.stringify(command).toLowerCase().includes(word)) : all;
+      const shape = brief ? ({ id, label }) => ({ id, label }) : word ? ({ id, label, params, enabled }) => ({ id, label, params, enabled }) : (command) => command.id ?? command;
+      const start = Math.max(0, Number(offset) || 0);
+      const size = Math.max(1, Number(limit) || (brief || !word ? PAGE_SIZE.brief : PAGE_SIZE.detail));
+      let shown = matches.slice(start, start + size).map(shape);
+      while (shown.length > 1 && JSON.stringify(shown).length > OUTPUT_LIMIT) shown = shown.slice(0, -1);
+      const end = start + shown.length;
+      return { total: matches.length, offset: start, count: shown.length, next: end < matches.length ? end : null, [word || brief ? 'commands' : 'ids']: shown, hint: word ? 'next is the offset of the following page; brief: true lists id and label only' : 'pass filter for parameters' };
     },
     async execute({ app, id, params = {} }) {
       let sent = params;
@@ -144,9 +158,23 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       const saves = instrument(win);
       const mark = saves.length;
       win.__thebirdSaveName = params.path ? baseName(params.path) : '';
-      const result = await call(app, 'execute', id, sent);
+      let result;
+      try {
+        result = await call(app, 'execute', id, sent);
+      } catch (error) {
+        if (!(SAVES_FILE.test(id) && 'path' in sent && NO_FILE_SYSTEM.test(String(error.message ?? error)))) throw error;
+        const { path, ...bare } = sent;
+        result = await call(app, 'execute', id, bare);
+      }
       await new Promise((done) => setTimeout(done, 50));
       const savedTo = [];
+      if (SAVES_FILE.test(id) && params.path && typeof result?.base64 === 'string') {
+        const bytes = Uint8Array.from(atob(result.base64), (char) => char.charCodeAt(0));
+        const path = inWorkspace(params.path);
+        await needFs()({ op: 'write', path, base64: result.base64 });
+        savedTo.push({ path, bytes: bytes.length });
+        result = { ...result, base64: undefined, base64Chars: result.base64.length };
+      }
       for (const save of saves.splice(mark)) {
         const path = inWorkspace(params.path && baseName(params.path) === baseName(save.name) ? params.path : '', save.name);
         const bytes = new Uint8Array(await save.blob.arrayBuffer());

@@ -101,3 +101,25 @@ test('a host without a background shell refuses run_in_background with a message
     await stub.close();
   }
 });
+
+test('a timed-out bash call keeps the output the shell produced before it was cancelled', async () => {
+  const stub = await scripted([{ name: 'bash', args: { command: 'echo BEFORE; sleep 30', description: 'sleep', timeoutMs: 200 } }]);
+  let release;
+  const host = {
+    bash: () => new Promise((resolve) => {
+      release = () => resolve({ ok: false, exitCode: 130, output: 'BEFORE\ncancelled\n' });
+    }),
+    cancelBash: () => release(),
+  };
+  const freddie = await bootWith(stub, host);
+  try {
+    const turn = await freddie.prompt('go');
+    const [text] = resultTexts(turn);
+    assert.match(text, /BEFORE/);
+    assert.match(text, /\[timed out after 200ms\]/);
+    assert.match(text, /\[exit code: 124\]/);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});

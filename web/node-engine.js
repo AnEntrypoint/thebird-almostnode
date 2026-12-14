@@ -6,6 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
+import { abortGate, catViews, createRun, versionProbe, wrapCommands } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -18,6 +19,7 @@ const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)});
 
 export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {} } = {}) => {
   const bound = { signal: undefined, stdout: undefined };
+  let run = createRun(undefined);
   const state = { cwd, env: { ...env }, status: 0 };
   const servers = new Set();
 
@@ -109,6 +111,8 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     executionLimits: LIMITS,
   });
 
+  wrapCommands(bash, [catViews, versionProbe(), abortGate(() => run)]);
+
   let names = [];
   let self = null;
   const loadNames = async () => {
@@ -125,12 +129,18 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     },
     async exec(line, { signal, env = {}, status = state.status } = {}) {
       bound.signal = signal;
+      run = createRun(signal);
       const prefix = status === 0 ? '' : `(exit ${status})\n`;
-      const response = await bash.exec(`${prefix}${line}\n${STATE_COMMAND} $?`, {
-        cwd: state.cwd,
-        env: { ...state.env, ...env, PATH: pathFor(state.cwd) },
-        signal,
-      });
+      let response;
+      try {
+        response = await Promise.race([bash.exec(`${prefix}${line}\n${STATE_COMMAND} $?`, {
+          cwd: state.cwd,
+          env: { ...state.env, ...env, PATH: pathFor(state.cwd) },
+          signal: run.signal,
+        }), run.hardStop]);
+      } finally {
+        run.release();
+      }
       return { exitCode: response.exitCode, stdout: response.stdout, stderr: response.stderr, cwd: state.cwd };
     },
     cwd: () => state.cwd,

@@ -135,6 +135,8 @@ export class ThebirdFileSystem extends FileSystem {
   }
 }
 
+const LATE_RESULT_MS = 1000;
+
 const quote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 
 export class ThebirdShell extends ShellExecutor {
@@ -180,7 +182,7 @@ export class ThebirdShell extends ShellExecutor {
         timer = setTimeout(() => {
           timedOut = true;
           cancel();
-          resolve(null);
+          resolve(Promise.race([running.catch(() => ({})), new Promise((settle) => setTimeout(settle, LATE_RESULT_MS))]));
         }, Math.min(spec.timeoutMs, MAX_TIMER_MS));
       }) : null;
       const result = (await (expiry ? Promise.race([running, expiry]) : running)) ?? {};
