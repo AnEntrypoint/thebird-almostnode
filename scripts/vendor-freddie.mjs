@@ -61,10 +61,10 @@ const freddieResolver = (map) => ({
   },
 });
 
-const entrySource = (roster, pages) => {
+const entrySource = (names, pages) => {
   const lines = [`import '${join(pageDir, 'install.js')}';`, `import { startFreddieHost } from '${join(pageDir, 'host.js')}';`];
   const rows = [];
-  [...new Set(roster.map((entry) => entry.name))].forEach((name, at) => {
+  [...new Set(names)].forEach((name, at) => {
     const page = pages[name];
     if (page) lines.push(`import * as plugin${at} from '${join(pageDir, page[0])}';`, `const module${at} = { default: plugin${at}.${page[1]} };`);
     else lines.push(`import * as module${at} from '${name}';`);
@@ -76,14 +76,14 @@ const entrySource = (roster, pages) => {
 
 export async function vendorFreddie() {
   if (!existsSync(join(freddieRepo, 'pnpm-workspace.yaml'))) throw new Error(`no freddie checkout at ${freddieRepo}: set FREDDIE_REPO`);
-  const { uiRoster, PAGE_PLUGINS } = await import(pathToFileURL(join(pageDir, 'roster.js')).href);
+  const { uiRoster, PAGE_PLUGINS, PRESET_PLUGINS } = await import(pathToFileURL(join(pageDir, 'roster.js')).href);
   const roster = uiRoster({ provider: 'page', baseUrl: 'https://example.invalid', model: 'model' });
   const map = workspaces();
   const esbuild = await loadEsbuild();
   mkdirSync(out, { recursive: true });
   const bundle = join(out, 'host.js');
   const result = await esbuild.build({
-    stdin: { contents: entrySource(roster, PAGE_PLUGINS), resolveDir: pageDir, sourcefile: 'freddie-page-host.js' },
+    stdin: { contents: entrySource([...roster.map((entry) => entry.name), ...PRESET_PLUGINS], PAGE_PLUGINS), resolveDir: pageDir, sourcefile: 'freddie-page-host.js' },
     bundle: true,
     format: 'esm',
     platform: 'browser',
@@ -110,6 +110,7 @@ export async function vendorFreddie() {
     dirty,
     builder: { esbuild: ESBUILD_VERSION },
     roster: roster.map((entry) => entry.name),
+    presetRows: PRESET_PLUGINS,
     runtimeModules,
     bundle: { name: 'host.js', bytes: statSync(bundle).size, sha256: createHash('sha256').update(readFileSync(bundle)).digest('hex') },
   };

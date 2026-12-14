@@ -1,7 +1,7 @@
 {
   "generator": "scripts/vendor-freddie.mjs",
   "source": "freddie",
-  "commit": "7a986959907dd668797f90154760ad4dc198699e",
+  "commit": "5a787fb1dcf58c3ebeeb53905b74eb54fcef34b4",
   "dirty": false,
   "builder": {
     "esbuild": "0.28.2"
@@ -13,17 +13,12 @@
     "@freddie/freddie-agent-default-model",
     "@thebird/freddie-credentials",
     "@freddie/freddie-tools",
-    "@thebird/freddie-tool-thebird",
-    "@thebird/freddie-events",
     "@freddie/freddie-system-prompt",
     "@thebird/freddie-fs",
     "@freddie/freddie-fs-observation-policy",
-    "@freddie/freddie-tool-fs",
     "@thebird/freddie-shell",
     "@freddie/freddie-shell-env",
     "@freddie/freddie-jobs-local",
-    "@freddie/freddie-tool-bash",
-    "@freddie/freddie-tool-jobs",
     "@freddie/freddie-agent-loop",
     "@freddie/freddie-agent-gm",
     "@thebird/freddie-settings",
@@ -47,7 +42,25 @@
     "@freddie/freddie-session-artifacts",
     "@freddie/freddie-host-plugin-inventory",
     "@freddie/freddie-api-workspace-files",
-    "@freddie/freddie-cordis-host-runner"
+    "@freddie/freddie-cordis-host-runner",
+    "@freddie/freddie-session-projection-cache",
+    "@freddie/freddie-session-title",
+    "@freddie/freddie-subagent-spawn-in-process",
+    "@freddie/freddie-agent-presets",
+    "@thebird/freddie-presets",
+    "@freddie/freddie-superagent"
+  ],
+  "presetRows": [
+    "@freddie/freddie-persona",
+    "@thebird/freddie-tool-thebird",
+    "@thebird/freddie-events",
+    "@freddie/freddie-tool-fs",
+    "@freddie/freddie-tool-bash",
+    "@freddie/freddie-tool-jobs",
+    "@freddie/freddie-tool-subagent-control",
+    "@freddie/freddie-tool-subagent-control/list-agents",
+    "@freddie/freddie-tool-subagent",
+    "@freddie/freddie-tool-superagent"
   ],
   "runtimeModules": [
     "async-hooks",
@@ -68,7 +81,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1143803,
-    "sha256": "c35c5a033dea56ecdb9af38863951e8f26d11adf2dbecfb884305790da3f5f5e"
+    "bytes": 1193745,
+    "sha256": "ab4de35dbf07f6ab8d392cfe3fff1565b87672f90a06a52800c070075b24713d"
   }
 }
