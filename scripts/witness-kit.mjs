@@ -154,7 +154,7 @@ const launchChrome = async ({ scope, extension, thebirdUrl, fixtureUrl, desktopD
   const desk = await context.newPage();
   let target = desk;
   if (embedded) {
-    await desk.goto(`${desktopUrl}/?backend=${encodeURIComponent(thebirdUrl)}`, { waitUntil: 'load' });
+    await desk.goto(`${desktopUrl}/?sandbox=default&backend=${encodeURIComponent(thebirdUrl)}`, { waitUntil: 'load' });
     await desk.waitForFunction(() => Boolean(window.webxfce), null, { timeout: 30000 });
     await desk.evaluate((url) => window.webxfce.openUrl({ title: 'Thebird', url }), `${thebirdUrl}/`);
     target = await waitUntil(
