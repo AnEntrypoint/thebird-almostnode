@@ -87,11 +87,10 @@ export function recordBrowserTree(pid) {
   refresh(pid);
 }
 
-export function closeBrowserTrees() {
+const killRecorded = (pids, table) => {
   const closed = [];
-  const table = processTable();
-  for (const [pid, start] of recorded) {
-    if (table.get(pid)?.start !== start) continue;
+  for (const pid of pids) {
+    if (!recorded.has(pid) || table.get(pid)?.start !== recorded.get(pid)) continue;
     try {
       process.kill(pid, 'SIGKILL');
       closed.push(pid);
@@ -99,6 +98,11 @@ export function closeBrowserTrees() {
       continue;
     }
   }
+  return closed;
+};
+
+export function closeBrowserTrees() {
+  const closed = killRecorded([...recorded.keys()], processTable());
   rmSync(runDir, { recursive: true, force: true });
   return closed;
 }
@@ -115,17 +119,7 @@ export function closeBrowserTree(root) {
       }
     }
   }
-  const closed = [];
-  for (const pid of tree) {
-    if (!recorded.has(pid) || table.get(pid)?.start !== recorded.get(pid)) continue;
-    try {
-      process.kill(pid, 'SIGKILL');
-      closed.push(pid);
-    } catch {
-      continue;
-    }
-  }
-  return closed;
+  return killRecorded(tree, table);
 }
 
 process.on('exit', () => closeBrowserTrees());
