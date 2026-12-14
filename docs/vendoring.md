@@ -8,15 +8,14 @@
 
 | Field | Meaning |
 | --- | --- |
-| `source` | Kind: `release`, `git` or `npm` |
+| `source` | Kind: `git` or `npm` |
 | `file` | The main output file in `web/vendor/<row>/` |
 | `key` | The manifest key that records the main file: `{ name, sha256 }`, plus `bytes` when the row sets `bytes: true` |
 | `assets` | Optional extra files (`npm` rows), recorded in `manifest.assets` |
 
 Kinds:
 
-- `release` (birdman): downloads `asset` from the latest GitHub release of `repo` and passes it through `transform`. `BIRDMAN_RELEASE=<tag>` pins a tag; `BIRDMAN_CLIENT=<path>` uses a local file. The manifest records `source` and `release`.
-- `git` (floosie): bundles `entry` of an installed checkout named by the `env` variable (default `../<row>`) with esbuild. The manifest records `source`, `commit` and `builder`.
+- `git` (floosie, birdman): takes `entry` of the checkout named by the `env` variable (default `../<row>`) at its HEAD. Floosie is bundled with esbuild from an installed checkout and the manifest records `source`, `commit` and `builder`; a `verbatim` row (birdman, whose client is plain ESM that already runs in a page and a worker) is the committed blob byte for byte, so the manifest sha256 is the sha256 of `client/birdman.js` at `commit`, and the manifest records `source` and `commit`.
 - `npm` (engine-deps, sqlite): `npm ci` in a temporary copy of `scripts/engine-pin/`, then bundles `entry` for `packages`. The lockfile is the pin, and the manifest records `builder` and the locked `packages`.
 
 Manifest key order is `generator`, the kind's head, the `key` entry, `assets`, the kind's tail. Output is byte-identical to the previous per-row scripts.

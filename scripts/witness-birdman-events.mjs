@@ -52,7 +52,7 @@ try {
 
   const { info, watched, thebird, grant } = await MODES[mode].launch({ scope, extension, thebirdUrl, fixtureUrl: `${fixture}/a`, birdmanDir, desktopDir });
   Object.assign(results, { browser: info.browser, birdman: info.birdman });
-  results.vendoredClient = JSON.parse(readFileSync(join(root, 'web', 'vendor', 'birdman', 'manifest.json'), 'utf8')).release;
+  results.vendoredClient = JSON.parse(readFileSync(join(root, 'web', 'vendor', 'birdman', 'manifest.json'), 'utf8')).commit;
   results.thebirdIsEmbedded = mode === 'embedded';
 
   const { booted, typeAndWait } = shellOf(thebird);

@@ -14,30 +14,10 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const builder = { esbuild: ESBUILD_VERSION };
 
-const get = async (url, init = {}) => {
-  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(30000) });
-  if (!response.ok) throw new Error(`GET ${url} answered ${response.status}`);
-  return response;
-};
-
 const bundle = async (options) => {
   const esbuild = await loadEsbuild();
   const { outputFiles } = await esbuild.build({ bundle: true, format: 'esm', platform: 'browser', target: 'es2022', write: false, ...options });
   return Buffer.from(outputFiles[0].contents);
-};
-
-const WINDOW_SHIM = "const pageWindow = globalThis.window ?? { location: globalThis.location, addEventListener: globalThis.addEventListener.bind(globalThis), removeEventListener: globalThis.removeEventListener.bind(globalThis), postMessage: (message) => globalThis.postMessage(message) };";
-
-const toWorkerClient = (upstream) => {
-  const client = upstream
-    .replace("const CHANNEL = 'birdman';", `${WINDOW_SHIM}\nconst CHANNEL = 'birdman';`)
-    .replace(/#targetOrigin = window\.location\.origin === 'null' \? '\*' : window\.location\.origin;/, "#targetOrigin = pageWindow.location.origin === 'null' ? '*' : pageWindow.location.origin;")
-    .replace(/window\.addEventListener\(/g, 'pageWindow.addEventListener(')
-    .replace(/window\.postMessage\(/g, 'pageWindow.postMessage(')
-    .replace(/if \(event\.source !== window\) return;/, 'if (globalThis.window && event.source !== pageWindow) return;')
-    .replace(/window\.removeEventListener\(/g, 'pageWindow.removeEventListener(');
-  if (client.includes('window.')) throw new Error('the Birdman client still references window directly');
-  return client;
 };
 
 const lockedPackages = (names) => {
@@ -50,28 +30,17 @@ const lockedPackages = (names) => {
 };
 
 const KINDS = {
-  release: {
-    async produce(name, row) {
-      const local = process.env[row.local];
-      const tag = process.env[row.pin];
-      const release = local
-        ? null
-        : await (await get(`https://api.github.com/repos/${row.repo}/releases/${tag ? `tags/${tag}` : 'latest'}`, { headers: { accept: 'application/vnd.github+json' } })).json();
-      const asset = release?.assets.find((candidate) => candidate.name === row.asset);
-      if (release && !asset) throw new Error(`${name} ${release.tag_name} attaches no ${row.asset}`);
-      const text = local ? readFileSync(local, 'utf8') : await (await get(asset.browser_download_url)).text();
-      return { files: { [row.file]: row.transform(text) }, head: { source: local ?? asset.browser_download_url, release: release?.tag_name ?? null } };
-    },
-  },
   git: {
     forbidden: /from\s*["']node:|require\(["']node:/m,
     async produce(name, row) {
       const repo = process.env[row.env] ?? join(root, '..', name);
-      for (const needed of [row.entry, 'node_modules']) {
-        if (!existsSync(join(repo, needed))) throw new Error(`${name} has no ${needed} at ${repo}: set ${row.env} to an installed checkout of ${row.repo} main (npm ci)`);
+      for (const needed of row.verbatim ? [row.entry] : [row.entry, 'node_modules']) {
+        if (!existsSync(join(repo, needed))) throw new Error(`${name} has no ${needed} at ${repo}: set ${row.env} to ${row.verbatim ? 'a checkout' : 'an installed checkout (npm ci)'} of ${row.repo} main`);
       }
+      const git = (...args) => execFileSync('git', args, { cwd: repo, maxBuffer: 1 << 26 });
+      const commit = git('rev-parse', 'HEAD').toString().trim();
+      if (row.verbatim) return { files: { [row.file]: git('show', `${commit}:${row.entry}`) }, head: { source: row.repo, commit } };
       const contents = await bundle({ absWorkingDir: repo, entryPoints: [row.entry], sourcemap: false, minify: false });
-      const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
       return { files: { [row.file]: contents }, head: { source: row.repo, commit, builder } };
     },
   },
@@ -111,7 +80,7 @@ const KINDS = {
 };
 
 export const ROWS = {
-  birdman: { source: 'release', repo: 'AnEntrypoint/birdman', asset: 'birdman-client.js', file: 'client.js', key: 'client', local: 'BIRDMAN_CLIENT', pin: 'BIRDMAN_RELEASE', transform: toWorkerClient },
+  birdman: { source: 'git', repo: 'AnEntrypoint/birdman', env: 'BIRDMAN_REPO', entry: 'client/birdman.js', file: 'client.js', key: 'client', verbatim: true },
   floosie: { source: 'git', repo: 'AnEntrypoint/floosie', env: 'FLOOSIE_REPO', entry: 'src/browser.ts', file: 'browser.js', key: 'browser' },
   'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, resolve: true, packages: ['just-bash', 'readable-stream', 'pako'] },
   sqlite: {
