@@ -21,7 +21,20 @@
     "@freddie/freddie-shell-env",
     "@freddie/freddie-tool-bash",
     "@freddie/freddie-agent-loop",
-    "@freddie/freddie-agent-gm"
+    "@freddie/freddie-agent-gm",
+    "@thebird/freddie-storage",
+    "@thebird/freddie-session-persistence",
+    "@thebird/freddie-attachments",
+    "@thebird/freddie-model-catalog",
+    "@freddie/freddie-session-projection",
+    "@freddie/freddie-subagent",
+    "@freddie/freddie-session-query",
+    "@freddie/freddie-terminal",
+    "@freddie/freddie-user-questions",
+    "@freddie/freddie-host-directory-picker-browse",
+    "@thebird/freddie-tool-desktop",
+    "@freddie/freddie-workspace",
+    "@freddie/freddie-host-apiproxy"
   ],
   "runtimeModules": [
     "async-hooks",
@@ -35,12 +48,13 @@
     "path",
     "process",
     "runtime",
+    "timers-promises",
     "url",
     "util-types"
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 430574,
-    "sha256": "3dc8b1412e0b953014602be60c65ef369d1767c07346837a03ee09682f9dc217"
+    "bytes": 758809,
+    "sha256": "1156f7fec66629511c9cffe6e52bf16ee0ae8f492170aa872e394c482274e01c"
   }
 }

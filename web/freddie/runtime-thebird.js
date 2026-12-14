@@ -14,6 +14,55 @@ const unavailable = (module) => new Proxy({ constants: {} }, {
   },
 });
 
+let boundHost;
+export const bindRuntimeHost = (host) => {
+  boundHost = host;
+};
+
+const fsOp = (payload) => {
+  if (!boundHost) throw new Error('fs/promises is not available before the page host is bound');
+  return boundHost.fsOp(payload);
+};
+
+const enoent = (path, verb) => Object.assign(new Error(`ENOENT: no such file or directory, ${verb} '${path}'`), { code: 'ENOENT' });
+
+const statOf = async (path) => {
+  const info = await fsOp({ op: 'stat', path });
+  if (!info.exists) throw enoent(path, 'stat');
+  const directory = info.type === 'directory';
+  const link = info.type === 'symlink';
+  return {
+    size: info.size ?? 0,
+    mtimeMs: info.mtimeMs ?? 0,
+    isDirectory: () => directory,
+    isFile: () => info.type === 'file',
+    isSymbolicLink: () => link,
+  };
+};
+
+const fsPromises = {
+  stat: statOf,
+  lstat: statOf,
+  realpath: async (path) => {
+    const resolved = posix.resolve('/workspace', String(path));
+    await statOf(resolved);
+    return resolved;
+  },
+  mkdir: async (path, options) => {
+    await fsOp({ op: 'mkdir', path, recursive: options?.recursive === true });
+  },
+  opendir: async (path) => {
+    const listing = await fsOp({ op: 'list', path });
+    const entries = listing.entries.map((entry, at) => {
+      const directory = listing.kinds[at] === 'directory';
+      return { name: entry.replace(/\/$/, ''), isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false };
+    });
+    let at = 0;
+    return { read: async () => entries[at++] ?? null, close: async () => {} };
+  },
+  constants: {},
+};
+
 const createProcess = () => {
   const listeners = new Map();
   const write = (level) => ({ write: (text) => console[level](String(text).replace(/\n$/, '')), isTTY: false });
@@ -60,13 +109,17 @@ export const createThebirdRuntime = () => ({
   buffer: { Buffer, constants: { MAX_LENGTH: 2 ** 32, MAX_STRING_LENGTH: 2 ** 29 - 24 } },
   path: { ...posix, posix, win32: posix, toNamespacedPath: (path) => path },
   crypto,
-  os,
+  os: { ...os, homedir: () => '/workspace' },
   url: { fileURLToPath, pathToFileURL },
   utilTypes: { isPromise: (value) => value instanceof Promise },
   asyncHooks: { AsyncLocalStorage },
   module: { createRequire: () => unavailable('module').createRequire(), stripTypeScriptTypes: unavailable('module').stripTypeScriptTypes },
   fs: unavailable('fs'),
-  fsPromises: unavailable('fs/promises'),
+  fsPromises,
+  timersPromises: {
+    scheduler: { yield: () => new Promise((resolve) => setTimeout(resolve, 0)), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
+    setTimeout: (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value)),
+  },
   childProcess: unavailable('child_process'),
   process: createProcess(),
 });

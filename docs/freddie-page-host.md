@@ -14,12 +14,23 @@ The Freddie harness runs in the page, over thebird's own file system and shell. 
 
 `llm`, `session`, `agent`, `agent-default-model`, `credentials`, `tools`, `system-prompt`, `fs`, `fs-observation-policy`, `tool-fs`, `shell`, `shell-env`, `tool-bash`, `agent-loop`, `agent-gm`. Left out because they need Node: `subprocess-local`, the landlock sandbox, `attachment-local`, `tool-fs-search`, OpenTelemetry, `session-query-sqlite` and the chokidar watchers.
 
+## Serving the Freddie web UI (`start({ ui: true })`)
+
+With `ui: true` the host adds 13 entries to the roster, 28 in all (bundle 758,809 bytes minified; the 15-entry headless roster is 430,574): the page providers `PageStorage` (`storageDomain`, in memory), `PageSessionPersistence` (`PersistenceCoordinator` over an in-memory backend), `PageAttachments` (in memory) and `PageModelCatalog` (registers the one configured provider and model with `llm`, so the UI's model list and `routeServed` accept it; turns still run through agent-gm), the thebird-backed tool `PageDesktopTool` (`thebird_desktop`, over the `desktop` bridge: list, open, focus, close, notify), and Freddie's own `session-projection`, `subagent`, `session-query` (the base engine, no sqlite), `terminal`, `user-questions`, `directory-picker-browse`, `workspace` and `host-apiproxy` (`nativeOpen: false`). `runtime-thebird.js` gains `fs/promises` `stat`, `lstat`, `realpath`, `mkdir` and `opendir` over `fsOp` (workspace and the directory picker use them), `timers-promises` and `os.homedir() = /workspace`.
+
+The host returns `fetch(request)`, Freddie's own `toFetchHandler(apiProxy)`: the unary `/api/<method>` calls and the `/api/events.mux` and `/api/events.host` SSE streams are the Freddie wire, served in the page. `listenFreddieTunnel` (`web/freddie-page.js`, installed by `createFreddieBridge` when the page has a parent) answers `freddie-tunnel` postMessages from the parent: `request` becomes a `Request`, the response comes back as `head`, `chunk` (transferred bytes), `end` or `fail`, and `abort` cancels it. The page tells its parent `{ns: "freddie-tunnel", kind: "ready"}` once it listens. The UI side is web-xfce's `web/js/freddie-ui-transport.mjs`; the relay between the two frames is `web/js/freddie-tunnel.mjs` (see web-xfce docs/freddie-host.md).
+
 ## Limits
 
+- Sessions, workspaces and attachments last for the life of the page: the persistence, storage and attachment providers are in memory. A reload starts empty (the files the agent wrote stay: they are in thebird's file system).
+- The typert controllers (`dynamicCordisRunner`, terminal, job, settings and workspace-file controllers) are Node-side services the page does not run, so the matching calls answer 404 and those UI panels report an error; chat, workspaces, the directory picker and model selection work.
+- Only the primary Thebird page hosts the tunnel; a second host page would have its own sessions.
 - `AsyncLocalStorage` is a store held until the operation settles (`web/freddie/async-local-storage.js`); one agent turn at a time is correct, concurrent agents in one page can see each other's initiator.
 - A background shell command is refused; `timeoutMs` is `0` when the model sets none, which means no limit.
 - `@freddie/node-addon-landlock-run` is replaced by `web/freddie/stubs/landlock-run.js`, because `tool-bash` imports the sandbox vocabulary from the package index that also holds the Node provider.
 
 ## Check
+
+`test/freddie-ui-host.test.mjs` boots the `ui` roster and drives the web API over `fetch`: `host.describe`, `workspace.create`, `session.create`, `session.prompt`, and the `events.mux` stream, with a scripted `write` and `thebird_desktop` call.
 
 `test/freddie-host.test.mjs` boots the bundle under Node against `test/support/stub-openai.mjs` and a temporary directory standing in for the workspace, and asserts a `write` and a `bash` tool call through the providers.

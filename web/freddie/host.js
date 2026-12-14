@@ -3,13 +3,16 @@ import Loader from '@freddie/cordis-plugin-loader';
 import { SessionId } from '@freddie/freddie-session';
 import { createUserMessage } from '@freddie/freddie-llm';
 import { installModelSelection } from '@freddie/freddie-agent';
-import { pageRoster } from './roster.js';
+import { toFetchHandler } from '@freddie/freddie-host-apiproxy';
+import { pageRoster, uiRoster } from './roster.js';
+import { bindRuntimeHost } from './runtime-thebird.js';
 
 const CREDENTIAL_REF = 'THEBIRD_GM_API_KEY';
 
-export const startFreddieHost = async ({ modules, host, gm }) => {
+export const startFreddieHost = async ({ modules, host, desktop, gm, ui = false }) => {
+  bindRuntimeHost(host);
   const ctx = new Context();
-  ctx.provide('thebirdHost', { ...host, credentials: (ref) => (ref === CREDENTIAL_REF ? gm().apiKey : undefined) });
+  ctx.provide('thebirdHost', { ...host, desktop, credentials: (ref) => (ref === CREDENTIAL_REF ? gm().apiKey : undefined) });
   await ctx.plugin(Loader);
   ctx.loader.internal = {
     import: async (name) => {
@@ -19,7 +22,7 @@ export const startFreddieHost = async ({ modules, host, gm }) => {
     },
   };
   const settings = gm();
-  const roster = pageRoster({ provider: settings.provider || 'page', baseUrl: settings.baseUrl, model: settings.model, protocol: settings.protocol, credentialRef: CREDENTIAL_REF });
+  const roster = (ui ? uiRoster : pageRoster)({ provider: settings.provider || 'page', baseUrl: settings.baseUrl, model: settings.model, protocol: settings.protocol, credentialRef: CREDENTIAL_REF });
   for (const entry of roster) await ctx.loader.create(entry);
   await ctx.loader.await();
   const failures = [...ctx.loader.entries()].filter((entry) => entry.fiber === undefined || entry.fiber.state !== 2);
@@ -50,5 +53,6 @@ export const startFreddieHost = async ({ modules, host, gm }) => {
     const answer = events.filter((event) => event.type === 'assistant/message').flatMap((event) => event.data.message.content).filter((block) => block.type === 'text').map((block) => block.text).join('');
     return { answer, events, reason: events.findLast((event) => event.type === 'turn/end')?.data.reason };
   };
-  return { ctx, prompt, dispose: () => ctx.fiber.dispose() };
+  const api = ui ? toFetchHandler(ctx.get('apiProxy')) : undefined;
+  return { ctx, prompt, fetch: api ? (input, init) => api.fetch(input, init) : undefined, dispose: () => ctx.fiber.dispose() };
 };

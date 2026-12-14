@@ -1,7 +1,12 @@
 export const PAGE_PLUGINS = {
-  '@thebird/freddie-credentials': 'PageCredentials',
-  '@thebird/freddie-fs': 'ThebirdFileSystem',
-  '@thebird/freddie-shell': 'ThebirdShell',
+  '@thebird/freddie-credentials': ['plugins.js', 'PageCredentials'],
+  '@thebird/freddie-fs': ['plugins.js', 'ThebirdFileSystem'],
+  '@thebird/freddie-shell': ['plugins.js', 'ThebirdShell'],
+  '@thebird/freddie-storage': ['plugins-ui.js', 'PageStorage'],
+  '@thebird/freddie-session-persistence': ['plugins-ui.js', 'PageSessionPersistence'],
+  '@thebird/freddie-attachments': ['plugins-ui.js', 'PageAttachments'],
+  '@thebird/freddie-model-catalog': ['plugins-ui.js', 'PageModelCatalog'],
+  '@thebird/freddie-tool-desktop': ['plugins-ui.js', 'PageDesktopTool'],
 };
 
 export const pageRoster = ({ provider, baseUrl, model, protocol = 'openai-chat-completions', credentialRef = 'THEBIRD_GM_API_KEY' }) => [
@@ -20,4 +25,21 @@ export const pageRoster = ({ provider, baseUrl, model, protocol = 'openai-chat-c
   { id: 'tool-bash', name: '@freddie/freddie-tool-bash' },
   { id: 'agent-loop', name: '@freddie/freddie-agent-loop', config: { agents: [] } },
   { id: 'agent-gm', name: '@freddie/freddie-agent-gm', config: { providers: [{ name: provider, baseUrl, protocol, models: [model], credentialRef }] } },
+];
+
+export const uiRoster = (options) => [
+  ...pageRoster(options),
+  { id: 'storage', name: '@thebird/freddie-storage' },
+  { id: 'session-persistence', name: '@thebird/freddie-session-persistence' },
+  { id: 'attachments', name: '@thebird/freddie-attachments' },
+  { id: 'model-catalog', name: '@thebird/freddie-model-catalog', config: { provider: options.provider, name: options.provider, models: [options.model] } },
+  { id: 'session-projection', name: '@freddie/freddie-session-projection' },
+  { id: 'subagent', name: '@freddie/freddie-subagent' },
+  { id: 'session-query', name: '@freddie/freddie-session-query' },
+  { id: 'terminal', name: '@freddie/freddie-terminal' },
+  { id: 'user-questions', name: '@freddie/freddie-user-questions' },
+  { id: 'directory-picker', name: '@freddie/freddie-host-directory-picker-browse' },
+  { id: 'tool-desktop', name: '@thebird/freddie-tool-desktop' },
+  { id: 'workspace', name: '@freddie/freddie-workspace' },
+  { id: 'api-gateway', name: '@freddie/freddie-host-apiproxy', config: { nativeOpen: false } },
 ];

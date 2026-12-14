@@ -66,7 +66,7 @@ const entrySource = (roster, pages) => {
   const rows = [];
   [...new Set(roster.map((entry) => entry.name))].forEach((name, at) => {
     const page = pages[name];
-    if (page) lines.push(`import * as plugin${at} from '${join(pageDir, 'plugins.js')}';`, `const module${at} = { default: plugin${at}.${page} };`);
+    if (page) lines.push(`import * as plugin${at} from '${join(pageDir, page[0])}';`, `const module${at} = { default: plugin${at}.${page[1]} };`);
     else lines.push(`import * as module${at} from '${name}';`);
     rows.push(`  '${name}': module${at},`);
   });
@@ -76,8 +76,8 @@ const entrySource = (roster, pages) => {
 
 export async function vendorFreddie() {
   if (!existsSync(join(freddieRepo, 'pnpm-workspace.yaml'))) throw new Error(`no freddie checkout at ${freddieRepo}: set FREDDIE_REPO`);
-  const { pageRoster, PAGE_PLUGINS } = await import(pathToFileURL(join(pageDir, 'roster.js')).href);
-  const roster = pageRoster({ provider: 'page', baseUrl: 'https://example.invalid', model: 'model' });
+  const { uiRoster, PAGE_PLUGINS } = await import(pathToFileURL(join(pageDir, 'roster.js')).href);
+  const roster = uiRoster({ provider: 'page', baseUrl: 'https://example.invalid', model: 'model' });
   const map = workspaces();
   const esbuild = await loadEsbuild();
   mkdirSync(out, { recursive: true });
