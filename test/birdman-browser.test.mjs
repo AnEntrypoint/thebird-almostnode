@@ -39,8 +39,8 @@ const memoryStorage = () => {
   return { getItem: (key) => (data.has(key) ? data.get(key) : null), setItem: (key, value) => data.set(key, value) };
 };
 
-const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = false, presence = true, inputs = true, idle = false } = {}) => {
-  const events = { mouse: [], text: [], activated: [], closed: [], created: [], navigated: [] };
+const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = false, presence = true, inputs = true, idle = false, hidden = false, foregroundable = true } = {}) => {
+  const events = { foregrounded: [], mouse: [], text: [], activated: [], closed: [], created: [], navigated: [] };
   const targets = [{ targetId: 'T1', type: 'page', title: 'Fake page', url: 'https://example.test/page' }];
   const forms = [];
   const elements = new Map();
@@ -60,7 +60,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
     return element;
   };
   const doc = {
-    title: 'Fake page', readyState: 'complete', activeElement: null,
+    title: 'Fake page', readyState: 'complete', visibilityState: hidden ? 'hidden' : 'visible', activeElement: null,
     body: { innerText: 'Visible body text', textContent: 'Visible body text', scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) },
     querySelector: (selector) => (selector === 'body' ? null : elements.get(selector) ?? null),
   };
@@ -110,7 +110,8 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
       case 'Page.enable': return ok({});
       case 'Page.navigate': events.navigated.push(params.url); navigateTo(params.url); return ok({ frameId: 'F' });
       case 'Page.captureScreenshot': return ok({ data: Buffer.from('png-bytes').toString('base64') });
-      case 'Input.dispatchMouseEvent': events.mouse.push(params.type); return ok({});
+      case 'Page.bringToFront': events.foregrounded.push(sessionId); if (foregroundable) doc.visibilityState = 'visible'; return ok({});
+      case 'Input.dispatchMouseEvent': if (doc.visibilityState === 'visible') events.mouse.push(params.type); return ok({});
       case 'Input.insertText': events.text.push(params.text); if (doc.activeElement) doc.activeElement.value = params.text; return ok({});
       case 'Runtime.evaluate': {
         try {
@@ -179,8 +180,9 @@ test('every Chrome operation runs as Birdman CDP calls and writes the screenshot
   assert.equal(two.reused, false);
   assert.equal((await browser.run({ action: 'read', target: 'T1' })).text, 'Visible body text');
   assert.equal((await browser.run({ action: 'evaluate', target: 'T1', expression: '1 + 2' })).value.text, '3');
-  assert.deepEqual(await browser.run({ action: 'click', target: 'T1', selector: '#go' }), { method: 'input' });
+  assert.deepEqual(await browser.run({ action: 'click', target: 'T1', selector: '#go' }), { method: 'input', activated: false });
   assert.deepEqual(fake.events.mouse, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+  assert.deepEqual(fake.events.foregrounded, []);
   assert.deepEqual(await browser.run({ action: 'type', target: 'T1', selector: '#name', text: 'hi' }), { method: 'input' });
   assert.deepEqual(fake.events.text, ['hi']);
   const shot = await browser.run({ action: 'screenshot', target: 'T1' });
@@ -268,10 +270,25 @@ test('on Firefox, where Input is missing, click and type use the page script and
   const fake = fakeBrowser({ product: 'Firefox/132.0', inputs: false });
   const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
   assert.equal((await browser.run({ action: 'status' })).backend, 'firefox-emulated');
-  assert.deepEqual(await browser.run({ action: 'click', target: 'T1', selector: '#go' }), { method: 'script' });
+  assert.deepEqual(await browser.run({ action: 'click', target: 'T1', selector: '#go' }), { method: 'script', activated: false });
   assert.equal(fake.elements.get('#go').clicks, 1);
   assert.deepEqual(await browser.run({ action: 'type', target: 'T1', selector: '#name', text: 'typed' }), { method: 'script' });
   assert.equal(fake.elements.get('#name').value, 'typed');
+});
+
+test('a click on a background tab brings it to the front first, so the page receives the mouse input', async () => {
+  const fake = fakeBrowser({ hidden: true });
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  assert.deepEqual(await browser.run({ action: 'click', target: 'T1', selector: '#go' }), { method: 'input', activated: true });
+  assert.deepEqual(fake.events.foregrounded, ['S:T1']);
+  assert.deepEqual(fake.events.mouse, ['mouseMoved', 'mousePressed', 'mouseReleased']);
+});
+
+test('a click on a background tab that cannot be shown fails instead of reporting an input the page never got', async () => {
+  const fake = fakeBrowser({ hidden: true, foregroundable: false });
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  await assert.rejects(browser.run({ action: 'click', target: 'T1', selector: '#go' }), /could not be brought to the front/);
+  assert.deepEqual(fake.events.mouse, []);
 });
 
 test('an element that is missing is reported, not clicked', async () => {
