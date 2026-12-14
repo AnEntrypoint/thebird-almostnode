@@ -2,6 +2,7 @@ const PAGE = {
   credentials: ['plugins.js', 'PageCredentials'],
   fs: ['plugins.js', 'ThebirdFileSystem'],
   shell: ['plugins.js', 'ThebirdShell'],
+  settings: ['plugins-ui.js', 'PageSettings'],
   storage: ['plugins-ui.js', 'PageStorage'],
   'session-persistence': ['plugins-ui.js', 'PageSessionPersistence'],
   attachments: ['plugins-ui.js', 'PageAttachments'],
@@ -28,7 +29,7 @@ const CONFIGS = {
 
 const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'tools', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'tool-bash', 'agent-loop', 'agent-gm'];
 
-const UI_IDS = ['storage', 'session-persistence', 'attachments', 'model-catalog', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'tool-desktop', 'workspace', 'api-gateway'];
+const UI_IDS = ['settings', 'storage', 'session-persistence', 'attachments', 'model-catalog', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'tool-desktop', 'workspace', 'api-gateway'];
 
 const roster = (ids) => (options) => ids.map((id) => ({ id, name: nameOf(id), ...(CONFIGS[id] ? { config: CONFIGS[id](options) } : {}) }));
 

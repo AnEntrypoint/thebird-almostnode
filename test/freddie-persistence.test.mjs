@@ -35,7 +35,7 @@ const boot = (store, stub, root) => start({
   ui: true,
 });
 
-test('sessions and workspaces written through the page store come back after a reboot, and a second store sees none', async () => {
+test('sessions, workspaces and settings written through the page store come back after a reboot, and a second store sees none', async () => {
   const stub = await startStubOpenAi({ respond: () => ({ usage: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 }, text: 'persisted reply' }) });
   const root = fakeDirectory();
   const dir = mkdtempSync(join(tmpdir(), 'freddie-persist-'));
@@ -58,6 +58,11 @@ test('sessions and workspaces written through the page store come back after a r
       seen += decoder.decode(value, { stream: true });
     }
     await reader.cancel();
+    const described = await call(first, 'settings.describe', {});
+    assert.equal(described.ok, true, JSON.stringify(described));
+    assert.equal(described.value.writable, true);
+    const updated = await call(first, 'settings.update', { ns: 'agent-loop', patch: { maxParallelToolCalls: 3 } });
+    assert.equal(updated.ok, true, JSON.stringify(updated));
   } finally {
     await first.dispose();
   }
@@ -71,6 +76,8 @@ test('sessions and workspaces written through the page store come back after a r
     assert.match(JSON.stringify(history.value), /persisted reply/);
     const workspaces = await call(second, 'workspace.list', {});
     assert.match(JSON.stringify(workspaces.value), /\/workspace/);
+    const described = await call(second, 'settings.describe', {});
+    assert.equal(described.value.namespaces.find((entry) => entry.ns === 'agent-loop').value.maxParallelToolCalls, 3);
   } finally {
     await second.dispose();
   }
@@ -78,6 +85,8 @@ test('sessions and workspaces written through the page store come back after a r
   try {
     const listed = await call(other, 'session.list', {});
     assert.equal(JSON.stringify(listed.value).includes(sessionId), false, 'a second sandbox store lists nothing of the first');
+    const described = await call(other, 'settings.describe', {});
+    assert.equal(described.value.namespaces.find((entry) => entry.ns === 'agent-loop').value.maxParallelToolCalls, 10);
   } finally {
     await other.dispose();
     await stub.close();

@@ -2,6 +2,7 @@ import { DomainFacility } from '@freddie/freddie-storage/src/facility.js';
 import { parse as parseUnit, serialize as serializeUnit } from '@freddie/freddie-storage/src/format.js';
 import { SessionPersistence, SessionPersistenceRevision, PersistenceCoordinator } from '@freddie/freddie-session-persistence';
 import { encodeSegment, eventLines, parseHeaderMeta, scanLog, toHeaderLine } from '@freddie/freddie-session-persistence-jsonl/src/format.js';
+import { SettingsProvider } from '@freddie/freddie-settings';
 import { AttachmentStore, AttachmentId } from '@freddie/freddie-attachment';
 import { Service } from '@freddie/cordis';
 import { LlmAdapter } from '@freddie/freddie-llm';
@@ -161,6 +162,26 @@ export class PageAttachments extends AttachmentStore {
     const found = await this.ctx.thebirdHost.store.read(`attachments/${ref.id}`);
     if (found === undefined) throw new Error(`attachment ${ref.id} is not stored in this page`);
     return { data: found.bytes, mediaType: ref.mediaType };
+  }
+}
+
+const SETTINGS = 'settings.json';
+
+export class PageSettings extends SettingsProvider {
+  static inject = ['thebirdHost'];
+
+  writable = true;
+  writes = Promise.resolve();
+
+  async load() {
+    const text = await this.ctx.thebirdHost.store.text(SETTINGS);
+    return text === undefined ? {} : JSON.parse(text);
+  }
+
+  persist(ns, section) {
+    const write = this.writes.then(async () => this.ctx.thebirdHost.store.write(SETTINGS, JSON.stringify({ ...(await this.load()), [ns]: section }, null, 2)));
+    this.writes = write.catch(() => {});
+    return write;
   }
 }
 

@@ -22,6 +22,7 @@
     "@freddie/freddie-tool-bash",
     "@freddie/freddie-agent-loop",
     "@freddie/freddie-agent-gm",
+    "@thebird/freddie-settings",
     "@thebird/freddie-storage",
     "@thebird/freddie-session-persistence",
     "@thebird/freddie-attachments",
@@ -54,7 +55,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 764140,
-    "sha256": "52b713cc547f6cf7d10357c267acbfd00cf700c8941a37d9875a949aebad6627"
+    "bytes": 764616,
+    "sha256": "2224dd69287b7c26e298f70f3831ff66a5bebbf39ec7fce16f786d24561790da"
   }
 }
