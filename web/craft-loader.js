@@ -20,7 +20,7 @@ const mimeOf = (path) => MIME[path.split('.').pop()] ?? 'application/octet-strea
 const sha256Hex = async (bytes) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 const brotliDecode = async (bytes) => {
-  await init(new URL('web/vendor/brotli/brotli_dec_wasm_bg.wasm', pageBase()));
+  await init({ module_or_path: new URL('web/vendor/brotli/brotli_dec_wasm_bg.wasm', pageBase()) });
   return decompress(bytes);
 };
 
