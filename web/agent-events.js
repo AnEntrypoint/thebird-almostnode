@@ -1,3 +1,5 @@
+import { defineSources } from 'gm-lib/browser-core';
+
 const OUTPUT_TAIL = 2000;
 const MAX_QUEUED = 200;
 const MAX_FILES_PER_FLUSH = 50;
@@ -37,21 +39,7 @@ const SOURCE_TABLE = {
   },
 };
 
-const definitionOf = (name, { about, extra, types, example }) => ({
-  name,
-  description: `${about} Each event has a type and a value.`,
-  fields: {
-    type: { type: 'string', description: `one of ${Object.keys(types).join(', ')}` },
-    value: { type: [...new Set(Object.values(types).map(([kind]) => kind))].join(' or '), description: Object.entries(types).map(([type, [, meaning]]) => `${type}: ${meaning}`).join('; ') },
-    ...Object.fromEntries(Object.entries(extra).map(([field, [kind, meaning]]) => [field, { type: kind, description: meaning }])),
-  },
-  example: `events_on({ source: "${name}", filter: ${JSON.stringify(example.filter)}, action: { type: "prompt", prompt: ${JSON.stringify(example.prompt)} } })`,
-});
-
-export const sourceDefinitions = (names = Object.keys(SOURCE_TABLE)) => names.map((name) => {
-  if (!Object.hasOwn(SOURCE_TABLE, name)) throw new TypeError(`unknown host event source "${name}"; known: ${Object.keys(SOURCE_TABLE).join(', ')}`);
-  return definitionOf(name, SOURCE_TABLE[name]);
-});
+export const sourceDefinitions = defineSources(SOURCE_TABLE).definitions;
 
 export const isWatchedPath = (path) => String(path).startsWith('/workspace/') && !UNWATCHED.test(path);
 
@@ -75,6 +63,13 @@ export const createAgentEvents = ({ onError = (error, source) => console.warn(`a
   let hub = null;
   const queued = [];
   const send = (source, event) => hub.emit(source, event).catch((error) => onError(error, source));
+  const sources = defineSources(SOURCE_TABLE, {
+    emit(source, event) {
+      if (hub) return void send(source, event);
+      queued.push([source, event]);
+      if (queued.length > MAX_QUEUED) queued.shift();
+    },
+  });
   return {
     get bound() {
       return hub !== null;
@@ -84,21 +79,10 @@ export const createAgentEvents = ({ onError = (error, source) => console.warn(`a
       for (const [source, event] of queued.splice(0)) send(source, event);
     },
     define(name, spec) {
-      if (Object.hasOwn(SOURCE_TABLE, name)) throw new TypeError(`host event source "${name}" is already defined`);
-      SOURCE_TABLE[name] = spec;
-      hub?.addSource(definitionOf(name, spec));
+      const definition = sources.define(name, spec);
+      hub?.addSource(definition);
     },
-    emit(source, type, value, extra = {}) {
-      if (!Object.hasOwn(SOURCE_TABLE, source)) throw new TypeError(`unknown host event source "${source}"`);
-      if (!Object.hasOwn(SOURCE_TABLE[source].types, type)) throw new TypeError(`host event source ${source} has no type "${type}"; types: ${Object.keys(SOURCE_TABLE[source].types).join(', ')}`);
-      const event = { type, value, ...extra };
-      if (hub) {
-        send(source, event);
-        return;
-      }
-      queued.push([source, event]);
-      if (queued.length > MAX_QUEUED) queued.shift();
-    },
+    emit: sources.fire,
   };
 };
 
