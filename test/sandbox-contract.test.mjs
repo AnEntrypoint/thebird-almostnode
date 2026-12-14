@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_SANDBOX, SANDBOX_PARAM, sandboxId, validSandboxId, workspaceMount } from '../web/shims/sandbox.js';
+import { DEFAULT_SANDBOX, SANDBOX_PARAM, freddieMount, sandboxId, validSandboxId, workspaceMount } from '../web/shims/sandbox.js';
 
 const desktopFile = resolve(process.env.WEB_XFCE_DIR ?? new URL('../../web-xfce', import.meta.url).pathname, 'web', 'js', 'sandbox.mjs');
 const desktop = existsSync(desktopFile) ? await import(pathToFileURL(desktopFile).href) : null;
@@ -27,6 +27,13 @@ test('both implementations name the workspace OPFS folder thebird-workspace--<id
     const expected = id === DEFAULT_SANDBOX ? 'thebird-workspace' : `thebird-workspace--${id}`;
     assert.equal(workspaceMount(id), expected, id);
     assert.equal(desktop.opfsName(id), expected, id);
+  }
+});
+
+test('web-xfce erases the Freddie folder thebird-freddie--<id> beside the workspace folder', { skip }, () => {
+  for (const id of VALID) {
+    assert.deepEqual(desktop.OPFS_BASES.map((base) => desktop.opfsName(id, base)), [workspaceMount(id), freddieMount(id)], id);
+    assert.equal(freddieMount(id), id === DEFAULT_SANDBOX ? 'thebird-freddie' : `thebird-freddie--${id}`, id);
   }
 });
 

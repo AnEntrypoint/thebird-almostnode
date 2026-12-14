@@ -1,7 +1,6 @@
 export const DEFAULT_SANDBOX = 'default';
 export const SANDBOX_PARAM = 'sandbox';
 const ID = /^[A-Za-z0-9-]{1,40}$/;
-const BASE_MOUNT = 'thebird-workspace';
 
 export const validSandboxId = (id) => typeof id === 'string' && ID.test(id);
 
@@ -12,7 +11,11 @@ export function sandboxId(search = globalThis.location?.search ?? '') {
   return id;
 }
 
-export const workspaceMount = (id = sandboxId()) => (id === DEFAULT_SANDBOX ? BASE_MOUNT : `${BASE_MOUNT}--${id}`);
+const mountOf = (base) => (id = sandboxId()) => (id === DEFAULT_SANDBOX ? base : `${base}--${id}`);
+
+export const workspaceMount = mountOf('thebird-workspace');
+
+export const freddieMount = mountOf('thebird-freddie');
 
 export function withSandbox(href, base, search = globalThis.location?.search ?? '') {
   const url = new URL(href, base);

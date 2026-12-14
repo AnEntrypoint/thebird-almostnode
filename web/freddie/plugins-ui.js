@@ -1,36 +1,52 @@
 import { DomainFacility } from '@freddie/freddie-storage/src/facility.js';
+import { parse as parseUnit, serialize as serializeUnit } from '@freddie/freddie-storage/src/format.js';
 import { SessionPersistence, SessionPersistenceRevision, PersistenceCoordinator } from '@freddie/freddie-session-persistence';
+import { encodeSegment, eventLines, parseHeaderMeta, scanLog, toHeaderLine } from '@freddie/freddie-session-persistence-jsonl/src/format.js';
 import { AttachmentStore, AttachmentId } from '@freddie/freddie-attachment';
 import { Service } from '@freddie/cordis';
 import { LlmAdapter } from '@freddie/freddie-llm';
 import { defineTool } from '@freddie/freddie-tools';
 
-const memoryUnit = () => {
-  const tables = {};
-  let global = null;
+const openUnit = async (store, descriptor) => {
+  const path = `storage/${encodeURIComponent(descriptor.name)}.json`;
+  const text = await store.text(path);
+  const state = text === undefined ? { version: descriptor.version, global: null, tables: new Map(descriptor.tables.map((table) => [table, new Map()])) } : parseUnit(text, descriptor);
+  let writes = Promise.resolve();
+  const publish = () => {
+    const write = writes.then(() => store.write(path, serializeUnit(descriptor.name, state)));
+    writes = write.catch(() => {});
+    return write;
+  };
+  const table = (name) => state.tables.get(name);
   return {
-    loadAll: async () => ({ tables: structuredClone(tables), global: structuredClone(global) }),
-    putRecord: async (table, key, value) => {
-      (tables[table] ??= {})[key] = structuredClone(value);
+    loadAll: async () => ({ tables: Object.fromEntries([...state.tables].map(([name, records]) => [name, Object.fromEntries(records)])), global: state.global }),
+    putRecord: async (name, key, value) => {
+      table(name).set(key, structuredClone(value));
+      await publish();
     },
-    deleteRecord: async (table, key) => {
-      delete (tables[table] ?? {})[key];
+    deleteRecord: async (name, key) => {
+      table(name).delete(key);
+      await publish();
     },
     setGlobal: async (value) => {
-      global = structuredClone(value);
+      state.global = structuredClone(value);
+      await publish();
     },
-    close: async () => {},
+    close: () => writes,
   };
 };
 
 export class PageStorage extends Service {
+  static inject = ['thebirdHost'];
+
   constructor(ctx) {
     super(ctx, 'storageDomain');
+    const { store } = ctx.thebirdHost;
     const units = new Map();
     const facility = new DomainFacility(ctx, {
       kv: {
         open: async (descriptor) => {
-          if (!units.has(descriptor.name)) units.set(descriptor.name, memoryUnit());
+          if (!units.has(descriptor.name)) units.set(descriptor.name, await openUnit(store, descriptor));
           return units.get(descriptor.name);
         },
       },
@@ -43,36 +59,22 @@ export class PageStorage extends Service {
   }
 }
 
-const memory = () => {
-  const map = new Map();
-  return {
-    map,
-    take: (key, signal) => {
-      signal?.throwIfAborted();
-      return map.get(key);
-    },
-    rows: (project, signal) => {
-      signal?.throwIfAborted();
-      return [...map.values()].map(project);
-    },
-  };
-};
+const SESSIONS = 'sessions';
+const HEADER_LIMIT = 64 * 1024;
 
-const revisionOf = (record) => SessionPersistenceRevision(`${record.events.length}`);
-const metaOf = (record) => structuredClone(record.meta);
-const stored = (record) => ({ meta: metaOf(record), events: structuredClone(record.events), revision: revisionOf(record) });
+const logOf = (id) => `${SESSIONS}/${encodeSegment(id)}.jsonl`;
 
 const COORDINATED = ['create', 'append', 'prepare', 'load', 'inspect', 'readFrom'];
 
 export class PageSessionPersistence extends SessionPersistence {
-  static inject = ['sessions'];
+  static inject = ['sessions', 'thebirdHost'];
 
-  name = 'page-memory';
-  records = memory();
+  name = 'page-opfs';
   coordinator;
 
   constructor(ctx, config = {}) {
     super(ctx);
+    this.store = ctx.thebirdHost.store;
     this.coordinator = new PersistenceCoordinator(ctx, this, {
       preparedSessionCacheSize: config.preparedSessionCacheSize ?? 8,
       writeBatchMaxDelayMs: config.writeBatchMaxDelayMs ?? 25,
@@ -80,66 +82,85 @@ export class PageSessionPersistence extends SessionPersistence {
     for (const verb of COORDINATED) this[verb] = (...args) => this.coordinator[verb](...args);
   }
 
-  locate(meta) {
-    return { kind: 'memory', id: meta.id };
+  locate() {
+    return undefined;
   }
 
   async loadStored(id, signal) {
-    const record = this.records.take(id, signal);
-    return record && stored(record);
-  }
-
-  async loadStoredFrom(id, fromSeq, signal) {
-    const found = await this.loadStored(id, signal);
-    return found && { ...found, events: found.events.filter((event) => event.seq >= fromSeq) };
+    signal?.throwIfAborted();
+    const found = await this.store.read(logOf(id));
+    if (!found) return undefined;
+    const { meta, events, committedBytes } = scanLog(found.bytes);
+    return {
+      meta,
+      events,
+      revision: SessionPersistenceRevision(found.revision),
+      ...committedBytes < found.bytes.byteLength ? { tornMarker: { truncateTo: committedBytes, recoveredEvents: [] } } : {},
+    };
   }
 
   async readStoredRevision(id, signal) {
-    const record = this.records.take(id, signal);
-    return record && revisionOf(record);
+    signal?.throwIfAborted();
+    const revision = await this.store.revision(logOf(id));
+    return revision && SessionPersistenceRevision(revision);
   }
 
-  async appendBatch(meta, events) {
-    const record = this.records.map.get(meta.id) ?? { meta: structuredClone(meta), events: [] };
-    record.events.push(...structuredClone(events));
-    this.records.map.set(meta.id, record);
+  async appendBatch(meta, events, isMaterialized) {
+    const body = `${eventLines(events, true)}\n`;
+    if (isMaterialized) await this.store.append(logOf(meta.id), body);
+    else await this.store.write(logOf(meta.id), `${JSON.stringify(toHeaderLine(meta))}\n${body}`);
   }
 
   async commitRepair(meta, tornMarker, closers) {
-    this.records.map.get(meta.id)?.events.push(...structuredClone([...(tornMarker?.recoveredEvents ?? []), ...closers]));
+    if (tornMarker !== undefined) await this.store.truncate(logOf(meta.id), tornMarker.truncateTo);
+    const repaired = [...(tornMarker?.recoveredEvents ?? []), ...closers];
+    if (repaired.length > 0) await this.appendBatch(meta, repaired, true);
+  }
+
+  async snapshots(signal) {
+    const found = [];
+    for (const name of await this.store.list(SESSIONS)) {
+      signal?.throwIfAborted();
+      const head = await this.store.read(`${SESSIONS}/${name}`, HEADER_LIMIT);
+      const line = new TextDecoder().decode(head.bytes).split('\n')[0];
+      found.push({ header: parseHeaderMeta(line), revision: SessionPersistenceRevision(head.revision) });
+    }
+    return found;
   }
 
   async list(signal) {
-    return this.records.rows(metaOf, signal);
+    return (await this.snapshots(signal)).map((snapshot) => snapshot.header);
   }
 
   listForeign(_root, signal) {
     return this.list(signal);
   }
 
-  async listSnapshots(signal) {
-    return this.records.rows((record) => ({ header: metaOf(record), revision: revisionOf(record) }), signal);
+  listSnapshots(signal) {
+    return this.snapshots(signal);
   }
 }
 
 const IMAGE_LIMITS = { maxImagesPerMessage: 4, maxMessageImageBytes: 8 * 1024 * 1024, mediaTypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] };
 
 export class PageAttachments extends AttachmentStore {
+  static inject = ['thebirdHost'];
+
   imageLimits = IMAGE_LIMITS;
-  images = memory();
 
   validateImage() {}
 
   async saveImage(input) {
     const id = AttachmentId(`att-${crypto.randomUUID()}`);
-    this.images.map.set(id, { data: input.data, mediaType: input.mediaType });
+    await this.ctx.thebirdHost.store.write(`attachments/${id}`, input.data);
     return { id, mediaType: input.mediaType, byteLength: input.data.byteLength };
   }
 
   async readImage(ref, signal) {
-    const found = this.images.take(ref.id, signal);
+    signal?.throwIfAborted();
+    const found = await this.ctx.thebirdHost.store.read(`attachments/${ref.id}`);
     if (found === undefined) throw new Error(`attachment ${ref.id} is not stored in this page`);
-    return found;
+    return { data: found.bytes, mediaType: ref.mediaType };
   }
 }
 

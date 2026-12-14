@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { posix, join } from 'node:path';
 import { createFsOps } from 'gm-lib';
 import { startStubOpenAi } from './support/stub-openai.mjs';
+import { fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
 
 const BASE = 'http://freddie.internal';
@@ -47,6 +48,7 @@ test('the page host serves the Freddie web API: a prompt sent over the fetch tun
     },
     host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
     gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` }),
+    store: fakeStore(),
     ui: true,
   });
   const abort = new AbortController();
