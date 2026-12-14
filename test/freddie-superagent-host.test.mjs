@@ -86,7 +86,7 @@ test('the page host composes a roster: the standard preset carries the page tool
     assert.equal((await call(freddie, 'session.prompt', { sessionId: plain.value.sessionId, content: [{ type: 'text', text: 'hello' }] })).ok, true);
     await settled(freddie.ctx.get('agents'), plain.value.sessionId);
     const plainView = requestView(stub.requests.find((request) => firstUserOf(request.body) === 'hello' && request.body.tools?.length));
-    assert.deepEqual(plainView.tools.sort(), ['bash', 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'read_image', 'send_message', 'subagent', 'write']);
+    assert.deepEqual(plainView.tools.sort(), ['bash', 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write']);
 
     const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
     assert.equal(root.ok, true, JSON.stringify(root));
