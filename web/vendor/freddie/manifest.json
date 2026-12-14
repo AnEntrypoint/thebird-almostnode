@@ -14,6 +14,7 @@
     "@thebird/freddie-credentials",
     "@freddie/freddie-tools",
     "@thebird/freddie-tool-thebird",
+    "@thebird/freddie-events",
     "@freddie/freddie-system-prompt",
     "@thebird/freddie-fs",
     "@freddie/freddie-fs-observation-policy",
@@ -65,7 +66,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1106547,
-    "sha256": "0f03c5fa4f8d15bb2bd52d67f621620fdb1afffeb2b160240e0c6a1dbd25a582"
+    "bytes": 1118896,
+    "sha256": "b7ff06ce0e30816f42a59e563bf93fb933579f81af19bf846e57bca7888201ab"
   }
 }

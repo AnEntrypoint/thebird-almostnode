@@ -8,6 +8,7 @@ const PAGE = {
   attachments: ['plugins-ui.js', 'PageAttachments'],
   'model-catalog': ['plugins-ui.js', 'PageModelCatalog'],
   'tool-thebird': ['plugins-tools.js', 'ThebirdTools'],
+  'events': ['plugins-events.js', 'ThebirdEvents'],
   connection: ['plugins-typert.js', 'PageConnection'],
   'typert-manifests': ['plugins-typert.js', 'PageTypertManifests'],
 };
@@ -29,7 +30,7 @@ const CONFIGS = {
   'api-gateway': () => ({ nativeOpen: false }),
 };
 
-const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'tools', 'tool-thebird', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'tool-bash', 'agent-loop', 'agent-gm'];
+const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'tools', 'tool-thebird', 'events', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'tool-bash', 'agent-loop', 'agent-gm'];
 
 const UI_IDS = ['settings', 'storage', 'session-persistence', 'attachments', 'model-catalog', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'workspace', 'api-gateway', 'typert', 'typert-gateway', 'connection', 'typert-manifests', 'commands', 'session-artifacts', 'plugin-inventory', 'workspace-files', 'cordis-host-runner'];
 
