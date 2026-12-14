@@ -111,4 +111,5 @@ export const thebirdRuntime = {
   fs: unavailable('fs'),
   childProcess: unavailable('child_process'),
   module: unavailable('module'),
+  vm: unavailable('vm'),
 };

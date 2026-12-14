@@ -35,7 +35,16 @@
     "@freddie/freddie-host-directory-picker-browse",
     "@thebird/freddie-tool-desktop",
     "@freddie/freddie-workspace",
-    "@freddie/freddie-host-apiproxy"
+    "@freddie/freddie-host-apiproxy",
+    "@freddie/freddie-typert-registry",
+    "@freddie/freddie-api-gateway",
+    "@thebird/freddie-connection",
+    "@thebird/freddie-typert-manifests",
+    "@freddie/freddie-commands",
+    "@freddie/freddie-session-artifacts",
+    "@freddie/freddie-host-plugin-inventory",
+    "@freddie/freddie-api-workspace-files",
+    "@freddie/freddie-cordis-host-runner"
   ],
   "runtimeModules": [
     "async-hooks",
@@ -51,11 +60,12 @@
     "runtime",
     "timers-promises",
     "url",
-    "util-types"
+    "util-types",
+    "vm"
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 764616,
-    "sha256": "2224dd69287b7c26e298f70f3831ff66a5bebbf39ec7fce16f786d24561790da"
+    "bytes": 1215726,
+    "sha256": "bff0bc95cc8e76db92352f8776bb83b09718d0ba2db0750955aca85b8b9f42d7"
   }
 }

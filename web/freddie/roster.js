@@ -8,9 +8,11 @@ const PAGE = {
   attachments: ['plugins-ui.js', 'PageAttachments'],
   'model-catalog': ['plugins-ui.js', 'PageModelCatalog'],
   'tool-desktop': ['plugins-ui.js', 'PageDesktopTool'],
+  connection: ['plugins-typert.js', 'PageConnection'],
+  'typert-manifests': ['plugins-typert.js', 'PageTypertManifests'],
 };
 
-const FREDDIE_NAMES = { 'directory-picker': 'host-directory-picker-browse', 'api-gateway': 'host-apiproxy' };
+const FREDDIE_NAMES = { 'directory-picker': 'host-directory-picker-browse', 'api-gateway': 'host-apiproxy', typert: 'typert-registry', 'typert-gateway': 'api-gateway', 'plugin-inventory': 'host-plugin-inventory', 'workspace-files': 'api-workspace-files' };
 
 const pageName = (id) => `@thebird/freddie-${id}`;
 
@@ -29,7 +31,7 @@ const CONFIGS = {
 
 const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'tools', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'tool-bash', 'agent-loop', 'agent-gm'];
 
-const UI_IDS = ['settings', 'storage', 'session-persistence', 'attachments', 'model-catalog', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'tool-desktop', 'workspace', 'api-gateway'];
+const UI_IDS = ['settings', 'storage', 'session-persistence', 'attachments', 'model-catalog', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'tool-desktop', 'workspace', 'api-gateway', 'typert', 'typert-gateway', 'connection', 'typert-manifests', 'commands', 'session-artifacts', 'plugin-inventory', 'workspace-files', 'cordis-host-runner'];
 
 const roster = (ids) => (options) => ids.map((id) => ({ id, name: nameOf(id), ...(CONFIGS[id] ? { config: CONFIGS[id](options) } : {}) }));
 

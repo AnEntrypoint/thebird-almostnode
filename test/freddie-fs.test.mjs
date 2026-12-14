@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { posix, join } from 'node:path';
@@ -49,6 +49,7 @@ test('the page file system guards writes and edits and keeps line endings, as th
     assert.equal(readFileSync(join(root, 'c.txt'), 'utf8'), 'l1\r\nL2\r\n');
     const listed = await page.listDir(await at('/workspace'));
     assert.deepEqual(listed.map((entry) => [entry.name, entry.type]), [['a.txt', 'file'], ['b.txt', 'file'], ['c.txt', 'file'], ['sub', 'directory']]);
+    assert.deepEqual(listed.map((entry) => entry.size), listed.map((entry) => (entry.type === 'file' ? statSync(join(root, entry.name)).size : undefined)));
     await assert.rejects(page.listDir(await at('a.txt')), { code: 'FS_NOT_DIRECTORY' });
     await assert.rejects(page.readText(await at('sub')), { code: 'FS_NOT_REGULAR_FILE' });
   } finally {

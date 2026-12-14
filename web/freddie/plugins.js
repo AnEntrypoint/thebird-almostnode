@@ -102,10 +102,11 @@ export class ThebirdFileSystem extends FileSystem {
   async listDir(target, signal) {
     await this.expect(target, 'list', 'directory', signal);
     const listing = await this.call('list', target.displayPath, { op: 'list', path: target.targetKey }, signal);
-    return entriesOf(listing).map(({ name, directory }) => {
+    return Promise.all(entriesOf(listing).map(async ({ name, directory }) => {
       const path = posix.join(target.displayPath, name);
-      return { name, type: directory ? 'directory' : 'file', target: { targetKey: path, displayPath: path } };
-    });
+      const size = directory ? undefined : (await this.info(path, signal))?.size;
+      return { name, type: directory ? 'directory' : 'file', target: { targetKey: path, displayPath: path }, ...(size === undefined ? {} : { size }) };
+    }));
   }
 
   put(target, content, signal) {

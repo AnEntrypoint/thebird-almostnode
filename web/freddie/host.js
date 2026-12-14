@@ -54,6 +54,6 @@ export const startFreddieHost = async ({ modules, host, desktop, gm, store, ui =
     const answer = events.filter((event) => event.type === 'assistant/message').flatMap((event) => event.data.message.content).filter((block) => block.type === 'text').map((block) => block.text).join('');
     return { answer, events, reason: events.findLast((event) => event.type === 'turn/end')?.data.reason };
   };
-  const api = ui ? toFetchHandler(ctx.get('apiProxy')) : undefined;
-  return { ctx, prompt, fetch: api ? (input, init) => api.fetch(input, init) : undefined, dispose: () => ctx.fiber.dispose() };
+  const api = ui ? ctx.get('connection').createSharedFetchHandler('/api', toFetchHandler(ctx.get('apiProxy'))) : undefined;
+  return { ctx, prompt, fetch: api ? (input, init) => api.fetch(input instanceof Request ? input : new Request(input, init)) : undefined, dispose: () => ctx.fiber.dispose() };
 };
