@@ -133,7 +133,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
 
   doc.body.append(toggle, panel);
   globalThis.THEBIRD_SETTINGS = {
-    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null }),
+    get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null, fallbackModels: globalThis.THEBIRD_GM?.fallbackModels ?? null }),
     save: (patch) => applyGm(patch),
   };
   return { panel, status };
