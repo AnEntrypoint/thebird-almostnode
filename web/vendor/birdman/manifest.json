@@ -1,9 +1,9 @@
 {
   "generator": "scripts/vendor-birdman.mjs",
   "source": "AnEntrypoint/birdman",
-  "commit": "3f4c4309700dbc7c51347e06af9745323543e149",
+  "commit": "82d693958617ba676f11ec266abc6a9396fcba2b",
   "client": {
     "name": "client.js",
-    "sha256": "06dddd787a45fc6660f074b62dc4b387c25c591256c5f0749bc86e72c0c099e6"
+    "sha256": "b1a8e14b8c7cc9c4a2de15d79021c8c3d87c747e6ae0d2f824eeceb8253c7cf8"
   }
 }
