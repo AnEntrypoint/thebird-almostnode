@@ -1,45 +1,37 @@
-export const PAGE_PLUGINS = {
-  '@thebird/freddie-credentials': ['plugins.js', 'PageCredentials'],
-  '@thebird/freddie-fs': ['plugins.js', 'ThebirdFileSystem'],
-  '@thebird/freddie-shell': ['plugins.js', 'ThebirdShell'],
-  '@thebird/freddie-storage': ['plugins-ui.js', 'PageStorage'],
-  '@thebird/freddie-session-persistence': ['plugins-ui.js', 'PageSessionPersistence'],
-  '@thebird/freddie-attachments': ['plugins-ui.js', 'PageAttachments'],
-  '@thebird/freddie-model-catalog': ['plugins-ui.js', 'PageModelCatalog'],
-  '@thebird/freddie-tool-desktop': ['plugins-ui.js', 'PageDesktopTool'],
+const PAGE = {
+  credentials: ['plugins.js', 'PageCredentials'],
+  fs: ['plugins.js', 'ThebirdFileSystem'],
+  shell: ['plugins.js', 'ThebirdShell'],
+  storage: ['plugins-ui.js', 'PageStorage'],
+  'session-persistence': ['plugins-ui.js', 'PageSessionPersistence'],
+  attachments: ['plugins-ui.js', 'PageAttachments'],
+  'model-catalog': ['plugins-ui.js', 'PageModelCatalog'],
+  'tool-desktop': ['plugins-ui.js', 'PageDesktopTool'],
 };
 
-export const pageRoster = ({ provider, baseUrl, model, protocol = 'openai-chat-completions', credentialRef = 'THEBIRD_GM_API_KEY' }) => [
-  { id: 'llm', name: '@freddie/freddie-llm' },
-  { id: 'session', name: '@freddie/freddie-session' },
-  { id: 'agent', name: '@freddie/freddie-agent' },
-  { id: 'agent-default-model', name: '@freddie/freddie-agent-default-model', config: { provider, model } },
-  { id: 'credentials', name: '@thebird/freddie-credentials' },
-  { id: 'tools', name: '@freddie/freddie-tools' },
-  { id: 'system-prompt', name: '@freddie/freddie-system-prompt', config: { persona: 'You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.' } },
-  { id: 'fs', name: '@thebird/freddie-fs' },
-  { id: 'fs-observation-policy', name: '@freddie/freddie-fs-observation-policy' },
-  { id: 'tool-fs', name: '@freddie/freddie-tool-fs' },
-  { id: 'shell', name: '@thebird/freddie-shell' },
-  { id: 'shell-env', name: '@freddie/freddie-shell-env' },
-  { id: 'tool-bash', name: '@freddie/freddie-tool-bash' },
-  { id: 'agent-loop', name: '@freddie/freddie-agent-loop', config: { agents: [] } },
-  { id: 'agent-gm', name: '@freddie/freddie-agent-gm', config: { providers: [{ name: provider, baseUrl, protocol, models: [model], credentialRef }] } },
-];
+const FREDDIE_NAMES = { 'directory-picker': 'host-directory-picker-browse', 'api-gateway': 'host-apiproxy' };
 
-export const uiRoster = (options) => [
-  ...pageRoster(options),
-  { id: 'storage', name: '@thebird/freddie-storage' },
-  { id: 'session-persistence', name: '@thebird/freddie-session-persistence' },
-  { id: 'attachments', name: '@thebird/freddie-attachments' },
-  { id: 'model-catalog', name: '@thebird/freddie-model-catalog', config: { provider: options.provider, name: options.provider, models: [options.model] } },
-  { id: 'session-projection', name: '@freddie/freddie-session-projection' },
-  { id: 'subagent', name: '@freddie/freddie-subagent' },
-  { id: 'session-query', name: '@freddie/freddie-session-query' },
-  { id: 'terminal', name: '@freddie/freddie-terminal' },
-  { id: 'user-questions', name: '@freddie/freddie-user-questions' },
-  { id: 'directory-picker', name: '@freddie/freddie-host-directory-picker-browse' },
-  { id: 'tool-desktop', name: '@thebird/freddie-tool-desktop' },
-  { id: 'workspace', name: '@freddie/freddie-workspace' },
-  { id: 'api-gateway', name: '@freddie/freddie-host-apiproxy', config: { nativeOpen: false } },
-];
+const pageName = (id) => `@thebird/freddie-${id}`;
+
+const nameOf = (id) => (id in PAGE ? pageName(id) : `@freddie/freddie-${FREDDIE_NAMES[id] ?? id}`);
+
+export const PAGE_PLUGINS = Object.fromEntries(Object.entries(PAGE).map(([id, module]) => [pageName(id), module]));
+
+const CONFIGS = {
+  'agent-default-model': ({ provider, model }) => ({ provider, model }),
+  'system-prompt': () => ({ persona: 'You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.' }),
+  'agent-loop': () => ({ agents: [] }),
+  'agent-gm': ({ provider, baseUrl, model, protocol = 'openai-chat-completions', credentialRef = 'THEBIRD_GM_API_KEY' }) => ({ providers: [{ name: provider, baseUrl, protocol, models: [model], credentialRef }] }),
+  'model-catalog': ({ provider, model }) => ({ provider, name: provider, models: [model] }),
+  'api-gateway': () => ({ nativeOpen: false }),
+};
+
+const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'tools', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'tool-bash', 'agent-loop', 'agent-gm'];
+
+const UI_IDS = ['storage', 'session-persistence', 'attachments', 'model-catalog', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'tool-desktop', 'workspace', 'api-gateway'];
+
+const roster = (ids) => (options) => ids.map((id) => ({ id, name: nameOf(id), ...(CONFIGS[id] ? { config: CONFIGS[id](options) } : {}) }));
+
+export const pageRoster = roster(PAGE_IDS);
+
+export const uiRoster = roster([...PAGE_IDS, ...UI_IDS]);

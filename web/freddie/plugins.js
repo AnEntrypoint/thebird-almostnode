@@ -1,11 +1,10 @@
-import { FileSystem, FsError } from '@freddie/freddie-fs';
+import { FileSystem, FsError, applyLiteralEdit, assertEditable, assertWritable, detectLineEndings, normalizeLineEndings, restoreLineEndings } from '@freddie/freddie-fs';
 import { ShellExecutor } from '@freddie/freddie-shell';
 import { CredentialProvider } from '@freddie/freddie-credentials';
 import { posix } from '../shims/path.js';
+import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
 
-const WORKSPACE = '/workspace';
 const MAX_TEXT_BYTES = 16 * 1024 * 1024;
-const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const CODES = [
   [/ENOENT|no such file/i, 'FS_NOT_FOUND'],
@@ -22,13 +21,13 @@ const translate = (error, verb, path) => {
   return new FsError(`cannot ${verb} "${path}": ${message}`, code, { cause: error });
 };
 
-const aborted = (signal) => {
-  if (signal?.aborted) throw new FsError('aborted', 'FS_ABORTED');
+const refuse = (code, message) => {
+  throw new FsError(message, code);
 };
 
-const typeOf = (info) => (info.type === 'file' || info.type === 'directory' || info.type === 'symlink' ? info.type : 'other');
-const versionOf = (info) => `${info.mtimeMs}:${info.size}`;
-const linesToLf = (text) => text.replace(/\r\n/g, '\n');
+const aborted = (signal) => signal?.aborted && refuse('FS_ABORTED', 'aborted');
+
+const KINDS = { file: ['not a regular file', 'FS_NOT_REGULAR_FILE'], directory: ['not a directory', 'FS_NOT_DIRECTORY'] };
 
 export class ThebirdFileSystem extends FileSystem {
   static inject = ['thebirdHost'];
@@ -63,7 +62,7 @@ export class ThebirdFileSystem extends FileSystem {
 
   async info(path, signal) {
     const stat = await this.call('stat', path, { op: 'stat', path }, signal);
-    return stat.exists ? { version: versionOf(stat), type: typeOf(stat), size: stat.size } : undefined;
+    return stat.exists ? { version: `${stat.mtimeMs}:${stat.size}`, type: typeOf(stat), size: stat.size } : undefined;
   }
 
   stat(target, signal) {
@@ -71,21 +70,21 @@ export class ThebirdFileSystem extends FileSystem {
   }
 
   lstat(path, opts, signal) {
-    if (path.trim().length === 0) throw new FsError('file_path must be a non-empty string', 'FS_NOT_FOUND');
+    if (path.trim().length === 0) refuse('FS_NOT_FOUND', 'file_path must be a non-empty string');
     return this.info(posix.resolve(opts?.cwd ?? WORKSPACE, path), signal);
   }
 
-  async regular(target, verb, signal) {
+  async expect(target, verb, type, signal) {
     const info = await this.info(target.targetKey, signal);
-    if (info === undefined) throw new FsError(`cannot ${verb} "${target.displayPath}": not found`, 'FS_NOT_FOUND');
-    if (info.type !== 'file') throw new FsError(`cannot ${verb} "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
+    if (info === undefined) refuse('FS_NOT_FOUND', `cannot ${verb} "${target.displayPath}": not found`);
+    if (info.type !== type) refuse(KINDS[type][1], `cannot ${verb} "${target.displayPath}": ${KINDS[type][0]}`);
     return info;
   }
 
   async readText(target, signal) {
-    await this.regular(target, 'read', signal);
+    await this.expect(target, 'read', 'file', signal);
     const result = await this.call('read', target.displayPath, { op: 'read', path: target.targetKey, maxBytes: MAX_TEXT_BYTES }, signal);
-    if (result.binary) throw new FsError(`cannot read "${target.displayPath}": binary file`, 'FS_NOT_TEXT');
+    if (result.binary) refuse('FS_NOT_TEXT', `cannot read "${target.displayPath}": binary file`);
     return result.text;
   }
 
@@ -94,54 +93,40 @@ export class ThebirdFileSystem extends FileSystem {
   }
 
   async readBytes(target, signal, maxBytes) {
-    const info = await this.regular(target, 'read', signal);
-    if (info.size > maxBytes) throw new FsError(`cannot read "${target.displayPath}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`, 'FS_TOO_LARGE');
+    const info = await this.expect(target, 'read', 'file', signal);
+    if (info.size > maxBytes) refuse('FS_TOO_LARGE', `cannot read "${target.displayPath}": ${info.size} bytes exceeds the ${maxBytes}-byte limit`);
     const { base64 } = await this.call('read', target.displayPath, { op: 'readBase64', path: target.targetKey }, signal);
     return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
   }
 
   async listDir(target, signal) {
-    const info = await this.info(target.targetKey, signal);
-    if (info === undefined) throw new FsError(`cannot list "${target.displayPath}": not found`, 'FS_NOT_FOUND');
-    if (info.type !== 'directory') throw new FsError(`cannot list "${target.displayPath}": not a directory`, 'FS_NOT_DIRECTORY');
+    await this.expect(target, 'list', 'directory', signal);
     const listing = await this.call('list', target.displayPath, { op: 'list', path: target.targetKey }, signal);
-    return listing.entries.map((entry, at) => {
-      const name = entry.replace(/\/$/, '');
+    return entriesOf(listing).map(({ name, directory }) => {
       const path = posix.join(target.displayPath, name);
-      return { name, type: listing.kinds[at] === 'directory' ? 'directory' : 'file', target: { targetKey: path, displayPath: path } };
+      return { name, type: directory ? 'directory' : 'file', target: { targetKey: path, displayPath: path } };
     });
+  }
+
+  put(target, content, signal) {
+    return this.call('write', target.displayPath, { op: 'write', path: target.targetKey, content }, signal);
   }
 
   async writeText(target, content, expected, signal) {
     const existing = await this.info(target.targetKey, signal);
-    if (existing && existing.type !== 'file') throw new FsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
-    if (expected?.kind === 'replaceIfVersion') {
-      if (!existing) throw new FsError(`cannot write "${target.displayPath}": file no longer exists`, 'FS_STALE_VERSION');
-      if (existing.version !== expected.version) throw new FsError(`cannot write "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION');
-    } else if (expected?.kind === 'createIfAbsent' && existing) {
-      throw new FsError(`cannot overwrite existing "${target.displayPath}" without reading it first`, 'FS_NOT_OBSERVED');
-    }
-    const before = existing ? linesToLf(await this.readText(target, signal).catch(() => '')) : null;
-    await this.call('write', target.displayPath, { op: 'write', path: target.targetKey, content }, signal);
+    assertWritable(existing, expected, target.displayPath);
+    const before = existing ? normalizeLineEndings(await this.readText(target, signal).catch(() => '')) : null;
+    await this.put(target, content, signal);
     const after = await this.info(target.targetKey, signal);
-    return { operation: existing ? 'update' : 'create', version: after.version, before, after: linesToLf(content) };
+    return { operation: existing ? 'update' : 'create', version: after.version, before, after: normalizeLineEndings(content) };
   }
 
   async editText(target, edit, expected, signal) {
-    const existing = await this.info(target.targetKey, signal);
-    if (!existing) throw new FsError(`cannot edit "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION');
-    if (existing.type !== 'file') throw new FsError(`cannot edit "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE');
-    if (expected && existing.version !== expected.version) throw new FsError(`cannot edit "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION');
+    assertEditable(await this.info(target.targetKey, signal), expected, target.displayPath);
     const raw = await this.readText(target, signal);
-    const crlf = raw.includes('\r\n');
-    const original = linesToLf(raw);
-    const needle = linesToLf(edit.oldString);
-    if (needle.length === 0) throw new FsError('old_string must be a non-empty string', 'FS_EDIT_NOT_FOUND');
-    const count = original.split(needle).length - 1;
-    if (count === 0) throw new FsError(`old_string was not found in "${target.displayPath}"`, 'FS_EDIT_NOT_FOUND');
-    if (!edit.replaceAll && count > 1) throw new FsError(`old_string matched ${count} times in "${target.displayPath}"; provide a more specific old_string or set replace_all to true`, 'FS_AMBIGUOUS_EDIT');
-    const edited = original.split(needle).join(linesToLf(edit.newString));
-    await this.call('write', target.displayPath, { op: 'write', path: target.targetKey, content: crlf ? edited.replace(/\n/g, '\r\n') : edited }, signal);
+    const original = normalizeLineEndings(raw);
+    const edited = applyLiteralEdit(original, edit.oldString, edit.newString, edit.replaceAll, target.displayPath).content;
+    await this.put(target, restoreLineEndings(edited, detectLineEndings(raw)), signal);
     const after = await this.info(target.targetKey, signal);
     return { version: after.version, before: original, after: edited };
   }
@@ -158,10 +143,7 @@ export class ThebirdShell extends ShellExecutor {
       workdir: request.workdir ?? WORKSPACE,
       timeoutMs: request.timeoutMs ?? 0,
       stdoutMaxBytes: request.stdoutMaxBytes ?? 64_000,
-      ...(request.signal ? { signal: request.signal } : {}),
-      ...(request.stdin !== undefined ? { stdin: request.stdin } : {}),
-      ...(request.env !== undefined ? { env: request.env } : {}),
-      ...(request.freddieEnv !== undefined ? { freddieEnv: request.freddieEnv } : {}),
+      ...Object.fromEntries(['signal', 'stdin', 'env', 'freddieEnv'].filter((key) => request[key] !== undefined).map((key) => [key, request[key]])),
       sandboxPolicy: request.sandboxPolicy,
     };
   }
@@ -195,6 +177,10 @@ export class ThebirdShell extends ShellExecutor {
   }
 }
 
+const owned = async () => {
+  throw new Error('the page host owns its credentials');
+};
+
 export class PageCredentials extends CredentialProvider {
   static inject = ['thebirdHost'];
 
@@ -207,11 +193,6 @@ export class PageCredentials extends CredentialProvider {
     return { ref, set: (await this.resolve(ref)) !== undefined, source: 'page' };
   }
 
-  async set() {
-    throw new Error('the page host owns its credentials');
-  }
-
-  async unset() {
-    throw new Error('the page host owns its credentials');
-  }
+  set = owned;
+  unset = owned;
 }

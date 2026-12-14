@@ -43,13 +43,32 @@ export class PageStorage extends Service {
   }
 }
 
+const memory = () => {
+  const map = new Map();
+  return {
+    map,
+    take: (key, signal) => {
+      signal?.throwIfAborted();
+      return map.get(key);
+    },
+    rows: (project, signal) => {
+      signal?.throwIfAborted();
+      return [...map.values()].map(project);
+    },
+  };
+};
+
 const revisionOf = (record) => SessionPersistenceRevision(`${record.events.length}`);
+const metaOf = (record) => structuredClone(record.meta);
+const stored = (record) => ({ meta: metaOf(record), events: structuredClone(record.events), revision: revisionOf(record) });
+
+const COORDINATED = ['create', 'append', 'prepare', 'load', 'inspect', 'readFrom'];
 
 export class PageSessionPersistence extends SessionPersistence {
   static inject = ['sessions'];
 
   name = 'page-memory';
-  records = new Map();
+  records = memory();
   coordinator;
 
   constructor(ctx, config = {}) {
@@ -58,79 +77,48 @@ export class PageSessionPersistence extends SessionPersistence {
       preparedSessionCacheSize: config.preparedSessionCacheSize ?? 8,
       writeBatchMaxDelayMs: config.writeBatchMaxDelayMs ?? 25,
     });
+    for (const verb of COORDINATED) this[verb] = (...args) => this.coordinator[verb](...args);
   }
 
   locate(meta) {
     return { kind: 'memory', id: meta.id };
   }
 
-  create(meta) {
-    return this.coordinator.create(meta);
-  }
-
-  append(id, events) {
-    return this.coordinator.append(id, events);
-  }
-
-  prepare(id, signal) {
-    return this.coordinator.prepare(id, signal);
-  }
-
-  load(id) {
-    return this.coordinator.load(id);
-  }
-
-  inspect(id, signal) {
-    return this.coordinator.inspect(id, signal);
-  }
-
-  readFrom(id, fromSeq, signal) {
-    return this.coordinator.readFrom(id, fromSeq, signal);
-  }
-
   async loadStored(id, signal) {
-    signal?.throwIfAborted();
-    const record = this.records.get(id);
-    if (record === undefined) return undefined;
-    return { meta: structuredClone(record.meta), events: structuredClone(record.events), revision: revisionOf(record) };
+    const record = this.records.take(id, signal);
+    return record && stored(record);
   }
 
   async loadStoredFrom(id, fromSeq, signal) {
-    const stored = await this.loadStored(id, signal);
-    if (stored === undefined) return undefined;
-    return { ...stored, events: stored.events.filter((event) => event.seq >= fromSeq) };
+    const found = await this.loadStored(id, signal);
+    return found && { ...found, events: found.events.filter((event) => event.seq >= fromSeq) };
   }
 
   async readStoredRevision(id, signal) {
-    signal?.throwIfAborted();
-    const record = this.records.get(id);
-    return record === undefined ? undefined : revisionOf(record);
+    const record = this.records.take(id, signal);
+    return record && revisionOf(record);
   }
 
   async appendBatch(meta, events) {
-    const record = this.records.get(meta.id) ?? { meta: structuredClone(meta), events: [] };
+    const record = this.records.map.get(meta.id) ?? { meta: structuredClone(meta), events: [] };
     record.events.push(...structuredClone(events));
-    this.records.set(meta.id, record);
+    this.records.map.set(meta.id, record);
   }
 
   async commitRepair(meta, tornMarker, closers) {
-    const record = this.records.get(meta.id);
-    if (record === undefined) return;
-    record.events.push(...structuredClone([...(tornMarker?.recoveredEvents ?? []), ...closers]));
+    this.records.map.get(meta.id)?.events.push(...structuredClone([...(tornMarker?.recoveredEvents ?? []), ...closers]));
   }
 
   async list(signal) {
-    signal?.throwIfAborted();
-    return [...this.records.values()].map((record) => structuredClone(record.meta));
+    return this.records.rows(metaOf, signal);
   }
 
-  async listForeign(_root, signal) {
+  listForeign(_root, signal) {
     return this.list(signal);
   }
 
   async listSnapshots(signal) {
-    signal?.throwIfAborted();
-    return [...this.records.values()].map((record) => ({ header: structuredClone(record.meta), revision: revisionOf(record) }));
+    return this.records.rows((record) => ({ header: metaOf(record), revision: revisionOf(record) }), signal);
   }
 }
 
@@ -138,19 +126,18 @@ const IMAGE_LIMITS = { maxImagesPerMessage: 4, maxMessageImageBytes: 8 * 1024 * 
 
 export class PageAttachments extends AttachmentStore {
   imageLimits = IMAGE_LIMITS;
-  images = new Map();
+  images = memory();
 
   validateImage() {}
 
   async saveImage(input) {
     const id = AttachmentId(`att-${crypto.randomUUID()}`);
-    this.images.set(id, { data: input.data, mediaType: input.mediaType });
+    this.images.map.set(id, { data: input.data, mediaType: input.mediaType });
     return { id, mediaType: input.mediaType, byteLength: input.data.byteLength };
   }
 
   async readImage(ref, signal) {
-    signal?.throwIfAborted();
-    const found = this.images.get(ref.id);
+    const found = this.images.take(ref.id, signal);
     if (found === undefined) throw new Error(`attachment ${ref.id} is not stored in this page`);
     return found;
   }

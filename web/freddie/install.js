@@ -1,4 +1,4 @@
 import { installRuntime } from '@freddie/freddie-runtime/runtime';
-import { createThebirdRuntime } from './runtime-thebird.js';
+import { thebirdRuntime } from './runtime-thebird.js';
 
-installRuntime(createThebirdRuntime());
+installRuntime(thebirdRuntime);
