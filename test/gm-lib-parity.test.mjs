@@ -13,8 +13,8 @@ test('the page prompt is gm-lib\'s prompt with the audit discipline on, for the 
   assert.equal(prompt, systemPromptFor({ ...pageHostDefaults(), surface: 'all', auditor: true, environmentPrompt: `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}` }));
   assert.ok(prompt.includes(CAPABILITY_SHAPES));
   assert.match(prompt, /# Audit discipline/);
-  assert.equal(prompt.length, 21302);
-  assert.equal(hash(prompt), '3c385773a2cbc4dd');
+  assert.equal(prompt.length, 20555);
+  assert.equal(hash(prompt), '470a4b4f51a992fb');
   assert.notEqual(prompt, THEBIRD_GM_SYSTEM_PROMPT);
 });
 
@@ -23,7 +23,6 @@ test('the page offers the same tools in the same order, with the thebird tools b
   const names = createGmHostTools(host, thebirdGmTools(host)).map((tool) => tool.name);
   assert.deepEqual(names, [
     'read_file', 'glob_files', 'grep_files', 'edit_file', 'write_file', 'Bash', 'AskUserQuestion',
-    'thebird_pane', 'thebird_run', 'thebird_ports', 'thebird_layout', 'thebird_browser', 'thebird_craft', 'thebird_desktop',
-    'thebird_register', 'thebird_unregister', 'run_code',
+    'thebird_pane', 'thebird_run', 'thebird_layout', 'thebird_browser', 'thebird_craft', 'thebird_desktop', 'run_code',
   ]);
 });

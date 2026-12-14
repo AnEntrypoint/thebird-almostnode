@@ -154,9 +154,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return;
   const path = url.pathname.slice(scope.length);
   if (path.startsWith('__thebird/craft/native/')) return;
-  if (path === '__thebird' || path.startsWith('__thebird/') || path.startsWith('sites/')) {
-    const route = path.startsWith('__thebird') ? path.slice('__thebird/'.length) : path;
-    event.respondWith(serveThebird(event.request, route, scope === '/').then(isolated));
+  if (path === '__thebird' || path.startsWith('__thebird/')) {
+    event.respondWith(serveThebird(event.request, path.slice('__thebird/'.length), scope === '/').then(isolated));
     return;
   }
   if (path.startsWith('craft-live/')) {

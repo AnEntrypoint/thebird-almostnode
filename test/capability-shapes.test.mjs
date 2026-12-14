@@ -8,8 +8,6 @@ import { CAPABILITY_EXAMPLES, CAPABILITY_SHAPES } from '../web/capability-shapes
 import { thebirdGmTools } from '../web/gm-host-tools.js';
 import { pageSystemPrompt } from '../web/gm-host.js';
 
-const FEATURE_OPERATIONS = { register: ['id', 'spec'], update: ['id', 'patch'], remove: ['id'], list: [], clear: [] };
-
 test('every thebird tool example has only the fields its tool schema names, and the required ones', () => {
   const host = { localState: () => null };
   const tools = new Map(thebirdGmTools(host).map((tool) => [tool.name, tool]));
@@ -22,16 +20,6 @@ test('every thebird tool example has only the fields its tool schema names, and 
     for (const [name, spec] of Object.entries(schema.properties ?? {})) {
       if (spec.enum && name in input) assert.ok(spec.enum.includes(input[name]), tool + ' ' + name + ' must be one of ' + spec.enum.join(', '));
     }
-  }
-});
-
-test('every feature example is a feature command with a known operation and its fields', () => {
-  for (const { tool, input } of CAPABILITY_EXAMPLES.filter((example) => example.tool === 'feature')) {
-    assert.equal(input.version, 1);
-    const fields = FEATURE_OPERATIONS[input.op];
-    assert.ok(fields, 'unknown feature operation ' + input.op);
-    for (const field of fields) assert.ok(field in input, 'feature ' + input.op + ' needs ' + field);
-    if (input.op === 'register') assert.ok(Array.isArray(input.spec.body) && 'title' in input.spec);
   }
 });
 
@@ -58,5 +46,5 @@ test('the page prompt carries the capability shapes, and every tool it names is 
   for (const line of CAPABILITY_SHAPES.split('\n').filter((text) => text.startsWith('- '))) {
     assert.match(line, /Call: [a-z_]+\(/);
   }
-  assert.equal(CAPABILITY_EXAMPLES.length, 17);
+  assert.equal(CAPABILITY_EXAMPLES.length, 14);
 });

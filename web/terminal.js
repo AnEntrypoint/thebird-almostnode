@@ -23,15 +23,10 @@ import { createFreddieBridge } from './freddie-page.js';
 import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES } from 'gm-lib/browser';
-import './webserver-autostart.js';
 import { attachEventHub, createGmHost, pageSystemPrompt, startEventHub } from './gm-host.js';
 import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-events.js';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
-import './features.js';
-import { applyFeatureRequest, loadFeatureRequests } from './features-bridge.js';
-import './webserver-shell.js';
-import './craft-workspace.js';
 import { mountSettings, restoreGm } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
@@ -39,7 +34,7 @@ import { craftLoader } from './craft-loader.js';
 import { desktop } from './desktop-bridge.js';
 import { installEmbeddedBirdman } from './birdman-frame.js';
 import { rearmBirdmanEvents } from './birdman-browser.js';
-import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
+import { controlSession, forgetSession, setSessionServers, stopLocalServer } from './local-servers.js';
 import { withSandbox } from './shims/sandbox.js';
 restoreGm();
 mountSettings(document);
@@ -135,14 +130,10 @@ const mountSession = ({ box, primary, key }) => {
     globalThis.THEBIRD_GM_HOST = gmHost;
     globalThis.THEBIRD_FREDDIE = createFreddieBridge(gmHost);
     globalThis.THEBIRD_EVENT_HUB = eventHub;
-    globalThis.THEBIRD_WEBSERVERS = globalThis.THEBIRD_WEBSERVERS ?? null;
-    globalThis.THEBIRD_CRAFT = globalThis.THEBIRD_CRAFT ?? null;
     document.body.dataset.gmTools = 'wired';
     document.body.dataset.gmPrompt = 'normal-computer';
     document.body.dataset.gmRefusals = assertNoHostRefusal(pageSystemPrompt()).length ? 'present' : 'none';
     navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
-    globalThis.thebird_startBackground = (port, files, entry) => client.background({ port, files, entry });
-    client.serve({ feature: async (payload) => plainValue(await applyFeatureRequest(payload)) });
   }
 
   const pty = createPtyAdapter({
@@ -154,9 +145,8 @@ const mountSession = ({ box, primary, key }) => {
     },
   });
   if (primary) {
-    globalThis.thebird = { term, pty, text: screenText, features: globalThis.THEBIRD_FEATURES, applyFeatureRequest, loadFeatureRequests };
+    globalThis.thebird = { term, pty, text: screenText };
     startThebirdState({ term, current: observed.current });
-    globalThis.THEBIRD_FEATURE_READY = loadFeatureRequests();
   }
   client.serve({ output: (text) => pty.writeOutput(text) });
   client.ready.then(() => {
@@ -257,21 +247,11 @@ const mountSession = ({ box, primary, key }) => {
   return { term, fit, box, client, pty, screenText, engineBoot, inGm: () => takingOver, lastGm: () => lastGm, queued: (sessionId) => wakes.has(sessionId), resumeGm: (sessionId, text) => wakes.add(sessionId, text), runLine: (line) => pty.runLine(line) };
 };
 
-const plainValue = (value) => (value === undefined ? null : JSON.parse(JSON.stringify(value)));
-
 const primaryBox = document.getElementById('terminal');
 const primarySession = mountSession({ box: primaryBox, primary: true, key: 'primary' });
 const panelHost = startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
 for (const name of panelHost.lazy) tileLayout.provide('panel:' + name, () => panelHost.open(name));
 craftLoader.onOpen(() => tileLayout.act({ action: 'show', id: 'panel:craft' }));
-
-const featureBoot = (async () => {
-  const requestCount = await globalThis.THEBIRD_FEATURE_READY.catch((error) => {
-    document.body.dataset.featureError = String(error?.message ?? error).slice(0, 200);
-    return 0;
-  });
-  document.body.dataset.features = String(requestCount);
-})();
 
 const tabBar = document.createElement('nav');
 tabBar.id = 'tabs';
@@ -342,7 +322,7 @@ const addTab = (key = 'tab-' + Math.random().toString(36).slice(2, 10)) => {
   const box = document.createElement('div');
   box.className = 'term-box';
   box.id = 'terminal-' + (index + 1);
-  document.body.insertBefore(box, document.getElementById('features'));
+  document.body.append(box);
   attach(mountSession({ box, primary: false, key }), box, key);
   showTab(index);
   return index;
@@ -418,6 +398,10 @@ desktop.handle({
     }
   },
   close: async (id) => {
+    if (id.startsWith('port:')) {
+      if (!(await stopLocalServer(Number(id.slice(5))))) throw new Error('nothing listens on ' + id);
+      return;
+    }
     if (!id.startsWith('term:')) {
       tileLayout.act({ action: 'hide', id });
       return;
@@ -427,7 +411,7 @@ desktop.handle({
 });
 desktop.listen();
 installEmbeddedBirdman();
-Promise.all([featureBoot, primarySession.engineBoot]).then(() => {
+primarySession.engineBoot.then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';
   primarySession.term.focus();

@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, stat, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
-import { registerServer, serverFolder, readRegistry, writeRegistry } from './webserver-registry.js';
 
 export const CRAFT_CONFIG = '.thebird/craft-apps.json';
+export const craftFolder = (projectRoot, id) => join(projectRoot, '.thebird', 'craft', id);
 export const CRAFT_APPS = {
   gridcraft: {
     id: 'gridcraft', title: 'GridCraft', kind: 'sheet', extensions: ['.xlsx', '.xlsm', '.xls', '.csv', '.tsv', '.ods'],
@@ -52,8 +52,7 @@ export async function writeCraftConfig(projectRoot = process.cwd()) {
 export async function ensureCraftApps(projectRoot = process.cwd()) {
   const apps = await writeCraftConfig(projectRoot);
   for (const app of Object.values(apps)) {
-    await registerServer(projectRoot, app.id, { title: app.title, description: app.title + ' lazy native document adapter' });
-    const folder = serverFolder(projectRoot, app.id);
+    const folder = craftFolder(projectRoot, app.id);
     await mkdir(join(folder, 'documents'), { recursive: true });
     await mkdir(join(folder, 'public', 'previews'), { recursive: true });
     await writeFile(join(folder, 'craft.json'), JSON.stringify({ app: app.id, binary: app.binary, lazy: true }, null, 2) + '\n');
@@ -74,15 +73,15 @@ const run = (binary, args, cwd) => new Promise((ok) => {
 export async function createSamples(projectRoot = process.cwd()) {
   const apps = await ensureCraftApps(projectRoot);
   const made = {};
-  const grid = join(serverFolder(projectRoot, 'gridcraft'), 'documents');
+  const grid = join(craftFolder(projectRoot, 'gridcraft'), 'documents');
   const gridCsv = join(grid, 'sample.csv');
   await writeFile(gridCsv, 'name,score\nalpha,7\nbeta,11\n');
   made.gridcraft = gridCsv;
-  const word = join(serverFolder(projectRoot, 'wordcraft'), 'documents');
+  const word = join(craftFolder(projectRoot, 'wordcraft'), 'documents');
   const wordTxt = join(word, 'sample.txt');
   await writeFile(wordTxt, 'WordCraft sample document\nHello from thebird.\n');
   made.wordcraft = wordTxt;
-  const pdf = join(serverFolder(projectRoot, 'pdfcraft'), 'documents');
+  const pdf = join(craftFolder(projectRoot, 'pdfcraft'), 'documents');
   const pdfSource = join(pdf, 'sample.txt');
   await writeFile(pdfSource, 'PDFCraft sample document\nGenerated for thebird.\n');
   const converted = await run(apps.wordcraft.binary, ['convert', pdfSource, join(pdf, 'sample.pdf')], pdf);
@@ -105,7 +104,7 @@ export async function callCraft(projectRoot, appId, method, params = {}) {
   const apps = await readCraftConfig(projectRoot);
   const app = apps[appId];
   if (!app) throw new Error('unknown craft app ' + appId);
-  const folder = serverFolder(projectRoot, appId);
+  const folder = craftFolder(projectRoot, appId);
   const documents = join(folder, 'documents');
   const previews = join(folder, 'public', 'previews');
   const file = params.file ? resolve(documents, params.file.replace(/^.*[\\/]/, '')) : join(documents, await firstDocument(documents));
@@ -139,8 +138,7 @@ async function firstDocument(folder) {
 
 export async function craftStatus(projectRoot = process.cwd()) {
   const apps = await readCraftConfig(projectRoot);
-  const registry = await readRegistry(projectRoot);
-  return Object.values(apps).map((app) => ({ ...app, registered: registry.servers.some((entry) => entry.id === app.id), running: false, lazy: true }));
+  return Object.values(apps).map((app) => ({ ...app, running: false, lazy: true }));
 }
 
 export async function craftRuntime(projectRoot = process.cwd()) {

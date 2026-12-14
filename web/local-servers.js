@@ -1,4 +1,6 @@
 import { agentEvents } from './agent-events.js';
+import { desktop } from './desktop-bridge.js';
+import { endpoint } from './thebird-base.js';
 
 let provider = null;
 const listeners = new Set();
@@ -16,28 +18,38 @@ export const requestLocalServer = (port, request) => {
   return provider.request(port, request);
 };
 
-export const localServers = () => [...bySession].flatMap(([key, ports]) => ports.map((port) => ({ key, port })));
+const localPorts = () => [...new Set([...bySession.values()].flat())];
+
+const tellDesktop = () => desktop.syncKind('port', new Map(localPorts().map((port) => ['port:' + port, { kind: 'webserver', title: 'localhost:' + port, url: endpoint('port/' + port + '/') }])));
 
 const SERVER_CHANGES = [['listen', (before, after) => after.filter((port) => !before.includes(port))], ['close', (before, after) => before.filter((port) => !after.includes(port))]];
 
 export const setSessionServers = (key, ports) => {
   const before = bySession.get(key) ?? [];
   bySession.set(key, ports);
-  for (const [type, changed] of SERVER_CHANGES) for (const port of changed(before, ports)) agentEvents.emit('servers', type, port, { tab: key });
-  notifyLocalServers();
+  for (const [type, changed] of SERVER_CHANGES) {
+    for (const port of changed(before, ports)) {
+      agentEvents.emit('servers', type, port, { tab: key });
+      if (type === 'listen') desktop.notify({ title: 'server listening', body: 'localhost:' + port });
+    }
+  }
+  tellDesktop();
 };
 
 export const forgetSession = (key) => {
   bySession.delete(key);
   controls.delete(key);
-  notifyLocalServers();
+  tellDesktop();
 };
 
 export const controlSession = (key, control) => {
   controls.set(key, control);
 };
 
-export const stopLocalServer = async (key, port) => (await controls.get(key)?.stop(port)) === true;
+export const stopLocalServer = async (port) => {
+  const [key] = [...bySession].find(([, ports]) => ports.includes(port)) ?? [];
+  return (await controls.get(key)?.stop(port)) === true;
+};
 
 export const subscribeLocalServers = (fn) => {
   listeners.add(fn);

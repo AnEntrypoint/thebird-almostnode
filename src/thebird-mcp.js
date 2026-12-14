@@ -26,8 +26,8 @@ const readBody = (req) => new Promise((resolve) => {
   req.on('error', () => resolve({ tooLarge: false, text: '' }));
 });
 
-export function createThebirdMcp({ supervisor, now = () => Date.now(), staleMs = 5000 } = {}) {
-  const hub = thebirdHub({ ports: async () => (supervisor ? supervisor.status() : []), now, staleMs });
+export function createThebirdMcp({ now = () => Date.now(), staleMs = 5000 } = {}) {
+  const hub = thebirdHub({ now, staleMs });
 
   const rpc = async (req, res) => {
     const { tooLarge, text } = await readBody(req);

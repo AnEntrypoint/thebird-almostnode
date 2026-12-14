@@ -1,9 +1,7 @@
 import { Buffer } from './shims/buffer.js';
 import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, writeFileSync } from './shims/fs.js';
 import { createShell } from './bash-shell.js';
-import { publishWebserver } from './publish-webserver.js';
 import { baseHref } from './thebird-base.js';
-import { startBackgroundServer } from './node-server.js';
 import { createFsOps, posix } from 'gm-lib';
 import * as shimFs from './shims/fs.js';
 import { page } from './page-link.js';
@@ -20,7 +18,6 @@ const seedWorkspace = (origin) => {
   mkdirSync(WORKSPACE, { recursive: true });
   writeFileSync(`${WORKSPACE}/package.json`, `${JSON.stringify(WORKSPACE_PACKAGE, null, 2)}\n`);
 };
-globalThis.THEBIRD_FEATURE_TRANSPORT = (payload) => page.feature(payload);
 const windowFromUrl = (search) => {
   const ms = Number(new URLSearchParams(search).get('commandTimeoutMs'));
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
@@ -87,14 +84,12 @@ try {
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => shell.resize({ cols, rows }),
     bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
-    background: (options) => startBackgroundServer(shell.engine, options),
     fsOp: flushed(fsOp),
     runCode(payload) {
       const { signal } = this;
       return flushed(runCodeOnEngine)({ ...payload, vfs: shell.engine.vfs, call: (name, args) => page.verb(payload.id, name, args), signal });
     },
     hasServer: (port) => shell.engine.servers().includes(port),
-    publish: publishWebserver,
   });
   Object.assign(page.table, { stopServer: (port) => shell.engine.stop(port) });
   subscribeLocalServers(() => page.post.servers(shell.engine.servers()));

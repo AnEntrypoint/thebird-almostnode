@@ -25,12 +25,6 @@ const SOURCE_TABLE = {
     types: { listen: ['number', 'the port'], close: ['number', 'the port'] },
     example: { type: 'listen', filter: { type: 'listen' }, prompt: 'a server started; open it and check it answers' },
   },
-  features: {
-    about: 'A feature card on the page was registered, updated or removed.',
-    extra: {},
-    types: { register: ['string', 'the feature id'], update: ['string', 'the feature id'], remove: ['string', 'the feature id'], clear: ['string', 'empty'] },
-    example: { type: 'update', filter: { type: 'update', value: 'build-status' }, prompt: 'the build card changed; read it' },
-  },
   craft: {
     about: 'A craft app finished loading, has a newer build waiting, or failed to load.',
     extra: { version: ['string', 'the running build (loaded) or the waiting build (newer-build)'], detail: ['string', 'what happened (newer-build, failed)'] },

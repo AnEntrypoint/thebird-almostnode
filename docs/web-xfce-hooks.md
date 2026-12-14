@@ -6,8 +6,7 @@ The page posts messages to its embedding window (parent or opener, and a Broadca
 
 - `interface.registered` / `interface.updated` { interface }: an interface that can be a desktop window. `interface` = `{ id, kind, title, url?, html? }`.
   - `panel:<name>`, kind `panel`: a widget the agent wrote under /workspace/panels; `html` is a complete srcdoc to render in a sandboxed iframe (updated on every edit).
-  - `site:<id>`, kind `webserver`: a registered folder; `url` is `<site>/sites/<id>/` on the thebird origin.
-  - `port:<n>`, kind `webserver`: a server listening in the page; `url` is `<site>/__thebird/port/<n>/` (served by the Node relay only).
+  - `port:<n>`, kind `webserver`: a server listening in any terminal tab, announced when it starts listening and removed when it stops, with nothing to register; `url` is `<site>/__thebird/port/<n>/` (the service worker serves it from the page that holds the server; the Node relay proxies real local ports there).
   - `craft:<app>`, kind `craft`: a craft app opened through the loader; `url` is the running build under `craft-live/`.
   - `term:<key>`, kind `terminal`.
 - `interface.removed` { id }.
@@ -19,7 +18,7 @@ The page posts messages to its embedding window (parent or opener, and a Broadca
 Post `{ thebirdDesktop: 1, replyTo, op, id?, ... }` to the page window; the reply is `{ thebirdDesktop: 1, type: 'reply', replyTo, ok, result | error }`. Only the parent and opener are accepted.
 
 - `op: 'list'` returns `{ interfaces }`.
-- `op: 'open', id` shows the tile (or switches to the terminal tab); `'focus'` shows it and activates its tab; `'close'` hides it. The last terminal cannot be closed (error reply).
+- `op: 'open', id` shows the tile (or switches to the terminal tab); `'focus'` shows it and activates its tab; `'close'` hides it, or stops the server of a `port:<n>` interface. The last terminal cannot be closed (error reply).
 - `op: 'notify', title, body, level` echoes a notification event.
 
 - `fs` { request: { op, path, ... } }: one file operation on the page's file system (`/workspace` and the rest of the tree), the same operations as the agent's file tools: write (content or base64), mkdir, remove, rename, copy, stat, readBase64, list. The change is flushed to OPFS (`thebird-workspace/` at the origin, or `thebird-workspace--<id>/` when the page was opened with `?sandbox=<id>`: 1 to 40 letters, digits or dashes, anything else fails the page loudly; the shell worker and the embedded terminal and panel pages carry the param) before the reply, so a desktop on the same origin that reads OPFS sees it at once.
