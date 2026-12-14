@@ -15,7 +15,7 @@ const PIN = /AnEntrypoint\/gm-lib(?:#|\/tar\.gz\/)([0-9a-f]{40})|"commit":\s*"([
 const git = (cwd, ...gitArgs) => execFileSync('git', gitArgs, { cwd, encoding: 'utf8' }).trim();
 const filesOf = {
   thebird: ['package.json', 'package-lock.json'].map((file) => join(here, file)),
-  freddie: ['packages/core/agent-gm/package.json', 'packages/llm/llm-gm/package.json', 'pnpm-lock.yaml'].map((file) => join(repos.freddie, file)),
+  freddie: [...git(repos.freddie, 'grep', '-l', 'gm-lib#', '--', '*package.json').split('\n').filter(Boolean), 'pnpm-lock.yaml', 'importmap.json'].map((file) => join(repos.freddie, file)),
   xfce: [join(repos.xfce, 'web/vendor/gm-events/manifest.json')],
 };
 
