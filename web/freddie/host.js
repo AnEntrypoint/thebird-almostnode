@@ -13,6 +13,7 @@ export const startFreddieHost = async ({ modules, host, desktop, gm, store, ui =
   if (ui && store === undefined) throw new Error('freddie page host: the web UI roster needs a store');
   bindRuntimeHost(host);
   const ctx = new Context();
+  ctx.provide('gmSessionHost', host);
   ctx.provide('thebirdHost', { ...host, desktop, store, credentials: (ref) => (ref === CREDENTIAL_REF ? gm().apiKey : undefined) });
   await ctx.plugin(Loader);
   ctx.loader.internal = {
