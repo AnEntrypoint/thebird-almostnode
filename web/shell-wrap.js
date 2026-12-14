@@ -36,6 +36,16 @@ export const abortGate = (current) => (name, execute) => async (args, ctx) => {
   return STOPPED;
 };
 
+const WRITES = ['writeFile', 'appendFile', 'mkdir', 'rm', 'cp', 'mv', 'chmod', 'symlink', 'link', 'utimes'];
+
+export const writeGate = (adapter, stopped) => {
+  for (const name of WRITES) {
+    const write = adapter[name].bind(adapter);
+    adapter[name] = async (...args) => (stopped() ? undefined : write(...args));
+  }
+  return adapter;
+};
+
 const SELF_VERSIONED = new Set(['node', 'npm', 'npx', 'qjs', 'git', 'python3', 'pip', 'gm']);
 const VERSION_FLAGS = { rg: ['--version', '-V'] };
 

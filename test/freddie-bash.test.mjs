@@ -1,7 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startProviderServer } from 'gm-lib/testing';
+import { readFileSync } from 'node:fs';
 import { start } from '../web/vendor/freddie/host.js';
+
+globalThis.self ??= globalThis;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? { ok: true, text: async () => readFileSync(new URL(url), 'utf8') } : realFetch(url, ...rest));
+
+const { createShell } = await import('../web/bash-shell.js');
+const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
+const { SHELL_FACTS, ThebirdTools } = await import('../web/freddie/plugins-tools.js');
+
+mkdirSync('/workspace/sub', { recursive: true });
 
 const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
 
@@ -122,4 +133,77 @@ test('a timed-out bash call keeps the output the shell produced before it was ca
     await freddie.dispose();
     await stub.close();
   }
+});
+
+const shellHost = async () => {
+  const shell = await createShell();
+  const jobs = new Map();
+  return {
+    bash: (command) => shell.run(command),
+    cancelBash: () => shell.cancel(),
+    bashStart: async (command) => {
+      jobs.set(jobs.size + 1, shell.spawn(command));
+      return jobs.size;
+    },
+    bashWait: async (id) => jobs.get(id).done,
+    bashKill: async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      jobs.get(id).kill();
+    },
+  };
+};
+
+test('on the page shell variables carry over between bash calls and the working directory resets to the workdir', async () => {
+  const stub = await scripted([
+    { name: 'bash', args: { command: 'export FOO=1; PLAIN=2; cd /workspace/sub; pwd', description: 'set' } },
+    { name: 'bash', args: { command: 'echo "FOO=$FOO PLAIN=$PLAIN"; pwd', description: 'read' } },
+  ]);
+  const freddie = await bootWith(stub, await shellHost());
+  try {
+    assert.deepEqual(resultTexts(await freddie.prompt('go')), ['/workspace/sub\n', 'FOO=1 PLAIN=2\n/workspace\n']);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('job_kill on a background bash job stops its detached subshell, which never writes its file', async () => {
+  const stub = await scripted([
+    { name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >sub4.txt) &\nsleep 60', description: 'detach', run_in_background: true } },
+    { name: 'job_kill', args: { job_id: 'bash-1' } },
+    { name: 'job_output', args: { job_id: 'bash-1', wait: true } },
+  ]);
+  const freddie = await bootWith(stub, await shellHost());
+  try {
+    const texts = resultTexts(await freddie.prompt('go'));
+    assert.match(texts[2], /\[status: killed/);
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    assert.equal(existsSync('/workspace/sub4.txt'), false);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a timed-out bash call stops the background subshell it started', async () => {
+  const stub = await scripted([{ name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >timed.txt) &\nsleep 60', description: 'detach', timeoutMs: 400 } }]);
+  const freddie = await bootWith(stub, await shellHost());
+  try {
+    assert.match(resultTexts(await freddie.prompt('go'))[0], /\[timed out after 400ms\]/);
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    assert.equal(existsSync('/workspace/timed.txt'), false);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('ThebirdTools tells the model this host\'s shell semantics in the thebird:shell prompt section', () => {
+  const sections = [];
+  new ThebirdTools({ tools: { register: () => {} }, thebirdHost: { tools: [] }, systemPrompt: { section: (section) => sections.push(section) } });
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].name, 'thebird:shell');
+  assert.equal(sections[0].text(), SHELL_FACTS);
+  assert.match(SHELL_FACTS, /variables, exported or not, carry over/);
+  assert.match(SHELL_FACTS, /`cd` does not carry over/);
 });

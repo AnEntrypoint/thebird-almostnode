@@ -67,6 +67,10 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
   const location = { href: 'https://example.test/page' };
   globalThis.document = doc;
   globalThis.location = location;
+  const clickListeners = [];
+  delete globalThis.birdmanClicks;
+  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+  globalThis.addEventListener = (type, fn) => { if (type === 'click') clickListeners.push(fn); };
   input('#go');
   input('#name');
   const form = { listeners: [], addEventListener(type, fn) { this.listeners.push(fn); }, requestSubmit() { for (const fn of this.listeners) fn(); if (form.navigates) setTimeout(() => { location.href = 'https://example.test/submitted'; }, 20); } };
@@ -111,7 +115,12 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
       case 'Page.navigate': events.navigated.push(params.url); navigateTo(params.url); return ok({ frameId: 'F' });
       case 'Page.captureScreenshot': return ok({ data: Buffer.from('png-bytes').toString('base64') });
       case 'Page.bringToFront': events.foregrounded.push(sessionId); if (foregroundable) doc.visibilityState = 'visible'; return ok({});
-      case 'Input.dispatchMouseEvent': if (doc.visibilityState === 'visible') events.mouse.push(params.type); return ok({});
+      case 'Input.dispatchMouseEvent':
+        if (doc.visibilityState === 'visible') {
+          events.mouse.push(params.type);
+          if (params.type === 'mouseReleased') for (const fn of clickListeners) fn({ isTrusted: true });
+        }
+        return ok({});
       case 'Input.insertText': events.text.push(params.text); if (doc.activeElement) doc.activeElement.value = params.text; return ok({});
       case 'Runtime.evaluate': {
         try {

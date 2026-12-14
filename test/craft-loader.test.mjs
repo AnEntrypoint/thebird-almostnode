@@ -265,3 +265,23 @@ test('native-tools on a site with no native host says that is expected, and name
   assert.match(answer.error, /expected on a static site/);
   assert.match(answer.error, /HTTP 404/);
 });
+
+test('open asks the control to recover a dead frame, and wait reports ready only from the control', async () => {
+  const s = site(); s.put('wordcraft', '1.0.0');
+  const loader = loaderFor(s, memoryCache());
+  const mounts = [];
+  const control = {
+    mount: async (app, url, options) => (mounts.push([app, url, options]), { url, ready: false, replaced: 'gridcraft' }),
+    ready: async () => ({ ready: false, error: 'wordcraft is loaded but its command channel does not answer yet' }),
+  };
+  const tool = loader.tool(control);
+  await loader.load('wordcraft');
+  const opened = JSON.parse(await tool.execute({ action: 'open', app: 'wordcraft' }));
+  assert.deepEqual(mounts, [['wordcraft', BASE + 'craft-live/wordcraft/1.0.0/index.html', { recover: true }]]);
+  assert.equal(opened.control.replaced, 'gridcraft');
+  const waited = JSON.parse(await tool.execute({ action: 'wait', app: 'wordcraft', seconds: 1 }));
+  assert.equal(waited.control.ready, false);
+  assert.match(waited.control.error, /does not answer/);
+  assert.equal(mounts.length, 2);
+  assert.equal(mounts[1][2], undefined);
+});

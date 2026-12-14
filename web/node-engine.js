@@ -6,7 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
-import { abortGate, catViews, createRun, versionProbe, wrapCommands } from './shell-wrap.js';
+import { abortGate, catViews, createRun, versionProbe, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -104,7 +104,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   ];
 
   const bash = new Bash({
-    fs: new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND]),
+    fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND]), () => run.aborted),
     cwd,
     env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
     customCommands: commands,
