@@ -40,6 +40,7 @@ import { desktop } from './desktop-bridge.js';
 import { installEmbeddedBirdman } from './birdman-frame.js';
 import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers } from './local-servers.js';
+import { withSandbox } from './shims/sandbox.js';
 restoreGm();
 mountSettings(document);
 
@@ -332,7 +333,7 @@ const attach = (session, box, key) => {
   button.dataset.tileHandle = box.dataset.tile;
   tabBar.insertBefore(button, newTab);
   tabs.push({ key, session, box, button, closed: false });
-  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent, url: new URL('?embed=term', document.baseURI).href });
+  desktop.register('term:' + key, { kind: 'terminal', title: button.firstChild.textContent, url: withSandbox('?embed=term', document.baseURI) });
   return index;
 };
 

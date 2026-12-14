@@ -1,4 +1,5 @@
 import { link } from './rpc.js';
+import { sandboxId, DEFAULT_SANDBOX, SANDBOX_PARAM } from './shims/sandbox.js';
 
 const CANCEL_GRACE_MS = 1500;
 
@@ -61,8 +62,16 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     grace = null;
   };
 
+  const workerUrl = () => {
+    const target = new URL(url, globalThis.location?.href);
+    if (commandTimeoutMs) target.searchParams.set('commandTimeoutMs', commandTimeoutMs);
+    const id = sandboxId();
+    if (id !== DEFAULT_SANDBOX) target.searchParams.set(SANDBOX_PARAM, id);
+    return commandTimeoutMs || id !== DEFAULT_SANDBOX ? target.href : url;
+  };
+
   const spawn = () => {
-    const worker = new Worker(commandTimeoutMs ? `${url}?commandTimeoutMs=${encodeURIComponent(commandTimeoutMs)}` : url, { type: 'module' });
+    const worker = new Worker(workerUrl(), { type: 'module' });
     const online = new Promise((ok) => {
       table.ready = (error) => {
         if (error) markFailed(new Error(error));

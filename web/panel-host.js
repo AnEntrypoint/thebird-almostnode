@@ -1,6 +1,7 @@
 import { runEvents } from './run-events.js';
 import { desktop } from './desktop-bridge.js';
 import { renderCraftPanel } from './craft-loader.js';
+import { withSandbox } from './shims/sandbox.js';
 export const PANEL_ROOT = '/workspace/panels';
 export const PANEL_INTERVAL_MS = 2000;
 
@@ -134,7 +135,7 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
       entry.section.hidden = false;
     }
     host.dataset.count = String(mounted.size);
-    desktop.syncKind('panel', new Map(Object.entries(panels).map(([name, files]) => ['panel:' + name, { kind: 'panel', title: name, html: buildSrcdoc(files), url: new URL('?embed=panel:' + name, doc.baseURI).href }])));
+    desktop.syncKind('panel', new Map(Object.entries(panels).map(([name, files]) => ['panel:' + name, { kind: 'panel', title: name, html: buildSrcdoc(files), url: withSandbox('?embed=panel:' + name, doc.baseURI) }])));
   };
 
   doc.defaultView?.addEventListener('message', ({ source, data }) => {
