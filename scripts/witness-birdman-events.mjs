@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path';
 import { MODES, createScope, fsText, pageModule, redact, requireFiles, root, serveOn, setProvider, shellOf, sleep, startProvider, startSite, waitUntil } from './witness-kit.mjs';
 import { createServer } from 'node:http';
+import { requestView } from 'gm-lib/testing';
 import { readFileSync } from 'node:fs';
 
 const mode = process.argv[2] ?? 'chrome';
@@ -28,11 +29,11 @@ const respond = (fixture) => (record) => {
   const afterTool = record.messages.at(-1).role === 'tool';
   if (lastUser.includes('reason="event:birdman"')) {
     if (afterTool) return { text: `tab event handled: ${record.messages.at(-1).text.match(/Fixture [A-Z]/)?.[0] ?? 'no title seen'}` };
-    return { toolCalls: [{ name: 'thebird_browser', args: { action: 'tabs' } }] };
+    return { tools: [{ name: 'thebird_browser', args: { action: 'tabs' } }] };
   }
   if (afterTool) return { text: 'watching the fixture tab' };
   return {
-    toolCalls: [
+    tools: [
       { name: 'thebird_browser', args: { action: 'attach', match: { url: `${fixture}/a` } } },
       { name: 'events_on', args: { source: 'birdman', filter: { type: 'title' }, action: { type: 'prompt', prompt: 'the watched tab changed title; list the tabs with thebird_browser and say what the title is now' } } },
     ],
@@ -66,7 +67,8 @@ try {
     };
     return true;
   })()`);
-  const followUps = () => stub.requests.filter((request) => request.messages.at(-1).role === 'user' && request.messages.at(-1).text.includes('reason="event:birdman"')).length;
+  const views = () => stub.requests.map((request) => requestView(request));
+  const followUps = () => views().filter((request) => request.messages.at(-1).role === 'user' && request.messages.at(-1).text.includes('reason="event:birdman"')).length;
 
   await booted();
   results.page = await thebird.evaluate(`({
@@ -88,13 +90,13 @@ try {
   results.subscription = (await thebird.evaluate('globalThis.THEBIRD_EVENT_HUB.bus.list()')).map(({ id, source, filter, action }) => ({ id, source, filter, action: action.type }));
 
   await hook();
-  const before = stub.requests.length;
+  const before = views().length;
   await watched.goto(`${fixture}/b`);
   results.watchedTabNowTitled = await watched.title();
-  await waitUntil('the woken turn', () => followUps() >= 1 && stub.requests.length >= before + 2);
+  await waitUntil('the woken turn', () => followUps() >= 1 && views().length >= before + 2);
   results.birdmanEventsTheHubReceived = await thebird.evaluate('globalThis.THEBIRD_SEEN');
-  const final = stub.requests.filter((request) => request.messages.at(-1).role === 'tool').at(-1);
-  results.followUpTheModelSaw = stub.requests.find((request) => request.messages.at(-1).text?.includes('reason="event:birdman"')).messages.at(-1).text;
+  const final = views().filter((request) => request.messages.at(-1).role === 'tool').at(-1);
+  results.followUpTheModelSaw = views().find((request) => request.messages.at(-1).text?.includes('reason="event:birdman"')).messages.at(-1).text;
   results.tabsToolResultInTheTurn = final.messages.at(-1).text.slice(0, 400);
   results.turnRanFromTheBirdmanEvent = /Fixture B/.test(final.messages.at(-1).text) && followUps() >= 1;
   await sleep(1000);
@@ -107,9 +109,9 @@ try {
   await hook();
   const reloaded = followUps();
   await watched.goto(`${fixture}/c`);
-  await waitUntil('the turn after the reload', () => followUps() >= reloaded + 1 && stub.requests.at(-1).messages.at(-1).role === 'tool');
+  await waitUntil('the turn after the reload', () => followUps() >= reloaded + 1 && views().at(-1).messages.at(-1).role === 'tool');
   results.afterReloadEventsTheHubReceived = await thebird.evaluate('globalThis.THEBIRD_SEEN');
-  results.afterReloadTabsToolResult = stub.requests.at(-1).messages.at(-1).text.slice(0, 400);
+  results.afterReloadTabsToolResult = views().at(-1).messages.at(-1).text.slice(0, 400);
   results.eventsAfterReloadFromRearming = /Fixture C/.test(results.afterReloadTabsToolResult) && results.afterReloadEventsTheHubReceived.some((event) => event.type === 'title' && event.value === 'Fixture C');
   await thebird.evaluate(`globalThis.THEBIRD_EVENT_HUB.bus.off(${JSON.stringify(results.subscription[0].id)})`);
   results.toolActions = await thebird.evaluate(`(async () => {

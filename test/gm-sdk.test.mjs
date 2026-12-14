@@ -4,12 +4,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGm, createNodeHost, defineTool } from '../sdk/gm/index.js';
-import { startStubOpenAi } from './support/stub-openai.mjs';
+import { requestView, startProviderServer } from 'gm-lib/testing';
 
 const withGm = async (respond, options, run) => {
   const root = mkdtempSync(join(tmpdir(), 'gm-sdk-'));
-  const stub = await startStubOpenAi({ respond });
-  const gm = await createGm({ host: createNodeHost({ root }), provider: { apiKey: 'k', model: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` }, ...options });
+  const stub = await startProviderServer(respond);
+  const gm = await createGm({ host: createNodeHost({ root }), provider: { apiKey: 'k', model: 'stub', baseUrl: stub.url }, ...options });
   try {
     return await run({ gm, root, stub });
   } finally {
@@ -20,7 +20,7 @@ const withGm = async (respond, options, run) => {
 };
 
 test('a turn calls a tool, the file lands on disk, and stream yields the events in order', async () => {
-  const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'write_file', args: { path: 'out.txt', content: 'from gm\n' } }] } : { text: 'done' });
+  const respond = (_, index) => (index === 0 ? { tools: [{ name: 'write_file', args: { path: 'out.txt', content: 'from gm\n' } }] } : { text: 'done' });
   await withGm(respond, {}, async ({ gm, root }) => {
     const seen = [];
     for await (const event of gm.stream('write it')) seen.push(event.type);
@@ -38,11 +38,11 @@ test('run returns the final text and the session is saved under /workspace/.gm/s
 
 test('a defineTool tool is offered to the model and runs through the engine', async () => {
   const echo = defineTool('echo_upper', 'Upper-case a string.', { text: { type: 'string' } }, ['text'], async ({ text }) => text.toUpperCase());
-  const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'echo_upper', args: { text: 'abc' } }] } : { text: 'ok' });
+  const respond = (_, index) => (index === 0 ? { tools: [{ name: 'echo_upper', args: { text: 'abc' } }] } : { text: 'ok' });
   await withGm(respond, { extraTools: [echo] }, async ({ gm, stub }) => {
     await gm.run('go');
-    assert.ok(stub.requests[0].tools.includes('echo_upper'));
-    assert.match(stub.requests[1].messages.map((message) => message.text).join('\n'), /ABC/);
+    assert.ok(requestView(stub.requests[0]).tools.includes('echo_upper'));
+    assert.match(requestView(stub.requests[1]).messages.map((message) => message.text).join('\n'), /ABC/);
   });
 });
 
@@ -56,10 +56,10 @@ test('a custom subagent profile is offered through the Agent tool description', 
 
 test('run_code host verbs read, write, copy and remove through the host', async () => {
   const body = "await fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await fs_read({ path: '/workspace/w.txt' }); await fs_remove({ path: '/workspace/v.txt' }); const gone = await fs_exists({ path: '/workspace/v.txt' }); const bad = await fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read), gone.exists, bad, typeof gm]);";
-  const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'run_code', args: { body } }] } : { text: 'ok' });
+  const respond = (_, index) => (index === 0 ? { tools: [{ name: 'run_code', args: { body } }] } : { text: 'ok' });
   await withGm(respond, {}, async ({ gm, stub }) => {
     await gm.run('go');
-    const reply = stub.requests[1].messages.map((message) => message.text).join('\n');
+    const reply = requestView(stub.requests[1]).messages.map((message) => message.text).join('\n');
     assert.match(reply, /verb/);
     assert.match(reply, /EINVAL/);
     assert.match(reply, /must be a string/);
@@ -67,12 +67,12 @@ test('run_code host verbs read, write, copy and remove through the host', async 
   });
 });
 
-const writeThenDone = (path, content) => (_, count) => (count === 1 ? { toolCalls: [{ name: 'write_file', args: { path, content } }] } : { text: 'done' });
+const writeThenDone = (path, content) => (_, index) => (index === 0 ? { tools: [{ name: 'write_file', args: { path, content } }] } : { text: 'done' });
 
 test('ask mode denies a write when nobody can answer, and yolo allows it', async () => {
   await withGm(writeThenDone('no.txt', 'x'), { permissionMode: 'ask' }, async ({ gm, root, stub }) => {
     await gm.run('write');
-    assert.match(stub.requests[1].messages.map((message) => message.text).join('\n'), /permission denied/);
+    assert.match(requestView(stub.requests[1]).messages.map((message) => message.text).join('\n'), /permission denied/);
     assert.throws(() => readFileSync(join(root, 'no.txt')));
   });
   await withGm(writeThenDone('yes.txt', 'x'), {}, async ({ gm, root }) => {
@@ -85,8 +85,8 @@ test('ask mode asks the host, and answering a allows the tool from then on', asy
   const asked = [];
   const ask = async (question) => (asked.push(question), 'a');
   const root = mkdtempSync(join(tmpdir(), 'gm-sdk-'));
-  const stub = await startStubOpenAi({ respond: writeThenDone('ok.txt', 'y') });
-  const gm = await createGm({ host: createNodeHost({ root, ask }), interactive: true, permissionMode: 'ask', provider: { apiKey: 'k', model: 'stub', baseUrl: `http://127.0.0.1:${stub.port}/v1` } });
+  const stub = await startProviderServer(writeThenDone('ok.txt', 'y'));
+  const gm = await createGm({ host: createNodeHost({ root, ask }), interactive: true, permissionMode: 'ask', provider: { apiKey: 'k', model: 'stub', baseUrl: stub.url } });
   await gm.run('write');
   assert.equal(readFileSync(join(root, 'ok.txt'), 'utf8'), 'y');
   assert.match(asked[0], /Allow write_file ok\.txt\?/);
@@ -106,7 +106,7 @@ test('undo restores the previous file text and removes a file the turn created',
 });
 
 test('rewind drops the last turn from the context and undoes its files', async () => {
-  const respond = (_, count) => (count === 1 ? { toolCalls: [{ name: 'write_file', args: { path: 'r.txt', content: 'z' } }] } : count === 2 ? { toolCalls: [{ name: 'Bash', args: { command: 'true' } }] } : { text: 'done' });
+  const respond = (_, index) => (index === 0 ? { tools: [{ name: 'write_file', args: { path: 'r.txt', content: 'z' } }] } : index === 1 ? { tools: [{ name: 'Bash', args: { command: 'true' } }] } : { text: 'done' });
   await withGm(respond, {}, async ({ gm, root }) => {
     await gm.run('one');
     const result = await gm.session.rewind(1);
@@ -120,7 +120,7 @@ test('plan mode offers read-only tools only', async () => {
   await withGm(() => ({ text: 'a plan' }), {}, async ({ gm, stub }) => {
     gm.session.setPlan(true);
     await gm.run('plan it');
-    assert.ok(!stub.requests[0].tools.includes('write_file') && stub.requests[0].tools.includes('read_file'));
+    assert.ok(!requestView(stub.requests[0]).tools.includes('write_file') && requestView(stub.requests[0]).tools.includes('read_file'));
   });
 });
 
@@ -139,7 +139,7 @@ test('fork and rename keep the messages under a new id, and export writes markdo
 });
 
 test('compact replaces the history with the summary the model returns', async () => {
-  await withGm((record) => ({ text: record.messages.at(-1).text.includes('Summarize this conversation') ? 'the summary' : 'ok' }), {}, async ({ gm }) => {
+  await withGm((body) => ({ text: requestView({ body }).messages.at(-1).text.includes('Summarize this conversation') ? 'the summary' : 'ok' }), {}, async ({ gm }) => {
     await gm.run('a');
     await gm.run('b');
     const result = await gm.session.compact();

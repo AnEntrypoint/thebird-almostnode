@@ -80,10 +80,10 @@ export const startSite = async (scope, site) => {
 };
 
 export const startProvider = async (scope, respond) => {
-  const { startStubOpenAi } = await import('../test/support/stub-openai.mjs');
-  const stub = await startStubOpenAi({ respond });
+  const { requestView, startProviderServer } = await import('gm-lib/testing');
+  const stub = await startProviderServer((body, index) => respond(requestView({ body }), index));
   scope.defer(() => stub.close());
-  return { stub, config: { apiKey: 'stub-key', model: 'stub-model', provider: 'openai', baseUrl: `http://127.0.0.1:${stub.port}/v1` } };
+  return { stub, config: { apiKey: 'stub-key', model: 'stub-model', provider: 'openai', baseUrl: stub.url } };
 };
 
 export const setProvider = (thebird, config) =>

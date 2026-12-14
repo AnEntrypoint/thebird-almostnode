@@ -6,7 +6,7 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 
 - Maximum black magic, minimum code: when two pieces of code do nearly the same thing, they become one parametrised piece. Prefer a table, a derived value or a generic walker over a repeated block.
 - Repo-owned code has no comments. `npm run lint:comments` lists each one and exits non-zero when there are any. Vendored bundles keep their upstream comments and are not edited.
-- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `test/support/stub-openai.mjs` is a scripted OpenAI-compatible provider for driving `gm` end to end.
+- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
 - Use Conventional Commits.
 
 ## Boundaries
