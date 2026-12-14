@@ -3,7 +3,7 @@ import { getServer, getAllServers, setServerCloseCallback, setServerListenCallba
 import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
 import { runNode } from './node-run.js';
 import { runNpm, runNpx } from './node-npm.js';
-import { posix } from './shims/path.js';
+import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';

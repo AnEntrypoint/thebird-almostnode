@@ -1,6 +1,6 @@
 import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
 import * as fs from './shims/fs.js';
-import { posix } from './shims/path.js';
+import { posix } from 'gm-lib';
 
 const NO = () => false;
 

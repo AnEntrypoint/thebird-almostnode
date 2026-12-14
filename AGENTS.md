@@ -11,7 +11,7 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 
 ## Boundaries
 
-- Everything under `web/` is browser-only and imports nothing from Node. `web/shims/` modules import only each other. Add a shim before adding a `node:` import to in-page code.
+- Everything under `web/` is browser-only and imports nothing from Node. `web/shims/` modules import only each other and `gm-lib`. Add a shim before adding a `node:` import to in-page code.
 - `src/` and `bin/` are Node-only. The relay binds `127.0.0.1` and must keep sending `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
 - Every URL in `web/` is relative to its file: the Pages site sits under `/thebird/`.
 - `/__thebird/wisp` is the owner's decision (2026-11-28): public addresses only by default, loopback, private and local-port access only through the `THEBIRD_WISP_ALLOW_*` variables. Do not loosen it without asking.

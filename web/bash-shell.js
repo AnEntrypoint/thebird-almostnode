@@ -4,7 +4,7 @@ import { backgroundSplit, splitSegments, splitTop } from './shell-split.js';
 import { createHeredocCollector } from './shell-heredoc.js';
 import { parseScript, tokenize } from './shell-parse.js';
 import { statSync } from './shims/fs.js';
-import { posix } from './shims/path.js';
+import { posix } from 'gm-lib';
 
 const ENGINE_COMMANDS = new Set(['node', 'npm', 'npx', 'qjs']);
 

@@ -1,7 +1,7 @@
 import { FileSystem, FsError, applyLiteralEdit, assertEditable, assertWritable, detectLineEndings, normalizeLineEndings, restoreLineEndings } from '@freddie/freddie-fs';
 import { ShellExecutor } from '@freddie/freddie-shell';
 import { CredentialProvider } from '@freddie/freddie-credentials';
-import { posix } from '../shims/path.js';
+import { posix } from 'gm-lib';
 import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
 
 const MAX_TEXT_BYTES = 16 * 1024 * 1024;

@@ -1,6 +1,6 @@
 import * as fs from './shims/fs.js';
 import { hasLocalServer, requestLocalServer } from './local-servers.js';
-import { posix } from './shims/path.js';
+import { posix } from 'gm-lib';
 
 const CORS_NOTE = 'the in-page shell reaches hosts that send CORS headers to this page, and localhost ports through the /__thebird/port/ proxy of this page';
 const MARKER = '@@thebird-fetch ';
