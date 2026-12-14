@@ -59,6 +59,20 @@ test('the agent tool lists interfaces and reports errors as data', async () => {
   assert.equal(JSON.parse(await tool.execute({ action: 'list' })).interfaces[0].id, 'craft:wordcraft');
   assert.match(JSON.parse(await tool.execute({ action: 'close', id: 'x' })).error, /cannot close/);
 });
+test('the agent list leaves long fields out and get returns one interface whole', async () => {
+  const { bridge } = make();
+  const html = '<h1>' + 'x'.repeat(5000) + '</h1>';
+  bridge.register('panel:weather', { kind: 'panel', title: 'weather', html });
+  bridge.register('site:3000', { kind: 'webserver', title: 'port 3000', url: 'http://x/3000/' });
+  const tool = bridge.tool();
+  const listed = JSON.parse(await tool.execute({ action: 'list' })).interfaces;
+  assert.deepEqual(listed, [{ id: 'panel:weather', kind: 'panel', title: 'weather', htmlChars: html.length }, { id: 'site:3000', kind: 'webserver', title: 'port 3000', url: 'http://x/3000/' }]);
+  assert.ok(JSON.stringify(listed).length < 400);
+  assert.equal(JSON.parse(await tool.execute({ action: 'get', id: 'panel:weather' })).interface.html, html);
+  assert.match(JSON.parse(await tool.execute({ action: 'get', id: 'panel:none' })).error, /no interface panel:none/);
+  assert.equal((await bridge.command({ op: 'list' })).interfaces[0].html, html);
+});
+
 test('an embedded page stays quiet toward its host', () => {
   const sent = [];
   globalThis.THEBIRD_EMBED = 'term';

@@ -29,7 +29,7 @@ Each registration has a `url` to load as a window; see docs/desktop-windows.md.
 
 ## Agent tool
 
-`thebird_desktop` with action `list`, `open`, `focus`, `close`, `notify`: the same commands, so the agent can open a widget it just wrote.
+`thebird_desktop` with action `list`, `get`, `open`, `focus`, `close`, `notify`: the same commands, so the agent can open a widget it just wrote. The agent's `list` leaves out any field longer than 200 characters (a panel's `html`) and shows its length as `<field>Chars`, so a list stays small however many panels exist; `get {id}` returns one interface whole, html included. The `list` op a desktop sends over the channel is unchanged and carries every field.
 
 ## Not provided
 

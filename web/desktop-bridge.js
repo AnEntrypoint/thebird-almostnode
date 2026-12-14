@@ -3,6 +3,9 @@ import { object } from 'gm-lib';
 const SIGN = 'thebirdDesktop';
 const CHANNEL = 'thebird-desktop';
 const OPENED = { open: 'window.opened', focus: 'window.focused', close: 'window.closed' };
+const LONG_FIELD = 200;
+
+const brief = (spec) => Object.fromEntries(Object.entries(spec).map(([key, value]) => (typeof value === 'string' && value.length > LONG_FIELD ? [`${key}Chars`, value.length] : [key, value])));
 
 const defaultPost = (message) => {
   if (globalThis.THEBIRD_EMBED) return;
@@ -42,6 +45,10 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
   const command = async (message) => {
     const { op, id } = message;
     if (op === 'list') return { interfaces: [...interfaces.values()] };
+    if (op === 'get') {
+      if (!interfaces.has(id)) throw new Error('no interface ' + id + '; list shows the ids');
+      return { interface: interfaces.get(id) };
+    }
     if (op === 'notify') {
       notify(message);
       return { ok: true };
@@ -90,9 +97,9 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
     tool() {
       return {
         name: 'thebird_desktop',
-        description: 'Talk to the desktop that hosts this page. list returns the interfaces (panels, webservers, craft apps, terminals) the page has registered as desktop windows. open, focus and close {id} ask the page and the desktop to open, raise or close that interface; the terminal cannot be closed. notify {title, body, level} shows a notification on the desktop. A desktop sees every registration as it happens.',
+        description: 'Talk to the desktop that hosts this page. list returns the interfaces (panels, webservers, craft apps, terminals) the page has registered as desktop windows, each with its id, kind and title; a field longer than 200 characters, such as the html of a panel, is left out and shown as <field>Chars, its length. get {id} returns one interface in full, html included. open, focus and close {id} ask the page and the desktop to open, raise or close that interface; the terminal cannot be closed. notify {title, body, level} shows a notification on the desktop. A desktop sees every registration as it happens.',
         inputSchema: object({
-          action: { type: 'string', enum: ['list', 'open', 'focus', 'close', 'notify'] },
+          action: { type: 'string', enum: ['list', 'get', 'open', 'focus', 'close', 'notify'] },
           id: { type: 'string' },
           title: { type: 'string' },
           body: { type: 'string' },
@@ -101,7 +108,8 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
         idempotent: false,
         execute: async (input = {}) => {
           try {
-            return JSON.stringify(await command({ ...input, op: input.action }));
+            const result = await command({ ...input, op: input.action });
+            return JSON.stringify(input.action === 'list' ? { interfaces: result.interfaces.map(brief) } : result);
           } catch (error) {
             return JSON.stringify({ error: String(error.message ?? error) });
           }
