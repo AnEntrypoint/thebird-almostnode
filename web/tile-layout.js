@@ -1,4 +1,4 @@
-import { object } from './common.js';
+import { object } from 'gm-lib';
 import { GRID, countOverlaps, computeLayout, defaultState, describeLayout, reduceLayout } from './tile-plan.js';
 
 const STATE_KEY = 'thebird.layout';

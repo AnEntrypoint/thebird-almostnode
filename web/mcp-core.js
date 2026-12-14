@@ -1,4 +1,4 @@
-import { messageOf } from './common.js';
+import { messageOf } from 'gm-lib';
 const NONE = { type: 'object', properties: {}, additionalProperties: false };
 const DEFAULT_LINES = 60;
 const MAX_LINES = 500;
