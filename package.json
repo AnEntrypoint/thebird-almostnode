@@ -41,6 +41,7 @@
     "vendor:sqlite": "node scripts/vendor.mjs sqlite",
     "vendor:verify": "node scripts/vendor.mjs --verify",
     "vendor:freddie": "node scripts/vendor-freddie.mjs",
+    "vendor:freddie-fresh": "node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json",
     "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
     "test": "node --test test/*.test.mjs"
   },
