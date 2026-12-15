@@ -43,6 +43,20 @@ const fsPromises = {
   mkdir: async (path, options) => {
     await fsOp({ op: 'mkdir', path, recursive: options?.recursive === true });
   },
+  readFile: async (path, options) => {
+    const encoding = typeof options === 'string' ? options : options?.encoding;
+    const resolved = posix.resolve(WORKSPACE, String(path));
+    const result = await fsOp({ op: 'read', path: resolved, maxBytes: 16 * 1024 * 1024 });
+    if (result.binary) {
+      const { base64 } = await fsOp({ op: 'readBase64', path: resolved });
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      return encoding ? new TextDecoder().decode(bytes) : bytes;
+    }
+    return encoding ? result.text : new TextEncoder().encode(result.text);
+  },
+  statfs: async () => {
+    throw Object.assign(new Error('ENOSYS: statfs is not available in the page host'), { code: 'ENOSYS' });
+  },
   opendir: async (path) => {
     const entries = entriesOf(await fsOp({ op: 'list', path })).map(({ name, directory }) => ({ name, isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false }));
     let at = 0;
