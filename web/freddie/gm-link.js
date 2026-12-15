@@ -1,4 +1,5 @@
 export const GM_ROUTE = 'gm';
+export const LEGACY_ROUTE = 'page';
 export const CREDENTIAL_REF = 'THEBIRD_GM_API_KEY';
 
 const text = (value) => (typeof value === 'string' ? value : '');
