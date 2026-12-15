@@ -103,7 +103,9 @@ test('the Models page namespace is a view over the gm settings: the provider row
       assert.equal(models.value.baseURL, stub.url);
       assert.equal(models.value.displayName, 'acme');
       assert.equal(models.value.apiKeyEnv, REF);
-      assert.equal(models.user.provider, 'gm');
+      assert.deepEqual({ provider: models.base.provider, apiKeyEnv: models.base.apiKeyEnv }, { provider: 'gm', apiKeyEnv: REF });
+      assert.equal('provider' in models.user, false);
+      assert.equal('apiKeyEnv' in models.user, false);
       assert.deepEqual(models.value.models.map((model) => model.id), ['model-a', 'model-b']);
       assert.equal((await namespaceOf(call, 'agent-default-model')).value.model, 'model-a');
       const providers = await call('llm.providers', {});

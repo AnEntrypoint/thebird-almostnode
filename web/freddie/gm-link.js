@@ -26,8 +26,6 @@ const promote = (gm, model) => {
 export const GM_LINKS = {
   'llm-gm': {
     read: (gm, stored) => ({
-      provider: GM_ROUTE,
-      apiKeyEnv: CREDENTIAL_REF,
       baseURL: text(gm.baseUrl),
       ...text(gm.provider) === '' ? {} : { displayName: gm.provider },
       models: catalog(gm, stored),
@@ -46,7 +44,7 @@ export const GM_LINKS = {
     }),
   },
   'agent-default-model': {
-    read: (gm) => ({ provider: GM_ROUTE, model: text(gm.model) }),
+    read: (gm) => ({ model: text(gm.model) }),
     write: (section, gm) => promote(gm, text(section.model).trim()),
     keep: (section) => omit(section, ['provider', 'model']),
   },
