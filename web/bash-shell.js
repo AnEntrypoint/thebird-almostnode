@@ -1,5 +1,6 @@
 import { BUILTIN_NAMES, runBuiltin } from './builtins.js';
 import { createEngine } from './node-engine.js';
+import { SETTLE_MS, createRun } from './shell-wrap.js';
 import { backgroundSplit, splitSegments, splitTop } from './shell-split.js';
 import { createHeredocCollector } from './shell-heredoc.js';
 import { parseScript, tokenize } from './shell-parse.js';
@@ -40,7 +41,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
 
   const COMPOUND = /(^|[;&|(]\s*)(for|while|until|if|case|select|function)\b|\{/;
 
-  const runLine = async (executor, command, last, controller = abort) => {
+  const runLine = async (executor, command, last, controller = abort, run) => {
     let timedOut = false;
     const timer = commandTimeoutMs ? setTimeout(() => {
       timedOut = true;
@@ -48,7 +49,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     }, Math.min(commandTimeoutMs, 2147483647)) : null;
     let result;
     try {
-      result = await executor.exec(command, { signal: controller.signal, status: last, env: { COLUMNS: String(columns), LINES: String(rows) } });
+      result = await executor.exec(command, { signal: controller.signal, status: last, run, env: { COLUMNS: String(columns), LINES: String(rows) } });
     } finally {
       clearTimeout(timer);
     }
@@ -65,14 +66,45 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: result.output };
   };
 
+  const noun = (count) => `${count} running ${count === 1 ? 'command' : 'commands'}`;
+
+  const stopNote = ({ children, settled, running }) => (settled
+    ? `[killed: ${children === 0 ? 'nothing was running' : `stopped ${noun(children)}`}; nothing this job started is still running]\n`
+    : `[killed: ${running.join(', ')} did not confirm it stopped within ${SETTLE_MS / 1000}s and may still be running; check its files before trusting them]\n`);
+
   const spawnLine = (line) => {
     const executor = engine.fork();
     const own = new AbortController();
-    const done = executor.ready().then(() => runLine(executor, line, 0, own));
-    return { done, kill: () => own.abort() };
+    const run = createRun(own.signal);
+    const job = { finished: false, killed: false, children: 0 };
+    const finished = executor.ready().then(() => runLine(executor, line, 0, own, run));
+    const done = finished.then(async (result) => {
+      job.finished = true;
+      if (!job.killed) return result;
+      const outcome = await run.settle();
+      return { ...result, output: result.output + stopNote({ children: job.children, ...outcome }) };
+    }, (error) => {
+      job.finished = true;
+      throw error;
+    });
+    return {
+      done,
+      kill: () => {
+        if (job.finished || job.killed) return { killed: false, children: job.children };
+        job.killed = true;
+        own.abort();
+        job.children = run.cancelled;
+        return { killed: true, children: job.children };
+      },
+      settle: async (ms) => {
+        const outcome = await run.settle(ms);
+        return { settled: outcome.settled, children: job.children, unconfirmed: outcome.running };
+      },
+    };
   };
 
   const startJob = (line) => {
+    if (abort.signal.aborted) return null;
     jobCount += 1;
     const id = jobCount;
     const job = { id, command: line, call, state: 'running', exitCode: null, output: '' };
@@ -91,6 +123,8 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     });
     return id;
   };
+
+  const startedLine = (id) => (id === null ? '' : `[${id}] started\n`);
 
   const drainJobs = () => {
     let out = '';
@@ -142,14 +176,14 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       const foreground = before.trim() === '' ? { ...empty, output: '' } : await runForeground(before);
       const id = startJob(sequence[at - 1].text.trim());
       const tail = await runText(joined(sequence.slice(at)).replace(/^&/, ''));
-      return { ...tail, output: `${foreground.output}[${id}] started\n${tail.output ?? ''}` };
+      return { ...tail, output: `${foreground.output}${startedLine(id)}${tail.output ?? ''}` };
     }
     const steps = text.includes('<<') ? [] : splitTop(text, ['&&', '||', ';']);
     if (steps.length > 1 && steps.every((step) => step.op === null || step.op === ';') && ((pendingJobs() && !COMPOUND.test(text)) || steps.some((step) => /^\s*(jobs|wait)([ \t]+[%\d]+)*[ \t]*$/.test(step.text)))) {
       let output = '';
       let last = { ...empty };
       for (const step of steps) {
-        if (step.text.trim() === '') continue;
+        if (step.text.trim() === '' || abort.signal.aborted) continue;
         last = await runText(step.text);
         output += (last.output ?? '') + drainJobs();
       }
@@ -158,9 +192,9 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     const split = backgroundSplit(text);
     if (split.background !== null) {
       const id = startJob(split.background);
-      if (split.foreground.trim() === '') return { ...empty, output: `[${id}] started\n` };
+      if (split.foreground.trim() === '') return { ...empty, output: startedLine(id) };
       const foreground = await runForeground(split.foreground);
-      return { ...foreground, output: `${foreground.output}[${id}] started\n` };
+      return { ...foreground, output: `${foreground.output}${startedLine(id)}` };
     }
     const words = text.trim().split(/\s+/);
     const control = /^\s*(jobs|wait)((?:[ \t]+[%\d]+)*)[ \t]*(?:;[ \t]*([\s\S]*))?$/.exec(text);
@@ -184,53 +218,65 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     return await runForeground(text);
   };
 
+  const runStep = async (command, { whole = false } = {}) => {
+    const step = whole ? { status: 'none' } : heredocs.feed(command);
+    if (step.status === 'open') return { ...empty };
+    let text = command;
+    if (step.status === 'complete') {
+      text = step.text;
+      quotePending = null;
+    } else {
+      text = quotePending === null ? command : `${quotePending}${command}\n`;
+      if (!whole && heredocOpen(text)) {
+        quotePending = `${text}\n`;
+        return { ...empty };
+      }
+      quotePending = null;
+    }
+    const result = await runText(text);
+    const interrupted = abort.signal.aborted && result.ok !== false;
+    const outcome = interrupted ? { ...result, ok: false, exitCode: 130, output: `${result.output ?? ''}cancelled\n` } : result;
+    const late = drainJobs();
+    return late === '' ? outcome : { ...outcome, output: (outcome.output ?? '') + late };
+  };
+
+  const inCall = async (work) => {
+    const own = !running;
+    if (own) {
+      running = true;
+      abort = new AbortController();
+    }
+    try {
+      return await work();
+    } finally {
+      if (own) running = false;
+    }
+  };
+
   return {
     async run(command, options = {}) {
       call += 1;
-      const lines = command.endsWith('\n') ? command.slice(0, -1).split('\n') : command.split('\n');
-      if (lines.length === 1) return this.runOne(command, options);
-      let whole = true;
-      try {
-        parseScript(command, 1);
-      } catch {
-        whole = false;
-      }
-      if (whole) return this.runOne(command, { ...options, whole: true });
-      let output = '';
-      let last = { ...empty };
-      for (const line of lines) {
-        last = await this.runOne(line, options);
-        output += last.output ?? '';
-      }
-      return { ...last, output };
-    },
-    async runOne(command, { whole = false } = {}) {
-      const step = whole ? { status: 'none' } : heredocs.feed(command);
-      if (step.status === 'open') return { ...empty };
-      let text = command;
-      if (step.status === 'complete') {
-        text = step.text;
-        quotePending = null;
-      } else {
-        text = quotePending === null ? command : `${quotePending}${command}\n`;
-        if (!whole && heredocOpen(text)) {
-          quotePending = `${text}\n`;
-          return { ...empty };
+      return inCall(async () => {
+        const lines = command.endsWith('\n') ? command.slice(0, -1).split('\n') : command.split('\n');
+        if (lines.length === 1) return runStep(command, options);
+        let whole = true;
+        try {
+          parseScript(command, 1);
+        } catch {
+          whole = false;
         }
-        quotePending = null;
-      }
-      running = true;
-      abort = new AbortController();
-      try {
-        const result = await runText(text);
-        const interrupted = abort.signal.aborted && result.ok !== false;
-        const outcome = interrupted ? { ...result, ok: false, exitCode: 130, output: `${result.output ?? ''}cancelled\n` } : result;
-        const late = drainJobs();
-        return late === '' ? outcome : { ...outcome, output: (outcome.output ?? '') + late };
-      } finally {
-        running = false;
-      }
+        if (whole) return runStep(command, { ...options, whole: true });
+        let output = '';
+        let last = { ...empty };
+        for (const line of lines) {
+          if (abort.signal.aborted) break;
+          last = await runStep(line, options);
+          output += last.output ?? '';
+        }
+        return { ...last, output };
+      });
     },
+    runOne: (command, options) => inCall(() => runStep(command, options)),
     async cancel() {
       heredocs.reset();
       quotePending = null;

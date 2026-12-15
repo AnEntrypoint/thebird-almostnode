@@ -52,6 +52,14 @@ try {
   const limit = windowFromUrl(self.location.search);
   const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
   let toolShell = null;
+  let toolBoot = null;
+  const toolReady = () => {
+    toolBoot ??= createShell({ cwd: WORKSPACE, commandTimeoutMs: limit }).then((created) => {
+      toolShell = created;
+      return created;
+    });
+    return toolBoot;
+  };
   const toolJobs = new Map();
   let toolJobCount = 0;
   let queue = Promise.resolve();
@@ -76,16 +84,15 @@ try {
     cwd: serial(flushed(() => shell.cwd())),
     async tool(command) {
       page.post.stage(this.id, 'received', Math.round(performance.now()));
-      toolShell ??= await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
-      const result = await toolShell.run(command);
+      const result = await (await toolReady()).run(command);
       await flushFs();
       page.post.stage(this.id, 'flushed', Math.round(performance.now()));
       return result;
     },
     async toolStart(command) {
-      toolShell ??= await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+      const shell = await toolReady();
       toolJobCount += 1;
-      toolJobs.set(toolJobCount, toolShell.spawn(command));
+      toolJobs.set(toolJobCount, shell.spawn(command));
       return toolJobCount;
     },
     async toolWait(id) {
@@ -101,7 +108,12 @@ try {
         await flushFs();
       }
     },
-    toolKill: (id) => toolJobs.get(id)?.kill(),
+    async toolKill(id) {
+      const job = toolJobs.get(id);
+      if (!job) return { killed: false, settled: true, children: 0, unconfirmed: [] };
+      const sent = job.kill();
+      return { killed: sent.killed, ...(await job.settle()) };
+    },
     cancel: () => shell.cancel(),
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => shell.resize({ cols, rows }),

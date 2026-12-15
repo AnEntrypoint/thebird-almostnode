@@ -229,7 +229,9 @@ export class ThebirdShell extends ShellExecutor {
       kill: () => {
         if (proc.status !== 'running') return false;
         proc.status = 'killed';
-        id.then((jobId) => thebirdHost.bashKill(jobId), () => {});
+        id.then((jobId) => thebirdHost.bashKill(jobId)).then((report) => {
+          proc.killReport = report;
+        }, () => {});
         return true;
       },
     };

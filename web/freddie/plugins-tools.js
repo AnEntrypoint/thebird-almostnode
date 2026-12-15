@@ -21,7 +21,7 @@ export const freddieTool = (tool) => ({
   },
 });
 
-export const SHELL_FACTS = 'In this page host the bash tool runs on one long-lived shell. Shell variables, exported or not, carry over from one call to the next (`export FOO=1` in one call, `echo $FOO` in the next), as do files; every call starts in its workdir (default the session directory), so `cd` does not carry over. Functions, aliases and shell options (`set -e`) last for one call only. A killed job, a timed-out call and an interrupted call stop every command they started, including background subshells.';
+export const SHELL_FACTS = 'In this page host the bash tool runs on one long-lived shell. Shell variables, exported or not, carry over from one call to the next (`export FOO=1` in one call, `echo $FOO` in the next), as do files; every call starts in its workdir (default the session directory), so `cd` does not carry over. Functions, aliases and shell options (`set -e`) last for one call only. A killed job, a timed-out call and an interrupted call stop every command they started, including background subshells; a killed job\'s output ends with a `[killed: ...]` line that says how many commands were stopped, or which command did not confirm it stopped and may still be running.';
 
 export class ThebirdTools {
   static inject = ['tools', 'thebirdHost', 'systemPrompt'];
