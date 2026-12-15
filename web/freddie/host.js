@@ -7,14 +7,12 @@ import { toFetchHandler } from '@freddie/freddie-host-apiproxy';
 import { pageRoster, uiRoster } from './roster.js';
 import { bindRuntimeHost } from './runtime-thebird.js';
 
-const CREDENTIAL_REF = 'THEBIRD_GM_API_KEY';
-
-export const startFreddieHost = async ({ modules, host, tools = [], gm, store, ui = false }) => {
+export const startFreddieHost = async ({ modules, host, tools = [], gm, gmSync, store, ui = false }) => {
   if (ui && store === undefined) throw new Error('freddie page host: the web UI roster needs a store');
   bindRuntimeHost(host);
   const ctx = new Context();
   ctx.provide('gmSessionHost', host);
-  ctx.provide('thebirdHost', { ...host, tools, store, credentials: (ref) => (ref === CREDENTIAL_REF ? gm().apiKey : undefined) });
+  ctx.provide('thebirdHost', { ...host, tools, store, gm, gmSync });
   await ctx.plugin(Loader);
   ctx.loader.internal = {
     import: async (name) => {
@@ -24,7 +22,7 @@ export const startFreddieHost = async ({ modules, host, tools = [], gm, store, u
     },
   };
   const settings = gm();
-  const roster = (ui ? uiRoster : pageRoster)({ provider: settings.provider || 'page', baseUrl: settings.baseUrl, model: settings.model, protocol: settings.protocol, credentialRef: CREDENTIAL_REF });
+  const roster = (ui ? uiRoster : pageRoster)({ baseUrl: settings.baseUrl, model: settings.model, protocol: settings.protocol });
   for (const entry of roster) await ctx.loader.create(entry);
   await ctx.loader.await();
   const failures = [...ctx.loader.entries()].filter((entry) => entry.fiber === undefined || entry.fiber.state !== 2);

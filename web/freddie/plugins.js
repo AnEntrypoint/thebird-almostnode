@@ -4,6 +4,7 @@ import { CredentialProvider } from '@freddie/freddie-credentials';
 import { posix } from 'gm-lib';
 import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
 import { STATE_NOTE } from './shell-facts.js';
+import { CREDENTIAL_REF } from './gm-link.js';
 
 const MAX_TEXT_BYTES = 16 * 1024 * 1024;
 const MAX_TIMER_MS = 2147483647;
@@ -245,22 +246,44 @@ export class ThebirdShell extends ShellExecutor {
   }
 }
 
-const owned = async () => {
-  throw new Error('the page host owns its credentials');
-};
+const keyOf = (host) => (typeof host.gm().apiKey === 'string' ? host.gm().apiKey : '');
 
 export class PageCredentials extends CredentialProvider {
   static inject = ['thebirdHost'];
 
+  constructor(ctx) {
+    super(ctx);
+    const { gmSync } = ctx.thebirdHost;
+    if (gmSync === undefined) return;
+    let held = keyOf(ctx.thebirdHost);
+    ctx.effect(() => gmSync.subscribe(() => {
+      const next = keyOf(ctx.thebirdHost);
+      if (next === held) return;
+      held = next;
+      this.notifyUpdated(CREDENTIAL_REF);
+    }), 'pageCredentials.gmChanges');
+  }
+
+  owns(ref) {
+    return ref === CREDENTIAL_REF && this.ctx.thebirdHost.gmSync !== undefined;
+  }
+
   async resolve(ref) {
-    const value = (await this.ctx.thebirdHost.credentials?.(ref)) ?? undefined;
-    return value === undefined || value === '' ? undefined : { value, source: 'page' };
+    const value = ref === CREDENTIAL_REF ? keyOf(this.ctx.thebirdHost) : '';
+    return value === '' ? undefined : { value, source: 'page' };
   }
 
   async describe(ref) {
-    return { ref, set: (await this.resolve(ref)) !== undefined, source: 'page' };
+    const hit = await this.resolve(ref);
+    return { configured: hit !== undefined, ...hit === undefined ? {} : { source: hit.source }, writable: this.owns(ref) };
   }
 
-  set = owned;
-  unset = owned;
+  async set(ref, value) {
+    if (!this.owns(ref)) throw new Error(`the page host stores only ${CREDENTIAL_REF}, the gm API key`);
+    this.ctx.thebirdHost.gmSync.write({ apiKey: value });
+  }
+
+  async unset(ref) {
+    await this.set(ref, '');
+  }
 }
