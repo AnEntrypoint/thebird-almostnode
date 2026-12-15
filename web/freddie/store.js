@@ -62,6 +62,13 @@ export const createStore = (root) => {
       await writable.write(data);
     }),
     truncate: (path, size) => edit(path, (writable) => writable.truncate(size)),
+    async remove(path) {
+      const names = parts(path);
+      const leaf = names.pop();
+      const dir = await dirOf(names, false);
+      if (dir === undefined) return false;
+      return dir.removeEntry(leaf).then(() => true, (error) => absent(error) ?? false);
+    },
     async files(path) {
       const dir = await dirOf(parts(path), false);
       const pending = [];

@@ -9,6 +9,14 @@ const FIELDS = [
 
 const URL_LIKE = /^https?:\/\//i;
 
+const changes = new EventTarget();
+
+export const onGmChange = (listener) => {
+  const handler = () => listener(globalThis.THEBIRD_GM ?? {});
+  changes.addEventListener('change', handler);
+  return () => changes.removeEventListener('change', handler);
+};
+
 const normalize = ({ gatewayChatUrl, ...rest }) => {
   const baseUrl = [rest.baseUrl, gatewayChatUrl, rest.provider].find((value) => typeof value === 'string' && URL_LIKE.test(value));
   if (!baseUrl) return rest;
@@ -40,6 +48,7 @@ export const applyGm = (patch) => {
     field.name in patch ? String(stored[field.name] ?? '') : (stored[field.name] ?? current[field.name] ?? ''),
   ]));
   globalThis.THEBIRD_GM = { ...current, ...next };
+  if (FIELDS.some((field) => (current[field.name] ?? '') !== (globalThis.THEBIRD_GM[field.name] ?? ''))) changes.dispatchEvent(new Event('change'));
   return globalThis.THEBIRD_GM;
 };
 
@@ -135,6 +144,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   globalThis.THEBIRD_SETTINGS = {
     get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null, fallbackModels: globalThis.THEBIRD_GM?.fallbackModels ?? null }),
     save: (patch) => applyGm(patch),
+    subscribe: onGmChange,
   };
   return { panel, status };
 };

@@ -1,5 +1,6 @@
 import { thebirdGmTools } from './gm-host-tools.js';
 import { openFreddieStore } from './freddie/store.js';
+import { applyGm, onGmChange } from './settings-panel.js';
 
 const HOST_URL = new URL('./vendor/freddie/host.js', import.meta.url).href;
 const TUNNEL = 'freddie-tunnel';
@@ -11,7 +12,7 @@ const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleC
 
 export const startPageFreddie = (gmHost, { ui = false } = {}) => {
   if (!started.has(ui)) {
-    const booting = Promise.all([import(HOST_URL), ui ? openFreddieStore() : undefined]).then(([{ start }, store]) => start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, store }));
+    const booting = Promise.all([import(HOST_URL), ui ? openFreddieStore() : undefined]).then(([{ start }, store]) => start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store }));
     booting.catch(() => started.delete(ui));
     started.set(ui, booting);
   }
