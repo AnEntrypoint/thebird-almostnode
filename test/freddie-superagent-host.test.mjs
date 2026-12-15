@@ -8,6 +8,7 @@ import { createFsOps } from 'gm-lib';
 import { requestView, startProviderServer } from 'gm-lib/testing';
 import { fakeDirectory, fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
+import { uiRoster } from '../web/freddie/roster.js';
 
 const BASE = 'http://freddie.internal';
 
@@ -47,12 +48,21 @@ const ROOT_PLAN = (root) => [
   { text: `${root} done` },
 ];
 
+const DUP_PLAN = [
+  { tools: [{ name: 'start', args: { name: 'one', dir: '/workspace/dup' } }] },
+  { tools: [{ name: 'start', args: { name: 'two', dir: '/workspace/dup' } }] },
+  { text: 'dup done' },
+];
+
 const script = (body) => {
   if (!Array.isArray(body.tools) || body.tools.length === 0) return { usage, text: 'Title' };
   const first = firstUserOf(body);
   const done = roundsOf(body);
+  if (/^ROOT-DUP/.test(first)) return { usage, ...DUP_PLAN[Math.min(done, 2)] };
   if (/^ROOT-([A-Z])/.test(first)) return { usage, ...ROOT_PLAN(first[5].toLowerCase())[Math.min(done, 4)] };
   if (/^PEER-A/.test(first) && done === 0) return { usage, tools: [{ name: 'subagent', args: { description: 'audit styles', prompt: 'SUB audit the stylesheet', run_in_background: false } }] };
+  if (/^SWEEP/.test(first)) return done < 8 ? { usage, tools: [{ name: 'subagent', args: { description: `sweep ${done}`, prompt: `CHILD-SWEEP ${done}` } }] } : { usage, text: 'swept' };
+  if (/^CHILD-SWEEP/.test(first)) return { usage, text: 'child swept' };
   if (/^SUB/.test(first)) return { usage, text: 'sub finished' };
   if (/^PEER-/.test(first)) return { usage, text: `${first.slice(0, 6)} finished` };
   return { usage, text: 'plain reply' };
@@ -86,7 +96,8 @@ test('the page host composes a roster: the standard preset carries the page tool
     assert.equal((await call(freddie, 'session.prompt', { sessionId: plain.value.sessionId, content: [{ type: 'text', text: 'hello' }] })).ok, true);
     await settled(freddie.ctx.get('agents'), plain.value.sessionId);
     const plainView = requestView(stub.requests.find((request) => firstUserOf(request.body) === 'hello' && request.body.tools?.length));
-    assert.deepEqual(plainView.tools.sort(), ['bash', 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write']);
+    const boundedHost = typeof freddie.ctx.get('subagents').retire === 'function';
+    assert.deepEqual(plainView.tools.sort(), ['bash', ...boundedHost ? ['close_agent'] : [], 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write']);
 
     const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
     assert.equal(root.ok, true, JSON.stringify(root));
@@ -114,6 +125,69 @@ test('the page host composes a roster: the standard preset carries the page tool
     const peerA = peers.find((peer) => peer.header.cwd === '/workspace/a-a');
     const children = await subagents.listChildren(peerA.id, new AbortController().signal);
     assert.equal(children.length, 1);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('the standard preset passes the open-subagent bounds to tool-subagent', () => {
+  const rows = uiRoster({ provider: 'stub', model: 'stub', baseUrl: 'http://stub.invalid' });
+  const presets = rows.find((row) => row.id === 'presets').config.presets;
+  const row = presets.find((preset) => preset.id === 'standard').plugins.find((entry) => entry.id === 'tool-subagent');
+  assert.equal(row.config.backgroundMode, 'continuable');
+  assert.equal(row.config.maxChildren, 6);
+  assert.equal(row.config.idleRetireMs, 600000);
+});
+
+test('a standard session keeps at most maxChildren subagents open and can close one to start another', async (t) => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-subagent-bounds-'));
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    const subagents = freddie.ctx.get('subagents');
+    if (typeof subagents.retire !== 'function') return t.skip('the vendored freddie host predates open-subagent bounds; re-vendor to run this');
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const session = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: session.value.sessionId, content: [{ type: 'text', text: 'SWEEP every area' }] })).ok, true);
+    const agents = freddie.ctx.get('agents');
+    const parent = await settled(agents, session.value.sessionId);
+    const results = parent.session.events.filter((event) => event.type === 'tool/result').map((event) => JSON.stringify(event.data));
+    assert.equal(results.filter((text) => text.includes('started subagent')).length, 6, results.join('\n'));
+    assert.equal(results.filter((text) => text.includes('subagents are already open')).length, 2, results.join('\n'));
+    const signal = new AbortController().signal;
+    const open = (await subagents.listChildren(parent.id, signal)).filter((child) => !child.retired);
+    assert.equal(open.length, 6);
+    await subagents.retire(parent, open[0].id, { signal });
+    const after = await subagents.listChildren(parent.id, signal);
+    assert.deepEqual(after.filter((child) => child.retired).map((child) => child.id), [open[0].id]);
+    assert.equal(after.length, 6);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a superagent root cannot start a second peer on a folder that already has one', async (t) => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-dup-'));
+  mkdirSync(join(dir, 'dup'), { recursive: true });
+  writeFileSync(join(dir, 'dup', 'AGENTS.md'), '# project\n');
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    if (typeof freddie.ctx.get('subagents').retire !== 'function') return t.skip('the vendored freddie host predates the one-peer-per-folder rule; re-vendor to run this');
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: root.value.sessionId, content: [{ type: 'text', text: 'ROOT-DUP open the project twice' }] })).ok, true);
+    const agents = freddie.ctx.get('agents');
+    const rootAgent = await settled(agents, root.value.sessionId);
+    const results = rootAgent.session.events.filter((event) => event.type === 'tool/result').map((event) => JSON.stringify(event.data));
+    assert.match(results[0], /registered peer one/);
+    assert.match(results[1], /peer one already works in .*dup; instruct it instead of starting another/);
+    const peers = freddie.ctx.get('sessions').list().filter((session) => session.header.parentSession === root.value.sessionId);
+    assert.equal(peers.length, 1);
   } finally {
     await freddie.dispose();
     await stub.close();

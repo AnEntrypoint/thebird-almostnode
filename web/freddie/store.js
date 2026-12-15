@@ -10,11 +10,17 @@ const decoder = new TextDecoder();
 const parts = (path) => path.split('/').filter(Boolean);
 
 export const createStore = (root) => {
+  const known = new Map();
   const dirOf = async (names, create) => {
     let dir = root;
-    for (const name of names) {
-      dir = await dir.getDirectoryHandle(name, { create }).catch(absent);
-      if (dir === undefined) return undefined;
+    for (let at = 0; at < names.length; at++) {
+      const key = names.slice(0, at + 1).join('/');
+      if (!known.has(key)) {
+        const found = await dir.getDirectoryHandle(names[at], { create }).catch(absent);
+        if (found === undefined) return undefined;
+        known.set(key, found);
+      }
+      dir = known.get(key);
     }
     return dir;
   };
@@ -23,9 +29,10 @@ export const createStore = (root) => {
     const leaf = names.pop();
     return (await dirOf(names, create))?.getFileHandle(leaf, { create }).catch(absent);
   };
+  const revisionOf = (file) => `${file.size}:${file.lastModified}`;
   const snapshot = async (path) => {
     const file = await (await handleOf(path, false))?.getFile().catch(absent);
-    return file && { file, revision: `${file.size}:${file.lastModified}` };
+    return file && { file, revision: revisionOf(file) };
   };
   const edit = async (path, work) => {
     const handle = await handleOf(path, true);
@@ -55,6 +62,12 @@ export const createStore = (root) => {
       await writable.write(data);
     }),
     truncate: (path, size) => edit(path, (writable) => writable.truncate(size)),
+    async files(path) {
+      const dir = await dirOf(parts(path), false);
+      const pending = [];
+      if (dir) for await (const [name, handle] of dir.entries()) if (handle.kind === 'file') pending.push(handle.getFile().then((file) => ({ name, revision: revisionOf(file), head: async (limit) => new Uint8Array(await file.slice(0, limit).arrayBuffer()) }), absent));
+      return (await Promise.all(pending)).filter(Boolean);
+    },
     async list(path) {
       const dir = await dirOf(parts(path), false);
       const names = [];

@@ -22,6 +22,8 @@ const nameOf = (id) => (id in PAGE ? pageName(id) : `@freddie/freddie-${FREDDIE_
 
 export const PAGE_PLUGINS = Object.fromEntries(Object.entries(PAGE).map(([id, module]) => [pageName(id), module]));
 
+const SUBAGENT_BOUNDS = { maxChildren: 6, idleRetireMs: 10 * 60 * 1000 };
+
 const STANDARD_PERSONA = 'You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.';
 
 const SUPERAGENT_PERSONA = 'You are the superagent root dispatcher powered by the {{model}} model. Your working directory is {{cwd}}. You do not edit code yourself: you open peer sessions on project folders and instruct them.';
@@ -59,7 +61,7 @@ const PRESETS = [
       ...AGENT_IDS.map((id) => row(id, nameOf(id))),
       row('tool-subagent-control', '@freddie/freddie-tool-subagent-control'),
       row('tool-subagent-list-agents', '@freddie/freddie-tool-subagent-control/list-agents'),
-      row('tool-subagent', '@freddie/freddie-tool-subagent', { provider: 'spawn', toolName: 'subagent', backgroundMode: 'continuable' }),
+      row('tool-subagent', '@freddie/freddie-tool-subagent', { provider: 'spawn', toolName: 'subagent', backgroundMode: 'continuable', ...SUBAGENT_BOUNDS }),
     ],
   },
   {

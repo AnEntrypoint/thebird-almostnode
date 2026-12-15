@@ -36,4 +36,22 @@ html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 @media (max-width: 700px) { #terminal, .term-box { inset: 0; top: 40px } }
 </style>
 <div id="terminal"></div>
+<script>
+if (crossOriginIsolated) {
+  const query = new URLSearchParams(location.search);
+  const id = query.get('sandbox') || 'default';
+  const timeout = query.get('commandTimeoutMs');
+  if (/^[A-Za-z0-9-]{1,40}$/.test(id)) {
+    const url = new URL('web/shell-worker.js', location.href);
+    if (timeout) url.searchParams.set('commandTimeoutMs', timeout);
+    if (id !== 'default') url.searchParams.set('sandbox', id);
+    const worker = new Worker(url.href, { type: 'module' });
+    const held = [];
+    const keep = (event) => held.push(event);
+    worker.addEventListener('message', keep);
+    worker.addEventListener('error', keep);
+    globalThis[Symbol.for('thebird.heldShellWorker')] = { target: url.href, worker, held, keep };
+  }
+}
+</script>
 <script type="module" src="web/terminal.js"></script>

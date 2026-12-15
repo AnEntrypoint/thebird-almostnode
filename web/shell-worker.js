@@ -1,5 +1,6 @@
 import { Buffer } from './shims/buffer.js';
-import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, writeFileSync } from './shims/fs.js';
+import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, refreshFromDisk, writeFileSync } from './shims/fs.js';
+import { withFreshReads } from './fresh-fs-op.js';
 import { createShell } from './bash-shell.js';
 import { baseHref } from './thebird-base.js';
 import { createFsOps, posix } from 'gm-lib';
@@ -9,7 +10,7 @@ import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 
-const fsOp = createFsOps(shimFs);
+const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
 const seedWorkspace = (origin) => {

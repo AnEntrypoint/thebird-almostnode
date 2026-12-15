@@ -3,6 +3,7 @@ import { ShellExecutor } from '@freddie/freddie-shell';
 import { CredentialProvider } from '@freddie/freddie-credentials';
 import { posix } from 'gm-lib';
 import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
+import { STATE_NOTE } from './shell-facts.js';
 
 const MAX_TEXT_BYTES = 16 * 1024 * 1024;
 const MAX_TIMER_MS = 2147483647;
@@ -135,12 +136,16 @@ export class ThebirdFileSystem extends FileSystem {
   }
 }
 
-const LATE_RESULT_MS = 1000;
+const LATE_RESULT_MS = 3500;
 
 const quote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 
 export class ThebirdShell extends ShellExecutor {
   static inject = ['thebirdHost'];
+
+  get stateNote() {
+    return STATE_NOTE;
+  }
 
   resolve(request) {
     return {

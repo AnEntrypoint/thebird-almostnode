@@ -71,6 +71,7 @@ export class PageSessionPersistence extends SessionPersistence {
 
   name = 'page-opfs';
   coordinator;
+  headers = new Map();
 
   constructor(ctx, config = {}) {
     super(ctx);
@@ -135,23 +136,24 @@ export class PageSessionPersistence extends SessionPersistence {
   }
 
   async snapshots(signal) {
-    const found = [];
-    for (const name of (await this.store.list(SESSIONS)).filter((entry) => entry.endsWith('.jsonl'))) {
+    const files = (await this.store.files(SESSIONS)).filter((file) => file.name.endsWith('.jsonl'));
+    const heads = await Promise.all(files.map(async (file) => {
       signal?.throwIfAborted();
-      const head = await this.store.read(`${SESSIONS}/${name}`, HEADER_LIMIT);
-      const header = head && parseHeaderMeta(new TextDecoder().decode(head.bytes).split('\n')[0]);
-      if (header) found.push({ header, revision: SessionPersistenceRevision(head.revision) });
-    }
+      const header = this.headers.get(file.name) ?? parseHeaderMeta(new TextDecoder().decode(await file.head(HEADER_LIMIT)).split('\n')[0]);
+      if (header) this.headers.set(file.name, header);
+      return header && { header, revision: SessionPersistenceRevision(file.revision) };
+    }));
+    const found = heads.filter(Boolean);
     const gm = this.ctx.get('gmSessions');
     if (gm === undefined) return found;
-    const records = await gm.list();
-    const mirrored = new Set(records.map((record) => record.id));
     const own = new Set(found.map((snapshot) => snapshot.header.id));
+    const { ids, records } = await gm.scan((id) => !own.has(id));
+    const mirrored = new Set(ids);
     if (!this.backfilled) {
       this.backfilled = true;
       this.backfill(found.filter((snapshot) => !mirrored.has(snapshot.header.id)), gm).catch((error) => this.ctx.logger.warn(`page-opfs: mirroring existing sessions into the gm store failed: ${String(error?.message ?? error)}`));
     }
-    for (const record of records) if (!own.has(record.id)) found.push({ header: gm.headerOf(record), revision: SessionPersistenceRevision(`gm:${record.updatedAt}`) });
+    for (const record of records) found.push({ header: gm.headerOf(record), revision: SessionPersistenceRevision(`gm:${record.updatedAt}`) });
     return found;
   }
 

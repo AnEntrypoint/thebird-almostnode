@@ -27,7 +27,26 @@ const relayBirdman = (worker) => {
   return () => window.removeEventListener('message', up);
 };
 
-export function shellClient({ url = new URL('./shell-worker.js', import.meta.url).href, commandTimeoutMs } = {}) {
+const DEFAULT_WORKER_URL = new URL('./shell-worker.js', import.meta.url).href;
+
+const workerUrlOf = (url, commandTimeoutMs) => {
+  const target = new URL(url, globalThis.location?.href);
+  if (commandTimeoutMs) target.searchParams.set('commandTimeoutMs', commandTimeoutMs);
+  const id = sandboxId();
+  if (id !== DEFAULT_SANDBOX) target.searchParams.set(SANDBOX_PARAM, id);
+  return commandTimeoutMs || id !== DEFAULT_SANDBOX ? target.href : url;
+};
+
+const HELD = Symbol.for('thebird.heldShellWorker');
+
+const takeHeldWorker = (target) => {
+  const held = globalThis[HELD] ?? null;
+  globalThis[HELD] = null;
+  if (held && held.target !== target) held.worker.terminate();
+  return held?.target === target ? held : null;
+};
+
+export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {}) {
   let peer = null;
   let stopRelay = null;
   let runId = null;
@@ -59,16 +78,10 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     grace = null;
   };
 
-  const workerUrl = () => {
-    const target = new URL(url, globalThis.location?.href);
-    if (commandTimeoutMs) target.searchParams.set('commandTimeoutMs', commandTimeoutMs);
-    const id = sandboxId();
-    if (id !== DEFAULT_SANDBOX) target.searchParams.set(SANDBOX_PARAM, id);
-    return commandTimeoutMs || id !== DEFAULT_SANDBOX ? target.href : url;
-  };
-
   const spawn = () => {
-    const worker = new Worker(workerUrl(), { type: 'module' });
+    const target = workerUrlOf(url, commandTimeoutMs);
+    const taken = takeHeldWorker(target);
+    const worker = taken?.worker ?? new Worker(target, { type: 'module' });
     const online = new Promise((ok) => {
       table.ready = (error) => {
         if (error) markFailed(new Error(error));
@@ -82,6 +95,10 @@ export function shellClient({ url = new URL('./shell-worker.js', import.meta.url
     stopRelay?.();
     stopRelay = relayBirdman(worker);
     peer = link(worker, table, { gate: online });
+    if (!taken) return;
+    worker.removeEventListener('message', taken.keep);
+    worker.removeEventListener('error', taken.keep);
+    for (const event of taken.held) worker.dispatchEvent(event.type === 'error' ? new ErrorEvent('error', { message: event.message }) : new MessageEvent('message', { data: event.data, ports: [...event.ports] }));
   };
 
   const replaceWorker = () => {

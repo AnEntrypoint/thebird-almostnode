@@ -10,7 +10,8 @@ globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? { 
 
 const { createShell } = await import('../web/bash-shell.js');
 const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
-const { SHELL_FACTS, ThebirdTools } = await import('../web/freddie/plugins-tools.js');
+const { ThebirdTools } = await import('../web/freddie/plugins-tools.js');
+const { SHELL_FACTS, STATE_NOTE } = await import('../web/freddie/shell-facts.js');
 
 mkdirSync('/workspace/sub', { recursive: true });
 
@@ -199,12 +200,65 @@ test('a timed-out bash call stops the background subshell it started', async () 
   }
 });
 
+test('a timed-out foreground call ends with the killed note that counts the background subshells it started, with exit 124 and without waiting for them', async () => {
+  const stub = await scripted([{ name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >timednote.txt) &\nsleep 60', description: 'detach', timeoutMs: 400 } }]);
+  const freddie = await bootWith(stub, await shellHost());
+  try {
+    const started = Date.now();
+    const [text] = resultTexts(await freddie.prompt('go'));
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}ms`);
+    assert.match(text, /\[timed out after 400ms\]/);
+    assert.match(text, /\[exit code: 124\]/);
+    assert.match(text, /cancelled\n/);
+    assert.match(text, /\[killed: stopped 2 running commands; nothing this call started is still running\]/);
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    assert.equal(existsSync('/workspace/timednote.txt'), false);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a foreground call interrupted through the abort signal ends with the same killed note and exit 130 from the shell', async () => {
+  const shell = await createShell();
+  const running = shell.run('sleep 60');
+  setTimeout(() => shell.cancel(), 200);
+  const result = await running;
+  assert.equal(result.exitCode, 130);
+  assert.match(result.output, /cancelled\n\[killed: stopped 1 running command; nothing this call started is still running\]\n$/);
+});
+
 test('ThebirdTools tells the model this host\'s shell semantics in the thebird:shell prompt section', () => {
   const sections = [];
   new ThebirdTools({ tools: { register: () => {} }, thebirdHost: { tools: [] }, systemPrompt: { section: (section) => sections.push(section) } });
   assert.equal(sections.length, 1);
   assert.equal(sections[0].name, 'thebird:shell');
   assert.equal(sections[0].text(), SHELL_FACTS);
-  assert.match(SHELL_FACTS, /variables, exported or not, carry over/);
-  assert.match(SHELL_FACTS, /`cd` does not carry over/);
+  assert.match(SHELL_FACTS, /their output ends with a `\[killed: \.\.\.\]` line/);
+  assert.doesNotMatch(SHELL_FACTS, /carry over|`cd`|variables/);
+});
+
+test('ThebirdShell supplies the provider state note the bash tool description carries, and the prompt section does not repeat it', () => {
+  assert.equal(STATE_NOTE, 'Shell variables and exported env persist across calls for the life of the page load (a reload clears them); cwd resets to the session directory on every call: cd within a call or pass workdir. Functions, aliases and shell options last one call.');
+  assert.doesNotMatch(SHELL_FACTS, /persist|resets|Functions/);
+});
+
+test('the bash tool definition the model receives carries the provider state note', async () => {
+  const requests = [];
+  const stub = await startProviderServer((request) => {
+    requests.push(request);
+    return { usage, text: 'done' };
+  });
+  const freddie = await bootWith(stub, {});
+  try {
+    await freddie.prompt('go');
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+  const tools = requests.flatMap((request) => request.tools ?? []);
+  const bash = tools.map((tool) => tool.function ?? tool).find((tool) => tool.name === 'bash');
+  assert.ok(bash, JSON.stringify(requests[0]).slice(0, 300));
+  assert.ok(bash.description.includes(STATE_NOTE), bash.description);
+  assert.doesNotMatch(bash.description, /depends on the host/);
 });

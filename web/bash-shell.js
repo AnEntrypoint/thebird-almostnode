@@ -27,6 +27,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   let call = 0;
   let abort = new AbortController();
   let running = false;
+  let stops = [];
   let columns = 80;
   let rows = 24;
   const jobs = new Map();
@@ -61,15 +62,17 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   };
 
   const runForeground = async (command) => {
-    const result = await runLine(engine, command, status);
+    const run = createRun(abort.signal);
+    const result = await runLine(engine, command, status, abort, run);
+    if (run.aborted) stops.push({ children: run.cancelled, settle: async () => run.settle() });
     status = result.exitCode;
     return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: result.output };
   };
 
   const noun = (count) => `${count} running ${count === 1 ? 'command' : 'commands'}`;
 
-  const stopNote = ({ children, settled, running }) => (settled
-    ? `[killed: ${children === 0 ? 'nothing was running' : `stopped ${noun(children)}`}; nothing this job started is still running]\n`
+  const stopNote = ({ children, settled, running }, owner = 'job') => (settled
+    ? `[killed: ${children === 0 ? 'nothing was running' : `stopped ${noun(children)}`}; nothing this ${owner} started is still running]\n`
     : `[killed: ${running.join(', ')} did not confirm it stopped within ${SETTLE_MS / 1000}s and may still be running; check its files before trusting them]\n`);
 
   const spawnLine = (line) => {
@@ -111,6 +114,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     jobs.set(id, job);
     const spawned = spawnLine(line);
     job.kill = spawned.kill;
+    job.settle = spawned.settle;
     job.done = spawned.done.then((result) => {
       job.state = 'done';
       job.exitCode = result.exitCode;
@@ -240,14 +244,24 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     return late === '' ? outcome : { ...outcome, output: (outcome.output ?? '') + late };
   };
 
+  const withStopNote = async (result) => {
+    const outcomes = await Promise.all(stops.map((stop) => stop.settle()));
+    const unconfirmed = outcomes.flatMap((outcome) => outcome.running);
+    const note = stopNote({ children: stops.reduce((sum, stop) => sum + stop.children, 0), settled: unconfirmed.length === 0, running: unconfirmed }, 'call');
+    const output = result.output ?? '';
+    return { ...result, output: `${output}${output === '' || output.endsWith('\n') ? '' : '\n'}${note}` };
+  };
+
   const inCall = async (work) => {
     const own = !running;
     if (own) {
       running = true;
       abort = new AbortController();
+      stops = [];
     }
     try {
-      return await work();
+      const result = await work();
+      return own && abort.signal.aborted ? await withStopNote(result) : result;
     } finally {
       if (own) running = false;
     }
@@ -285,7 +299,8 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       for (const job of jobs.values()) {
         if (job.call !== call || job.state !== 'running') continue;
         job.delivered = true;
-        job.kill();
+        const sent = job.kill();
+        if (sent.killed) stops.push({ children: sent.children, settle: async () => ({ running: (await job.settle()).unconfirmed }) });
         job.done.then(() => jobs.delete(job.id));
       }
     },

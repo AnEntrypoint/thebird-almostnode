@@ -9,6 +9,7 @@ const OWNED_KEY = 'thebird.birdman.owned';
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 const SETTLE_MS = 150;
 const SHOT_EDGE = 1600;
+const REPAIR_SETTLE_MS = 400;
 const SHOT_ATTEMPTS = 3;
 const SHOT_FORMATS = { png: 'png', jpeg: 'jpg' };
 
@@ -130,6 +131,8 @@ const flatten = (text) => text.replace(/\s+/g, ' ').trim();
 const fieldMatches = (read, text) => (read.rich ? flatten(read.text) === flatten(text) : read.text === text);
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
+const base64Bytes = (base64) => base64.length * 3 / 4 - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0);
+
 const imageSize = (format, base64) => {
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
   if (format === 'png') {
@@ -229,13 +232,13 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     await pause(settleMs);
     let read = await session.evaluate(pageFieldText, selector);
     if (!read) throw new Error('no element matches ' + selector);
-    if (fieldMatches(read, text)) return result;
+    if (fieldMatches(read, text)) return { ...result, value: read.text };
     const drift = read.text;
     await session.evaluate(pageReplaceText, selector, text);
-    await pause(settleMs);
+    await pause(REPAIR_SETTLE_MS);
     read = await session.evaluate(pageFieldText, selector);
     if (!read || !fieldMatches(read, text)) throw new Error(selector + ' holds ' + JSON.stringify(read?.text) + ' but the typed text is ' + JSON.stringify(text) + '; it first read back ' + JSON.stringify(drift) + ' and replacing the text through the page did not fix it');
-    return { method: 'script', repaired: true, drift };
+    return { method: 'script', repaired: true, drift, value: read.text };
   };
 
   const actions = {
@@ -304,7 +307,7 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
       shots += 1;
       const path = input.path ?? '/workspace/birdman/' + String(targetId).replace(/[^\w.-]/g, '_') + '-' + shots + '.' + SHOT_FORMATS[format];
       await fsOp({ op: 'write', path, base64: shot.data });
-      return { path, bytes: Math.floor(shot.data.length * 3 / 4), width: size?.width ?? null, height: size?.height ?? null, format };
+      return { path, bytes: base64Bytes(shot.data), width: size?.width ?? null, height: size?.height ?? null, format };
     }),
 
     switch: async (input, l) => withTarget(l, input, async (session, targetId) => {
@@ -354,7 +357,7 @@ export const createBirdmanTool = (options) => {
   const browser = createBirdmanBrowser(options);
   return {
     name: 'thebird_browser',
-    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?, source?} (title, url, visible text; hidden is true for a background tab; when the page renders far less than it holds, collapsed says so and source \"textContent\" reads everything in the document); evaluate {target, expression}; click {target, selector} (a background tab is brought to the front first, and the result says activated: true; it fails when the tab cannot be shown); type {target, selector, text} (replaces the field text and checks it reads back after a short settle, so a field that appends characters after the insertion (an autocomplete, a rich editor) is caught; a drifted field is replaced once through the page and read again, and when it still differs the error names the expected and the actual text; a multi-line text goes in line by line with Shift+Enter between lines, so a chat editor where a bare Enter sends receives the whole text); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?, format?, quality?} (the visible viewport only, scaled so its longest edge is at most 1600 px; format png (default) or jpeg, quality 0-100 for jpeg; written under /workspace/birdman and answers {path, bytes, width, height, format}); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
+    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?, source?} (title, url, visible text; hidden is true for a background tab; when the page renders far less than it holds, collapsed says so and source \"textContent\" reads everything in the document); evaluate {target, expression}; click {target, selector} (a background tab is brought to the front first, and the result says activated: true; it fails when the tab cannot be shown); type {target, selector, text} (replaces the field text, checks it reads back after a short settle, so a field that appends characters shortly after the insertion (an autocomplete, a rich editor) is caught, and answers {method, value} with the text actually read back (plus repaired and drift when it had to be replaced); text a page appends later than the settle is not seen, so read the field when it matters; a drifted field is replaced once through the page and read again after a longer settle, and when it still differs the error names the expected and the actual text; a multi-line text goes in line by line with Shift+Enter between lines, so a chat editor where a bare Enter sends receives the whole text); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?, format?, quality?} (the visible viewport only, scaled so its longest edge is at most 1600 px; format png (default) or jpeg, quality 0-100 for jpeg; written under /workspace/birdman and answers {path, bytes, width, height, format}); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
     inputSchema: {
       type: 'object',
       properties: {

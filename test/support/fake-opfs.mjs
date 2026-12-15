@@ -3,6 +3,7 @@ import { createStore } from '../../web/freddie/store.js';
 const missing = (name) => Object.assign(new Error(`${name} not found`), { name: 'NotFoundError' });
 
 const fileHandle = (name, cell) => ({
+  kind: 'file',
   getFile: async () => new File([cell.bytes], name, { lastModified: cell.version }),
   createWritable: async ({ keepExistingData = false } = {}) => {
     let bytes = keepExistingData ? Uint8Array.from(cell.bytes) : new Uint8Array();
@@ -45,8 +46,16 @@ export const fakeDirectory = () => {
   return {
     getDirectoryHandle: async (name, { create = false } = {}) => child(name, create, fakeDirectory),
     getFileHandle: async (name, { create = false } = {}) => fileHandle(name, child(name, create, () => ({ bytes: new Uint8Array(), version: 1 }))),
+    kind: 'directory',
+    removeEntry: async (name) => {
+      if (!children.has(name)) throw missing(name);
+      children.delete(name);
+    },
     keys: async function* keys() {
       yield* children.keys();
+    },
+    entries: async function* entries() {
+      for (const [name, value] of children) yield [name, value.kind === 'directory' ? value : fileHandle(name, value)];
     },
   };
 };

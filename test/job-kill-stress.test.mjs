@@ -134,6 +134,67 @@ test('a call that follows a cancelled one is not affected by what the cancelled 
   assert.equal((await shell.run('echo X > /workspace/after-cancel.txt; cat /workspace/after-cancel.txt')).output, 'X\n');
 });
 
+const STOPPED_NOTE = /\[killed: stopped (\d+) running commands?; nothing this call started is still running\]\n$/;
+
+test('a cancelled foreground call ends with the same killed note a killed job carries, counting its background subshells', async () => {
+  const shell = await createShell();
+  const shapes = [
+    ['sleep 30', 1],
+    ['(sleep 1; echo X > /workspace/note-sub.txt) &\nsleep 30', 2],
+    ['sleep 30 &\nsleep 30 &\nsleep 30', 3],
+  ];
+  for (const [command, count] of shapes) {
+    const running = shell.run(command);
+    await wait(250);
+    const started = Date.now();
+    await shell.cancel();
+    const result = await running;
+    assert.ok(Date.now() - started < 1500, command);
+    assert.equal(result.exitCode, 130, command);
+    assert.match(result.output, /cancelled\n/, command);
+    assert.equal(Number(STOPPED_NOTE.exec(result.output)?.[1]), count, `${command}: ${JSON.stringify(result.output)}`);
+  }
+  await wait(1300);
+  assert.equal(existsSync('/workspace/note-sub.txt'), false);
+});
+
+test('a cancelled foreground call that had nothing running says so, and a call that ran to the end carries no note', async () => {
+  const shell = await createShell();
+  assert.doesNotMatch((await shell.run('echo hi')).output, /killed/);
+  const running = shell.run('echo a\nsleep 0.1\necho b');
+  await wait(20);
+  await shell.cancel();
+  assert.doesNotMatch((await running).output, /nothing this job/);
+});
+
+test('a foreground command that does not stop within the settle bound is named in the note, and the call still returns within that bound', async () => {
+  const shell = await createShell();
+  const exec = shell.engine.exec.bind(shell.engine);
+  shell.engine.exec = (line, options) => {
+    if (line.includes('stubborn')) options.run.track('stubborn', new Promise(() => {}));
+    return exec(line, options);
+  };
+  const running = shell.run('echo stubborn; sleep 30');
+  await wait(250);
+  const started = Date.now();
+  await shell.cancel();
+  const result = await running;
+  const took = Date.now() - started;
+  assert.ok(took >= 1900 && took < 3500, `took ${took}ms`);
+  assert.equal(result.exitCode, 130);
+  assert.match(result.output, /\[killed: stubborn did not confirm it stopped within 2s and may still be running; check its files before trusting them\]\n$/);
+  assert.doesNotMatch(result.output, /nothing this call started is still running/);
+});
+
+test('the next call after a cancelled one carries no stale note', async () => {
+  const shell = await createShell();
+  const first = shell.run('sleep 30');
+  await wait(100);
+  await shell.cancel();
+  assert.match((await first).output, STOPPED_NOTE);
+  assert.equal((await shell.run('echo X')).output, 'X\n');
+});
+
 const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
 const resultTexts = (turn) => turn.events.filter((event) => event.type === 'tool/result').map((event) => event.data.message.content.flatMap((block) => block.content).map((part) => part.text).join(''));
 

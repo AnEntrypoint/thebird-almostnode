@@ -173,6 +173,43 @@ export const catViews = (name, execute) => {
   };
 };
 
+const LS_LINE = /^[-d][rwx-]{9}( 1 user user +\d+ \w{3} +\d+ +[\d:]+ )(.*)$/;
+const LS_HEADING = /^(.+):$/;
+const CLASSIFIER = /[/@*=|]$/;
+
+const permissions = (mode) => [...'rwxrwxrwx'].map((letter, at) => (mode & (0o400 >> at) ? letter : '-')).join('');
+
+export const lsModes = (name, execute) => {
+  if (name !== 'ls') return execute;
+  return async (args, ctx) => {
+    const result = await execute(args, ctx);
+    const dashes = args.indexOf('--');
+    const flags = dashes === -1 ? args : args.slice(0, dashes);
+    if (!flags.some((arg) => /^-[^-]*l/.test(arg))) return result;
+    const operands = [...flags.filter((arg) => !arg.startsWith('-') || arg === '-'), ...(dashes === -1 ? [] : args.slice(dashes + 1))];
+    let base = null;
+    const lines = await Promise.all(result.stdout.split('\n').map(async (line) => {
+      const entry = LS_LINE.exec(line);
+      if (!entry) {
+        const heading = LS_HEADING.exec(line);
+        if (heading) base = ctx.fs.resolvePath(ctx.cwd, heading[1]);
+        return line;
+      }
+      const [, middle, shown] = entry;
+      const bases = base !== null ? [base] : operands.length === 1 ? [ctx.fs.resolvePath(ctx.cwd, operands[0]), ctx.cwd] : [ctx.cwd];
+      const names = CLASSIFIER.test(shown) ? [shown, shown.slice(0, -1)] : [shown];
+      for (const parent of bases) {
+        for (const candidate of names) {
+          const info = await ctx.fs.stat(ctx.fs.resolvePath(parent, candidate)).catch(() => null);
+          if (info?.mode !== undefined) return `${info.isDirectory ? 'd' : '-'}${permissions(info.mode)}${middle}${shown}`;
+        }
+      }
+      return line;
+    }));
+    return { ...result, stdout: lines.join('\n') };
+  };
+};
+
 export const wrapCommands = (bash, wrappers) => {
   for (const [name, command] of [...bash.commands]) {
     if (INTERNAL.test(name)) continue;
