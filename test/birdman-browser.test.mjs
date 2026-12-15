@@ -227,6 +227,21 @@ test('every Chrome operation runs as Birdman CDP calls and writes the screenshot
   assert.deepEqual(fake.events.activated, [two.targetId]);
 });
 
+test('a relative screenshot path is written under /workspace/birdman and an absolute one where it says', async () => {
+  fakeBrowser();
+  const writes = [];
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder(writes), probe: fastProbe, storage: memoryStorage() });
+  const relative = await browser.run({ action: 'screenshot', target: 'T1', path: 'audit-shot.png' });
+  assert.equal(relative.path, '/workspace/birdman/audit-shot.png');
+  assert.equal(writes.at(-1).path, '/workspace/birdman/audit-shot.png');
+  const nested = await browser.run({ action: 'screenshot', target: 'T1', path: './runs/one.png' });
+  assert.equal(nested.path, '/workspace/birdman/runs/one.png');
+  const absolute = await browser.run({ action: 'screenshot', target: 'T1', path: '/workspace/elsewhere/shot.png' });
+  assert.equal(absolute.path, '/workspace/elsewhere/shot.png');
+  assert.equal(writes.at(-1).path, '/workspace/elsewhere/shot.png');
+  await assert.rejects(browser.run({ action: 'screenshot', target: 'T1', path: '../escape.png' }), /stays inside \/workspace\/birdman/);
+});
+
 test('a page that renders far less than it holds says so, and source textContent reads all of it', async () => {
   const fake = fakeBrowser();
   const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });

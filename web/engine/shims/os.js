@@ -25,25 +25,28 @@ function tmpdir() {
 function homedir() {
   return "/home/user";
 }
+const GIB = 1024 * 1024 * 1024;
 function cpus() {
-  const cpu = {
+  const count = Math.max(1, globalThis.navigator?.hardwareConcurrency ?? 2);
+  return Array.from({ length: count }, () => ({
     model: "Virtual CPU",
     speed: 2400,
     times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 }
-  };
-  return [cpu, cpu];
+  }));
 }
 function totalmem() {
-  return 4 * 1024 * 1024 * 1024;
+  const limit = globalThis.performance?.memory?.jsHeapSizeLimit;
+  return limit ?? (globalThis.navigator?.deviceMemory ?? 4) * GIB;
 }
 function freemem() {
-  return 2 * 1024 * 1024 * 1024;
+  const heap = globalThis.performance?.memory;
+  return heap ? Math.max(0, heap.jsHeapSizeLimit - heap.usedJSHeapSize) : totalmem() / 2;
 }
 function uptime() {
   return Math.floor(performance.now() / 1e3);
 }
 function loadavg() {
-  return [0.5, 0.5, 0.5];
+  return [0, 0, 0];
 }
 function networkInterfaces() {
   return {
