@@ -62,7 +62,7 @@ const HEADER_LIMIT = 64 * 1024;
 
 const logOf = (id) => `${SESSIONS}/${encodeSegment(id)}.jsonl`;
 
-const COORDINATED = ['create', 'append', 'prepare', 'load', 'inspect', 'readFrom'];
+const COORDINATED = ['create', 'append', 'prepare', 'load', 'inspect', 'readFrom', 'delete'];
 
 export class PageSessionPersistence extends SessionPersistence {
   static inject = ['sessions', 'thebirdHost'];
@@ -113,6 +113,14 @@ export class PageSessionPersistence extends SessionPersistence {
       revision: SessionPersistenceRevision(found.revision),
       ...committedBytes < found.bytes.byteLength ? { tornMarker: { truncateTo: committedBytes, recoveredEvents: [] } } : {},
     };
+  }
+
+  async deleteStored(id) {
+    const removedLog = await this.store.remove(logOf(id));
+    this.headers.delete(`${encodeSegment(id)}.jsonl`);
+    const gm = this.ctx.get('gmSessions');
+    const removedGm = gm === undefined ? false : await gm.remove(id);
+    return removedLog || removedGm;
   }
 
   async readStoredRevision(id, signal) {
