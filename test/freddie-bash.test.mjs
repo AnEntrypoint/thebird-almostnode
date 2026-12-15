@@ -10,7 +10,8 @@ globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? { 
 
 const { createShell } = await import('../web/bash-shell.js');
 const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
-const { SHELL_FACTS, ThebirdTools } = await import('../web/freddie/plugins-tools.js');
+const { ThebirdTools } = await import('../web/freddie/plugins-tools.js');
+const { SHELL_FACTS, STATE_NOTE } = await import('../web/freddie/shell-facts.js');
 
 mkdirSync('/workspace/sub', { recursive: true });
 
@@ -233,7 +234,31 @@ test('ThebirdTools tells the model this host\'s shell semantics in the thebird:s
   assert.equal(sections.length, 1);
   assert.equal(sections[0].name, 'thebird:shell');
   assert.equal(sections[0].text(), SHELL_FACTS);
-  assert.match(SHELL_FACTS, /variables, exported or not, carry over/);
-  assert.match(SHELL_FACTS, /`cd` does not carry over/);
   assert.match(SHELL_FACTS, /their output ends with a `\[killed: \.\.\.\]` line/);
+  assert.doesNotMatch(SHELL_FACTS, /carry over|`cd`|variables/);
+});
+
+test('ThebirdShell supplies the provider state note the bash tool description carries, and the prompt section does not repeat it', () => {
+  assert.equal(STATE_NOTE, 'Shell variables and exported env persist across calls for the life of the page load (a reload clears them); cwd resets to the session directory on every call: cd within a call or pass workdir. Functions, aliases and shell options last one call.');
+  assert.doesNotMatch(SHELL_FACTS, /persist|resets|Functions/);
+});
+
+test('the bash tool definition the model receives carries the provider state note', async () => {
+  const requests = [];
+  const stub = await startProviderServer((request) => {
+    requests.push(request);
+    return { usage, text: 'done' };
+  });
+  const freddie = await bootWith(stub, {});
+  try {
+    await freddie.prompt('go');
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+  const tools = requests.flatMap((request) => request.tools ?? []);
+  const bash = tools.map((tool) => tool.function ?? tool).find((tool) => tool.name === 'bash');
+  assert.ok(bash, JSON.stringify(requests[0]).slice(0, 300));
+  assert.ok(bash.description.includes(STATE_NOTE), bash.description);
+  assert.doesNotMatch(bash.description, /depends on the host/);
 });
