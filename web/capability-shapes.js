@@ -1,5 +1,5 @@
 const LINES = [
-  ['Browser (thebird_browser): tabs lists the tabs, and owned marks the ones this agent opened; open opens a background tab, reused when this agent already opened that url', 'thebird_browser', { action: 'open', url: 'https://example.com/' }],
+  ['Browser tooling, called Birdman (thebird_browser): tabs lists the tabs, and owned marks the ones this agent opened; open opens a background tab, reused when this agent already opened that url', 'thebird_browser', { action: 'open', url: 'https://example.com/' }],
   ['Browser: read a tab by title or url (a substring); every page action takes target (a targetId from tabs) or match', 'thebird_browser', { action: 'read', match: { title: 'Marrow' } }],
   ['Browser: type replaces a field and checks it reads back; click presses an element', 'thebird_browser', { action: 'type', match: { url: 'example.com' }, selector: '#q', text: 'hello' }],
   ['Browser: submit confirms by navigation, or by a JavaScript expression that becomes true; pass confirm for an in-page form', 'thebird_browser', { action: 'submit', match: { url: 'example.com' }, selector: 'form', confirm: "document.querySelector('.sent') !== null" }],
