@@ -66,6 +66,7 @@ const fakePage = (app) => {
     if (op === 'write') return files.set(path, Buffer.from(base64, 'base64')) && { path };
     if (op === 'readBase64') return { path, base64: files.get(path).toString('base64') };
     if (op === 'stat') return { path, exists: files.has(path), size: files.get(path)?.length ?? 0 };
+    if (op === 'remove') return files.delete(path) && { path };
     throw new Error('op ' + op);
   };
   return { win, frame, doc, files, fsOp, Anchor, browser, blankWindow, get current() { return browser.current; }, navigations: () => browser.frames.reduce((sum, f) => sum + f.navigations, 0) };
@@ -867,4 +868,46 @@ test('render of a frame that does not paint falls back to the last picture on it
   assert.equal(shot.width, 1280);
   assert.equal(page.files.get('/workspace/filmcraft-render.png').toString(), 'CANVAS1280');
   assert.match(shot.note, /may be older than the document/);
+});
+
+const hevcApp = async (options) => {
+  const page = fakePage('filmcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, ...options });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  Object.assign(page.win.filmcraft, {
+    execute: async (id, args) => {
+      if (id !== 'file.exportMedia') return {};
+      if (args.format === 'hevc') throw new Error('H.265 (HEVC) export is not available (no encoder registered)');
+      return { base64: Buffer.from('GIF').toString('base64') };
+    },
+  });
+  const run = () => control.execute({ app: 'filmcraft', id: 'file.exportMedia', params: { format: 'hevc', path: '/workspace/film.mp4' } });
+  return { page, run };
+};
+
+test('an H.265 export is delivered as H.264 and says H.265 cannot be produced', async () => {
+  const { page, run } = await hevcApp({ encode: async () => assert.fail('ffmpeg.wasm'), transcode: async () => ({ bytes: new Uint8Array([9, 9]), width: 2, height: 2, frames: 1 }) });
+  const answer = await run();
+  assert.equal(answer.codec, 'h264');
+  assert.match(answer.note, /H\.265 cannot be produced here.*this file is H\.264/);
+  assert.deepEqual(page.files.get('/workspace/film.mp4'), Buffer.from([9, 9]));
+});
+
+test('an H.264 export falls to ffmpeg.wasm, loaded on demand, when the browser has no H.264 encoder', async () => {
+  const asked = [];
+  const { page, run } = await hevcApp({ encode: async (gif, codec) => (asked.push([Buffer.from(gif).toString(), codec]), { bytes: new Uint8Array([5, 6, 7]) }), transcode: async () => { throw new Error('no H.264 encoder'); } });
+  const answer = await run();
+  assert.deepEqual(asked, [['GIF', 'h264']]);
+  assert.equal(answer.codec, 'h264');
+  assert.deepEqual(page.files.get('/workspace/film.mp4'), Buffer.from([5, 6, 7]));
+  assert.match(answer.note, /ffmpeg\.wasm, loaded on demand/);
+});
+
+test('when no encoder can run, the GIF is kept as a .gif with a clear message and no empty MP4 is left', async () => {
+  const { page, run } = await hevcApp({ encode: async () => { throw new Error('offline'); }, transcode: async () => { throw new Error('no WebCodecs'); } });
+  const answer = await run();
+  assert.equal(answer.via, 'gif');
+  assert.deepEqual(answer.savedTo, [{ path: '/workspace/film.gif', bytes: 3 }]);
+  assert.equal(page.files.has('/workspace/film.mp4'), false);
+  assert.match(answer.note, /no video encoder could run.*saved as a \.gif/);
 });

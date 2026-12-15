@@ -1,11 +1,13 @@
 import { gifToMp4 } from './craft-video.js';
+import { encodeGif } from './craft-ffmpeg.js';
 const CHANNEL = { commands: 'ui.commands', execute: 'ui.command', docInspect: 'ui.state', uiInspect: 'ui.inspect', screenshot: 'ui.screenshot' };
 const CALLABLE = ['request', 'execute', 'commands', 'command'];
 const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
 const SAVES_FILE = /^file\.(save|export)/;
 const NO_FILE_SYSTEM = /no file system/i;
-const NO_THREADS = /thread pool|operation not supported on this platform/i;
-const VIDEO_FORMAT = /^(?:mp4|h\.?264|video\/mp4)$/i;
+const NO_ENCODER = /thread pool|operation not supported on this platform|no encoder registered|is not available/i;
+const VIDEO_FORMAT = /^(?:mp4|h\.?26[45]|hevc|video\/mp4)$/i;
+const HEVC_FORMAT = /^(?:h\.?265|hevc)$/i;
 const PAGE_SIZE = { detail: 20, brief: 100 };
 const OUTPUT_LIMIT = 24000;
 const POLL_MS = 250;
@@ -105,7 +107,7 @@ const ticked = (win, ms) => new Promise((done) => {
   });
 });
 
-export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS, transcode = gifToMp4 } = {}) => {
+export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS, transcode = gifToMp4, encode = encodeGif } = {}) => {
   let fallback = null;
   const born = new WeakMap();
   const seen = new WeakMap();
@@ -719,8 +721,25 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         throw new Error(String(outcome.error.message ?? outcome.error) + ' (' + sandboxed.join(', ') + ' is in the sandbox file system, which the app cannot read; ' + id + ' declares ' + (declared.length ? declared.join(', ') : 'no parameters') + ', none of which takes file bytes. Use a command that takes bytes, found with commands filter "import" or "open", or the app\'s file picker.)');
       }
       const tried = [id + (outcome.error ? ' failed: ' + String(outcome.error.message ?? outcome.error) : ' answered ' + (JSON.stringify(outcome.result) ?? 'nothing') + ' and handed the page no file')];
+      const reencode = async (gifBytes, wanted) => {
+        const failures = [];
+        const attempt = async (codec, how) => {
+          try {
+            return how === 'browser' ? { ...(await transcode(gifBytes)), codec } : { ...(await encode(gifBytes, codec)), codec };
+          } catch (error) {
+            failures.push(codec + ' with ' + (how === 'browser' ? 'the browser' : 'ffmpeg.wasm') + ': ' + String(error.message ?? error));
+            return null;
+          }
+        };
+        const unavailable = wanted === 'hevc' ? 'H.265 cannot be produced here (its software encoder needs threads this build does not have and the browser has no H.265 encoder), so this file is H.264. ' : '';
+        for (const how of ['browser', 'ffmpeg']) {
+          const made = await attempt('h264', how);
+          if (made) return { ...made, note: unavailable + 'the app has no ' + (wanted === 'hevc' ? 'H.265' : 'H.264') + ' encoder here (its wasm build has no threads), so its GIF export was re-encoded ' + (how === 'browser' ? 'with the browser (WebCodecs)' : 'with ffmpeg.wasm, loaded on demand') + '; colours are limited to the GIF palette' };
+        }
+        return { bytes: null, note: 'no video encoder could run (' + failures.join('; ') + '), so the app\'s GIF export is saved as a .gif instead; export a GIF or PNG sequence, or try again online' };
+      };
       const wantsMp4 = /\.mp4$/i.test(String(params.path ?? '')) || Object.values(sent).some((value) => typeof value === 'string' && VIDEO_FORMAT.test(value));
-      if (asked && wantsMp4 && !outcome.written.length && outcome.error && NO_THREADS.test(String(outcome.error.message ?? outcome.error))) {
+      if (asked && wantsMp4 && !outcome.written.length && outcome.error && NO_ENCODER.test(String(outcome.error.message ?? outcome.error))) {
         const { path, ...bare } = sent;
         const asGif = Object.fromEntries(Object.entries(bare).map(([key, value]) => [key, typeof value === 'string' && VIDEO_FORMAT.test(value) ? 'gif' : value]));
         const gif = await perform(id, asGif);
@@ -728,8 +747,16 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         if (!gif.written.length) throw new Error(id + ' wrote no MP4 at ' + params.path + ': the app has no H.264 encoder in this browser (' + String(outcome.error.message ?? outcome.error) + ') and its GIF export did not produce a file either: ' + tried.join('; '));
         const target = gif.written[0].path;
         const source = await needFs()({ op: 'readBase64', path: target });
-        const mp4 = await transcode(bytesOfBase64(source.base64));
-        outcome = { written: [await store(target, base64Of(mp4.bytes))], result: { frames: mp4.frames, width: mp4.width, height: mp4.height }, via: 'gif-to-mp4' };
+        const gifBytes = bytesOfBase64(source.base64);
+        const wanted = Object.values(sent).some((value) => typeof value === 'string' && HEVC_FORMAT.test(value)) ? 'hevc' : 'h264';
+        const made = await reencode(gifBytes, wanted);
+        if (made.bytes) {
+          outcome = { written: [await store(target, base64Of(made.bytes))], result: { width: made.width, height: made.height, frames: made.frames }, via: 'gif-to-mp4', codec: made.codec, note: made.note };
+        } else {
+          const gifPath = target.replace(/\.[A-Za-z0-9]+$/, '') + '.gif';
+          await needFs()({ op: 'remove', path: target });
+          outcome = { written: [await store(gifPath, source.base64)], result: null, via: 'gif', codec: 'gif', note: made.note };
+        }
       }
       if (asked && !outcome.written.length) {
         const refused = outcome.error && NO_FILE_SYSTEM.test(String(outcome.error.message ?? outcome.error));
@@ -748,8 +775,8 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       }
       if (outcome.error && !outcome.written.length && !asked) throw outcome.error;
       if (saving && !outcome.written.length && (asked || outcome.result == null)) throw new Error(id + ' wrote no file' + (params.path ? ' at ' + params.path : '') + ': ' + tried.join('; ') + '. The app has no file system in the browser; a path is written only when the app hands the page its bytes (a download, the file picker or a base64 answer).');
-      const { result, written, via } = outcome;
-      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}), ...(via === 'gif-to-mp4' ? { note: 'the app has no H.264 encoder here (no wasm threads), so its GIF export was re-encoded to H.264 with the browser (WebCodecs); colours are limited to the GIF palette' } : {}) } : { result });
+      const { result, written, via, codec, note } = outcome;
+      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}), ...(codec ? { codec } : {}), ...(note ? { note } : {}) } : { result });
     },
     async inspect({ app, ui }) {
       return clipped(await call(app, ui ? 'uiInspect' : 'docInspect'));

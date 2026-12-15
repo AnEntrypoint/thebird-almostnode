@@ -7,7 +7,7 @@ The agent drives the other tabs with `thebird_browser` (web/birdman-browser.js).
 | Action | Birdman calls | Notes |
 |---|---|---|
 | status | Browser.getVersion | connected, product, backend and the owned tabs |
-| tabs | Target.getTargets | each tab with owned: true when this agent opened it |
+| tabs {probe?} | Target.getTargets | each tab with owned: true when this agent opened it; probe attaches every tab and adds `actionable` (false with the error for a tab that cannot be driven, such as one whose session the browser no longer knows) |
 | find {match} | Target.getTargets, filtered | the tabs a match selects |
 | attach {match or target} | resolves a tab, returns its targetId and attaches it (Target.attachToTarget, Page.enable) | an attached tab's title, address, load and close events reach the `birdman` event source |
 | open {url, reuse?} | Target.createTarget (background) | reuses an owned tab at the same url unless reuse is false |
@@ -66,3 +66,5 @@ Not run on Firefox: a real model turn, and the released v0.3.1 extension.
 ## Chrome
 
 The same run on Chrome 158.0.8127.88 (`npm run witness:birdman-events -- chrome`, and `embedded` for the web-xfce desktop): click and type run with `method: "input"`; every other result matches Firefox.
+
+A tab is attached once and its session kept. When an action on it fails with `Session with given id not found` (the browser dropped the session, as it does for a tab that navigated to another process or was detached by another debugger), the action attaches the tab again and runs once more; `attach` always replaces the kept session with a new one. A tab that cannot be attached fails with `tab <id> is listed but cannot be attached: <reason>`; `tabs {probe: true}` shows which listed tabs are like that before an action is tried.
