@@ -11,6 +11,8 @@ const apps = {
   wordcraft: { version: process.env.CRAFT_WORD_VERSION ?? '0.21.0', dir: process.env.CRAFT_WORD_DIR },
 };
 const MODES = (process.env.CRAFT_MODES ?? 'visible,tilehide,cssnone,bgtab').split(',');
+const ROUNDS = Number(process.env.CRAFT_ROUNDS ?? 3);
+const [VIEW_W, VIEW_H] = (process.env.CRAFT_VIEWPORT ?? '1400x900').split('x').map(Number);
 const CHROME = process.env.CHROME_BIN ?? '/usr/bin/chromium';
 const ARGS = (process.env.CHROME_ARGS ?? '--no-sandbox --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist').split(' ');
 
@@ -50,7 +52,7 @@ const browser = await chromium.launch({ executablePath: CHROME, headless: false,
 const rows = [];
 try {
   for (const mode of MODES) {
-    const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: VIEW_W, height: VIEW_H } });
     const page = await context.newPage();
     await page.goto(host.url);
     await page.waitForFunction(() => globalThis.THEBIRD_GM_TOOLS && globalThis.crossOriginIsolated, null, { timeout: 90000 });
@@ -77,14 +79,16 @@ try {
         await other.bringToFront();
       }
     };
-    for (const [round, app] of [['1', 'gridcraft'], ['2', 'wordcraft'], ['3', 'gridcraft']]) {
+    const sequence = Array.from({ length: ROUNDS }, (_, index) => [String(index + 1), index % 2 ? 'wordcraft' : 'gridcraft']);
+    for (const [round, app] of sequence) {
       await step(`${round} ${app} open`, { action: 'open', app });
       await degrade();
-      await step(`${round} ${app} wait`, { action: 'wait', app, seconds: 30 });
+      const waited = await step(`${round} ${app} wait`, { action: 'wait', app, seconds: 30 });
+      if (waited.control?.ready === false) console.log(`[${mode}] frame ${await page.evaluate(() => { const rect = document.querySelector('#craft-view')?.getBoundingClientRect(); return rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : 'none'; })} console ${JSON.stringify(waited.control.frameConsole ?? [])}`);
       await step(`${round} ${app} commands`, { action: 'commands', app, filter: 'file', limit: 2, brief: true });
       await step(`${round} ${app} execute`, { action: 'execute', app, id: 'file.new', params: {} });
       await step(`${round} ${app} render`, { action: 'render', app });
-      if (app === 'wordcraft') {
+      if (app === 'wordcraft' && round === '2') {
         await step('2 wordcraft text.insert', { action: 'execute', app, id: 'text.insert', params: { text: 'hello docx', paragraphs: true } });
         await step('2 wordcraft file.saveAs docx', { action: 'execute', app, id: 'file.saveAs', params: { path: '/workspace/witness.docx' } });
         await step('2 wordcraft document.text', { action: 'execute', app, id: 'document.text', params: {} });

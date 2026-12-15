@@ -10,15 +10,17 @@ const fakePage = (app) => {
       URL: { createObjectURL: (blob) => 'blob:' + Math.random() },
       HTMLAnchorElement: Anchor,
       Event: class { constructor(type) { this.type = type; } },
-      document: { querySelector: () => null },
+      document: { querySelector: () => null, querySelectorAll: () => [] },
+      console: { error() {}, warn() {} },
       events: [],
       dispatchEvent(event) { win.events.push(event.type); for (const fn of listeners.get(event.type) ?? []) fn(event); return true; },
       listen(type, fn) { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
+      addEventListener(type, fn) { win.listen(type, fn); },
     };
     if (name) win[name] = { width: 300 };
     return win;
   };
-  const browser = { frames: [], current: null, size: { width: 1000, height: 700 } };
+  const browser = { frames: [], slots: [], created: [], current: null, size: { width: 1000, height: 700 } };
   const makeFrame = (win, attrs = {}, style = {}) => {
     const frame = {
       attrs: { ...attrs },
@@ -30,10 +32,19 @@ const fakePage = (app) => {
       ownerDocument: { defaultView: { getComputedStyle: () => ({ display: frame.style.display || 'block', visibility: 'visible' }) } },
       setAttribute(k, v) { this.attrs[k] = v; if (k === 'src') this.navigations++; },
       getAttribute(k) { return this.attrs[k] ?? null; },
+      get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); },
+      focus() { this.focused = (this.focused ?? 0) + 1; },
+      parentElement: null,
       removeAttribute(k) { delete this.attrs[k]; },
       getBoundingClientRect() { return { width: browser.size.width, height: browser.size.height }; },
       cloneNode() { return makeFrame(blankWindow(), this.attrs, this.style); },
-      replaceWith(next) { this.removed = true; this.isConnected = false; this.contentWindow = null; browser.current = next; },
+      replaceWith(next) {
+        this.removed = true;
+        this.isConnected = false;
+        this.contentWindow = null;
+        browser.current = next.child ?? next;
+        browser.slots.push(next.child ? next : null);
+      },
     };
     browser.frames.push(frame);
     browser.current = frame;
@@ -41,7 +52,15 @@ const fakePage = (app) => {
   };
   const win = blankWindow(app);
   const frame = makeFrame(win);
-  const doc = { getElementById: (id) => (id === 'craft-view' ? browser.current : null) };
+  const doc = {
+    getElementById: (id) => (id === 'craft-view' ? browser.current : null),
+    createElement: (tag) => {
+      browser.created.push(tag);
+      if (tag === 'iframe') return makeFrame(blankWindow());
+      const node = { tag, style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; }, append(child) { this.child = child; child.parentElement = this; }, replaceWith(next) { browser.current = next.child ?? next; } };
+      return node;
+    },
+  };
   const files = new Map();
   const fsOp = async ({ op, path, base64 }) => {
     if (op === 'write') return files.set(path, Buffer.from(base64, 'base64')) && { path };
@@ -501,4 +520,174 @@ test('render repaints once without a reload when the first screenshot never answ
   const started = Date.now();
   await within(2000, assert.rejects(bounded.render({ app: 'wordcraft' }), /no screenshot within 0\.08 s \(1000×700 px\): wordcraft paints only while its craft panel is on screen/));
   assert.ok(Date.now() - started < 1000);
+});
+
+const pausedFor = (ms) => new Promise((done) => setTimeout(done, ms));
+const instrumentedWindow = (page, frame) => {
+  const calls = [];
+  const win = frame.contentWindow;
+  win.location = { href: 'http://site/craft-live/gridcraft/1/index.html?control', replace: (to) => calls.push(['replace', to, Date.now()]) };
+  const canvas = { width: 313, height: 520 };
+  win.document.querySelectorAll = () => [canvas];
+  class Canvas { getContext(type) { return this.contexts[type] ?? null; } }
+  const lose = { loseContext: () => calls.push(['loseContext']) };
+  const contexts = { webgl2: { getExtension: (name) => (name === 'WEBGL_lose_context' ? lose : null) }, webgpu: { unconfigure: () => calls.push(['unconfigure']) } };
+  Canvas.prototype.contexts = contexts;
+  win.HTMLCanvasElement = Canvas;
+  const device = { destroy: () => calls.push(['destroy']), lost: new Promise(() => {}) };
+  win.GPUAdapter = class { async requestDevice() { return device; } };
+  return { win, calls, canvas, Canvas, device };
+};
+
+test('a swap loses the old frame GL and GPU contexts, destroys its device and blanks it before the replacement starts', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, teardownMs: 60 });
+  const old = instrumentedWindow(page, page.current);
+  await control.mount('gridcraft', URLS.gridcraft);
+  const canvas = new old.Canvas();
+  assert.equal(canvas.getContext('webgl2'), old.Canvas.prototype.contexts.webgl2);
+  assert.equal(canvas.getContext('webgpu'), old.Canvas.prototype.contexts.webgpu);
+  await old.win.GPUAdapter.prototype.requestDevice.call(new old.win.GPUAdapter());
+  const started = Date.now();
+  const swapped = await control.mount('wordcraft', URLS.wordcraft);
+  assert.equal(swapped.recreated, true);
+  const names = old.calls.map(([name]) => name);
+  assert.ok(names.includes('loseContext'), 'the WebGL context is lost explicitly');
+  assert.ok(names.includes('unconfigure'), 'the WebGPU canvas context is unconfigured');
+  assert.ok(names.includes('destroy'), 'the GPU device is destroyed');
+  assert.deepEqual(old.calls.find(([name]) => name === 'replace').slice(0, 2), ['replace', 'about:blank']);
+  assert.equal(old.canvas.width, 0);
+  assert.equal(old.canvas.height, 0);
+  assert.ok(Date.now() - started >= 55, 'the replacement waits a teardown tick');
+});
+
+const slotOf = (frame) => frame.parentElement?.getAttribute('data-thebird-craft-slot') ?? null;
+
+test('each failed recovery is heavier: a clone, then a new element with a retry URL, then a new element in its own slot', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 20, captureMs: 40, startupMs: 10, teardownMs: 5 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  await pausedFor(15);
+  const levels = [];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const before = page.browser.created.length;
+    const result = await control.mount('gridcraft', URLS.gridcraft, { recover: true });
+    assert.equal(result.reloaded, true);
+    levels.push({ created: page.browser.created.length - before, src: page.current.getAttribute('src'), slot: slotOf(page.current) });
+    await pausedFor(15);
+  }
+  assert.deepEqual(levels.map((level) => level.created), [0, 1, 2, 2]);
+  assert.deepEqual(levels.map((level) => level.src), [URLS.gridcraft + '?control', URLS.gridcraft + '?control&retry=1', URLS.gridcraft + '?control&retry=2', URLS.gridcraft + '?control&retry=2']);
+  assert.deepEqual(levels.map((level) => level.slot), [null, null, '1', '1']);
+  assert.deepEqual(page.browser.created.filter((tag) => tag === 'div').length, 2);
+});
+
+test('a frame that answered starts the next recovery from the lightest step again', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 20, captureMs: 40, startupMs: 10, teardownMs: 5, settleMs: 40 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  await pausedFor(15);
+  await control.mount('gridcraft', URLS.gridcraft, { recover: true });
+  await pausedFor(15);
+  await control.mount('gridcraft', URLS.gridcraft, { recover: true });
+  assert.match(page.current.getAttribute('src'), /retry=1$/);
+  lively(page.current.contentWindow, 'gridcraft');
+  assert.equal((await control.ready('gridcraft', 100)).answered, true);
+  const swapped = await control.mount('wordcraft', URLS.wordcraft);
+  assert.equal(swapped.recreated, true);
+  assert.doesNotMatch(page.current.getAttribute('src'), /retry/);
+  assert.equal(slotOf(page.current), null);
+});
+
+test('wait recreates a frame whose app stays silent after its API appeared, and reports the new frame as ready', async () => {
+  const page = fakePage('wordcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 20, captureMs: 40, settleMs: 30, stallMs: 80, teardownMs: 5, paintMs: 20 });
+  await control.mount('wordcraft', URLS.wordcraft);
+  droppedChannel(page.win, 'wordcraft');
+  const frames = page.browser.frames.length;
+  const reviving = control.ready('wordcraft', 1500);
+  const revive = async () => {
+    for (let waited = 0; waited < 1400 && page.browser.frames.length === frames; waited += 10) await pausedFor(10);
+    lively(page.current.contentWindow, 'wordcraft');
+  };
+  const [state] = await within(3000, Promise.all([reviving, revive()]));
+  assert.equal(state.ready, true);
+  assert.equal(state.recreated, 1);
+  assert.equal(page.browser.frames.length, frames + 1);
+  assert.equal(page.browser.frames[0].removed, true);
+});
+
+test('a silent app that keeps failing after every recreation ends in an error that carries the frame console lines', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 20, captureMs: 40, settleMs: 30, stallMs: 40, teardownMs: 5, paintMs: 20 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  page.win.console.error('index.js: wgpu error: Surface creation failed');
+  droppedChannel(page.win, 'gridcraft');
+  const state = await within(5000, control.ready('gridcraft', 600));
+  assert.equal(state.ready, false);
+  assert.ok(state.recreated >= 1);
+  assert.ok(state.frameConsole.some((line) => /wgpu error: Surface creation failed/.test(line)), JSON.stringify(state.frameConsole));
+  await assert.rejects(within(1000, control.execute({ app: 'gridcraft', id: 'cell.set' })), /Frame console:.*Surface creation failed/);
+});
+
+test('a wasm panic in the frame is named in the failure, fails fast and makes open recreate the frame at once', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 20, captureMs: 40, settleMs: 5000, startupMs: 60000, teardownMs: 5 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  droppedChannel(page.win, 'gridcraft');
+  page.win.console.error('panicked at crates/ui-egui/src/control.rs:41:9: already borrowed: BorrowMutError');
+  const started = Date.now();
+  await within(2000, assert.rejects(control.execute({ app: 'gridcraft', id: 'cell.set' }), /the app crashed: panicked at crates\/ui-egui\/src\/control\.rs.*already borrowed/));
+  assert.ok(Date.now() - started < 1500);
+  const reopened = await control.mount('gridcraft', URLS.gridcraft, { recover: true });
+  assert.equal(reopened.reloaded, true);
+  assert.equal(page.browser.frames.length, 2);
+});
+
+test('uncaught errors, unhandled rejections and lost contexts in the frame are kept for the failure message', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 20, captureMs: 40, settleMs: 30 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  droppedChannel(page.win, 'gridcraft');
+  page.win.dispatchEvent({ type: 'error', message: 'RuntimeError: unreachable executed' });
+  page.win.dispatchEvent({ type: 'unhandledrejection', reason: new Error('requestDevice failed') });
+  page.win.dispatchEvent({ type: 'webglcontextlost' });
+  await within(2000, assert.rejects(control.execute({ app: 'gridcraft', id: 'cell.set' }), (error) => /uncaught RuntimeError: unreachable executed/.test(error.message) && /unhandled rejection Error: requestDevice failed/.test(error.message) && /WebGL context was lost/.test(error.message)));
+});
+
+test('a render never overlaps a command: each runs alone on the app, in the order asked', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, renderMs: 500 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  let busy = 0;
+  let overlapped = 0;
+  const order = [];
+  const alone = (name, ms, result) => async (...args) => {
+    order.push(name + ' start');
+    if (++busy > 1) overlapped++;
+    await pausedFor(ms);
+    busy--;
+    order.push(name + ' end');
+    return typeof result === 'function' ? result(...args) : result;
+  };
+  lively(page.win, 'gridcraft', { execute: alone('execute', 40, { ok: true }), screenshot: alone('screenshot', 40, { base64: Buffer.from('png').toString('base64'), width: 1, height: 1 }), docInspect: alone('inspect', 20, { cells: 0 }) });
+  await control.ready('gridcraft', 100);
+  order.length = 0;
+  await Promise.all([control.render({ app: 'gridcraft' }), control.execute({ app: 'gridcraft', id: 'cell.set' }), control.inspect({ app: 'gridcraft' })]);
+  assert.equal(overlapped, 0);
+  assert.deepEqual(order, ['screenshot start', 'screenshot end', 'execute start', 'execute end', 'inspect start', 'inspect end']);
+});
+
+test('a command stuck on a dead frame does not hold up the commands for the frame that replaced it', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, teardownMs: 5 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  lively(page.win, 'gridcraft', { execute: () => new Promise(() => {}) });
+  await control.ready('gridcraft', 100);
+  control.execute({ app: 'gridcraft', id: 'cell.set' }).catch(() => {});
+  await pausedFor(20);
+  await control.mount('wordcraft', URLS.wordcraft);
+  lively(page.current.contentWindow, 'wordcraft');
+  assert.equal((await control.ready('wordcraft', 100)).ready, true);
+  assert.deepEqual((await within(1000, control.execute({ app: 'wordcraft', id: 'file.new' }))).result, { ran: 'file.new' });
 });
