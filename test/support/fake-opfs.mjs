@@ -47,6 +47,10 @@ export const fakeDirectory = () => {
     getDirectoryHandle: async (name, { create = false } = {}) => child(name, create, fakeDirectory),
     getFileHandle: async (name, { create = false } = {}) => fileHandle(name, child(name, create, () => ({ bytes: new Uint8Array(), version: 1 }))),
     kind: 'directory',
+    removeEntry: async (name) => {
+      if (!children.has(name)) throw missing(name);
+      children.delete(name);
+    },
     keys: async function* keys() {
       yield* children.keys();
     },

@@ -672,6 +672,32 @@ async function loadTree() {
   }
 }
 
+export async function refreshFromDisk(path) {
+  await hydrate();
+  const target = resolvePath(path, false);
+  if (dirty.has(target)) return;
+  const parts = target.split('/').filter(Boolean);
+  let dir = root;
+  for (const part of parts.slice(0, -1)) {
+    if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
+  }
+  const file = dir === null ? null : await dir.getFileHandle(parts.at(-1)).then((handle) => handle.getFile()).catch(() => null);
+  if (file === null) {
+    if (files.delete(target)) {
+      meta.delete(target);
+      revisions.set(target, ++revision);
+    }
+    return;
+  }
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const held = files.get(target);
+  if (held && held.byteLength === bytes.byteLength && held.every((byte, at) => byte === bytes[at])) return;
+  for (let at = 1; at < parts.length; at++) dirs.add('/' + parts.slice(0, at).join('/'));
+  files.set(target, bytes);
+  meta.set(target, { mtimeMs: file.lastModified });
+  revisions.set(target, ++revision);
+}
+
 const flushListeners = new Set();
 
 export function onFlush(listener) {

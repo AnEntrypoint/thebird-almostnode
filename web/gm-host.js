@@ -55,6 +55,7 @@ export const attachEventHub = (host, terminals) => {
 
 export const startEventHub = (hub, locks = globalThis.navigator?.locks) => {
   if (!locks) return hub.start();
+  hub.queued?.();
   return locks.request(TICK_LOCK, async () => {
     await hub.start();
     await new Promise(() => {});
