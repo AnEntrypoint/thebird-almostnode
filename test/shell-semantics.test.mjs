@@ -159,3 +159,28 @@ test('a cancelled call leaves a background job of an earlier call running', asyn
   await settle(1400);
   assert.equal((await shell.run('cat /workspace/earlier.txt')).output, 'EARLIER\n');
 });
+
+test('hash -t prints the path of a known command and exits 0, and errors with exit 1 for an unknown one', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`${command}; echo rc=$?`)).output;
+  assert.equal(await run('hash -t ls'), '/usr/bin/ls\nrc=0\n');
+  assert.equal(await run('hash -t ls cat git'), 'ls\t/usr/bin/ls\ncat\t/usr/bin/cat\ngit\t/usr/bin/git\nrc=0\n');
+  assert.equal(await run('hash -t nosuchcmd 2>&1'), 'bash: hash: nosuchcmd: not found\nrc=1\n');
+  assert.equal(await run('hash -t 2>&1'), 'bash: hash: -t: option requires an argument\nrc=1\n');
+  assert.equal(await run('hash -t ls nosuchcmd 2>/dev/null'), 'ls\t/usr/bin/ls\nrc=1\n');
+  assert.equal(await run('hash -p /opt/custom/tool tool; hash -t tool ls'), 'tool\t/opt/custom/tool\nls\t/usr/bin/ls\nrc=0\n');
+  assert.equal(await run('type hash'), 'hash is a shell builtin\nrc=0\n');
+  assert.equal(await run('hash ls; hash -r; hash -t ls'), '/usr/bin/ls\nrc=0\n');
+});
+
+test('sleep takes bash durations, rejects bad ones, and ends the moment its call is cancelled', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('sleep 0.05 0.05; echo rc=$?')).output, 'rc=0\n');
+  assert.equal((await shell.run('sleep 0.01s; echo rc=$?')).output, 'rc=0\n');
+  assert.equal((await shell.run('sleep 2>&1; echo rc=$?')).output, 'sleep: missing operand\nrc=1\n');
+  assert.equal((await shell.run('sleep abc 2>&1; echo rc=$?')).output, "sleep: invalid time interval 'abc'\nrc=1\n");
+  const started = Date.now();
+  const result = await cancelAfter(shell, 100, 'sleep 30');
+  assert.equal(result.exitCode, 130);
+  assert.ok(Date.now() - started < 1500);
+});

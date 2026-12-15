@@ -99,6 +99,8 @@ export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, s
     finish();
   };
   globalThis.addEventListener?.('unhandledrejection', rejected);
+  signal?.addEventListener('abort', scope.dispose, { once: true });
+  if (signal?.aborted) scope.dispose();
   try {
     scope.run(() => {
       try {
@@ -120,6 +122,8 @@ export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, s
       if (quiet >= 2) break;
     }
   } finally {
+    signal?.removeEventListener('abort', scope.dispose);
+    scope.dispose();
     globalThis.removeEventListener?.('unhandledrejection', rejected);
   }
   if (signal?.aborted) return { stdout, stderr: `${stderr}cancelled\n`, exitCode: 130 };

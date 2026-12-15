@@ -9,14 +9,66 @@ const NEVER = new Promise(() => {});
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const after = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value));
 
+export const SETTLE_MS = 2000;
+
+const MAX_TIMER_MS = 2147483647;
+const DURATION = /^(\d+\.?\d*|\.\d+)([smhd]?)$/;
+const UNIT_MS = { '': 1000, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+
 export const createRun = (signal) => {
-  if (!signal) return { signal: undefined, aborted: false, stopped: null, hardStop: NEVER, noops: 0, release() {} };
+  const live = new Map();
+  const waiters = new Set();
+  let next = 0;
+  const run = { signal: undefined, children: undefined, aborted: false, stopped: null, hardStop: NEVER, noops: 0, cancelled: 0, release() {}, live };
+  const report = () => ({ settled: live.size === 0, running: [...live.values()] });
+  run.track = (name, work) => {
+    const id = next++;
+    live.set(id, name);
+    const clear = () => {
+      live.delete(id);
+      for (const check of [...waiters]) check();
+    };
+    work.then(clear, clear);
+    return work;
+  };
+  run.settle = (ms = SETTLE_MS) => new Promise((resolve) => {
+    if (live.size === 0) return resolve(report());
+    const check = () => {
+      if (live.size > 0) return;
+      clearTimeout(timer);
+      waiters.delete(check);
+      resolve(report());
+    };
+    const timer = setTimeout(() => {
+      waiters.delete(check);
+      resolve(report());
+    }, ms);
+    waiters.add(check);
+  });
+  run.wake = new Set();
+  run.sleep = (ms) => new Promise((resolve) => {
+    if (run.aborted) return resolve();
+    const wake = () => {
+      clearTimeout(timer);
+      run.wake.delete(wake);
+      resolve();
+    };
+    const timer = setTimeout(wake, Math.min(ms, MAX_TIMER_MS));
+    run.wake.add(wake);
+  });
+  if (!signal) return run;
   const interpreter = new AbortController();
-  const run = { signal: interpreter.signal, aborted: false, noops: 0 };
+  const children = new AbortController();
+  run.signal = interpreter.signal;
+  run.children = children.signal;
   let stop;
   run.stopped = new Promise((resolve) => {
     stop = () => {
+      if (run.aborted) return;
       run.aborted = true;
+      run.cancelled = live.size;
+      for (const wake of [...run.wake]) wake();
+      children.abort();
       resolve(STOPPED);
       setTimeout(() => interpreter.abort(), GRACE_MS);
     };
@@ -28,23 +80,52 @@ export const createRun = (signal) => {
   return run;
 };
 
-export const abortGate = (current) => (name, execute) => async (args, ctx) => {
-  const run = current();
+export const abortGate = (run) => (name, execute) => async (args, ctx) => {
   if (!run.stopped) return execute(args, ctx);
-  if (!run.aborted) return Promise.race([execute(args, ctx), run.stopped]);
-  if (++run.noops % YIELD_EVERY === 0) await tick();
-  return STOPPED;
+  if (run.aborted) {
+    if (++run.noops % YIELD_EVERY === 0) await tick();
+    return STOPPED;
+  }
+  return Promise.race([run.track(name, (async () => execute(args, ctx))()), run.stopped]);
+};
+
+export const sleepCommand = (run) => async (args) => {
+  if (args.length === 0) return { stdout: '', stderr: 'sleep: missing operand\n', exitCode: 1 };
+  let ms = 0;
+  for (const arg of args) {
+    const match = DURATION.exec(arg);
+    if (match === null) return { stdout: '', stderr: `sleep: invalid time interval '${arg}'\n`, exitCode: 1 };
+    ms += Number(match[1]) * UNIT_MS[match[2]];
+  }
+  await run.sleep(ms);
+  return { stdout: '', stderr: '', exitCode: 0 };
 };
 
 const WRITES = ['writeFile', 'appendFile', 'mkdir', 'rm', 'cp', 'mv', 'chmod', 'symlink', 'link', 'utimes'];
 
-export const writeGate = (adapter, stopped) => {
+export const writeGate = (adapter, run) => {
   for (const name of WRITES) {
     const write = adapter[name].bind(adapter);
-    adapter[name] = async (...args) => (stopped() ? undefined : write(...args));
+    adapter[name] = async (...args) => (run.aborted ? undefined : write(...args));
   }
   return adapter;
 };
+
+const VFS_WRITES = new Set(['writeFileSync', 'mkdirSync', 'unlinkSync', 'rmdirSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'linkSync', 'chmodSync', 'utimesSync', 'appendFileSync']);
+
+export const gateVfs = (vfs, run) => new Proxy(vfs, {
+  get(target, key) {
+    const value = target[key];
+    if (typeof value !== 'function') return value;
+    if (VFS_WRITES.has(key)) return (...args) => (run.aborted ? undefined : value.apply(target, args));
+    return value.bind(target);
+  },
+});
+
+const HASH_T = /(^|[\s;&|({])hash[ \t]+-t([ \t;)&|]|$)/;
+const HASH_SHIM = 'hash() { local n; if [ "$1" = -t ]; then for n in "${@:2}"; do builtin hash -t "$n" >/dev/null 2>/dev/null || builtin hash "$n" >/dev/null 2>/dev/null; done; fi; builtin hash "$@"; }; ';
+
+export const withHashShim = (line) => (HASH_T.test(line) ? `${HASH_SHIM}${line}` : line);
 
 const SELF_VERSIONED = new Set(['node', 'npm', 'npx', 'qjs', 'git', 'python3', 'pip', 'gm']);
 const VERSION_FLAGS = { rg: ['--version', '-V'] };

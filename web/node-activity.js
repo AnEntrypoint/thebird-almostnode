@@ -1,12 +1,15 @@
 const native = {
   setTimeout: globalThis.setTimeout.bind(globalThis),
   clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  setInterval: globalThis.setInterval.bind(globalThis),
+  clearInterval: globalThis.clearInterval.bind(globalThis),
   fetch: globalThis.fetch?.bind(globalThis),
 };
 
 let current = null;
 let installed = false;
 const timers = new Map();
+const intervals = new Map();
 
 const enter = (scope) => {
   const previous = current;
@@ -22,6 +25,7 @@ const install = () => {
   globalThis.setTimeout = (callback, delay, ...args) => {
     const scope = current;
     if (typeof callback !== 'function' || !scope) return native.setTimeout(callback, delay, ...args);
+    if (scope.dead) return 0;
     scope.pending += 1;
     const id = native.setTimeout(() => {
       timers.delete(id);
@@ -31,6 +35,21 @@ const install = () => {
     }, delay);
     timers.set(id, scope);
     return id;
+  };
+  globalThis.setInterval = (callback, delay, ...args) => {
+    const scope = current;
+    if (typeof callback !== 'function' || !scope) return native.setInterval(callback, delay, ...args);
+    if (scope.dead) return 0;
+    const id = native.setInterval(() => {
+      enter(scope);
+      callback(...args);
+    }, delay);
+    intervals.set(id, scope);
+    return id;
+  };
+  globalThis.clearInterval = (id) => {
+    intervals.delete(id);
+    return native.clearInterval(id);
   };
   globalThis.clearTimeout = (id) => {
     const scope = timers.get(id);
@@ -57,8 +76,22 @@ const install = () => {
 
 export const createScope = () => {
   install();
-  const scope = { pending: 0 };
+  const scope = { pending: 0, dead: false };
   return {
+    dispose: () => {
+      scope.dead = true;
+      scope.pending = 0;
+      for (const [id, owner] of timers) {
+        if (owner !== scope) continue;
+        timers.delete(id);
+        native.clearTimeout(id);
+      }
+      for (const [id, owner] of intervals) {
+        if (owner !== scope) continue;
+        intervals.delete(id);
+        native.clearInterval(id);
+      }
+    },
     run: (work) => {
       enter(scope);
       return work();

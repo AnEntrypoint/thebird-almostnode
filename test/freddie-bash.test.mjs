@@ -147,8 +147,8 @@ const shellHost = async () => {
     },
     bashWait: async (id) => jobs.get(id).done,
     bashKill: async (id) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      jobs.get(id).kill();
+      const sent = jobs.get(id).kill();
+      return { ...sent, ...(await jobs.get(id).settle()) };
     },
   };
 };
@@ -177,6 +177,7 @@ test('job_kill on a background bash job stops its detached subshell, which never
   try {
     const texts = resultTexts(await freddie.prompt('go'));
     assert.match(texts[2], /\[status: killed/);
+    assert.match(texts[2], /\[killed: stopped 1 running command; nothing this job started is still running\]/);
     await new Promise((resolve) => setTimeout(resolve, 2600));
     assert.equal(existsSync('/workspace/sub4.txt'), false);
   } finally {
