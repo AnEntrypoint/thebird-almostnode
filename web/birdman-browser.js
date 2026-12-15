@@ -7,6 +7,10 @@ const POLL_MS = 250;
 const TEXT_LIMIT = 16384;
 const OWNED_KEY = 'thebird.birdman.owned';
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
+const SETTLE_MS = 150;
+const SHOT_EDGE = 1600;
+const SHOT_ATTEMPTS = 3;
+const SHOT_FORMATS = { png: 'png', jpeg: 'jpg' };
 
 export const INSTALL = {
   releases: RELEASES,
@@ -98,6 +102,50 @@ const readPage = ({ selector, source }) => {
   return collapsed ? { ...base, text: rendered, collapsed: { innerText: rendered.length, textContent: markup.length, note: 'the page renders far less than it holds (a background tab or a collapsed panel); read again with source "textContent" for everything in the document, or activate the tab with switch' } } : { ...base, text: rendered };
 };
 
+const pageFieldText = (selector) => {
+  const element = document.querySelector(selector);
+  if (!element) return null;
+  return element.isContentEditable ? { rich: true, text: element.innerText } : { rich: false, text: element.value };
+};
+
+const pageReplaceText = (selector, text) => {
+  const element = document.querySelector(selector);
+  if (!element) return false;
+  element.focus();
+  if (element.isContentEditable) {
+    const lines = text.split('\n');
+    element.replaceChildren(...lines.flatMap((line, index) => (index === 0 ? [line] : [document.createElement('br'), line])));
+  } else {
+    const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value').set.call(element, text);
+  }
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+  element.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+};
+
+const pageViewport = () => ({ width: innerWidth, height: innerHeight });
+
+const flatten = (text) => text.replace(/\s+/g, ' ').trim();
+const fieldMatches = (read, text) => (read.rich ? flatten(read.text) === flatten(text) : read.text === text);
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const imageSize = (format, base64) => {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  if (format === 'png') {
+    if (bytes.length < 24) return null;
+    const view = new DataView(bytes.buffer);
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+  for (let at = 2; at + 9 < bytes.length;) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { height: (bytes[at + 5] << 8) | bytes[at + 6], width: (bytes[at + 7] << 8) | bytes[at + 8] };
+    at += 2 + ((bytes[at + 2] << 8) | bytes[at + 3]);
+  }
+  return null;
+};
+
 const OWNED = new Map();
 const ownedRegistry = (storage) => {
   const key = storage ?? OWNED;
@@ -105,7 +153,7 @@ const ownedRegistry = (storage) => {
   return OWNED.get(key);
 };
 
-export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, probe = probeBirdman, storage = globalThis.localStorage ?? null, openWindow = (url) => win.open(url, '_blank', 'noopener') } = {}) => {
+export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, probe = probeBirdman, storage = globalThis.localStorage ?? null, settleMs = SETTLE_MS, openWindow = (url) => win.open(url, '_blank', 'noopener') } = {}) => {
   let link = null;
   const sessions = new Map();
   let shots = 0;
@@ -171,6 +219,25 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
     }
   };
 
+  const typeInto = async (session, selector, text) => {
+    let result = { method: 'input' };
+    try {
+      result = await session.type(selector, text);
+    } catch (error) {
+      if (!/reads back/.test(error.message)) throw error;
+    }
+    await pause(settleMs);
+    let read = await session.evaluate(pageFieldText, selector);
+    if (!read) throw new Error('no element matches ' + selector);
+    if (fieldMatches(read, text)) return result;
+    const drift = read.text;
+    await session.evaluate(pageReplaceText, selector, text);
+    await pause(settleMs);
+    read = await session.evaluate(pageFieldText, selector);
+    if (!read || !fieldMatches(read, text)) throw new Error(selector + ' holds ' + JSON.stringify(read?.text) + ' but the typed text is ' + JSON.stringify(text) + '; it first read back ' + JSON.stringify(drift) + ' and replacing the text through the page did not fix it');
+    return { method: 'script', repaired: true, drift };
+  };
+
   const actions = {
     status: async (input, l) => ({ connected: true, product: l.product, backend: l.firefox ? 'firefox-emulated' : 'chrome-debugger', owned: [...owned] }),
 
@@ -216,16 +283,28 @@ export const createBirdmanBrowser = ({ win = globalThis.window, fsOp = null, pro
 
     click: async (input, l) => withTarget(l, input, async (session) => session.click(input.selector)),
 
-    type: async (input, l) => withTarget(l, input, async (session) => session.type(input.selector, String(input.text ?? ''))),
+    type: async (input, l) => withTarget(l, input, async (session) => typeInto(session, input.selector, String(input.text ?? ''))),
 
     submit: async (input, l) => withTarget(l, input, async (session) => session.submit(input.selector, { confirm: input.confirm, timeoutMs: UNBOUNDED })),
 
     screenshot: async (input, l) => withTarget(l, input, async (session, targetId) => {
-      const shot = await session.send('Page.captureScreenshot', { format: 'png' });
+      const format = input.format ?? 'png';
+      if (!SHOT_FORMATS[format]) throw new Error('screenshot format must be png or jpeg, got ' + JSON.stringify(format));
+      if (input.quality !== undefined && (format !== 'jpeg' || !Number.isInteger(input.quality) || input.quality < 0 || input.quality > 100)) throw new Error('screenshot quality is an integer 0-100 and applies to format jpeg only');
+      const viewport = await session.evaluate(pageViewport);
+      const params = { format, captureBeyondViewport: false, ...(input.quality === undefined ? {} : { quality: input.quality }) };
+      let shot = await session.send('Page.captureScreenshot', params);
+      let size = imageSize(format, shot.data);
+      let scale = 1;
+      for (let attempt = 1; size && viewport.width >= 1 && viewport.height >= 1 && attempt < SHOT_ATTEMPTS && Math.max(size.width, size.height) > SHOT_EDGE; attempt += 1) {
+        scale = attempt === 1 ? SHOT_EDGE / Math.max(viewport.width, viewport.height) : scale * SHOT_EDGE / Math.max(size.width, size.height);
+        shot = await session.send('Page.captureScreenshot', { ...params, clip: { x: 0, y: 0, width: viewport.width, height: viewport.height, scale } });
+        size = imageSize(format, shot.data);
+      }
       shots += 1;
-      const path = input.path ?? '/workspace/birdman/' + String(targetId).replace(/[^\w.-]/g, '_') + '-' + shots + '.png';
+      const path = input.path ?? '/workspace/birdman/' + String(targetId).replace(/[^\w.-]/g, '_') + '-' + shots + '.' + SHOT_FORMATS[format];
       await fsOp({ op: 'write', path, base64: shot.data });
-      return { path, bytes: Math.floor(shot.data.length * 3 / 4) };
+      return { path, bytes: Math.floor(shot.data.length * 3 / 4), width: size?.width ?? null, height: size?.height ?? null, format };
     }),
 
     switch: async (input, l) => withTarget(l, input, async (session, targetId) => {
@@ -275,7 +354,7 @@ export const createBirdmanTool = (options) => {
   const browser = createBirdmanBrowser(options);
   return {
     name: 'thebird_browser',
-    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?, source?} (title, url, visible text; hidden is true for a background tab; when the page renders far less than it holds, collapsed says so and source \"textContent\" reads everything in the document); evaluate {target, expression}; click {target, selector} (a background tab is brought to the front first, and the result says activated: true; it fails when the tab cannot be shown); type {target, selector, text} (replaces the field text and checks it reads back; a multi-line text goes in line by line with Shift+Enter between lines, so a chat editor where a bare Enter sends receives the whole text); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?} (PNG under /workspace/birdman); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
+    description: 'Drive the other tabs of this browser through Birdman (the extension). Address a tab by target (a targetId from tabs or open) or by match ({ title } or { url }, a substring), and every action takes one of them. Actions: status; tabs (lists tabs, owned marks the ones this agent opened); find {match}; attach {match or target} (resolves a tab, returns its targetId and attaches it so thebird hears its title, address and close events); open {url, reuse?} (opens a background tab and returns its targetId; an open tab the agent already opened at the same url is reused unless reuse is false); navigate {target, url}; read {target, selector?, source?} (title, url, visible text; hidden is true for a background tab; when the page renders far less than it holds, collapsed says so and source \"textContent\" reads everything in the document); evaluate {target, expression}; click {target, selector} (a background tab is brought to the front first, and the result says activated: true; it fails when the tab cannot be shown); type {target, selector, text} (replaces the field text and checks it reads back after a short settle, so a field that appends characters after the insertion (an autocomplete, a rich editor) is caught; a drifted field is replaced once through the page and read again, and when it still differs the error names the expected and the actual text; a multi-line text goes in line by line with Shift+Enter between lines, so a chat editor where a bare Enter sends receives the whole text); submit {target, selector, confirm?} (confirms by navigation, or by the confirm expression becoming true; without confirm a submit that stays on the page waits until the run is interrupted, so pass confirm for in-page forms); screenshot {target, path?, format?, quality?} (the visible viewport only, scaled so its longest edge is at most 1600 px; format png (default) or jpeg, quality 0-100 for jpeg; written under /workspace/birdman and answers {path, bytes, width, height, format}); switch {target}; close {target} or close {target: "owned"} (closes every tab the agent opened). Without Birdman the tool answers birdman-unreachable with install steps; an installed Birdman that is not active on the tab answers birdman-inactive with how to activate it; a window embedded in a page that does not carry Birdman messages answers birdman-embedded with the fix. open then opens a plain window the agent cannot drive.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -289,6 +368,8 @@ export const createBirdmanTool = (options) => {
         text: { type: 'string' },
         confirm: { type: 'string' },
         path: { type: 'string' },
+        format: { type: 'string', enum: Object.keys(SHOT_FORMATS) },
+        quality: { type: 'integer', minimum: 0, maximum: 100 },
       },
       required: ['action'],
       additionalProperties: false,

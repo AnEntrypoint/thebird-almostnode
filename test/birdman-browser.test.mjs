@@ -39,8 +39,23 @@ const memoryStorage = () => {
   return { getItem: (key) => (data.has(key) ? data.get(key) : null), setItem: (key, value) => data.set(key, value) };
 };
 
+const pngOf = (width, height) => {
+  const head = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(head);
+  head.writeUInt32BE(13, 8);
+  head.write('IHDR', 12);
+  head.writeUInt32BE(width, 16);
+  head.writeUInt32BE(height, 20);
+  return head;
+};
+
+const jpegOf = (width, height) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x01, 0x01, 0x11, 0x00]);
+
 const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = false, presence = true, inputs = true, idle = false, hidden = false, foregroundable = true } = {}) => {
-  const events = { foregrounded: [], mouse: [], text: [], activated: [], closed: [], created: [], navigated: [] };
+  const events = { foregrounded: [], mouse: [], text: [], activated: [], closed: [], created: [], navigated: [], shots: [] };
+  const screen = { width: 1280, height: 800, dpr: 2 };
+  globalThis.innerWidth = screen.width;
+  globalThis.innerHeight = screen.height;
   const targets = [{ targetId: 'T1', type: 'page', title: 'Fake page', url: 'https://example.test/page' }];
   const forms = [];
   const elements = new Map();
@@ -113,7 +128,13 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
       }
       case 'Page.enable': return ok({});
       case 'Page.navigate': events.navigated.push(params.url); navigateTo(params.url); return ok({ frameId: 'F' });
-      case 'Page.captureScreenshot': return ok({ data: Buffer.from('png-bytes').toString('base64') });
+      case 'Page.captureScreenshot': {
+        events.shots.push(params);
+        const scale = params.clip ? params.clip.scale : screen.dpr;
+        const width = Math.round(screen.width * scale);
+        const height = Math.round(screen.height * scale);
+        return ok({ data: (params.format === 'jpeg' ? jpegOf(width, height) : pngOf(width, height)).toString('base64') });
+      }
       case 'Page.bringToFront': events.foregrounded.push(sessionId); if (foregroundable) doc.visibilityState = 'visible'; return ok({});
       case 'Input.dispatchMouseEvent':
         if (doc.visibilityState === 'visible') {
@@ -121,7 +142,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
           if (params.type === 'mouseReleased') for (const fn of clickListeners) fn({ isTrusted: true });
         }
         return ok({});
-      case 'Input.insertText': events.text.push(params.text); if (doc.activeElement) doc.activeElement.value = params.text; return ok({});
+      case 'Input.insertText': events.text.push(params.text); if (doc.activeElement) { doc.activeElement.value = params.text; doc.activeElement.afterInsert?.(); } return ok({});
       case 'Runtime.evaluate': {
         try {
           const value = (0, eval)(params.expression);
@@ -137,7 +158,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
   for (const fn of win.listeners) fn({ source: win, data: { channel: 'birdman', direction: 'up', kind: 'closed' } });
   win.listeners = [];
   const push = (method, params, sessionId) => up('message', sessionId === undefined ? { method, params } : { method, params, sessionId });
-  return { events, doc, elements, targets, forms, input, location, mode, push };
+  return { events, doc, elements, targets, forms, input, location, mode, push, screen };
 };
 
 test('a granted tab answers the presence probe with ready', async () => {
@@ -196,7 +217,7 @@ test('every Chrome operation runs as Birdman CDP calls and writes the screenshot
   assert.deepEqual(fake.events.text, ['hi']);
   const shot = await browser.run({ action: 'screenshot', target: 'T1' });
   assert.equal(shot.path, '/workspace/birdman/T1-1.png');
-  assert.equal(Buffer.from(writes[0].base64, 'base64').toString(), 'png-bytes');
+  assert.equal(Buffer.from(writes[0].base64, 'base64').length, shot.bytes);
   assert.deepEqual(await browser.run({ action: 'switch', target: two.targetId }), { active: two.targetId });
   assert.deepEqual(fake.events.activated, [two.targetId]);
 });
@@ -283,6 +304,86 @@ test('on Firefox, where Input is missing, click and type use the page script and
   assert.equal(fake.elements.get('#go').clicks, 1);
   assert.deepEqual(await browser.run({ action: 'type', target: 'T1', selector: '#name', text: 'typed' }), { method: 'script' });
   assert.equal(fake.elements.get('#name').value, 'typed');
+});
+
+const driftingField = (fake, { afterInsert, onInput }) => {
+  const field = fake.input('#auto', { afterInsert, dispatchEvent(event) { if (event.type === 'input') onInput?.call(this); } });
+  return field;
+};
+
+test('a field that appends characters after the insertion is caught on the settled read and repaired through the page', async () => {
+  const fake = fakeBrowser();
+  const field = driftingField(fake, { afterInsert() { setTimeout(() => { this.value += 'ip '; }, 40); } });
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage(), settleMs: 120 });
+  assert.deepEqual(await browser.run({ action: 'type', target: 'T1', selector: '#auto', text: 'typed6-ok' }), { method: 'script', repaired: true, drift: 'typed6-okip ' });
+  assert.equal(field.value, 'typed6-ok');
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(field.value, 'typed6-ok');
+});
+
+test('a field that keeps rewriting what is typed fails the type, naming the typed and the actual text', async () => {
+  const fake = fakeBrowser();
+  const field = driftingField(fake, { afterInsert() { this.value += 'ip '; }, onInput() { this._value += 'ip '; } });
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage(), settleMs: 20 });
+  await assert.rejects(browser.run({ action: 'type', target: 'T1', selector: '#auto', text: 'typed6-ok' }), (error) => /"typed6-okip "/.test(error.message) && /typed text is "typed6-ok"/.test(error.message));
+  assert.equal(field.value, 'typed6-okip ');
+});
+
+test('a clean type reports no drift, and a missing field is reported', async () => {
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage(), settleMs: 20 });
+  assert.deepEqual(await browser.run({ action: 'type', target: 'T1', selector: '#name', text: 'clean' }), { method: 'input' });
+  assert.equal(fake.elements.get('#name').value, 'clean');
+  await assert.rejects(browser.run({ action: 'type', target: 'T1', selector: '#nope', text: 'x' }), /#nope/);
+});
+
+test('on Firefox a field that appends after the script write is repaired the same way', async () => {
+  const fake = fakeBrowser({ product: 'Firefox/132.0', inputs: false });
+  let appended = false;
+  const field = driftingField(fake, { onInput() { if (!appended) { appended = true; setTimeout(() => { this._value += 'ip '; }, 30); } } });
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage(), settleMs: 100 });
+  const result = await browser.run({ action: 'type', target: 'T1', selector: '#auto', text: 'typed6-ok' });
+  assert.equal(result.repaired, true);
+  assert.equal(result.drift, 'typed6-okip ');
+  assert.equal(field.value, 'typed6-ok');
+});
+
+test('a screenshot is the viewport scaled so its longest edge is at most 1600 px, and reports its size', async () => {
+  const fake = fakeBrowser();
+  const writes = [];
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder(writes), probe: fastProbe, storage: memoryStorage() });
+  const shot = await browser.run({ action: 'screenshot', target: 'T1' });
+  assert.deepEqual([shot.width, shot.height, shot.format], [1600, 1000, 'png']);
+  assert.equal(shot.bytes, Buffer.from(writes[0].base64, 'base64').length);
+  assert.equal(fake.events.shots[0].captureBeyondViewport, false);
+  assert.equal(fake.events.shots[0].clip, undefined);
+  assert.deepEqual(fake.events.shots[1].clip, { x: 0, y: 0, width: 1280, height: 800, scale: 1.25 });
+  assert.equal(fake.events.shots.length, 2);
+});
+
+test('a viewport already within the bound is captured once, unscaled', async () => {
+  const fake = fakeBrowser();
+  fake.screen.width = 800;
+  fake.screen.height = 600;
+  fake.screen.dpr = 1;
+  globalThis.innerWidth = 800;
+  globalThis.innerHeight = 600;
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const shot = await browser.run({ action: 'screenshot', target: 'T1' });
+  assert.deepEqual([shot.width, shot.height], [800, 600]);
+  assert.equal(fake.events.shots.length, 1);
+});
+
+test('jpeg screenshots carry the quality and take the jpg extension, and a bad format or quality is refused', async () => {
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const shot = await browser.run({ action: 'screenshot', target: 'T1', format: 'jpeg', quality: 60 });
+  assert.equal(shot.path, '/workspace/birdman/T1-1.jpg');
+  assert.deepEqual([shot.width, shot.height, shot.format], [1600, 1000, 'jpeg']);
+  assert.ok(fake.events.shots.every((params) => params.format === 'jpeg' && params.quality === 60));
+  await assert.rejects(browser.run({ action: 'screenshot', target: 'T1', format: 'gif' }), /png or jpeg/);
+  await assert.rejects(browser.run({ action: 'screenshot', target: 'T1', quality: 50 }), /jpeg only/);
+  await assert.rejects(browser.run({ action: 'screenshot', target: 'T1', format: 'jpeg', quality: 101 }), /0-100/);
 });
 
 test('a click on a background tab brings it to the front first, so the page receives the mouse input', async () => {
