@@ -868,3 +868,20 @@ test('render of a frame that does not paint falls back to the last picture on it
   assert.equal(page.files.get('/workspace/filmcraft-render.png').toString(), 'CANVAS1280');
   assert.match(shot.note, /may be older than the document/);
 });
+
+test('an H.265 export the app has no encoder for is delivered as H.264 and says so', async () => {
+  const page = fakePage('filmcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, transcode: async () => ({ bytes: new Uint8Array([9, 9]), width: 2, height: 2, frames: 1 }) });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  Object.assign(page.win.filmcraft, {
+    execute: async (id, args) => {
+      if (id !== 'file.exportMedia') return {};
+      if (args.format === 'hevc') throw new Error('H.265 (HEVC) export is not available (no encoder registered)');
+      return { base64: Buffer.from('GIF').toString('base64') };
+    },
+  });
+  const answer = await control.execute({ app: 'filmcraft', id: 'file.exportMedia', params: { format: 'hevc', path: '/workspace/film.mp4' } });
+  assert.equal(answer.via, 'gif-to-mp4');
+  assert.equal(answer.codec, 'h264');
+  assert.match(answer.note, /H\.265 is never produced/);
+});

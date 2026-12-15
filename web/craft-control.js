@@ -4,8 +4,8 @@ const CALLABLE = ['request', 'execute', 'commands', 'command'];
 const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
 const SAVES_FILE = /^file\.(save|export)/;
 const NO_FILE_SYSTEM = /no file system/i;
-const NO_THREADS = /thread pool|operation not supported on this platform/i;
-const VIDEO_FORMAT = /^(?:mp4|h\.?264|video\/mp4)$/i;
+const NO_ENCODER = /thread pool|operation not supported on this platform|no encoder registered|is not available/i;
+const VIDEO_FORMAT = /^(?:mp4|h\.?26[45]|hevc|video\/mp4)$/i;
 const PAGE_SIZE = { detail: 20, brief: 100 };
 const OUTPUT_LIMIT = 24000;
 const POLL_MS = 250;
@@ -720,7 +720,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       }
       const tried = [id + (outcome.error ? ' failed: ' + String(outcome.error.message ?? outcome.error) : ' answered ' + (JSON.stringify(outcome.result) ?? 'nothing') + ' and handed the page no file')];
       const wantsMp4 = /\.mp4$/i.test(String(params.path ?? '')) || Object.values(sent).some((value) => typeof value === 'string' && VIDEO_FORMAT.test(value));
-      if (asked && wantsMp4 && !outcome.written.length && outcome.error && NO_THREADS.test(String(outcome.error.message ?? outcome.error))) {
+      if (asked && wantsMp4 && !outcome.written.length && outcome.error && NO_ENCODER.test(String(outcome.error.message ?? outcome.error))) {
         const { path, ...bare } = sent;
         const asGif = Object.fromEntries(Object.entries(bare).map(([key, value]) => [key, typeof value === 'string' && VIDEO_FORMAT.test(value) ? 'gif' : value]));
         const gif = await perform(id, asGif);
@@ -749,7 +749,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       if (outcome.error && !outcome.written.length && !asked) throw outcome.error;
       if (saving && !outcome.written.length && (asked || outcome.result == null)) throw new Error(id + ' wrote no file' + (params.path ? ' at ' + params.path : '') + ': ' + tried.join('; ') + '. The app has no file system in the browser; a path is written only when the app hands the page its bytes (a download, the file picker or a base64 answer).');
       const { result, written, via } = outcome;
-      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}), ...(via === 'gif-to-mp4' ? { note: 'the app has no H.264 encoder here (no wasm threads), so its GIF export was re-encoded to H.264 with the browser (WebCodecs); colours are limited to the GIF palette' } : {}) } : { result });
+      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}), ...(via === 'gif-to-mp4' ? { codec: 'h264', note: 'the app has no H.264 or H.265 encoder here (its wasm build has no threads), so its GIF export was re-encoded to H.264 with the browser (WebCodecs); H.265 is never produced; colours are limited to the GIF palette' } : {}) } : { result });
     },
     async inspect({ app, ui }) {
       return clipped(await call(app, ui ? 'uiInspect' : 'docInspect'));

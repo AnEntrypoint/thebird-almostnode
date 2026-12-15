@@ -93,7 +93,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
   forms.push(form);
   elements.get('#name').form = form;
   const navigateTo = (url) => { doc.readyState = 'loading'; setTimeout(() => { doc.readyState = 'complete'; location.href = url; doc.title = 'Went there'; }, 30); };
-  const mode = { granted, released, presence, idle };
+  const mode = { granted, released, presence, idle, dead: new Set(), attaches: 0 };
   const post = (data) => setTimeout(() => {
     if (data.kind === 'hello') {
       if (!mode.presence) return;
@@ -108,6 +108,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
   const handle = ({ id, method, params = {}, sessionId }) => {
     const ok = (result) => ({ id, result });
     const fail = (code, message) => ({ id, error: { code, message } });
+    if (sessionId !== undefined && mode.dead.has(sessionId)) return fail(-32001, 'Session with given id not found.');
     if (!inputs && method.startsWith('Input.')) return fail(-32601, method + ' is not available');
     switch (method) {
       case 'Browser.getVersion': return ok({ product });
@@ -118,7 +119,7 @@ const fakeBrowser = ({ product = 'Chrome/156.0', granted = true, released = fals
         events.created.push(params.url);
         return ok({ targetId });
       }
-      case 'Target.attachToTarget': return ok({ sessionId: 'S:' + params.targetId });
+      case 'Target.attachToTarget': return ok({ sessionId: 'S' + (++mode.attaches > 1 ? mode.attaches : '') + ':' + params.targetId });
       case 'Target.activateTarget': events.activated.push(params.targetId); return ok({});
       case 'Target.closeTarget': {
         events.closed.push(params.targetId);
@@ -650,4 +651,32 @@ test('a tab Birdman already holds attached from before the page loaded reports i
   fake.push('Page.loadEventFired', { timestamp: 1 }, 'S:T1');
   await settle();
   assert.deepEqual(fired.map(([, event]) => [event.type, event.value]), [['load', 'https://example.test/after']]);
+});
+
+test('an action on a tab whose session went stale attaches again and runs, and attach replaces a stale session', async () => {
+  const fake = fakeBrowser();
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  await browser.run({ action: 'attach', target: 'T1' });
+  assert.equal(fake.mode.attaches, 1);
+  fake.mode.dead.add('S:T1');
+  assert.equal((await browser.run({ action: 'read', target: 'T1' })).title, 'Fake page');
+  assert.equal(fake.mode.attaches, 2);
+  fake.mode.dead.add('S2:T1');
+  await browser.run({ action: 'attach', target: 'T1' });
+  assert.equal(fake.mode.attaches, 3);
+  assert.equal((await browser.run({ action: 'evaluate', target: 'T1', expression: '1 + 1' })).value.text, '2');
+});
+
+test('tabs with probe marks a tab that cannot be attached as not actionable, with the reason', async () => {
+  const fake = fakeBrowser();
+  fake.targets.push({ targetId: 'T9', type: 'page', title: 'Claude Code', url: 'https://claude.ai/code' });
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const plain = await browser.run({ action: 'tabs' });
+  assert.equal(plain.tabs[0].actionable, undefined);
+  fake.mode.dead = { has: (id) => /:T9$/.test(id) };
+  const probed = await browser.run({ action: 'tabs', probe: true });
+  assert.equal(probed.tabs.find((tab) => tab.targetId === 'T1').actionable, true);
+  const dead = probed.tabs.find((tab) => tab.targetId === 'T9');
+  assert.equal(dead.actionable, false);
+  assert.match(dead.error, /Session with given id not found/);
 });
