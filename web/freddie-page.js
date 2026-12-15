@@ -7,9 +7,11 @@ const INTERNAL_BASE = 'http://freddie.internal';
 
 const started = new Map();
 
+const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0));
+
 export const startPageFreddie = (gmHost, { ui = false } = {}) => {
   if (!started.has(ui)) {
-    const booting = import(HOST_URL).then(async ({ start }) => start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, store: ui ? await openFreddieStore() : undefined }));
+    const booting = Promise.all([import(HOST_URL), ui ? openFreddieStore() : undefined]).then(([{ start }, store]) => start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, store }));
     booting.catch(() => started.delete(ui));
     started.set(ui, booting);
   }
@@ -64,6 +66,7 @@ export const createFreddieBridge = (gmHost) => {
   if (globalThis.parent && globalThis.parent !== globalThis) {
     listenFreddieTunnel({ start });
     globalThis.parent.postMessage({ ns: TUNNEL, kind: 'ready' }, '*');
+    idle(() => start().catch(() => {}));
   }
   return { start: () => startPageFreddie(gmHost), startUi: start };
 };

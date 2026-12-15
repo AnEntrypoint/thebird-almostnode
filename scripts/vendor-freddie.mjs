@@ -49,6 +49,20 @@ const resolveWorkspace = (map, specifier) => {
   throw new Error(`${specifier}: no export ${subpath} in ${dir}`);
 };
 
+const ZOD_LOCALES_HOLDER = /zod[\\/]v4[\\/](?:classic[\\/]external|core[\\/]index)\.js$/;
+const LOCALES_EXPORT = /^export \* as locales from ".*";\n/m;
+
+const zodWithoutLocales = () => ({
+  name: 'zod-without-locales',
+  setup(build) {
+    build.onLoad({ filter: ZOD_LOCALES_HOLDER }, (args) => {
+      const text = readFileSync(args.path, 'utf8');
+      if (!LOCALES_EXPORT.test(text)) throw new Error(`${args.path}: the locales namespace export is gone, drop zod-without-locales`);
+      return { contents: text.replace(LOCALES_EXPORT, ''), loader: 'js', resolveDir: dirname(args.path) };
+    });
+  },
+});
+
 const STUBS = { '@freddie/node-addon-landlock-run': join(pageDir, 'stubs', 'landlock-run.js') };
 
 const freddieResolver = (map) => ({
@@ -92,7 +106,7 @@ export async function vendorFreddie() {
     metafile: true,
     legalComments: 'none',
     minify: process.env.FREDDIE_VENDOR_MINIFY !== '0',
-    plugins: [freddieResolver(map)],
+    plugins: [freddieResolver(map), zodWithoutLocales()],
     nodePaths: [join(root, 'node_modules')],
     logLevel: 'warning',
   });
