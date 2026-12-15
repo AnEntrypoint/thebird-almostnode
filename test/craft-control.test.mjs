@@ -147,6 +147,7 @@ test('a save the app refuses because it has no file system for the path is run a
   const seen = [];
   Object.assign(page.win.gridcraft, {
     execute: async (id, params) => {
+      if (id === 'thebird.noop') throw new Error('unknown command');
       seen.push([id, params]);
       if ('path' in params) throw new Error('no file system in the browser');
       const handle = await page.win.showSaveFilePicker({ suggestedName: 'Book1.csv' });
@@ -297,7 +298,8 @@ test('a download the app hands over after the command answered is still written 
   const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 600 });
   await control.mount('wordcraft', 'http://site/craft-live/wordcraft/1/index.html');
   Object.assign(page.win.wordcraft, {
-    execute: async () => {
+    execute: async (id) => {
+      if (id === 'thebird.noop') throw new Error('unknown command');
       setTimeout(() => {
         const a = new page.win.HTMLAnchorElement();
         a.download = 'Hello world.docx';
@@ -690,4 +692,96 @@ test('a command stuck on a dead frame does not hold up the commands for the fram
   lively(page.current.contentWindow, 'wordcraft');
   assert.equal((await control.ready('wordcraft', 100)).ready, true);
   assert.deepEqual((await within(1000, control.execute({ app: 'wordcraft', id: 'file.new' }))).result, { ran: 'file.new' });
+});
+
+const panelled = (page, { width, height }) => {
+  const frame = page.current;
+  const view = { innerWidth: 1400, innerHeight: 1000 };
+  let scrolled = false;
+  const scaleOf = () => Number(/scale\(([\d.]+)\)/.exec(frame.style.transform ?? '')?.[1] ?? 1);
+  Object.defineProperties(frame, { offsetWidth: { get: () => page.browser.size.width }, offsetHeight: { get: () => page.browser.size.height } });
+  frame.getBoundingClientRect = () => {
+    const k = scaleOf();
+    const w = page.browser.size.width * k;
+    const h = page.browser.size.height * k;
+    const top = scrolled ? 0 : 300;
+    return { left: 0, top, right: w, bottom: top + h, width: w, height: h };
+  };
+  frame.scrollIntoView = () => { scrolled = true; };
+  frame.parentElement = { getBoundingClientRect: () => ({ left: 0, top: 0, right: width, bottom: height, width, height }), parentElement: null };
+  frame.ownerDocument.defaultView = Object.assign(view, { getComputedStyle: (node) => (node === frame ? { display: 'block', visibility: 'visible' } : { overflowX: 'auto', overflowY: 'auto', position: 'static' }) });
+  return frame;
+};
+
+test('ready needs a real engine round trip: an app that answers commands but never executes is not ready, and says so with the frame size', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, engineMs: 40, captureMs: 40, settleMs: 60, layoutMs: 30, paintMs: 30 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  sized(page, 313, 520);
+  panelled(page, { width: 344, height: 168 });
+  lively(page.win, 'gridcraft', { execute: () => new Promise(() => {}), commands: async () => [{ id: 'cell.get' }] });
+  const state = await within(2000, control.ready('gridcraft', 150));
+  assert.equal(state.ready, false);
+  assert.equal(state.answered, true);
+  assert.equal(state.executeAnswered, false);
+  assert.match(state.error, /answers commands but not execute.*no-op engine\.execute got no reply within 0\.04 s.*313×520 px.*344×168 px panel/);
+  assert.match(state.frame, /^313×520 px/);
+  assert.equal((await control.commands({ app: 'gridcraft' })).total, 1);
+});
+
+test('execute on an app whose engine does not answer fails after the short probe, not after the app own 30 s', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, engineMs: 40, captureMs: 40, settleMs: 60 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  sized(page, 313, 520);
+  panelled(page, { width: 344, height: 168 });
+  const ran = [];
+  lively(page.win, 'gridcraft', { execute: (id) => (ran.push(id), new Promise(() => {})) });
+  const started = Date.now();
+  await within(2000, assert.rejects(control.execute({ app: 'gridcraft', id: 'cell.set', params: { cell: 'A1' } }), /gridcraft answers commands but not execute \(engine\.execute, a no-op unknown command, did not reply within 0\.04 s.*the frame is 313×520 px.*344×168 px panel/));
+  assert.ok(Date.now() - started < 1000);
+  assert.ok(ran.length > 0 && ran.every((id) => id === 'thebird.noop'));
+});
+
+test('a no-op the engine answers with an error counts as an answer, runs before the real command and once per document', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, engineMs: 40, captureMs: 40, layoutMs: 30, paintMs: 30 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  const ran = [];
+  lively(page.win, 'gridcraft', { execute: async (id) => { ran.push(id); if (id === 'thebird.noop') throw new Error('unknown command `thebird.noop`'); return { ran: id }; } });
+  const state = await control.ready('gridcraft', 100);
+  assert.equal(state.ready, true);
+  assert.equal(state.executeAnswered, true);
+  await control.execute({ app: 'gridcraft', id: 'cell.set' });
+  await control.execute({ app: 'gridcraft', id: 'cell.get' });
+  assert.deepEqual(ran, ['thebird.noop', 'cell.set', 'cell.get']);
+});
+
+test('the error reports the live frame element and the part of it the panel shows, not the panel size alone', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, settleMs: 60 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  sized(page, 313, 520);
+  panelled(page, { width: 344, height: 168 });
+  droppedChannel(page.win, 'gridcraft');
+  await within(1000, assert.rejects(control.commands({ app: 'gridcraft' }), /the frame is 313×520 px, of which \d+×168 px is visible in a 344×168 px panel/));
+  sized(page, 400, 300);
+  await within(1000, assert.rejects(control.commands({ app: 'gridcraft' }), /the frame is 400×300 px/));
+});
+
+test('a frame the small panel mostly clips is scaled to fit while an operation runs, so the app sees its full viewport on screen, and restored after', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, layoutMs: 30, paintMs: 30 });
+  await control.mount('gridcraft', URLS.gridcraft);
+  sized(page, 313, 520);
+  const frame = panelled(page, { width: 344, height: 168 });
+  const during = [];
+  lively(page.win, 'gridcraft', {
+    execute: async (id) => (during.push(frame.style.transform ?? ''), { ran: id }),
+    screenshot: async () => (during.push(frame.style.transform ?? ''), { base64: Buffer.from('png').toString('base64'), width: 313, height: 520 }),
+  });
+  await control.render({ app: 'gridcraft' });
+  assert.match(during.at(-1), /^scale\(0\.32/);
+  assert.equal(frame.style.transform, '');
+  assert.equal(frame.style.width, undefined);
 });

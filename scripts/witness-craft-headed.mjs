@@ -11,6 +11,7 @@ const apps = {
   wordcraft: { version: process.env.CRAFT_WORD_VERSION ?? '0.21.0', dir: process.env.CRAFT_WORD_DIR },
 };
 const MODES = (process.env.CRAFT_MODES ?? 'visible,tilehide,cssnone,bgtab').split(',');
+const PLACE = process.env.CRAFT_PLACE?.split(',').map(Number);
 const ROUNDS = Number(process.env.CRAFT_ROUNDS ?? 3);
 const [VIEW_W, VIEW_H] = (process.env.CRAFT_VIEWPORT ?? '1400x900').split('x').map(Number);
 const CHROME = process.env.CHROME_BIN ?? '/usr/bin/chromium';
@@ -82,9 +83,10 @@ try {
     const sequence = Array.from({ length: ROUNDS }, (_, index) => [String(index + 1), index % 2 ? 'wordcraft' : 'gridcraft']);
     for (const [round, app] of sequence) {
       await step(`${round} ${app} open`, { action: 'open', app });
+      if (PLACE) await call('thebird_layout', { action: 'place', id: 'panel:craft', x: PLACE[0], y: PLACE[1], w: PLACE[2], h: PLACE[3] });
       await degrade();
       const waited = await step(`${round} ${app} wait`, { action: 'wait', app, seconds: 30 });
-      if (waited.control?.ready === false) console.log(`[${mode}] frame ${await page.evaluate(() => { const rect = document.querySelector('#craft-view')?.getBoundingClientRect(); return rect ? Math.round(rect.width) + 'x' + Math.round(rect.height) : 'none'; })} console ${JSON.stringify(waited.control.frameConsole ?? [])}`);
+      if (waited.control?.ready === false) console.log(`[${mode}] frame ${waited.control.frame ?? 'none'} console ${JSON.stringify(waited.control.frameConsole ?? [])}`);
       await step(`${round} ${app} commands`, { action: 'commands', app, filter: 'file', limit: 2, brief: true });
       await step(`${round} ${app} execute`, { action: 'execute', app, id: 'file.new', params: {} });
       await step(`${round} ${app} render`, { action: 'render', app });

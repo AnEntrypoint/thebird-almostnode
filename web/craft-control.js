@@ -14,6 +14,9 @@ const SETTLE_MS = 6000;
 const LAYOUT_MS = 2000;
 const LAYOUT_POLL_MS = 40;
 const PAINT_MS = 1500;
+const ENGINE_MS = 3000;
+const ENGINE_PROBE = 'thebird.noop';
+const FIT_BELOW = 0.6;
 const RENDER_MS = 8000;
 const STALL_MS = 15000;
 const TEARDOWN_MS = 150;
@@ -70,7 +73,7 @@ const ticked = (win, ms) => new Promise((done) => {
   });
 });
 
-export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS } = {}) => {
+export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS } = {}) => {
   let fallback = null;
   const born = new WeakMap();
   const seen = new WeakMap();
@@ -79,6 +82,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   let strikes = 0;
   let frames = 0;
   let recreating = null;
+  let fitted = null;
   let lane = { tail: Promise.resolve() };
   const record = (tag, level, text) => {
     ring.push({ tag, level, text: String(text).replace(/\s+/g, ' ').slice(0, 300) });
@@ -261,14 +265,76 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       return null;
     }
   };
-  const layout = (frame) => {
+  const sizeOf = (frame) => {
     const rect = frame?.getBoundingClientRect?.();
-    if (!rect) return { ok: true, width: null, height: null, display: null };
+    return rect ? { width: frame.offsetWidth || rect.width, height: frame.offsetHeight || rect.height } : null;
+  };
+  const clipOf = (frame) => {
+    const rect = frame?.getBoundingClientRect?.();
+    if (rect?.top === undefined) return null;
+    const view = frame.ownerDocument?.defaultView;
+    let clip = { left: 0, top: 0, right: view?.innerWidth ?? Infinity, bottom: view?.innerHeight ?? Infinity };
+    for (let node = frame.parentElement; node?.getBoundingClientRect; node = node.parentElement) {
+      const css = view?.getComputedStyle?.(node);
+      if (css && (css.overflowX !== 'visible' || css.overflowY !== 'visible')) {
+        const box = node.getBoundingClientRect();
+        clip = { left: Math.max(clip.left, box.left), top: Math.max(clip.top, box.top), right: Math.min(clip.right, box.right), bottom: Math.min(clip.bottom, box.bottom) };
+      }
+      if (css?.position === 'fixed') break;
+    }
+    return clip;
+  };
+  const exposure = (frame) => {
+    const size = sizeOf(frame);
+    const clip = clipOf(frame);
+    if (!size || !clip) return null;
+    const rect = frame.getBoundingClientRect();
+    const width = Math.max(0, Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left));
+    const height = Math.max(0, Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top));
+    return { width: Math.round(width), height: Math.round(height), clipWidth: Math.round(clip.right - clip.left), clipHeight: Math.round(clip.bottom - clip.top), share: width && height ? (width * height) / (rect.width * rect.height) : 0 };
+  };
+  const layout = (frame) => {
+    const size = sizeOf(frame);
+    if (!size) return { ok: true, width: null, height: null, display: null };
     const css = frame.ownerDocument?.defaultView?.getComputedStyle?.(frame);
     const rendered = frame.isConnected !== false && css?.display !== 'none' && css?.visibility !== 'hidden' && (frame.checkVisibility?.({ visibilityProperty: true }) ?? true);
-    return { ok: rendered && rect.width >= MIN_SIDE && rect.height >= MIN_SIDE, width: Math.round(rect.width), height: Math.round(rect.height), display: css?.display ?? null, rendered };
+    const shown = exposure(frame);
+    return { ok: rendered && size.width >= MIN_SIDE && size.height >= MIN_SIDE, width: Math.round(size.width), height: Math.round(size.height), display: css?.display ?? null, rendered, ...(shown ? { visibleWidth: shown.width, visibleHeight: shown.height, panelWidth: shown.clipWidth, panelHeight: shown.clipHeight, share: shown.share } : {}), ...(fitted ? { fitted: fitted.scale } : {}) };
   };
-  const describe = (state) => (state.width === null ? 'no layout information' : state.width + '×' + state.height + ' px' + (state.rendered === false ? ', not rendered (display none, visibility hidden or detached)' : ''));
+  const appSize = (frame) => {
+    try {
+      const win = windowOf(frame);
+      const canvas = win?.document?.querySelector?.('canvas');
+      return win?.innerWidth ? 'app viewport ' + win.innerWidth + '×' + win.innerHeight + (canvas ? ', canvas ' + canvas.width + '×' + canvas.height : '') + ', pixel ratio ' + win.devicePixelRatio : '';
+    } catch {
+      return '';
+    }
+  };
+  const describe = (state, frame = null) => {
+    if (state.width === null) return 'no layout information';
+    const shown = state.visibleWidth === undefined ? '' : ', of which ' + state.visibleWidth + '×' + state.visibleHeight + ' px is visible in a ' + state.panelWidth + '×' + state.panelHeight + ' px panel' + (state.fitted ? ', scaled to ' + Math.round(state.fitted * 100) + '% to fit' : '');
+    const inside = frame ? appSize(frame) : '';
+    return state.width + '×' + state.height + ' px' + shown + (state.rendered === false ? ', not rendered (display none, visibility hidden or detached)' : '') + (inside ? ', ' + inside : '');
+  };
+  const fit = (frame) => {
+    const shown = exposure(frame);
+    if (fitted || !shown || shown.share >= FIT_BELOW || !frame.style) return;
+    frame.scrollIntoView?.({ block: 'start', inline: 'start' });
+    const now = exposure(frame);
+    const size = sizeOf(frame);
+    const scale = Math.min(1, now.clipWidth / size.width, now.clipHeight / size.height);
+    if (scale >= 1) return;
+    fitted = { frame, scale, transform: frame.style.transform, origin: frame.style.transformOrigin };
+    frame.style.transformOrigin = '0 0';
+    frame.style.transform = 'scale(' + scale + ')';
+  };
+  const unfit = () => {
+    if (!fitted) return;
+    const { frame, transform, origin } = fitted;
+    fitted = null;
+    frame.style.transform = transform ?? '';
+    frame.style.transformOrigin = origin ?? '';
+  };
   const present = async (app, ms = layoutMs) => {
     const frame = view();
     if (frame?.style) frame.style.display = 'block';
@@ -286,6 +352,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         } catch {}
       }
     }
+    fit(frame);
     return layout(frame);
   };
   const nudge = async (win) => {
@@ -296,10 +363,10 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       } catch {}
     };
     resize();
-    const rect = frame?.getBoundingClientRect?.();
-    if (frame?.style && rect?.width > MIN_SIDE) {
+    const size = sizeOf(frame);
+    if (frame?.style && size?.width > MIN_SIDE) {
       const width = frame.style.width;
-      frame.style.width = rect.width - 1 + 'px';
+      frame.style.width = size.width - 1 + 'px';
       await pause(NUDGE_MS);
       frame.style.width = width;
     }
@@ -415,10 +482,23 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       if (error === TIMED_OUT) return false;
     }
     win.__thebirdAnswered = app;
-    strikes = 0;
     instrument(win);
     return true;
   };
+  const engine = async (app, limit = engineMs) => {
+    if (!target(app)) return false;
+    const win = appWindow();
+    if (win.__thebirdEngine === app) return true;
+    try {
+      await dispatch(app, 'execute', [ENGINE_PROBE, {}], limit);
+    } catch (error) {
+      if (error === TIMED_OUT) return false;
+    }
+    win.__thebirdEngine = app;
+    strikes = 0;
+    return true;
+  };
+  const alive = async (app, needEngine) => (await probe(app)) && (!needEngine || (await engine(app)));
   const stalled = (app) => {
     const frame = view();
     if (!frame?.getAttribute?.('src')) return false;
@@ -428,17 +508,19 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   const silent = (app, win, frame) => {
     const state = layout(frame);
     const panic = panicOf(frame);
-    return new Error(app + ' is loaded in the craft panel but its command channel does not answer (no reply within ' + probeMs / 1000 + ' s, repeatedly, ' + Math.round((Date.now() - (seen.get(win) ?? Date.now())) / 1000) + ' s after its API appeared; the frame is ' + describe(state) + (panic ? '; the app crashed: ' + panic : '') + ')' + tail() + ' It paints and answers only while its craft panel is on screen with a real size: call thebird_layout show panel:craft, then thebird_craft wait {app}; if it still does not answer, call thebird_craft open {app} again, which reloads it in a fresh frame.');
+    const engineOnly = win.__thebirdAnswered === app;
+    const what = engineOnly ? 'answers commands but not execute (engine.execute, a no-op unknown command, did not reply within ' + engineMs / 1000 + ' s, repeatedly; its update loop is not running' : 'is loaded in the craft panel but its command channel does not answer (no reply within ' + probeMs / 1000 + ' s, repeatedly';
+    return new Error(app + ' ' + what + ', ' + Math.round((Date.now() - (seen.get(win) ?? Date.now())) / 1000) + ' s after its API appeared; the frame is ' + describe(state, frame) + (panic ? '; the app crashed: ' + panic : '') + ')' + tail() + ' It paints and answers only while its craft panel is on screen with a real size: call thebird_layout show panel:craft, then thebird_craft wait {app}; if it still does not answer, call thebird_craft open {app} again, which reloads it in a fresh frame.');
   };
-  const gate = async (app) => {
+  const gate = async (app, needEngine = false) => {
     if (!target(app)) throw notRunning(app);
-    if (!(await probe(app))) {
+    if (!(await alive(app, needEngine))) {
       const frame = view();
       const win = appWindow();
       await present(app);
       await nudge(win);
       const until = Math.max(Date.now() + probeMs, (seen.get(win) ?? 0) + settleMs);
-      while (!(await probe(app))) {
+      while (!(await alive(app, needEngine))) {
         if (Date.now() >= until || appWindow() !== win || panicOf(frame)) throw silent(app, win, frame);
         await pause(GATE_POLL_MS);
       }
@@ -446,7 +528,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     return appWindow();
   };
   const call = async (app, method, ...args) => {
-    await gate(app);
+    await gate(app, method === 'execute');
     return dispatch(app, method, args);
   };
   const needFs = () => {
@@ -492,36 +574,45 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     },
     async ready(app, ms) {
       const until = Date.now() + ms;
-      let ready = await probe(app);
-      if (!ready && target(app)) await present(app, Math.min(layoutMs, ms));
+      let answered = await probe(app);
+      let executes = answered && (await engine(app));
+      if (!(answered && executes) && target(app)) await present(app, Math.min(layoutMs, ms));
       let revived = 0;
-      while (!ready && Date.now() < until) {
+      while (!(answered && executes) && Date.now() < until) {
         await pause(POLL_MS);
-        ready = await probe(app);
-        if (!ready && revived < TEARDOWN_STEPS.length && stalled(app)) {
+        answered = await probe(app);
+        executes = answered && (await engine(app));
+        if (!(answered && executes) && revived < TEARDOWN_STEPS.length && stalled(app)) {
           revived++;
           const frame = view();
           await fresh(frame, bare(frame.getAttribute('src')), app);
           await present(app, Math.min(layoutMs, Math.max(0, until - Date.now())));
+          answered = await probe(app);
+          executes = answered && (await engine(app));
         }
       }
       const callable = target(app) !== null;
       let shown = false;
-      if (ready) {
+      if (answered && executes) {
         const win = appWindow();
         shown = await painted(win, paintMs);
         if (!shown) shown = await repaint(app, win);
       }
       const state = layout(view());
+      const where = describe(state, view());
+      unfit();
       return {
-        ready: ready && shown,
-        answered: ready,
+        ready: answered && executes && shown,
+        answered,
+        executeAnswered: executes,
         painted: shown,
+        frame: where,
         url: view()?.getAttribute('src'),
         ...(revived ? { recreated: revived } : {}),
-        ...(ready && !shown ? { error: app + ' answers commands but has not painted a frame (the craft panel is ' + describe(state) + '); it must be on screen with a real size (thebird_layout show panel:craft). commands and execute may still work, render needs a painted frame. Call wait again.' } : {}),
-        ...(callable && !ready ? { error: app + ' is loaded but its command channel does not answer yet; the craft panel must be on screen and focused (thebird_layout show panel:craft). Call wait again, or open {app} to reload it.' + tail() } : {}),
-        ...(!ready && frameLines().length ? { frameConsole: frameLines() } : {}),
+        ...(answered && executes && !shown ? { error: app + ' answers commands but has not painted a frame (the craft panel is ' + where + '); it must be on screen with a real size (thebird_layout show panel:craft). commands and execute may still work, render needs a painted frame. Call wait again.' } : {}),
+        ...(answered && !executes ? { error: app + ' answers commands but not execute: a no-op engine.execute got no reply within ' + engineMs / 1000 + ' s, so its update loop is not running and a real command would hang (the frame is ' + where + '). The craft panel must be on screen and focused (thebird_layout show panel:craft). Call wait again, or open {app} to reload it.' + tail() } : {}),
+        ...(callable && !answered ? { error: app + ' is loaded but its command channel does not answer yet (the frame is ' + where + '); the craft panel must be on screen and focused (thebird_layout show panel:craft). Call wait again, or open {app} to reload it.' + tail() } : {}),
+        ...(!(answered && executes) && frameLines().length ? { frameConsole: frameLines() } : {}),
       };
     },
     async commands({ app, filter, offset = 0, limit, brief = false }) {
@@ -543,7 +634,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         const { base64 } = await needFs()({ op: 'readBase64', path: params.path });
         sent = { ...params, path: baseName(params.path), data: base64 };
       }
-      const win = await gate(app);
+      const win = await gate(app, true);
       const saves = instrument(win);
       win.__thebirdSaveName = params.path ? baseName(params.path) : '';
       const saving = SAVES_FILE.test(id);
@@ -605,7 +696,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     },
     async render({ app, path }) {
       const state = await present(app);
-      if (!state.ok) throw new Error('render: the craft panel has no layout after show and focus (' + describe(state) + '), so ' + app + ' cannot paint. Show it (thebird_layout show panel:craft) and call render again.');
+      if (!state.ok) throw new Error('render: the craft panel has no layout after show and focus (' + describe(state, view()) + '), so ' + app + ' cannot paint. Show it (thebird_layout show panel:craft) and call render again.');
       const win = await gate(app);
       let shot = null;
       let failure = null;
@@ -614,7 +705,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         try {
           shot = await dispatch(app, 'screenshot', [], renderMs);
         } catch (error) {
-          failure = error === TIMED_OUT ? new Error('no screenshot within ' + renderMs / 1000 + ' s (' + (ticks === false ? 'the frame does not paint, ' : '') + describe(layout(view())) + ')') : error;
+          failure = error === TIMED_OUT ? new Error('no screenshot within ' + renderMs / 1000 + ' s (' + (ticks === false ? 'the frame does not paint, ' : '') + describe(layout(view()), view()) + ')') : error;
         }
       }
       if (!shot) throw new Error(String(failure.message ?? failure) + ': ' + app + ' paints only while its craft panel is on screen and focused. Show it (thebird_layout show panel:craft, or focus the craft panel) and call render again.' + tail());
@@ -626,7 +717,13 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   };
   for (const name of SERIAL) {
     const run = api[name];
-    api[name] = (input) => exclusive(() => run(input));
+    api[name] = (input) => exclusive(async () => {
+      try {
+        return await run(input);
+      } finally {
+        unfit();
+      }
+    });
   }
   return api;
 };
