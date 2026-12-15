@@ -199,6 +199,34 @@ test('a timed-out bash call stops the background subshell it started', async () 
   }
 });
 
+test('a timed-out foreground call ends with the killed note that counts the background subshells it started, with exit 124 and without waiting for them', async () => {
+  const stub = await scripted([{ name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >timednote.txt) &\nsleep 60', description: 'detach', timeoutMs: 400 } }]);
+  const freddie = await bootWith(stub, await shellHost());
+  try {
+    const started = Date.now();
+    const [text] = resultTexts(await freddie.prompt('go'));
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}ms`);
+    assert.match(text, /\[timed out after 400ms\]/);
+    assert.match(text, /\[exit code: 124\]/);
+    assert.match(text, /cancelled\n/);
+    assert.match(text, /\[killed: stopped 2 running commands; nothing this call started is still running\]/);
+    await new Promise((resolve) => setTimeout(resolve, 2600));
+    assert.equal(existsSync('/workspace/timednote.txt'), false);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a foreground call interrupted through the abort signal ends with the same killed note and exit 130 from the shell', async () => {
+  const shell = await createShell();
+  const running = shell.run('sleep 60');
+  setTimeout(() => shell.cancel(), 200);
+  const result = await running;
+  assert.equal(result.exitCode, 130);
+  assert.match(result.output, /cancelled\n\[killed: stopped 1 running command; nothing this call started is still running\]\n$/);
+});
+
 test('ThebirdTools tells the model this host\'s shell semantics in the thebird:shell prompt section', () => {
   const sections = [];
   new ThebirdTools({ tools: { register: () => {} }, thebirdHost: { tools: [] }, systemPrompt: { section: (section) => sections.push(section) } });
@@ -207,4 +235,5 @@ test('ThebirdTools tells the model this host\'s shell semantics in the thebird:s
   assert.equal(sections[0].text(), SHELL_FACTS);
   assert.match(SHELL_FACTS, /variables, exported or not, carry over/);
   assert.match(SHELL_FACTS, /`cd` does not carry over/);
+  assert.match(SHELL_FACTS, /their output ends with a `\[killed: \.\.\.\]` line/);
 });

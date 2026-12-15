@@ -135,7 +135,7 @@ export class ThebirdFileSystem extends FileSystem {
   }
 }
 
-const LATE_RESULT_MS = 1000;
+const LATE_RESULT_MS = 3500;
 
 const quote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 

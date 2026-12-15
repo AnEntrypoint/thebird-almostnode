@@ -63,7 +63,7 @@ test('cancelling a command returns the output it had already produced', async ()
   for (const command of ['echo BEFORE; sleep 10', 'echo BEFORE\nsleep 10\necho AFTER', 'f() { echo BEFORE; sleep 10; echo AFTER; }; f']) {
     const result = await cancelAfter(shell, 300, command);
     assert.equal(result.exitCode, 130, command);
-    assert.equal(result.output, 'BEFORE\ncancelled\n', command);
+    assert.equal(result.output, 'BEFORE\ncancelled\n[killed: stopped 1 running command; nothing this call started is still running]\n', command);
   }
 });
 
@@ -73,7 +73,7 @@ test('a command that outlives the shell timeout reports exit 124 after the outpu
   const result = await shell.run('echo BEFORE; echo ERR >&2; sleep 10; echo AFTER');
   assert.ok(Date.now() - started < 3000);
   assert.equal(result.exitCode, 124);
-  assert.equal(result.output, 'BEFORE\nERR\nerror: resource limit exceeded: execution timeout (0.3s)\n');
+  assert.equal(result.output, 'BEFORE\nERR\nerror: resource limit exceeded: execution timeout (0.3s)\n[killed: stopped 1 running command; nothing this call started is still running]\n');
   assert.equal((await shell.run('echo next')).output, 'next\n');
 });
 
@@ -183,4 +183,31 @@ test('sleep takes bash durations, rejects bad ones, and ends the moment its call
   const result = await cancelAfter(shell, 100, 'sleep 30');
   assert.equal(result.exitCode, 130);
   assert.ok(Date.now() - started < 1500);
+});
+
+test('ls -l shows the modes the file system holds, so it agrees with test -x for command stubs and for chmod', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.match(await run('ls -l /usr/bin/ls'), /^-rwxr-xr-x 1 user user +\d+ .+ \/usr\/bin\/ls\n$/);
+  assert.equal(await run('test -x /usr/bin/ls; echo $?'), '0\n');
+  assert.match(await run('cd /usr/bin; ls -l cat'), /^-rwxr-xr-x /);
+  const listing = await run('ls -l /usr/bin');
+  const rows = listing.split('\n').filter((line) => /^[-d][rwx-]{9} /.test(line));
+  assert.ok(rows.length > 10);
+  assert.deepEqual(rows.filter((row) => !row.startsWith('-rwxr-xr-x ')), []);
+  await run('echo hi > /workspace/modes.txt; mkdir -p /workspace/modes-dir');
+  assert.match(await run('ls -l /workspace/modes.txt'), /^-rw-r--r-- /);
+  assert.equal(await run('test -x /workspace/modes.txt; echo $?'), '1\n');
+  await run('chmod 755 /workspace/modes.txt');
+  assert.match(await run('ls -l /workspace/modes.txt'), /^-rwxr-xr-x /);
+  assert.equal(await run('test -x /workspace/modes.txt; echo $?'), '0\n');
+  await run('chmod 600 /workspace/modes.txt');
+  assert.match(await run('ls -l /workspace/modes.txt'), /^-rw------- /);
+  assert.equal(await run('test -x /workspace/modes.txt; echo $?'), '1\n');
+  assert.match(await run('ls -ld /workspace/modes-dir'), /^drwxr-xr-x /);
+  const inDir = await run('cd /workspace; ls -la | grep modes.txt');
+  assert.match(inDir, /^-rw------- .* modes\.txt\n$/);
+  assert.match(await run('cd /workspace; ls -ldF modes.txt modes-dir'), /-rw------- .* modes\.txt\n[\s\S]*drwxr-xr-x .* modes-dir\//);
+  assert.equal(await run('ls /usr/bin/ls'), '/usr/bin/ls\n');
+  assert.equal(await run('test -x /usr/bin/nosuchcmd; echo $?'), '1\n');
 });
