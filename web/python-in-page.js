@@ -112,9 +112,9 @@ function finish({ output, error }) {
   throw new Error([output, error].filter(Boolean).join('\n').replace(/https?:\/\//g, ''));
 }
 
-const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file]\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i, - (stdin), arguments after the file';
+const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file]\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i, arguments after the file\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise';
 
-export async function pythonBuiltin(argv, signal) {
+export async function pythonBuiltin(argv, signal, stdin = '') {
   const [first, ...rest] = argv;
   let source;
   let filename;
@@ -127,14 +127,17 @@ export async function pythonBuiltin(argv, signal) {
   } else if (first?.startsWith('-') && first !== '-') {
     throw new UsageError(`${first === '-m' ? 'python3: -m is not available in the page' : `Unknown option: ${first}`}\n${PYTHON_USAGE}`);
   } else if (first === '-') {
-    throw new UsageError(`python3: reading the program from stdin is not available in the page\n${PYTHON_USAGE}`);
+    if (stdin === '') throw new UsageError(`python3: - reads the program from stdin, and nothing was piped in\n${PYTHON_USAGE}`);
+    source = stdin;
+    filename = '<stdin>';
+    stdin = '';
   } else if (first) {
     filename = posix.resolve(WORKSPACE, first);
     source = fs.readFileSync(filename, 'utf8');
   } else {
     throw new UsageError(PYTHON_USAGE);
   }
-  return finish(await runPython({ source, filename }, signal));
+  return finish(await runPython({ source, filename, stdin }, signal));
 }
 
 export async function pipBuiltin(argv, signal) {

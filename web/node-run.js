@@ -40,6 +40,57 @@ export const parseNodeArgs = (argv) => {
   return flags;
 };
 
+const encodingOf = (options) => (typeof options === 'string' ? options : options?.encoding) ?? null;
+
+const installStdin = (proc, fsShim, text) => {
+  const stream = proc.stdin;
+  let encoding = null;
+  let scheduled = false;
+  const payload = () => (encoding ? text : globalThis.Buffer.from(text));
+  const deliver = () => {
+    if (text !== '') stream.emit('data', payload());
+    stream.emit('end');
+    stream.emit('close');
+  };
+  const arm = () => {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(deliver, 0);
+  };
+  const on = stream.on.bind(stream);
+  const FLOWING = new Set(['data', 'readable', 'end', 'close']);
+  const listen = (event, listener) => {
+    on(event, listener);
+    if (FLOWING.has(event)) arm();
+    return stream;
+  };
+  stream.on = listen;
+  stream.addListener = listen;
+  stream.once = (event, listener) => {
+    const wrapped = (...args) => {
+      stream.removeListener(event, wrapped);
+      listener(...args);
+    };
+    return listen(event, wrapped);
+  };
+  stream.setEncoding = (name) => {
+    encoding = name ?? 'utf8';
+    return stream;
+  };
+  stream.resume = () => {
+    arm();
+    return stream;
+  };
+  stream[Symbol.asyncIterator] = async function* () {
+    if (text !== '') yield payload();
+  };
+  const read = fsShim.readFileSync.bind(fsShim);
+  fsShim.readFileSync = (target, options) => {
+    if (target !== 0 && target !== '/dev/stdin') return read(target, options);
+    return encodingOf(options) ? text : globalThis.Buffer.from(text);
+  };
+};
+
 export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, stdin = '', signal, onChunk, keepAlive }) => {
   const scope = createScope();
   let stdout = '';
@@ -81,12 +132,7 @@ export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, s
     throw new Error(`${EXIT_PREFIX} ${exitCode}`);
   };
   proc.argv = ['node', file, ...args];
-  if (stdin && proc.stdin?.push) {
-    try {
-      proc.stdin.push(stdin);
-      proc.stdin.push(null);
-    } catch {}
-  }
+  installStdin(proc, runtime.fsShim, stdin);
   const rejected = (event) => {
     const reason = event.reason;
     if (reason instanceof Error && reason.message.startsWith(EXIT_PREFIX)) {

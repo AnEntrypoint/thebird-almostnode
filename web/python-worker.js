@@ -177,6 +177,18 @@ function ensureMicropip(py) {
   return micropipLoaded;
 }
 
+function feedStdin(py, text) {
+  let pending = text === '' ? null : new TextEncoder().encode(text);
+  py.setStdin({
+    stdin: () => {
+      const chunk = pending ?? undefined;
+      pending = null;
+      return chunk;
+    },
+    isatty: false,
+  });
+}
+
 const handlers = {
   pythonVersion() {
     return { output: JSON.parse(bundle.lock).info.python, error: null };
@@ -191,12 +203,13 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, keep, source, filename }) {
+  async run({ put, drops, keep, source, filename, stdin = '' }) {
     const py = await pythonRuntime();
     py.FS.mkdirTree(WORKSPACE);
     py.FS.chdir(WORKSPACE);
     reconcile(py, put, drops, keep);
     drainJournal(py);
+    feedStdin(py, stdin);
     const result = await capture(async () => {
       await py.loadPackagesFromImports(source, { messageCallback: () => {}, errorCallback: (text) => captured?.push(text) });
       py.runPython(source, { filename });

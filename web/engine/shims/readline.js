@@ -4,6 +4,34 @@ class Interface extends EventEmitter {
   constructor(_options) {
     super();
     this.promptText = _options?.prompt ?? "";
+    this.input = _options?.input ?? null;
+    this.pending = [];
+    this.waiting = [];
+    this.buffer = "";
+    this.closed = false;
+    if (this.input && typeof this.input.on === "function") {
+      this.input.on("data", (chunk) => this.feed(String(chunk)));
+      this.input.on("end", () => this.finish());
+    }
+  }
+  feed(text) {
+    this.buffer += text;
+    const parts = this.buffer.split(/\r?\n/);
+    this.buffer = parts.pop();
+    for (const line of parts) this.deliver(line);
+  }
+  deliver(line) {
+    if (this.waiting.length > 0) this.waiting.shift()(line);
+    else this.emit("line", line);
+  }
+  finish() {
+    if (this.closed) return;
+    if (this.buffer !== "") {
+      const line = this.buffer;
+      this.buffer = "";
+      this.deliver(line);
+    }
+    this.close();
   }
   prompt(_preserveCursor) {
   }
@@ -14,7 +42,8 @@ class Interface extends EventEmitter {
     return this.promptText;
   }
   question(_query, callback) {
-    setTimeout(() => callback(""), 0);
+    if (this.input) this.waiting.push(callback);
+    else setTimeout(() => callback(""), 0);
   }
   pause() {
     return this;
@@ -23,9 +52,32 @@ class Interface extends EventEmitter {
     return this;
   }
   close() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const resolve of this.waiting.splice(0)) resolve("");
     this.emit("close");
   }
   write(_data, _key) {
+  }
+  async *[Symbol.asyncIterator]() {
+    const lines = [];
+    let wake = null;
+    let done = this.closed;
+    this.on("line", (line) => {
+      lines.push(line);
+      wake?.();
+    });
+    this.on("close", () => {
+      done = true;
+      wake?.();
+    });
+    while (true) {
+      if (lines.length > 0) yield lines.shift();
+      else if (done) return;
+      else await new Promise((resolve) => {
+        wake = resolve;
+      });
+    }
   }
   line = "";
   cursor = 0;
@@ -57,14 +109,11 @@ function emitKeypressEvents(_stream, _interface) {
 const promises = {
   createInterface: (options) => {
     const rl = createInterface(options);
-    return {
+    return Object.assign(rl, {
       question: (query) => new Promise((resolve) => {
-        rl.question(query, resolve);
-      }),
-      close: () => rl.close(),
-      [Symbol.asyncIterator]: async function* () {
-      }
-    };
+        Interface.prototype.question.call(rl, query, resolve);
+      })
+    });
   }
 };
 var stdin_default = {
