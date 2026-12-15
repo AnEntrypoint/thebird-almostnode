@@ -785,3 +785,86 @@ test('a frame the small panel mostly clips is scaled to fit while an operation r
   assert.equal(frame.style.transform, '');
   assert.equal(frame.style.width, undefined);
 });
+
+test('an MP4 export from an app with no H.264 encoder is the app\'s GIF export re-encoded, written at the path asked for', async () => {
+  const page = fakePage('filmcraft');
+  const seen = [];
+  const transcoded = [];
+  const transcode = async (bytes) => (transcoded.push(Buffer.from(bytes).toString()), { bytes: new Uint8Array([1, 2, 3, 4]), width: 640, height: 360, frames: 72 });
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, transcode });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  Object.assign(page.win.filmcraft, {
+    execute: async (id, args) => {
+      if (id !== 'file.exportMedia') return {};
+      seen.push(args);
+      if (args.format === 'mp4') throw new Error('encode: invalid configuration: cannot build the 1-thread pool: operation not supported on this platform');
+      return { base64: Buffer.from('GIF89a-bytes').toString('base64') };
+    },
+  });
+  const answer = await control.execute({ app: 'filmcraft', id: 'file.exportMedia', params: { format: 'mp4', path: '/workspace/film.mp4' } });
+  assert.deepEqual(seen.map((args) => args.format), ['mp4', 'gif']);
+  assert.equal(seen[1].path, undefined);
+  assert.deepEqual(transcoded, ['GIF89a-bytes']);
+  assert.deepEqual(page.files.get('/workspace/film.mp4'), Buffer.from([1, 2, 3, 4]));
+  assert.equal(answer.via, 'gif-to-mp4');
+  assert.deepEqual(answer.savedTo, [{ path: '/workspace/film.mp4', bytes: 4 }]);
+  assert.deepEqual(answer.result, { frames: 72, width: 640, height: 360 });
+});
+
+test('an MP4 export that fails for another reason is not retried as a GIF', async () => {
+  const page = fakePage('filmcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, transcode: async () => assert.fail('transcoded') });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  page.win.filmcraft.execute = async () => { throw new Error('timeline is empty'); };
+  await assert.rejects(control.execute({ app: 'filmcraft', id: 'file.exportMedia', params: { format: 'mp4', path: '/workspace/film.mp4' } }), /timeline is empty/);
+});
+
+test('a command that takes files gets the bytes of the /workspace paths named, not the paths', async () => {
+  const page = fakePage('filmcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40 });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  page.files.set('/workspace/frame0.png', Buffer.from('PNGBYTES'));
+  const got = [];
+  Object.assign(page.win.filmcraft, {
+    commands: async () => [{ id: 'edit.pasteMedia', params: [{ name: 'paths' }, { name: 'files' }] }],
+    execute: async (id, args) => (id === 'edit.pasteMedia' ? (got.push(args), { imported: args.files.length }) : {}),
+  });
+  const answer = await control.execute({ app: 'filmcraft', id: 'edit.pasteMedia', params: { paths: ['/workspace/frame0.png'] } });
+  assert.deepEqual(answer.result, { imported: 1 });
+  assert.deepEqual(got[0], { files: [{ name: 'frame0.png', type: 'image/png', data: Buffer.from('PNGBYTES').toString('base64') }] });
+});
+
+test('a command with no byte parameter that reports a stale import says what the app declares', async () => {
+  const page = fakePage('filmcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40 });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  Object.assign(page.win.filmcraft, {
+    commands: async () => [{ id: 'edit.pasteMedia', params: { paths: { type: 'array' } } }],
+    execute: async (id) => {
+      if (id === 'edit.pasteMedia') throw new Error('not found (files from an earlier browser session must be imported again)');
+      return {};
+    },
+  });
+  await assert.rejects(control.execute({ app: 'filmcraft', id: 'edit.pasteMedia', params: { paths: ['/workspace/a.png'] } }), /sandbox file system.*declares paths/);
+});
+
+test('render of a frame that does not paint falls back to the last picture on its canvas, and says so', async () => {
+  const page = fakePage('filmcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, renderMs: 60, paintMs: 20 });
+  await control.mount('filmcraft', 'http://site/craft-live/filmcraft/1/index.html');
+  lively(page.win, 'filmcraft', { screenshot: () => new Promise(() => {}) });
+  const drawn = (width, height, alpha) => ({ width, height, toDataURL: () => 'data:image/png;base64,' + Buffer.from('CANVAS' + width).toString('base64'), alpha });
+  const small = drawn(10, 10, 255);
+  const big = drawn(1280, 720, 255);
+  const clear = drawn(2000, 2000, 0);
+  page.win.document.querySelectorAll = () => [small, clear, big];
+  page.win.document.createElement = () => {
+    let source;
+    return { width: 0, height: 0, getContext: () => ({ drawImage: (canvas) => { source = canvas; }, getImageData: () => ({ data: [0, 0, 0, source.alpha] }) }) };
+  };
+  const shot = await control.render({ app: 'filmcraft' });
+  assert.equal(shot.via, 'canvas');
+  assert.equal(shot.width, 1280);
+  assert.equal(page.files.get('/workspace/filmcraft-render.png').toString(), 'CANVAS1280');
+  assert.match(shot.note, /may be older than the document/);
+});

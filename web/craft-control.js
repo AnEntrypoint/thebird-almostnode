@@ -1,8 +1,11 @@
+import { gifToMp4 } from './craft-video.js';
 const CHANNEL = { commands: 'ui.commands', execute: 'ui.command', docInspect: 'ui.state', uiInspect: 'ui.inspect', screenshot: 'ui.screenshot' };
 const CALLABLE = ['request', 'execute', 'commands', 'command'];
 const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
 const SAVES_FILE = /^file\.(save|export)/;
 const NO_FILE_SYSTEM = /no file system/i;
+const NO_THREADS = /thread pool|operation not supported on this platform/i;
+const VIDEO_FORMAT = /^(?:mp4|h\.?264|video\/mp4)$/i;
 const PAGE_SIZE = { detail: 20, brief: 100 };
 const OUTPUT_LIMIT = 24000;
 const POLL_MS = 250;
@@ -34,6 +37,8 @@ const CAPTURE_POLL_MS = 25;
 const BYTE_FORMATS = new Set(['xlsx', 'csv', 'tsv', 'json', 'html']);
 const FORMAT_OF_COMMAND = { 'file.exportCsv': 'csv', 'file.exportHtml': 'html' };
 const PANEL_APP = /craft-live\/([^/]+)\//;
+const MIME_OF = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac' };
+const STALE_IMPORT = /imported again|earlier browser session/i;
 const TIMED_OUT = Symbol('timed out');
 const SERIAL = ['commands', 'execute', 'inspect', 'render'];
 
@@ -51,6 +56,33 @@ const baseName = (path) => String(path).split('/').pop();
 const inWorkspace = (path, name) => (String(path ?? '').startsWith('/') ? path : '/workspace/' + (path || name));
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const bytesOfBase64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+const PROBE_SIDE = 16;
+const canvasShot = (win) => {
+  const document = win.document;
+  const canvases = [...(document?.querySelectorAll?.('canvas') ?? [])].filter((canvas) => canvas.width > 0 && canvas.height > 0).sort((a, b) => b.width * b.height - a.width * a.height);
+  for (const canvas of canvases) {
+    const probe = document.createElement('canvas');
+    probe.width = PROBE_SIDE;
+    probe.height = PROBE_SIDE;
+    const context = probe.getContext('2d');
+    let url = null;
+    try {
+      context.drawImage(canvas, 0, 0, PROBE_SIDE, PROBE_SIDE);
+      if (context.getImageData(0, 0, PROBE_SIDE, PROBE_SIDE).data.some((value, index) => index % 4 === 3 && value > 0)) url = canvas.toDataURL('image/png');
+    } catch {
+      url = null;
+    }
+    if (url) return { data: url, width: canvas.width, height: canvas.height };
+  }
+  return null;
+};
+const paramNames = (command) => {
+  const declared = command?.params ?? command?.parameters ?? command?.schema;
+  if (Array.isArray(declared)) return declared.map((entry) => entry?.name ?? entry?.id ?? entry).filter((name) => typeof name === 'string');
+  const props = declared?.properties ?? declared;
+  return props && typeof props === 'object' ? Object.keys(props) : [];
+};
+const workspacePaths = (args) => [args.path, ...(Array.isArray(args.paths) ? args.paths : [])].filter((value) => typeof value === 'string' && value.startsWith('/'));
 const extensionOf = (path) => (/\.([A-Za-z0-9]+)$/.exec(String(path ?? ''))?.[1] ?? '').toLowerCase();
 
 const argText = (value) => {
@@ -73,7 +105,7 @@ const ticked = (win, ms) => new Promise((done) => {
   });
 });
 
-export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS } = {}) => {
+export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS, transcode = gifToMp4 } = {}) => {
   let fallback = null;
   const born = new WeakMap();
   const seen = new WeakMap();
@@ -634,6 +666,19 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         const { base64 } = await needFs()({ op: 'readBase64', path: params.path });
         sent = { ...params, path: baseName(params.path), data: base64 };
       }
+      const sandboxed = OPENS_FILE.test(id) || SAVES_FILE.test(id) ? [] : workspacePaths(params);
+      let declared = [];
+      if (sandboxed.length) {
+        const listed = await call(app, 'commands');
+        declared = paramNames((Array.isArray(listed) ? listed : listed?.commands ?? []).find((command) => (command?.id ?? command) === id));
+        const loaded = declared.includes('files') || (declared.includes('data') && sandboxed.length === 1)
+          ? await Promise.all(sandboxed.map(async (path) => ({ name: baseName(path), type: MIME_OF[extensionOf(path)] ?? 'application/octet-stream', data: (await needFs()({ op: 'readBase64', path })).base64 })))
+          : null;
+        if (loaded) {
+          const { path, paths, ...rest } = params;
+          sent = declared.includes('files') ? { ...rest, files: loaded } : { ...rest, path: loaded[0].name, data: loaded[0].data };
+        }
+      }
       const win = await gate(app, true);
       const saves = instrument(win);
       win.__thebirdSaveName = params.path ? baseName(params.path) : '';
@@ -670,7 +715,22 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         return outcome;
       };
       let outcome = await perform(id, sent);
+      if (outcome.error && sandboxed.length && sent === params && STALE_IMPORT.test(String(outcome.error.message ?? outcome.error))) {
+        throw new Error(String(outcome.error.message ?? outcome.error) + ' (' + sandboxed.join(', ') + ' is in the sandbox file system, which the app cannot read; ' + id + ' declares ' + (declared.length ? declared.join(', ') : 'no parameters') + ', none of which takes file bytes. Use a command that takes bytes, found with commands filter "import" or "open", or the app\'s file picker.)');
+      }
       const tried = [id + (outcome.error ? ' failed: ' + String(outcome.error.message ?? outcome.error) : ' answered ' + (JSON.stringify(outcome.result) ?? 'nothing') + ' and handed the page no file')];
+      const wantsMp4 = /\.mp4$/i.test(String(params.path ?? '')) || Object.values(sent).some((value) => typeof value === 'string' && VIDEO_FORMAT.test(value));
+      if (asked && wantsMp4 && !outcome.written.length && outcome.error && NO_THREADS.test(String(outcome.error.message ?? outcome.error))) {
+        const { path, ...bare } = sent;
+        const asGif = Object.fromEntries(Object.entries(bare).map(([key, value]) => [key, typeof value === 'string' && VIDEO_FORMAT.test(value) ? 'gif' : value]));
+        const gif = await perform(id, asGif);
+        tried.push(id + ' as gif ' + (gif.error ? 'failed: ' + String(gif.error.message ?? gif.error) : gif.written.length ? 'wrote the GIF' : 'handed the page no file'));
+        if (!gif.written.length) throw new Error(id + ' wrote no MP4 at ' + params.path + ': the app has no H.264 encoder in this browser (' + String(outcome.error.message ?? outcome.error) + ') and its GIF export did not produce a file either: ' + tried.join('; '));
+        const target = gif.written[0].path;
+        const source = await needFs()({ op: 'readBase64', path: target });
+        const mp4 = await transcode(bytesOfBase64(source.base64));
+        outcome = { written: [await store(target, base64Of(mp4.bytes))], result: { frames: mp4.frames, width: mp4.width, height: mp4.height }, via: 'gif-to-mp4' };
+      }
       if (asked && !outcome.written.length) {
         const refused = outcome.error && NO_FILE_SYSTEM.test(String(outcome.error.message ?? outcome.error));
         if (outcome.error && !refused) throw outcome.error;
@@ -689,7 +749,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       if (outcome.error && !outcome.written.length && !asked) throw outcome.error;
       if (saving && !outcome.written.length && (asked || outcome.result == null)) throw new Error(id + ' wrote no file' + (params.path ? ' at ' + params.path : '') + ': ' + tried.join('; ') + '. The app has no file system in the browser; a path is written only when the app hands the page its bytes (a download, the file picker or a base64 answer).');
       const { result, written, via } = outcome;
-      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}) } : { result });
+      return clipped(written.length ? { result, savedTo: written, ...(via ? { via } : {}), ...(via === 'gif-to-mp4' ? { note: 'the app has no H.264 encoder here (no wasm threads), so its GIF export was re-encoded to H.264 with the browser (WebCodecs); colours are limited to the GIF palette' } : {}) } : { result });
     },
     async inspect({ app, ui }) {
       return clipped(await call(app, ui ? 'uiInspect' : 'docInspect'));
@@ -707,6 +767,12 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         } catch (error) {
           failure = error === TIMED_OUT ? new Error('no screenshot within ' + renderMs / 1000 + ' s (' + (ticks === false ? 'the frame does not paint, ' : '') + describe(layout(view()), view()) + ')') : error;
         }
+      }
+      const drawn = shot ? null : canvasShot(win);
+      if (drawn) {
+        const out = inWorkspace(path, app + '-render.png');
+        await needFs()({ op: 'write', path: out, base64: drawn.data.replace(/^data:[^,]*,/, '') });
+        return { path: out, width: drawn.width, height: drawn.height, mime: 'image/png', via: 'canvas', note: 'the frame is not painting (' + String(failure.message ?? failure) + '), so this is the last picture drawn on the largest canvas, which may be older than the document' };
       }
       if (!shot) throw new Error(String(failure.message ?? failure) + ': ' + app + ' paints only while its craft panel is on screen and focused. Show it (thebird_layout show panel:craft, or focus the craft panel) and call render again.' + tail());
       const out = inWorkspace(path, app + '-render.png');

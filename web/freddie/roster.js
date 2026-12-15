@@ -1,4 +1,4 @@
-import { CREDENTIAL_REF, GM_ROUTE } from './gm-link.js';
+import { CREDENTIAL_REF, GM_ROUTE, LEGACY_ROUTE } from './gm-link.js';
 
 const PAGE = {
   credentials: ['plugins.js', 'PageCredentials'],
@@ -33,7 +33,7 @@ const CONFIGS = {
   'agent-default-model': ({ model = '' }) => ({ provider: GM_ROUTE, model }),
   'system-prompt': () => ({ persona: STANDARD_PERSONA }),
   'agent-loop': () => ({ agents: [] }),
-  'agent-gm': ({ baseUrl = '', model, protocol = 'openai-chat-completions' }) => ({ providers: [{ name: GM_ROUTE, baseUrl, protocol, models: model ? [model] : [], credentialRef: CREDENTIAL_REF }] }),
+  'agent-gm': ({ baseUrl = '', model, protocol = 'openai-chat-completions' }) => ({ providers: [{ name: GM_ROUTE, aliases: [LEGACY_ROUTE], baseUrl, protocol, models: model ? [model] : [], credentialRef: CREDENTIAL_REF }] }),
   'llm-gm': () => ({ provider: GM_ROUTE, apiKeyEnv: CREDENTIAL_REF }),
   'api-gateway': () => ({ nativeOpen: false }),
   'session-projection-cache': () => ({ writeEveryEvents: 200, writeIntervalMs: 5000 }),

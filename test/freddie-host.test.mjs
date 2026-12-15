@@ -49,3 +49,18 @@ test('the page host runs a Freddie turn that writes a file through the thebird f
     await stub.close();
   }
 });
+
+test('a saved session that recorded the earlier provider name "page" resolves to the gm route and its live key', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'freddie-host-'));
+  const host = { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) };
+  const freddie = await start({ host, gm: () => ({ apiKey: 'live-key', model: 'm', provider: 'stub', baseUrl: 'http://stub.invalid' }) });
+  try {
+    const { routes } = freddie.ctx.get('agentEngine');
+    assert.equal(routes.route('page').name, 'gm');
+    assert.equal(routes.route('page').baseUrl, routes.route('gm').baseUrl);
+    assert.equal(await routes.apiKeyFor('page'), 'live-key');
+    assert.equal(routes.route('nope'), undefined);
+  } finally {
+    await freddie.dispose();
+  }
+});
