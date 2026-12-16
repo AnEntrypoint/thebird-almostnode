@@ -27,8 +27,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-      - name: Warn when the vendored Freddie host is behind Freddie main
-        run: node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json --warn
+      - name: Fail when the vendored Freddie host is behind Freddie main
+        run: node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Restore Pages build cache

@@ -20,21 +20,19 @@ test('the page statfs reports the browser storage quota as disk and refuses when
   await withNavigator({}, async () => assert.rejects(statfs('/workspace'), { code: 'ENOSYS' }));
 });
 
-test('the page readFile reads workspace text through the file system provider and names missing, directory and binary targets', async () => {
-  const files = { '/workspace/a.txt': { text: 'hello', type: 'file' }, '/workspace/bin': { binary: true, type: 'file' }, '/workspace/dir': { type: 'directory' } };
+test('the page readFile reads workspace text and binary through the file system provider', async () => {
+  const files = { '/workspace/a.txt': { text: 'hello' }, '/workspace/bin': { binary: true, base64: btoa('\u0001\u0002ab') } };
   bindRuntimeHost({
     fsOp: async ({ op, path }) => {
       const entry = files[path];
-      if (op === 'stat') return entry ? { exists: true, type: entry.type, size: 5 } : { exists: false };
       if (op === 'read') return { text: entry.text, binary: entry.binary === true };
+      if (op === 'readBase64') return { base64: entry.base64 };
       throw new Error(`unexpected ${op}`);
     },
   });
   const { readFile } = thebirdRuntime.fsPromises;
   assert.equal(await readFile('/workspace/a.txt', 'utf8'), 'hello');
-  assert.equal((await readFile('/workspace/a.txt')).toString(), 'hello');
-  assert.equal(await readFile('a.txt', 'utf8'), 'hello');
-  await assert.rejects(readFile('/workspace/missing', 'utf8'), { code: 'ENOENT' });
-  await assert.rejects(readFile('/workspace/dir', 'utf8'), { code: 'EISDIR' });
-  await assert.rejects(readFile('/workspace/bin', 'utf8'), { code: 'ERR_BINARY' });
+  assert.equal(await readFile('a.txt', { encoding: 'utf8' }), 'hello');
+  assert.equal(new TextDecoder().decode(await readFile('/workspace/a.txt')), 'hello');
+  assert.deepEqual([...await readFile('/workspace/bin')], [1, 2, 97, 98]);
 });

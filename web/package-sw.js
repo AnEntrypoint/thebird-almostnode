@@ -168,8 +168,16 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const precached = await precachedResponse(event.request);
     if (precached) return isolated(precached);
-    const files = readyFiles ?? await packageWhileLoading();
-    if (!files) return isolated(await fetch(event.request));
+    let files = readyFiles ?? await packageWhileLoading();
+    if (!files) {
+      // No package yet (first load, or it failed): start it now and wait
+      // briefly so a packed path never falls through to a stale loose
+      // asset. Still fall through after the bound so a broken package
+      // cannot wedge the page.
+      files = await packageFiles().catch(() => null);
+      if (!files) files = await packageWhileLoading();
+    }
+    if (!files) return isolated(await fetch(event.request, { cache: 'no-cache' }));
     const body = files.get(file);
     if (!body) return isolated(await fetch(event.request));
     return new Response(body, { headers: {

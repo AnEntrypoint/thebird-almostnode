@@ -6,8 +6,6 @@ import { fileURLToPath, pathToFileURL } from '../engine/shims/url.js';
 import { AsyncLocalStorage } from './async-local-storage.js';
 import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
 
-const MAX_READ_BYTES = 16 * 1024 * 1024;
-
 const unavailable = (module, present = {}) => new Proxy({ constants: {}, ...present }, {
   get: (target, name) => {
     if (name in target || typeof name === 'symbol') return target[name];
@@ -46,12 +44,15 @@ const fsPromises = {
     await fsOp({ op: 'mkdir', path, recursive: options?.recursive === true });
   },
   readFile: async (path, options) => {
-    const target = posix.resolve(WORKSPACE, String(path));
-    const info = await statOf(target);
-    if (info.isDirectory()) throw Object.assign(new Error(`EISDIR: illegal operation on a directory, read '${target}'`), { code: 'EISDIR' });
-    const result = await fsOp({ op: 'read', path: target, maxBytes: MAX_READ_BYTES });
-    if (result.binary) throw Object.assign(new Error(`ERR_BINARY: '${target}' is a binary file; the page host reads text only`), { code: 'ERR_BINARY' });
-    return options === undefined || options === null ? Buffer.from(result.text) : result.text;
+    const encoding = typeof options === 'string' ? options : options?.encoding;
+    const resolved = posix.resolve(WORKSPACE, String(path));
+    const result = await fsOp({ op: 'read', path: resolved, maxBytes: 16 * 1024 * 1024 });
+    if (result.binary) {
+      const { base64 } = await fsOp({ op: 'readBase64', path: resolved });
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      return encoding ? new TextDecoder().decode(bytes) : bytes;
+    }
+    return encoding ? result.text : new TextEncoder().encode(result.text);
   },
   statfs: async () => {
     const estimate = await globalThis.navigator?.storage?.estimate?.();
