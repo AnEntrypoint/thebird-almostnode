@@ -124,6 +124,8 @@ test('the page host composes a roster: the standard preset carries the page tool
     const rootAgent = agents.get(root.value.sessionId);
     const finished = rootAgent.session.events.findLast((event) => event.type === 'assistant/message');
     assert.match(textOf(finished.data.message.content), /a done/);
+    const statusResult = rootAgent.session.events.filter((event) => event.type === 'tool/result').map((event) => event.data.message.content[0].content[0].text).findLast((text) => text.includes('"lastTurn"'));
+    assert.match(statusResult, /"text": "PEER-[AB] finished"/);
     const peerPrompts = stub.requests.map((request) => firstUserOf(request.body)).filter((text) => text.startsWith('PEER-'));
     assert.ok(peerPrompts.some((text) => text.startsWith('PEER-A a')));
     assert.ok(peerPrompts.some((text) => text.startsWith('PEER-B a')));
