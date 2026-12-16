@@ -170,10 +170,6 @@ self.addEventListener('fetch', (event) => {
     if (precached) return isolated(precached);
     let files = readyFiles ?? await packageWhileLoading();
     if (!files) {
-      // No package yet (first load, or it failed): start it now and wait
-      // briefly so a packed path never falls through to a stale loose
-      // asset. Still fall through after the bound so a broken package
-      // cannot wedge the page.
       files = await packageFiles().catch(() => null);
       if (!files) files = await packageWhileLoading();
     }
