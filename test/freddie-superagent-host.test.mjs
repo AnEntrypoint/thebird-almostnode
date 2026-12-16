@@ -58,6 +58,7 @@ const NEW_PLAN = [
   { tools: [{ name: 'start', args: { name: 'fresh', dir: '/workspace/tst/midi-adapter' } }] },
   { tools: [{ name: 'start', args: { name: 'outside', dir: '/elsewhere/project' } }] },
   { tools: [{ name: 'Bash', args: { command: 'mkdir -p x' } }] },
+  { tools: [{ name: 'start', args: { name: 'My Project', dir: '/workspace/tst' } }, { name: 'instruct', args: { name: 'ghost', prompt: 'hi' } }, { name: 'start', args: { name: 'fresh', dir: '/workspace/tst/other' } }] },
   { text: 'new done' },
 ];
 
@@ -70,7 +71,7 @@ const script = (body) => {
   if (!Array.isArray(body.tools) || body.tools.length === 0) return { usage, text: 'Title' };
   if (/^ROOT-CYCLE/.test(firstUserOf(body))) return { usage, ...CYCLE_PLAN[Math.min(roundsOf(body), 1)] };
   const first = firstUserOf(body);
-  if (/^ROOT-NEW/.test(first)) return { usage, ...NEW_PLAN[Math.min(roundsOf(body), 3)] };
+  if (/^ROOT-NEW/.test(first)) return { usage, ...NEW_PLAN[Math.min(roundsOf(body), 4)] };
   const done = roundsOf(body);
   if (/^ROOT-DUP/.test(first)) return { usage, ...DUP_PLAN[Math.min(done, 2)] };
   if (/^ROOT-([A-Z])/.test(first)) return { usage, ...ROOT_PLAN(first[5].toLowerCase())[Math.min(done, 4)] };
@@ -282,6 +283,9 @@ test('a superagent root starts a peer in a folder that does not exist yet, refus
     assert.match(results[0], /registered peer fresh/);
     assert.equal(fs.statSync(join(dir, 'tst', 'midi-adapter')).isDirectory(), true);
     assert.match(results[1], /not a directory: \/elsewhere\/project/);
+    assert.match(results[3], /lowercase letters, digits and dashes.*My Project; try my-project/);
+    assert.match(results[4], /no peer named ghost; peers: fresh/);
+    assert.match(results[5], /peer fresh already exists in .*midi-adapter; instruct it/);
     assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: (list_projects, start, cycle, stop, status, instruct, journal)/);
   } finally {
     await freddie.dispose();
