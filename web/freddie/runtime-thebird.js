@@ -25,6 +25,15 @@ const fsOp = (payload) => {
   return boundHost.fsOp(payload);
 };
 
+const coded = async (run) => {
+  try {
+    return await run();
+  } catch (error) {
+    const code = /^(ENOENT|ENOTDIR|EACCES)\b/.exec(String(error?.message))?.[1];
+    throw code && !error.code ? Object.assign(error, { code }) : error;
+  }
+};
+
 const statOf = async (path) => {
   const info = await fsOp({ op: 'stat', path });
   if (!info.exists) throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${path}'`), { code: 'ENOENT' });
@@ -46,7 +55,7 @@ const fsPromises = {
   readFile: async (path, options) => {
     const encoding = typeof options === 'string' ? options : options?.encoding;
     const resolved = posix.resolve(WORKSPACE, String(path));
-    const result = await fsOp({ op: 'read', path: resolved, maxBytes: 16 * 1024 * 1024 });
+    const result = await coded(() => fsOp({ op: 'read', path: resolved, maxBytes: 16 * 1024 * 1024 }));
     if (result.binary) {
       const { base64 } = await fsOp({ op: 'readBase64', path: resolved });
       const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -61,7 +70,8 @@ const fsPromises = {
     return { bsize, blocks: Math.floor(estimate.quota / bsize), bavail: Math.floor(Math.max(0, estimate.quota - (estimate.usage ?? 0)) / bsize) };
   },
   opendir: async (path) => {
-    const entries = entriesOf(await fsOp({ op: 'list', path })).map(({ name, directory }) => ({ name, isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false }));
+    const listing = await coded(() => fsOp({ op: 'list', path }));
+    const entries = entriesOf(listing).map(({ name, directory }) => ({ name, isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false }));
     let at = 0;
     return { read: async () => entries[at++] ?? null, close: async () => {} };
   },

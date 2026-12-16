@@ -236,3 +236,24 @@ test('a superagent root reads a populated cycle through the page file system: ga
     await stub.close();
   }
 });
+
+test('a superagent root reads cycle on a workspace with no specs folder and no gate as empty sections, not an ENOENT error', async () => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-empty-'));
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: root.value.sessionId, content: [{ type: 'text', text: 'ROOT-CYCLE read the state' }] })).ok, true);
+    const rootAgent = await settled(freddie.ctx.get('agents'), root.value.sessionId);
+    const [result] = rootAgent.session.events.filter((event) => event.type === 'tool/result');
+    const raw = result.data.message.content[0].content[0].text;
+    assert.doesNotMatch(raw, /^Error/, raw);
+    const payload = JSON.parse(raw);
+    assert.deepEqual([payload.specs, payload.queues, payload.decisions, payload.gate.running], [[], {}, [], 0]);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
