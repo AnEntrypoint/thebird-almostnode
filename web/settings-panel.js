@@ -39,7 +39,7 @@ const liveGm = () => ({ ...readStored(), ...(globalThis.THEBIRD_GM && typeof glo
 export const maskKey = (key) => (typeof key === 'string' && key ? '\u2022'.repeat(Math.max(0, key.length - 4)) + key.slice(-4) : 'not set');
 
 export const applyGm = (patch) => {
-  const current = globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? globalThis.THEBIRD_GM : {};
+  const current = globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? normalize(globalThis.THEBIRD_GM) : {};
   const stored = normalize({ ...readStored(), ...patch });
   for (const field of FIELDS) if (!stored[field.name]) delete stored[field.name];
   localStorage.setItem(STORE, JSON.stringify(stored));
@@ -53,7 +53,7 @@ export const applyGm = (patch) => {
 };
 
 export const restoreGm = () => {
-  const current = globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? globalThis.THEBIRD_GM : {};
+  const current = globalThis.THEBIRD_GM && typeof globalThis.THEBIRD_GM === 'object' ? normalize(globalThis.THEBIRD_GM) : {};
   globalThis.THEBIRD_GM = { apiKey: '', model: '', provider: '', baseUrl: '', ...current };
   return applyGm({});
 };

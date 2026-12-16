@@ -36,3 +36,8 @@ test('the page readFile reads workspace text and binary through the file system 
   assert.equal(new TextDecoder().decode(await readFile('/workspace/a.txt')), 'hello');
   assert.deepEqual([...await readFile('/workspace/bin')], [1, 2, 97, 98]);
 });
+
+test('opendir on a missing directory fails with an ENOENT code so callers can treat it as empty', async () => {
+  bindRuntimeHost({ fsOp: async ({ path }) => { throw new Error(`ENOENT: no such file or directory: ${path}`); } });
+  await assert.rejects(thebirdRuntime.fsPromises.opendir('/workspace/specs'), { code: 'ENOENT' });
+});

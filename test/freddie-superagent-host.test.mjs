@@ -124,6 +124,8 @@ test('the page host composes a roster: the standard preset carries the page tool
     const rootAgent = agents.get(root.value.sessionId);
     const finished = rootAgent.session.events.findLast((event) => event.type === 'assistant/message');
     assert.match(textOf(finished.data.message.content), /a done/);
+    const statusResult = rootAgent.session.events.filter((event) => event.type === 'tool/result').map((event) => event.data.message.content[0].content[0].text).findLast((text) => text.includes('"lastTurn"'));
+    assert.match(statusResult, /"text": "PEER-[AB] finished"/);
     const peerPrompts = stub.requests.map((request) => firstUserOf(request.body)).filter((text) => text.startsWith('PEER-'));
     assert.ok(peerPrompts.some((text) => text.startsWith('PEER-A a')));
     assert.ok(peerPrompts.some((text) => text.startsWith('PEER-B a')));
@@ -231,6 +233,27 @@ test('a superagent root reads a populated cycle through the page file system: ga
     assert.equal(payload.host.runtime, 'node');
     assert.match(payload.host.build, /^[0-9a-f]{12}$/);
     assert.ok(payload.host.unmeasured.includes('swap') && payload.host.unmeasured.includes('orphans'));
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a superagent root reads cycle on a workspace with no specs folder and no gate as empty sections, not an ENOENT error', async () => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-empty-'));
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: root.value.sessionId, content: [{ type: 'text', text: 'ROOT-CYCLE read the state' }] })).ok, true);
+    const rootAgent = await settled(freddie.ctx.get('agents'), root.value.sessionId);
+    const [result] = rootAgent.session.events.filter((event) => event.type === 'tool/result');
+    const raw = result.data.message.content[0].content[0].text;
+    assert.doesNotMatch(raw, /^Error/, raw);
+    const payload = JSON.parse(raw);
+    assert.deepEqual([payload.specs, payload.queues, payload.decisions, payload.gate.running], [[], {}, [], 0]);
   } finally {
     await freddie.dispose();
     await stub.close();
