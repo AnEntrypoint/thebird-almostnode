@@ -29,7 +29,7 @@ const rooted = (root) => {
 };
 
 const boot = (store, stub, root) => start({
-  host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
+  host: { fsOp: rooted(root), home: '/workspace', bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
   gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
   store,
   ui: true,
@@ -229,6 +229,7 @@ test('a superagent root reads a populated cycle through the page file system: ga
     assert.equal(payload.gate.queued, 1);
     assert.deepEqual(payload.gate.recent.map((ticket) => ticket.id), ['h1']);
     assert.equal(payload.host.runtime, 'node');
+    assert.match(payload.host.build, /^[0-9a-f]{12}$/);
     assert.ok(payload.host.unmeasured.includes('swap') && payload.host.unmeasured.includes('orphans'));
   } finally {
     await freddie.dispose();

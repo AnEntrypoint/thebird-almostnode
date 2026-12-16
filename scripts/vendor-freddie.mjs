@@ -75,7 +75,7 @@ const freddieResolver = (map) => ({
   },
 });
 
-const entrySource = (names, pages) => {
+const entrySource = (names, pages, build) => {
   const lines = [`import '${join(pageDir, 'install.js')}';`, `import { startFreddieHost } from '${join(pageDir, 'host.js')}';`];
   const rows = [];
   [...new Set(names)].forEach((name, at) => {
@@ -84,12 +84,13 @@ const entrySource = (names, pages) => {
     else lines.push(`import * as module${at} from '${name}';`);
     rows.push(`  '${name}': module${at},`);
   });
-  lines.push('const modules = {', ...rows, '};', 'export const start = (options) => startFreddieHost({ modules, ...options });');
+  lines.push('const modules = {', ...rows, '};', `export const build = ${JSON.stringify(build)};`, 'export const start = (options) => startFreddieHost({ modules, build, ...options });');
   return lines.join('\n');
 };
 
 export async function vendorFreddie() {
   if (!existsSync(join(freddieRepo, 'pnpm-workspace.yaml'))) throw new Error(`no freddie checkout at ${freddieRepo}: set FREDDIE_REPO`);
+  const git = (...args) => execFileSync('git', args, { cwd: freddieRepo, encoding: 'utf8' }).trim();
   const { uiRoster, PAGE_PLUGINS, PRESET_PLUGINS } = await import(pathToFileURL(join(pageDir, 'roster.js')).href);
   const roster = uiRoster({ provider: 'page', baseUrl: 'https://example.invalid', model: 'model' });
   const map = workspaces();
@@ -97,7 +98,7 @@ export async function vendorFreddie() {
   mkdirSync(out, { recursive: true });
   const bundle = join(out, 'host.js');
   const result = await esbuild.build({
-    stdin: { contents: entrySource([...roster.map((entry) => entry.name), ...PRESET_PLUGINS], PAGE_PLUGINS), resolveDir: pageDir, sourcefile: 'freddie-page-host.js' },
+    stdin: { contents: entrySource([...roster.map((entry) => entry.name), ...PRESET_PLUGINS], PAGE_PLUGINS, git('rev-parse', 'HEAD').slice(0, 12)), resolveDir: pageDir, sourcefile: 'freddie-page-host.js' },
     bundle: true,
     format: 'esm',
     platform: 'browser',
@@ -114,7 +115,6 @@ export async function vendorFreddie() {
   if (/from\s*["']node:/m.test(text) || /require\(["']node:/m.test(text)) throw new Error('the freddie page bundle still imports a node: module');
   const inputs = Object.keys(result.metafile.inputs);
   const runtimeModules = inputs.filter((input) => input.includes('packages/util/runtime/src/')).map((input) => input.split('/').pop().replace(/\.js$/, '')).sort();
-  const git = (...args) => execFileSync('git', args, { cwd: freddieRepo, encoding: 'utf8' }).trim();
   const commit = git('rev-parse', 'HEAD');
   const dirty = git('status', '--porcelain', '--untracked-files=no') !== '';
   const manifest = {
