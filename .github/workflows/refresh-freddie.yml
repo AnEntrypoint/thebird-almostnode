@@ -41,5 +41,7 @@ jobs:
           git switch -C chore/refresh-freddie
           git add web/vendor/freddie
           git commit -m "chore(vendor): re-vendor the Freddie page host at $sha"
-          git push --force-with-lease origin chore/refresh-freddie
+          git fetch origin chore/refresh-freddie 2>/dev/null || true
+          lease=$(git rev-parse -q --verify refs/remotes/origin/chore/refresh-freddie || true)
+          git push --force-with-lease="chore/refresh-freddie:$lease" origin chore/refresh-freddie
           gh pr view chore/refresh-freddie >/dev/null 2>&1 || gh pr create --base main --head chore/refresh-freddie --title "chore(vendor): re-vendor the Freddie page host at $sha" --body "Scheduled refresh: \`node scripts/vendor-freddie.mjs\` against Freddie main at $sha."

@@ -7,12 +7,12 @@ import { toFetchHandler } from '@freddie/freddie-host-apiproxy';
 import { pageRoster, uiRoster } from './roster.js';
 import { bindRuntimeHost } from './runtime-thebird.js';
 
-export const startFreddieHost = async ({ modules, host, tools = [], gm, gmSync, store, ui = false }) => {
+export const startFreddieHost = async ({ modules, build, host, tools = [], gm, gmSync, store, ui = false }) => {
   if (ui && store === undefined) throw new Error('freddie page host: the web UI roster needs a store');
   bindRuntimeHost(host);
   const ctx = new Context();
   ctx.provide('gmSessionHost', host);
-  ctx.provide('thebirdHost', { ...host, tools, store, gm, gmSync });
+  ctx.provide('thebirdHost', { ...host, tools, store, gm, gmSync, build });
   await ctx.plugin(Loader);
   ctx.loader.internal = {
     import: async (name) => {

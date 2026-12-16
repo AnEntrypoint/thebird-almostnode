@@ -29,7 +29,7 @@ const rooted = (root) => {
 };
 
 const boot = (store, stub, root) => start({
-  host: { fsOp: rooted(root), bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
+  host: { fsOp: rooted(root), home: '/workspace', bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
   gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
   store,
   ui: true,
@@ -54,8 +54,14 @@ const DUP_PLAN = [
   { text: 'dup done' },
 ];
 
+const CYCLE_PLAN = [
+  { tools: [{ name: 'cycle', args: {} }] },
+  { text: 'cycled' },
+];
+
 const script = (body) => {
   if (!Array.isArray(body.tools) || body.tools.length === 0) return { usage, text: 'Title' };
+  if (/^ROOT-CYCLE/.test(firstUserOf(body))) return { usage, ...CYCLE_PLAN[Math.min(roundsOf(body), 1)] };
   const first = firstUserOf(body);
   const done = roundsOf(body);
   if (/^ROOT-DUP/.test(first)) return { usage, ...DUP_PLAN[Math.min(done, 2)] };
@@ -188,6 +194,43 @@ test('a superagent root cannot start a second peer on a folder that already has 
     assert.match(results[1], /peer one already works in .*dup; instruct it instead of starting another/);
     const peers = freddie.ctx.get('sessions').list().filter((session) => session.header.parentSession === root.value.sessionId);
     assert.equal(peers.length, 1);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a superagent root reads a populated cycle through the page file system: gate tickets, specs, queues, decisions and honest host figures', async () => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-cycle-'));
+  mkdirSync(join(dir, 'specs', 'queue'), { recursive: true });
+  mkdirSync(join(dir, '.gm', 'gate', 'tickets'), { recursive: true });
+  writeFileSync(join(dir, 'specs', 'alpha.md'), '# alpha\n');
+  writeFileSync(join(dir, 'specs', 'beta.md'), '# beta\n');
+  writeFileSync(join(dir, 'specs', 'decisions.md'), '# decisions\n- D1 keep the gate\n- D2 drop the poll\nnot a decision\n');
+  writeFileSync(join(dir, 'specs', 'queue', 'proj-a.md'), '1. first\n2. second\nnotes\n3. third\n');
+  writeFileSync(join(dir, '.gm', 'gate', 'tickets', 'a.json'), JSON.stringify({ id: 'a', label: 'build', status: 'running', createdAt: '2026-01-01T00:00:00Z' }));
+  writeFileSync(join(dir, '.gm', 'gate', 'tickets', 'b.json'), JSON.stringify({ id: 'b', label: 'test', status: 'queued', createdAt: '2026-01-01T00:01:00Z' }));
+  writeFileSync(join(dir, '.gm', 'gate', 'tickets', 'c.json'), '{ half written');
+  writeFileSync(join(dir, '.gm', 'gate', 'history.jsonl'), `${JSON.stringify({ id: 'h1', label: 'lint', status: 'done', exitCode: 0 })}\n`);
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: root.value.sessionId, content: [{ type: 'text', text: 'ROOT-CYCLE read the state' }] })).ok, true);
+    const rootAgent = await settled(freddie.ctx.get('agents'), root.value.sessionId);
+    const [result] = rootAgent.session.events.filter((event) => event.type === 'tool/result');
+    const payload = JSON.parse(result.data.message.content[0].content[0].text);
+    assert.deepEqual(payload.specs, ['alpha', 'beta', 'decisions']);
+    assert.deepEqual(payload.queues, { 'proj-a': 3 });
+    assert.deepEqual(payload.decisions, ['- D1 keep the gate', '- D2 drop the poll']);
+    assert.equal(payload.gate.running, 1);
+    assert.equal(payload.gate.queued, 1);
+    assert.deepEqual(payload.gate.recent.map((ticket) => ticket.id), ['h1']);
+    assert.equal(payload.host.runtime, 'node');
+    assert.match(payload.host.build, /^[0-9a-f]{12}$/);
+    assert.ok(payload.host.unmeasured.includes('swap') && payload.host.unmeasured.includes('orphans'));
   } finally {
     await freddie.dispose();
     await stub.close();

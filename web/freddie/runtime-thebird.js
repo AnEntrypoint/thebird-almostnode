@@ -55,7 +55,10 @@ const fsPromises = {
     return encoding ? result.text : new TextEncoder().encode(result.text);
   },
   statfs: async () => {
-    throw Object.assign(new Error('ENOSYS: statfs is not available in the page host'), { code: 'ENOSYS' });
+    const estimate = await globalThis.navigator?.storage?.estimate?.();
+    if (!estimate?.quota) throw Object.assign(new Error('ENOSYS: function not implemented, statfs'), { code: 'ENOSYS' });
+    const bsize = 4096;
+    return { bsize, blocks: Math.floor(estimate.quota / bsize), bavail: Math.floor(Math.max(0, estimate.quota - (estimate.usage ?? 0)) / bsize) };
   },
   opendir: async (path) => {
     const entries = entriesOf(await fsOp({ op: 'list', path })).map(({ name, directory }) => ({ name, isDirectory: () => directory, isFile: () => !directory, isSymbolicLink: () => false }));
