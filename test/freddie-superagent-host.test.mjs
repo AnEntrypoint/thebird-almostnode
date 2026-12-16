@@ -54,6 +54,13 @@ const DUP_PLAN = [
   { text: 'dup done' },
 ];
 
+const NEW_PLAN = [
+  { tools: [{ name: 'start', args: { name: 'fresh', dir: '/workspace/tst/midi-adapter' } }] },
+  { tools: [{ name: 'start', args: { name: 'outside', dir: '/elsewhere/project' } }] },
+  { tools: [{ name: 'Bash', args: { command: 'mkdir -p x' } }] },
+  { text: 'new done' },
+];
+
 const CYCLE_PLAN = [
   { tools: [{ name: 'cycle', args: {} }] },
   { text: 'cycled' },
@@ -63,6 +70,7 @@ const script = (body) => {
   if (!Array.isArray(body.tools) || body.tools.length === 0) return { usage, text: 'Title' };
   if (/^ROOT-CYCLE/.test(firstUserOf(body))) return { usage, ...CYCLE_PLAN[Math.min(roundsOf(body), 1)] };
   const first = firstUserOf(body);
+  if (/^ROOT-NEW/.test(first)) return { usage, ...NEW_PLAN[Math.min(roundsOf(body), 3)] };
   const done = roundsOf(body);
   if (/^ROOT-DUP/.test(first)) return { usage, ...DUP_PLAN[Math.min(done, 2)] };
   if (/^ROOT-([A-Z])/.test(first)) return { usage, ...ROOT_PLAN(first[5].toLowerCase())[Math.min(done, 4)] };
@@ -254,6 +262,27 @@ test('a superagent root reads cycle on a workspace with no specs folder and no g
     assert.doesNotMatch(raw, /^Error/, raw);
     const payload = JSON.parse(raw);
     assert.deepEqual([payload.specs, payload.queues, payload.decisions, payload.gate.running], [[], {}, [], 0]);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a superagent root starts a peer in a folder that does not exist yet, refuses one outside its working folder, and learns its real tools from an unknown-tool error', async () => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-new-'));
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: root.value.sessionId, content: [{ type: 'text', text: 'ROOT-NEW start a new project' }] })).ok, true);
+    const rootAgent = await settled(freddie.ctx.get('agents'), root.value.sessionId);
+    const results = rootAgent.session.events.filter((event) => event.type === 'tool/result').map((event) => JSON.stringify(event.data));
+    assert.match(results[0], /registered peer fresh/);
+    assert.equal(fs.statSync(join(dir, 'tst', 'midi-adapter')).isDirectory(), true);
+    assert.match(results[1], /not a directory: \/elsewhere\/project/);
+    assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: (list_projects, start, cycle, stop, status, instruct, journal)/);
   } finally {
     await freddie.dispose();
     await stub.close();
