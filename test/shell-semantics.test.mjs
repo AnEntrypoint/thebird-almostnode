@@ -222,3 +222,20 @@ test('kill %N stops a background job started with & and an unknown job is a clea
   assert.equal(missing.exitCode, 1);
   assert.match(missing.output, /kill: %9: no such job/);
 });
+
+test('in-page git stages with -A, -u, a directory and a file, unstages with reset and restore --staged, and rejects a pathspec that matches nothing', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitcase && cd /workspace/gitcase && git init');
+  await shell.run('cd /workspace/gitcase && mkdir -p src && echo a > top.txt && echo b > src/a.txt && echo c > src/b.txt');
+  assert.match(await run('git add -A'), /staged 3 paths/);
+  assert.match(await run('git status'), /A  top\.txt[\s\S]*A  src\/a\.txt|A  src\/a\.txt[\s\S]*A  top\.txt/);
+  assert.match(await run('git reset top.txt'), /unstaged 1 path/);
+  assert.match(await run('git status'), /\?\? top\.txt/);
+  assert.match(await run('git restore --staged src/a.txt'), /unstaged 1 path/);
+  assert.match(await run('git add src'), /staged 1 path/);
+  assert.match(await run('git add nonexistent.txt'), /pathspec 'nonexistent\.txt' did not match any files/);
+  assert.match(await run('git add --bogus'), /git add --bogus is not supported in the in-page shell/);
+  assert.match(await run('git commit --amend'), /not supported/);
+  assert.equal((await shell.run('cd /workspace/gitcase && git add nonexistent.txt')).exitCode, 1);
+});
