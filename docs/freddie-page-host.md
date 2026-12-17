@@ -101,3 +101,7 @@ The desktop has one set of model settings: `THEBIRD_GM` (`localStorage thebird.g
 - The Models page needs the UI to treat the host as local: web-xfce's tunnel passes `isLoopback: true` to `__FREDDIE_TRANSPORT__`.
 
 `test/freddie-gm-settings.test.mjs` covers the mapping in both directions, the live turn after an edit, the events, the conflict code and that the key never appears in responses, events or `settings.json`.
+
+## Session store writes are serialised per file
+
+`web/freddie/store.js` appends by reading the file size, opening a writable with `keepExistingData` and seeking to that size. Two appends in flight (two batches in one page, or two windows) both read the same size, so the later close overwrote part of the earlier line and tore the session log. Every write, append, truncate and remove on one path now runs one at a time in the page and under a Web Lock (`freddie-store:<path>`) across windows. `test/freddie-store-concurrency.test.mjs` fails on the old code (lost or torn lines) and passes now.
