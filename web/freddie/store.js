@@ -114,4 +114,19 @@ export const createStore = (root) => {
   return store;
 };
 
-export const openFreddieStore = async (mount = freddieMount()) => createStore(await (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }));
+const LOCK_WAIT_MS = 4000;
+
+export const claimFreddieStore = (mount, locks = globalThis.navigator?.locks) => {
+  if (!locks) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    locks.request(`freddie-ui:${mount}`, { signal: AbortSignal.timeout(LOCK_WAIT_MS) }, () => {
+      resolve();
+      return new Promise(() => {});
+    }).catch(() => reject(new Error(`Freddie is already open in another tab for the sandbox "${mount}", and two tabs would overwrite each other's sessions. Close the other tab, or open this one on a different sandbox (add ?sandbox=<name> to the address), then reload.`)));
+  });
+};
+
+export const openFreddieStore = async (mount = freddieMount()) => {
+  await claimFreddieStore(mount);
+  return createStore(await (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }));
+};

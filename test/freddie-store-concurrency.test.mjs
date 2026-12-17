@@ -39,3 +39,18 @@ test('an append that expects a revision fails when another window wrote since, a
   await assert.rejects(mine.append(path, 'four\n', { create: false }), { name: 'StoreMissingError' });
   assert.equal(await mine.text(path), undefined);
 });
+
+test('claiming the Freddie store a second time fails with a message that names the sandbox, and succeeds again once the first holder is gone', async () => {
+  const { claimFreddieStore } = await import('../web/freddie/store.js');
+  const held = new Map();
+  const locks = {
+    request: (name, { signal }, work) => new Promise((resolve, reject) => {
+      if (held.has(name)) return reject(new Error('timeout'));
+      held.set(name, true);
+      resolve(work());
+    }),
+  };
+  await claimFreddieStore('thebird-freddie', locks);
+  await assert.rejects(claimFreddieStore('thebird-freddie', locks), /already open in another tab for the sandbox "thebird-freddie"/);
+  await claimFreddieStore('other', locks);
+});
