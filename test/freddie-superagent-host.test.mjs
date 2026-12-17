@@ -73,10 +73,18 @@ const CYCLE_PLAN = [
   { text: 'cycled' },
 ];
 
+const STD_TOOLS = [
+  { name: 'send_message', args: { subagent_id: 'ghost', message: 'hello' } },
+  { name: 'send_message', args: { subagent_id: 'ghost', message: '   ' } },
+  { name: 'interrupt_agent', args: { agent_id: 'ghost' } },
+  { name: 'subagent', args: { description: 'empty', prompt: '  ' } },
+];
+
 const script = (body) => {
   if (!Array.isArray(body.tools) || body.tools.length === 0) return { usage, text: 'Title' };
   if (/^ROOT-CYCLE/.test(firstUserOf(body))) return { usage, ...CYCLE_PLAN[Math.min(roundsOf(body), 1)] };
   const first = firstUserOf(body);
+  if (/^STD-TOOLS/.test(first)) return roundsOf(body) === 0 ? { usage, tools: STD_TOOLS } : { usage, text: 'std done' };
   if (/^ROOT-NEW/.test(first)) return { usage, ...NEW_PLAN[Math.min(roundsOf(body), 4)] };
   const done = roundsOf(body);
   if (/^ROOT-DUP/.test(first)) return { usage, ...DUP_PLAN[Math.min(done, 2)] };
@@ -318,6 +326,27 @@ test('a superagent root keeps exactly its seven dispatch tools after it starts a
     const subscribe = tools.view(peer).visible.get('events_on');
     await assert.rejects(subscribe.execute({ source: 'idle', after: '5m', action: { type: 'run_code', body: 'return 1' } }, { signal: new AbortController().signal, id: 'x' }), /no run_code verb/);
     assert.match(await subscribe.execute({ source: 'idle', after: '5m', action: { type: 'notify', message: 'hi' } }, { signal: new AbortController().signal, id: 'y' }), /"source":"idle"/);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('the subagent tools refuse an empty prompt or message and name list_agents when an id is unknown, instead of accepting the call', async () => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-subagent-tools-'));
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
+  try {
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const session = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: session.value.sessionId, content: [{ type: 'text', text: 'STD-TOOLS go' }] })).ok, true);
+    const agent = await settled(freddie.ctx.get('agents'), session.value.sessionId);
+    const results = agent.session.events.filter((event) => event.type === 'tool/result').map((event) => JSON.stringify(event.data));
+    assert.match(results[0], /subagent .{1,4}ghost.{1,4} is unavailable: it does not exist or cannot be resumed; list_agents/);
+    assert.match(results[1], /message must not be empty/);
+    assert.match(results[2], /no agent with id .{1,4}ghost.{1,4}; list_agents shows the ids you can interrupt/);
+    assert.match(results[3], /prompt must not be empty/);
   } finally {
     await freddie.dispose();
     await stub.close();

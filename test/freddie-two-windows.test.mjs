@@ -11,11 +11,11 @@ import { start } from '../web/vendor/freddie/host.js';
 
 const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
 
-const windowOf = async (stub, dir, store) => {
+const windowOf = async (stub, dir, store, seen = []) => {
   const run = createFsOps(fs, { root: dir, path: posix });
   const local = (path) => (path === undefined ? path : path.replace(/^\/workspace/, dir));
   const freddie = await start({
-    host: { fsOp: (payload) => run({ ...payload, path: local(payload.path), from: local(payload.from), to: local(payload.to) }), home: '/workspace', bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
+    host: { fsOp: (payload) => seen.push(payload) && run({ ...payload, path: local(payload.path), from: local(payload.from), to: local(payload.to) }), home: '/workspace', bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
     gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
     store,
     ui: true,
@@ -64,6 +64,26 @@ test('a second window that wrote to a session does not let the first window appe
     assert.equal(again.ok, true, JSON.stringify(again));
   } finally {
     for (const one of windows) await one.freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('deleting a session asks the file system for a fresh read of its gm record, so a window with a stale copy still removes it', async () => {
+  const stub = await startProviderServer(() => ({ usage, text: 'ok' }));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-delete-fresh-'));
+  const seen = [];
+  const only = await windowOf(stub, dir, fakeStore(fakeDirectory()), seen);
+  try {
+    const workspace = await only.call('workspace.create', { path: '/workspace' });
+    const created = await only.call('session.create', { cwd: '/workspace', workspaceId: workspace.value.workspace?.id ?? workspace.value.id });
+    const sessionId = created.value.sessionId;
+    await only.say(sessionId, 'hello');
+    await only.freddie.ctx.get('agents').get(sessionId).dispose?.();
+    const removed = await only.call('session.delete', { sessionId });
+    assert.equal(removed.ok, true, JSON.stringify(removed));
+    assert.ok(seen.some((payload) => payload.op === 'exists' && payload.fresh === true && String(payload.path).includes('.gm/sessions/')));
+  } finally {
+    await only.freddie.dispose();
     await stub.close();
   }
 });

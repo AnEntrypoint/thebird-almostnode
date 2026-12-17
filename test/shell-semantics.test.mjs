@@ -239,3 +239,18 @@ test('in-page git stages with -A, -u, a directory and a file, unstages with rese
   assert.match(await run('git commit --amend'), /not supported/);
   assert.equal((await shell.run('cd /workspace/gitcase && git add nonexistent.txt')).exitCode, 1);
 });
+
+test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a file or a directory that is really there', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('uname')).output, 'Linux\n');
+  assert.match((await shell.run('uname -a')).output, /^Linux localhost .* wasm32 GNU\/Linux\n$/);
+  assert.equal((await shell.run('id -un')).output, (await shell.run('whoami')).output);
+  assert.match((await shell.run('id')).output, /^uid=1000\(user\) gid=1000\(user\)/);
+  assert.match((await shell.run('nproc')).output, /^\d+\n$/);
+  const file = (await shell.run('mktemp')).output.trim();
+  const directory = (await shell.run('mktemp -d')).output.trim();
+  assert.match(file, /^\/tmp\/tmp\.[a-z0-9]{10}$/);
+  assert.equal(existsSync(file), true);
+  assert.equal(existsSync(directory), true);
+  assert.equal((await shell.run('mktemp nox')).exitCode, 1);
+});
