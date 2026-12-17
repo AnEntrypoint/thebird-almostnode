@@ -161,7 +161,7 @@ export class ThebirdShell extends ShellExecutor {
 
   script(spec) {
     const exports = Object.entries({ ...spec.env, ...spec.freddieEnv }).map(([key, value]) => `export ${key}=${quote(value)}`);
-    return [...exports, `cd ${quote(spec.workdir)}`, spec.command].join('\n');
+    return [...exports, `cd ${quote(spec.workdir)} 2>/dev/null || { echo ${quote(`workdir ${spec.workdir}: no such directory`)} >&2; exit 1; }`, spec.command].join('\n');
   }
 
   ensureHome(spec) {

@@ -211,3 +211,14 @@ test('ls -l shows the modes the file system holds, so it agrees with test -x for
   assert.equal(await run('ls /usr/bin/ls'), '/usr/bin/ls\n');
   assert.equal(await run('test -x /usr/bin/nosuchcmd; echo $?'), '1\n');
 });
+
+test('kill %N stops a background job started with & and an unknown job is a clear failure', async () => {
+  const shell = await createShell();
+  const result = await shell.run('sleep 30 &\nsleep 0.2; kill %1; wait; echo end');
+  assert.match(result.output, /\[killed: stopped 1 running command/);
+  assert.match(result.output, /end\n$/);
+  const missing = await shell.run('kill %9');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.exitCode, 1);
+  assert.match(missing.output, /kill: %9: no such job/);
+});
