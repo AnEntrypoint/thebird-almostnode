@@ -70,6 +70,8 @@ export class PageSessionPersistence extends SessionPersistence {
   name = 'page-opfs';
   coordinator;
   headers = new Map();
+  revisions = new Map();
+  writes = new Map();
 
   constructor(ctx, config = {}) {
     super(ctx);
@@ -92,20 +94,22 @@ export class PageSessionPersistence extends SessionPersistence {
     const selection = this.ctx.get('agentDefaultModel').currentSelection();
     if (found === undefined) {
       const imported = await gm.import(id, selection);
-      if (imported !== undefined) await this.store.write(logOf(id), `${JSON.stringify(toHeaderLine(imported.meta))}\n${eventLines(imported.events, true)}\n`);
+      if (imported !== undefined) this.revisions.set(id, await this.store.write(logOf(id), `${JSON.stringify(toHeaderLine(imported.meta))}\n${eventLines(imported.events, true)}\n`));
       return;
     }
     const { events, committedBytes } = scanLog(found.bytes);
     if (committedBytes < found.bytes.byteLength) return;
     const tail = await gm.tail(id, events, selection);
-    if (tail.length > 0) await this.store.append(logOf(id), `${eventLines(tail, true)}\n`);
+    if (tail.length > 0) this.revisions.set(id, await this.store.append(logOf(id), `${eventLines(tail, true)}\n`, { create: false }));
   }
 
   async loadStored(id, signal) {
     signal?.throwIfAborted();
     await this.materialize(id);
+    const before = this.writes.get(id);
     const found = await this.store.read(logOf(id));
     if (!found) return undefined;
+    if (this.writes.get(id) === before) this.revisions.set(id, found.revision);
     const { meta, events, committedBytes } = scanLog(found.bytes);
     return {
       meta,
@@ -118,6 +122,7 @@ export class PageSessionPersistence extends SessionPersistence {
   async deleteStored(id) {
     const removedLog = await this.store.remove(logOf(id));
     this.headers.delete(`${encodeSegment(id)}.jsonl`);
+    this.revisions.delete(id);
     const gm = this.ctx.get('gmSessions');
     const removedGm = gm === undefined ? false : await gm.remove(id);
     return removedLog || removedGm;
@@ -131,12 +136,19 @@ export class PageSessionPersistence extends SessionPersistence {
 
   async appendBatch(meta, events, isMaterialized) {
     const body = `${eventLines(events, true)}\n`;
-    if (isMaterialized) await this.store.append(logOf(meta.id), body);
-    else await this.store.write(logOf(meta.id), `${JSON.stringify(toHeaderLine(meta))}\n${body}`);
+    const id = meta.id;
+    this.writes.set(id, (this.writes.get(id) ?? 0) + 1);
+    try {
+      this.revisions.set(id, isMaterialized
+        ? await this.store.append(logOf(id), body, { create: false, expect: this.revisions.get(id) })
+        : await this.store.write(logOf(id), `${JSON.stringify(toHeaderLine(meta))}\n${body}`));
+    } finally {
+      this.writes.set(id, this.writes.get(id) + 1);
+    }
   }
 
   async commitRepair(meta, tornMarker, closers) {
-    if (tornMarker !== undefined) await this.store.truncate(logOf(meta.id), tornMarker.truncateTo);
+    if (tornMarker !== undefined) this.revisions.set(meta.id, await this.store.truncate(logOf(meta.id), tornMarker.truncateTo, { create: false, expect: this.revisions.get(meta.id) }));
     const repaired = [...(tornMarker?.recoveredEvents ?? []), ...closers];
     if (repaired.length > 0) await this.appendBatch(meta, repaired, true);
   }

@@ -148,6 +148,20 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       for (const [id, job] of jobs) if (job.state !== 'running') jobs.delete(id);
       return listing;
     },
+    kill: (operands) => {
+      const ids = operands.filter((operand) => !operand.startsWith('-'));
+      if (ids.length === 0) return { output: 'kill: usage: kill [-SIGNAL] %job...\n', exitCode: 2 };
+      let output = '';
+      let exitCode = 0;
+      for (const operand of ids) {
+        const job = jobs.get(Number(operand.replace('%', '')));
+        if (!job) {
+          output += `bash: kill: ${operand}: no such job (only background jobs started with & in this shell can be killed)\n`;
+          exitCode = 1;
+        } else if (job.state === 'running') job.kill();
+      }
+      return { output, exitCode };
+    },
     wait: async (ids) => {
       const targets = ids.length ? ids.map((id) => Number(id.replace('%', ''))) : [...jobs.keys()];
       for (const id of targets) await jobs.get(id)?.done;
@@ -183,7 +197,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       return { ...tail, output: `${foreground.output}${startedLine(id)}${tail.output ?? ''}` };
     }
     const steps = text.includes('<<') ? [] : splitTop(text, ['&&', '||', ';']);
-    if (steps.length > 1 && steps.every((step) => step.op === null || step.op === ';') && ((pendingJobs() && !COMPOUND.test(text)) || steps.some((step) => /^\s*(jobs|wait)([ \t]+[%\d]+)*[ \t]*$/.test(step.text)))) {
+    if (steps.length > 1 && steps.every((step) => step.op === null || step.op === ';') && ((pendingJobs() && !COMPOUND.test(text)) || steps.some((step) => /^\s*(jobs|wait|kill)([ \t]+-?[%\w]+)*[ \t]*$/.test(step.text)))) {
       let output = '';
       let last = { ...empty };
       for (const step of steps) {
@@ -201,11 +215,13 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       return { ...foreground, output: `${foreground.output}${startedLine(id)}` };
     }
     const words = text.trim().split(/\s+/);
-    const control = /^\s*(jobs|wait)((?:[ \t]+[%\d]+)*)[ \t]*(?:;[ \t]*([\s\S]*))?$/.exec(text);
+    const control = /^\s*(jobs|wait|kill)((?:[ \t]+-?[%\w]+)*)[ \t]*(?:;[ \t]*([\s\S]*))?$/.exec(text);
     if (control) {
       const [, name, operands, rest] = control;
-      const output = name === 'jobs' ? jobBuiltins.jobs() : await jobBuiltins.wait(operands.split(/\s+/).filter(Boolean));
-      if (rest === undefined || rest.trim() === '') return { ...empty, exitCode: name === 'wait' ? status : 0, output };
+      const given = operands.split(/\s+/).filter(Boolean);
+      const killed = name === 'kill' ? jobBuiltins.kill(given) : null;
+      const output = killed ? killed.output : name === 'jobs' ? jobBuiltins.jobs() : await jobBuiltins.wait(given);
+      if (rest === undefined || rest.trim() === '') return { ...empty, ok: !killed || killed.exitCode === 0, exitCode: killed ? killed.exitCode : name === 'wait' ? status : 0, output };
       const tail = await runForeground(rest);
       return { ...tail, output: output + tail.output };
     }
@@ -313,7 +329,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       return engine.cwd();
     },
     commands() {
-      return [...new Set([...BUILTIN_NAMES, ...engine.commands(), 'jobs', 'wait'])].sort();
+      return [...new Set([...BUILTIN_NAMES, ...engine.commands(), 'jobs', 'wait', 'kill'])].sort();
     },
     engine,
   };

@@ -5,6 +5,22 @@ const absent = (error) => {
   throw error;
 };
 
+export class StoreMissingError extends Error {
+  name = 'StoreMissingError';
+
+  constructor(path) {
+    super(`${path} no longer exists: it was deleted in another window`);
+  }
+}
+
+export class StoreConflictError extends Error {
+  name = 'StoreConflictError';
+
+  constructor(path) {
+    super(`${path} was changed by another window since this one last read it; reload the page to continue from the saved state`);
+  }
+}
+
 const decoder = new TextDecoder();
 
 const parts = (path) => path.split('/').filter(Boolean);
@@ -43,12 +59,16 @@ export const createStore = (root) => {
     tail.then(() => { if (queues.get(path) === tail) queues.delete(path); });
     return run;
   };
-  const edit = (path, work) => exclusive(path, async () => {
-    const handle = await handleOf(path, true);
-    const keep = await handle.getFile();
+  const edit = (path, work, { create = true, expect } = {}) => exclusive(path, async () => {
+    const handle = await handleOf(path, create);
+    if (handle === undefined) throw new StoreMissingError(path);
+    const keep = await handle.getFile().catch(absent);
+    if (keep === undefined) throw new StoreMissingError(path);
+    if (expect !== undefined && revisionOf(keep) !== expect) throw new StoreConflictError(path);
     const writable = await handle.createWritable({ keepExistingData: true });
     await work(writable, keep.size);
     await writable.close();
+    return revisionOf(await handle.getFile());
   });
   const store = {
     async read(path, limit) {
@@ -62,15 +82,15 @@ export const createStore = (root) => {
     async revision(path) {
       return (await snapshot(path))?.revision;
     },
-    write: (path, data) => edit(path, async (writable) => {
+    write: (path, data, options) => edit(path, async (writable) => {
       await writable.truncate(0);
       await writable.write(data);
-    }),
-    append: (path, data) => edit(path, async (writable, size) => {
+    }, options),
+    append: (path, data, options) => edit(path, async (writable, size) => {
       await writable.seek(size);
       await writable.write(data);
-    }),
-    truncate: (path, size) => edit(path, (writable) => writable.truncate(size)),
+    }, options),
+    truncate: (path, size, options) => edit(path, (writable) => writable.truncate(size), options),
     remove: (path) => exclusive(path, async () => {
       const names = parts(path);
       const leaf = names.pop();
@@ -94,4 +114,19 @@ export const createStore = (root) => {
   return store;
 };
 
-export const openFreddieStore = async (mount = freddieMount()) => createStore(await (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }));
+const LOCK_WAIT_MS = 4000;
+
+export const claimFreddieStore = (mount, locks = globalThis.navigator?.locks) => {
+  if (!locks) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    locks.request(`freddie-ui:${mount}`, { signal: AbortSignal.timeout(LOCK_WAIT_MS) }, () => {
+      resolve();
+      return new Promise(() => {});
+    }).catch(() => reject(new Error(`Freddie is already open in another tab for the sandbox "${mount}", and two tabs would overwrite each other's sessions. Close the other tab, or open this one on a different sandbox (add ?sandbox=<name> to the address), then reload.`)));
+  });
+};
+
+export const openFreddieStore = async (mount = freddieMount()) => {
+  await claimFreddieStore(mount);
+  return createStore(await (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }));
+};

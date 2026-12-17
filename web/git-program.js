@@ -105,7 +105,7 @@ function makeFsp(native) {
 const GIT_AUTHOR = { name: 'lanmower', email: 'almagestfraternite@gmail.com' };
 const MAX_DIFF_CELLS = 4000000;
 
-const ignoredPath = (path) => /^\.thebird(\/|$)/.test(path);
+const ignoredPath = (path) => /^\.(thebird|freddie)(\/|$)|^\.gm\/(sessions|gate)(\/|$)/.test(path);
 const io = (dir) => ({ fs: { promises: fsp }, dir });
 const statusRows = (dir) => isomorphic.statusMatrix({ ...io(dir), filter: (path) => !ignoredPath(path) });
 const valueOf = (args, flag) => {
@@ -176,18 +176,84 @@ async function gitDiff(dir) {
     return sections.join('\n');
 }
 
-async function gitAdd(dir, paths) {
-    const all = paths.length === 0 || paths.includes('.');
+const FLAGS_ALL = new Set(['-A', '--all']);
+const FLAGS_TRACKED = new Set(['-u', '--update']);
+
+const specOf = (args) => {
+    const flags = new Set();
+    const specs = [];
+    let literal = false;
+    for (const arg of args) {
+        if (!literal && arg === '--') literal = true;
+        else if (!literal && arg.startsWith('-') && arg.length > 1) flags.add(arg);
+        else specs.push(arg.replace(/^\.\//, '').replace(/\/+$/, ''));
+    }
+    return { flags, specs };
+};
+
+const matcherOf = (specs) => (path) => specs.some((spec) => spec === '.' || spec === '' || path === spec || path.startsWith(`${spec}/`));
+
+const checkMatched = (specs, rows) => {
+    for (const spec of specs) {
+        if (!rows.some(([path]) => matcherOf([spec])(path))) throw new Error(`pathspec '${spec}' did not match any files`);
+    }
+};
+
+async function stageRows(dir, rows, wanted, trackedOnly) {
     let count = 0;
-    for (const [path, , workdir, stage] of await statusRows(dir)) {
-        if (!all && !paths.includes(path)) continue;
+    for (const [path, head, workdir, stage] of rows) {
+        if (!wanted(path)) continue;
+        if (trackedOnly && head === 0 && stage === 0) continue;
         if (workdir === 0 && stage === 0) continue;
         if (workdir === 0) await isomorphic.remove({ ...io(dir), filepath: path });
         else if (workdir !== stage) await isomorphic.add({ ...io(dir), filepath: path });
         else continue;
         count++;
     }
+    return count;
+}
+
+async function gitAdd(dir, args) {
+    const { flags, specs } = specOf(args);
+    const rows = await statusRows(dir);
+    const unknown = [...flags].filter((flag) => !FLAGS_ALL.has(flag) && !FLAGS_TRACKED.has(flag));
+    if (unknown.length) throw new Error(`git add ${unknown[0]} is not supported in the in-page shell; use -A, -u, '.', a directory or file paths`);
+    const everything = [...flags].some((flag) => FLAGS_ALL.has(flag)) || (specs.length === 0 && ![...flags].some((flag) => FLAGS_TRACKED.has(flag)));
+    if (!everything || specs.length > 0) checkMatched(specs, rows);
+    const trackedOnly = [...flags].some((flag) => FLAGS_TRACKED.has(flag)) && !flags.has('-A') && !flags.has('--all');
+    const wanted = specs.length === 0 ? () => true : matcherOf(specs);
+    const count = await stageRows(dir, rows, wanted, trackedOnly);
     return `staged ${count} path${count === 1 ? '' : 's'}`;
+}
+
+async function untrack(dir, args) {
+    const { specs } = specOf(args.filter((arg) => arg !== '--cached'));
+    if (specs.length === 0) throw new Error('git rm --cached needs a path');
+    const rows = await statusRows(dir);
+    checkMatched(specs, rows);
+    const wanted = matcherOf(specs);
+    let count = 0;
+    for (const [path, , , stage] of rows) {
+        if (!wanted(path) || stage === 0) continue;
+        await isomorphic.remove({ ...io(dir), filepath: path });
+        count++;
+    }
+    return `removed ${count} path${count === 1 ? '' : 's'} from the index`;
+}
+
+async function unstage(dir, args, label) {
+    const { specs } = specOf(args.filter((arg) => arg !== '--staged' && arg !== '--cached'));
+    const rows = await statusRows(dir);
+    if (specs.length) checkMatched(specs, rows);
+    const wanted = specs.length === 0 ? () => true : matcherOf(specs);
+    let count = 0;
+    for (const [path, head, , stage] of rows) {
+        if (!wanted(path)) continue;
+        if (head === 0 ? stage === 0 : stage === 1) continue;
+        await isomorphic.resetIndex({ ...io(dir), filepath: path });
+        count++;
+    }
+    return `${label} ${count} path${count === 1 ? '' : 's'}`;
 }
 
 async function gitInit(dir) {
@@ -214,8 +280,26 @@ async function gitCheckout(dir, args) {
     return `switched to ${name}`;
 }
 
-async function gitCommit(dir, message) {
+const commitArgs = (args) => {
+    const messages = [];
+    let all = false;
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at];
+        if (arg === '-m' || arg === '--message') messages.push(args[++at]);
+        else if (arg.startsWith('--message=')) messages.push(arg.slice('--message='.length));
+        else if (arg === '-a' || arg === '--all') all = true;
+        else if (/^-[am]+$/.test(arg) && arg.length > 2) {
+            if (arg.includes('a')) all = true;
+            if (arg.endsWith('m')) messages.push(args[++at]);
+        } else throw new Error(`git commit ${arg} is not supported in the in-page shell; use -m <message>, -a and --message=<message>`);
+    }
+    return { message: messages.filter((part) => part !== undefined).join('\n\n'), all };
+};
+
+async function gitCommit(dir, args) {
+    const { message, all } = commitArgs(args);
     if (!message) throw new Error('commit needs -m <message>');
+    if (all) await stageRows(dir, await statusRows(dir), () => true, true);
     const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows: await statusRows(dir) });
     if (!gateResult.ok) {
         const failed = gateResult.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`);
@@ -237,7 +321,10 @@ async function gitMain(argv, dir) {
         log: () => gitLog(dir, valueOf(rest, '-n')),
         diff: () => gitDiff(dir),
         add: () => gitAdd(dir, rest),
-        commit: () => gitCommit(dir, valueOf(rest, '-m')),
+        commit: () => gitCommit(dir, rest),
+        reset: () => unstage(dir, rest.filter((arg) => !['--mixed', '--soft'].includes(arg)), 'unstaged'),
+        restore: () => (rest.includes('--staged') ? unstage(dir, rest, 'unstaged') : Promise.reject(new Error('git restore only supports --staged in the in-page shell; edit or write the file to change the working tree'))),
+        rm: () => (rest.includes('--cached') ? untrack(dir, rest.filter((arg) => arg !== '-r')) : Promise.reject(new Error('git rm only supports --cached in the in-page shell; delete the file, then git add it'))),
         branch: () => {
             if (rest.length === 0) return gitBranches(dir);
             if (rest[0].startsWith('-') || rest.length > 1) throw new Error('branch flags and multiple names are not supported in the in-page shell');
@@ -246,6 +333,6 @@ async function gitMain(argv, dir) {
         checkout: () => gitCheckout(dir, rest),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, diff, add, commit, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, diff, add, commit, reset, restore --staged, rm --cached, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }
