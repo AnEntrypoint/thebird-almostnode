@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { posix, join } from 'node:path';
-import { createFsOps } from 'gm-lib';
+import { createEventHub, createFsOps } from 'gm-lib';
 import { requestView, startProviderServer } from 'gm-lib/testing';
 import { fakeDirectory, fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
@@ -28,8 +28,14 @@ const rooted = (root) => {
   return (payload) => run({ ...payload, path: local(payload.path), from: local(payload.from), to: local(payload.to) });
 };
 
-const boot = (store, stub, root) => start({
-  host: { fsOp: rooted(root), home: '/workspace', bash: async () => ({ ok: true, exitCode: 0, output: '' }) },
+const hostOf = (root, events) => {
+  const host = { fsOp: rooted(root), home: '/workspace', bash: async () => ({ ok: true, exitCode: 0, output: '' }) };
+  if (events) host.eventHub = createEventHub({ host, openSession: async () => { throw new Error('no session'); }, settings: undefined });
+  return host;
+};
+
+const boot = (store, stub, root, { events = false } = {}) => start({
+  host: hostOf(root, events),
   gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }),
   store,
   ui: true,
@@ -287,6 +293,31 @@ test('a superagent root starts a peer in a folder that does not exist yet, refus
     assert.match(results[4], /no peer named ghost; peers: fresh/);
     assert.match(results[5], /peer fresh already exists in .*midi-adapter; instruct it/);
     assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: (list_projects, start, cycle, stop, status, instruct, journal)/);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});
+
+test('a superagent root keeps exactly its seven dispatch tools after it starts a peer, while the peer gets the events and schedule tools', async () => {
+  const stub = await startProviderServer((body) => script(body));
+  const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-tools-'));
+  const freddie = await boot(fakeStore(fakeDirectory()), stub, dir, { events: true });
+  try {
+    const workspace = await call(freddie, 'workspace.create', { path: '/workspace' });
+    const workspaceId = workspace.value.workspace?.id ?? workspace.value.id;
+    const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
+    assert.equal((await call(freddie, 'session.prompt', { sessionId: root.value.sessionId, content: [{ type: 'text', text: 'ROOT-NEW start a new project' }] })).ok, true);
+    const agents = freddie.ctx.get('agents');
+    const rootAgent = await settled(agents, root.value.sessionId);
+    const tools = freddie.ctx.get('tools');
+    assert.deepEqual([...tools.view(rootAgent).visible.keys()].sort(), ['cycle', 'instruct', 'journal', 'list_projects', 'start', 'status', 'stop']);
+    const peer = agents.list().find((agent) => agent.id !== rootAgent.id);
+    assert.ok(tools.view(peer).visible.has('events_on'));
+    assert.ok(tools.view(peer).visible.has('schedule_add'));
+    const subscribe = tools.view(peer).visible.get('events_on');
+    await assert.rejects(subscribe.execute({ source: 'idle', after: '5m', action: { type: 'run_code', body: 'return 1' } }, { signal: new AbortController().signal, id: 'x' }), /no run_code verb/);
+    assert.match(await subscribe.execute({ source: 'idle', after: '5m', action: { type: 'notify', message: 'hi' } }, { signal: new AbortController().signal, id: 'y' }), /"source":"idle"/);
   } finally {
     await freddie.dispose();
     await stub.close();
