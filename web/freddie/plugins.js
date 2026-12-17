@@ -161,7 +161,7 @@ export class ThebirdShell extends ShellExecutor {
 
   script(spec) {
     const exports = Object.entries({ ...spec.env, ...spec.freddieEnv }).map(([key, value]) => `export ${key}=${quote(value)}`);
-    return [...exports, `cd ${quote(spec.workdir)} 2>/dev/null || { echo ${quote(`workdir ${spec.workdir}: no such directory`)} >&2; exit 1; }`, spec.command].join('\n');
+    return [...exports, `cd ${quote(spec.workdir)}`, spec.command].join('\n');
   }
 
   ensureHome(spec) {
@@ -174,9 +174,19 @@ export class ThebirdShell extends ShellExecutor {
     return this.home;
   }
 
+  async workdirProblem(spec) {
+    if (spec.workdir === WORKSPACE) return undefined;
+    const stat = await this.ctx.thebirdHost.fsOp?.({ op: 'stat', path: spec.workdir });
+    if (stat === undefined) return undefined;
+    if (!stat.exists) return `workdir ${spec.workdir}: no such directory`;
+    return typeOf(stat) === 'directory' ? undefined : `workdir ${spec.workdir}: not a directory`;
+  }
+
   async run(spec) {
     const { thebirdHost } = this.ctx;
     await this.ensureHome(spec);
+    const problem = await this.workdirProblem(spec);
+    if (problem !== undefined) return { exitCode: 1, signal: null, timedOut: false, aborted: false, timeoutMs: spec.timeoutMs, stdout: { text: '', truncated: false }, stderr: { text: `${problem}\n`, truncated: false } };
     const cancel = () => thebirdHost.cancelBash?.();
     spec.signal?.addEventListener('abort', cancel, { once: true });
     let timer;
@@ -212,7 +222,10 @@ export class ThebirdShell extends ShellExecutor {
   start(spec) {
     const { thebirdHost } = this.ctx;
     if (typeof thebirdHost.bashStart !== 'function') throw new Error('a background process is not available: this host has no background shell (it supplies no bashStart)');
-    const id = Promise.resolve(this.ensureHome(spec)).then(() => thebirdHost.bashStart(this.script(spec)));
+    const id = Promise.resolve(this.ensureHome(spec)).then(() => this.workdirProblem(spec)).then((problem) => {
+      if (problem !== undefined) throw new Error(problem);
+      return thebirdHost.bashStart(this.script(spec));
+    });
     let output = '';
     let delivered = 0;
     const proc = {

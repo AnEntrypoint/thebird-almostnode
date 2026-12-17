@@ -9,7 +9,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? { ok: true, text: async () => readFileSync(new URL(url), 'utf8') } : realFetch(url, ...rest));
 
 const { createShell } = await import('../web/bash-shell.js');
-const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
+const { existsSync, mkdirSync, statSync } = await import('../web/shims/fs.js');
 const { ThebirdTools } = await import('../web/freddie/plugins-tools.js');
 const { SHELL_FACTS, STATE_NOTE } = await import('../web/freddie/shell-facts.js');
 
@@ -261,4 +261,18 @@ test('the bash tool definition the model receives carries the provider state not
   assert.ok(bash, JSON.stringify(requests[0]).slice(0, 300));
   assert.ok(bash.description.includes(STATE_NOTE), bash.description);
   assert.doesNotMatch(bash.description, /depends on the host/);
+});
+
+test('a bash call whose workdir does not exist fails without running the command', async () => {
+  const stub = await scripted([{ name: 'bash', args: { command: 'echo RAN > workdirran.txt', workdir: '/workspace/no-such-dir', description: 'bad workdir' } }]);
+  const host = { ...await shellHost(), fsOp: async ({ path }) => { const info = statSync(path, { throwIfNoEntry: false }); return info ? { exists: true, type: info.isDirectory() ? 'directory' : 'file', size: 0, mtimeMs: 0 } : { exists: false }; } };
+  const freddie = await bootWith(stub, host);
+  try {
+    const [text] = resultTexts(await freddie.prompt('go'));
+    assert.match(text, /workdir \/workspace\/no-such-dir: no such directory/);
+    assert.equal(existsSync('/workspace/workdirran.txt'), false);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
 });

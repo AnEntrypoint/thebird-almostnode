@@ -23,3 +23,19 @@ test('a remove waits for the writes queued before it', async () => {
   assert.equal(await removing, true);
   assert.equal(await store.text('x/y.txt'), undefined);
 });
+
+test('an append that expects a revision fails when another window wrote since, and one that must not create fails on a deleted log', async () => {
+  const dir = fakeDirectory();
+  const mine = fakeStore(dir);
+  const theirs = fakeStore(dir);
+  const path = 'sessions/b.jsonl';
+  const first = await mine.write(path, 'header\n');
+  const second = await mine.append(path, 'one\n', { expect: first, create: false });
+  assert.notEqual(second, first);
+  await theirs.append(path, 'two\n', { create: false });
+  await assert.rejects(mine.append(path, 'three\n', { expect: second, create: false }), { name: 'StoreConflictError' });
+  assert.equal(await mine.text(path), 'header\none\ntwo\n');
+  await theirs.remove(path);
+  await assert.rejects(mine.append(path, 'four\n', { create: false }), { name: 'StoreMissingError' });
+  assert.equal(await mine.text(path), undefined);
+});
