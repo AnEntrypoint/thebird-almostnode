@@ -54,3 +54,18 @@ test('claiming the Freddie store a second time fails with a message that names t
   await assert.rejects(claimFreddieStore('thebird-freddie', locks), /already open in another tab for the sandbox "thebird-freddie"/);
   await claimFreddieStore('other', locks);
 });
+
+test('a browser that refuses file storage still gets a working store that lives only for the page, with a warning', async () => {
+  const { openFreddieStore } = await import('../web/freddie/store.js');
+  const warnings = [];
+  const warn = console.warn;
+  console.warn = (message) => warnings.push(message);
+  try {
+    const store = await openFreddieStore('refused-mount');
+    await store.write('sessions/a.jsonl', 'line\n');
+    assert.equal(await store.text('sessions/a.jsonl'), 'line\n');
+  } finally {
+    console.warn = warn;
+  }
+  assert.match(warnings.join('\n'), /refused its file storage.*will not be kept after this page closes/);
+});

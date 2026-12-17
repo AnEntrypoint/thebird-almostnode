@@ -4,8 +4,9 @@ import { curlBuiltin } from './curl-in-page.js';
 import { gmBuiltin } from './gm-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
+import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
 
-export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'playwriter'];
+export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
 
 const RUNNERS = {
   git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
@@ -17,6 +18,10 @@ const RUNNERS = {
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
   gm: ({ argv, signal, stdin }) => gmBuiltin(argv, { signal, stdin }),
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
+  uname: ({ argv }) => unameCommand(argv),
+  id: ({ argv }) => idCommand(argv),
+  mktemp: ({ argv, cwd }) => mktempCommand(argv, cwd),
+  nproc: () => nprocCommand(),
 };
 
 export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin });

@@ -276,3 +276,20 @@ test('a bash call whose workdir does not exist fails without running the command
     await stub.close();
   }
 });
+
+test('a bash result cut to its tail without a saved copy says so and starts on a whole line', async () => {
+  const stub = await scripted([{ name: 'bash', args: { command: 'seq 1 40000', description: 'long output' } }]);
+  const freddie = await bootWith(stub, await shellHost());
+  try {
+    const [text] = resultTexts(await freddie.prompt('go'));
+    assert.match(text, /^\[earlier output was cut and is not saved; only the tail is shown/);
+    assert.doesNotMatch(text, /\(unavailable\)/);
+    const lines = text.split('\n').slice(1).filter((line) => /^\d+$/.test(line));
+    assert.equal(lines.at(-1), '40000');
+    assert.ok(Number(lines[0]) > 1 && Number(lines[0]) < 40000);
+    assert.equal(lines.every((line, at) => at === 0 || Number(line) === Number(lines[at - 1]) + 1), true);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+  }
+});

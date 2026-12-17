@@ -1,4 +1,5 @@
 import { freddieMount } from '../shims/sandbox.js';
+import { memoryDirectory } from './memory-directory.js';
 
 const absent = (error) => {
   if (error?.name === 'NotFoundError') return undefined;
@@ -128,5 +129,9 @@ export const claimFreddieStore = (mount, locks = globalThis.navigator?.locks) =>
 
 export const openFreddieStore = async (mount = freddieMount()) => {
   await claimFreddieStore(mount);
-  return createStore(await (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }));
+  const directory = await (async () => (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }))().catch((error) => {
+    console.warn(`Freddie: the browser refused its file storage (${error?.message ?? error}); sessions and settings will not be kept after this page closes`);
+    return memoryDirectory();
+  });
+  return createStore(directory);
 };
