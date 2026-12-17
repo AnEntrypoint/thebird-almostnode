@@ -34,13 +34,22 @@ export const createStore = (root) => {
     const file = await (await handleOf(path, false))?.getFile().catch(absent);
     return file && { file, revision: revisionOf(file) };
   };
-  const edit = async (path, work) => {
+  const queues = new Map();
+  const exclusive = (path, work) => {
+    const guarded = () => (globalThis.navigator?.locks ? globalThis.navigator.locks.request(`freddie-store:${path}`, work) : work());
+    const run = (queues.get(path) ?? Promise.resolve()).then(guarded);
+    const tail = run.catch(() => {});
+    queues.set(path, tail);
+    tail.then(() => { if (queues.get(path) === tail) queues.delete(path); });
+    return run;
+  };
+  const edit = (path, work) => exclusive(path, async () => {
     const handle = await handleOf(path, true);
     const keep = await handle.getFile();
     const writable = await handle.createWritable({ keepExistingData: true });
     await work(writable, keep.size);
     await writable.close();
-  };
+  });
   const store = {
     async read(path, limit) {
       const found = await snapshot(path);
@@ -62,13 +71,13 @@ export const createStore = (root) => {
       await writable.write(data);
     }),
     truncate: (path, size) => edit(path, (writable) => writable.truncate(size)),
-    async remove(path) {
+    remove: (path) => exclusive(path, async () => {
       const names = parts(path);
       const leaf = names.pop();
       const dir = await dirOf(names, false);
       if (dir === undefined) return false;
       return dir.removeEntry(leaf).then(() => true, (error) => absent(error) ?? false);
-    },
+    }),
     async files(path) {
       const dir = await dirOf(parts(path), false);
       const pending = [];
