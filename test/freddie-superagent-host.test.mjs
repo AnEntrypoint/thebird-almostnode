@@ -162,16 +162,16 @@ test('the page host composes a roster: the standard preset carries the page tool
   }
 });
 
-test('the standard preset passes the open-subagent bounds to tool-subagent', () => {
+test('the standard preset leaves open subagents unlimited and never closes an idle one', () => {
   const rows = uiRoster({ provider: 'stub', model: 'stub', baseUrl: 'http://stub.invalid' });
   const presets = rows.find((row) => row.id === 'presets').config.presets;
   const row = presets.find((preset) => preset.id === 'standard').plugins.find((entry) => entry.id === 'tool-subagent');
   assert.equal(row.config.backgroundMode, 'continuable');
-  assert.equal(row.config.maxChildren, 6);
-  assert.equal(row.config.idleRetireMs, 600000);
+  assert.equal(row.config.maxChildren, 0);
+  assert.equal(row.config.idleRetireMs, 0);
 });
 
-test('a standard session keeps at most maxChildren subagents open and can close one to start another', async (t) => {
+test('a standard session starts every subagent it asks for and can still close one', async (t) => {
   const stub = await startProviderServer((body) => script(body));
   const dir = mkdtempSync(join(tmpdir(), 'freddie-subagent-bounds-'));
   const freddie = await boot(fakeStore(fakeDirectory()), stub, dir);
@@ -185,15 +185,15 @@ test('a standard session keeps at most maxChildren subagents open and can close 
     const agents = freddie.ctx.get('agents');
     const parent = await settled(agents, session.value.sessionId);
     const results = parent.session.events.filter((event) => event.type === 'tool/result').map((event) => JSON.stringify(event.data));
-    assert.equal(results.filter((text) => text.includes('started subagent')).length, 6, results.join('\n'));
-    assert.equal(results.filter((text) => text.includes('subagents are already open')).length, 2, results.join('\n'));
+    assert.equal(results.filter((text) => text.includes('started subagent')).length, 8, results.join('\n'));
+    assert.equal(results.filter((text) => text.includes('subagents are already open')).length, 0, results.join('\n'));
     const signal = new AbortController().signal;
     const open = (await subagents.listChildren(parent.id, signal)).filter((child) => !child.retired);
-    assert.equal(open.length, 6);
+    assert.equal(open.length, 8);
     await subagents.retire(parent, open[0].id, { signal });
     const after = await subagents.listChildren(parent.id, signal);
     assert.deepEqual(after.filter((child) => child.retired).map((child) => child.id), [open[0].id]);
-    assert.equal(after.length, 6);
+    assert.equal(after.length, 8);
   } finally {
     await freddie.dispose();
     await stub.close();

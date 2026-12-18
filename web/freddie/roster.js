@@ -23,7 +23,7 @@ const nameOf = (id) => (id in PAGE ? pageName(id) : `@freddie/freddie-${FREDDIE_
 
 export const PAGE_PLUGINS = Object.fromEntries(Object.entries(PAGE).map(([id, module]) => [pageName(id), module]));
 
-const SUBAGENT_BOUNDS = { maxChildren: 6, idleRetireMs: 10 * 60 * 1000 };
+const SUBAGENT_BOUNDS = { maxChildren: 0, idleRetireMs: 0 };
 
 const STANDARD_PERSONA = 'You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.';
 
