@@ -9,12 +9,14 @@ const run = promisify(execFile);
 
 async function newestSource(projectRoot) {
   let newest = 0;
-  for (const dir of [join(projectRoot, 'web'), join(projectRoot, 'web', 'shims')]) {
-    for (const name of await readdir(dir).catch(() => [])) {
-      const info = await stat(join(dir, name)).catch(() => null);
-      if (info?.isFile()) newest = Math.max(newest, info.mtimeMs);
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else newest = Math.max(newest, (await stat(path).catch(() => null))?.mtimeMs ?? 0);
     }
-  }
+  };
+  for (const dir of ['web', 'sdk']) await walk(join(projectRoot, dir));
   return newest;
 }
 
@@ -102,7 +104,7 @@ export async function startManagedHost(options) {
   const existing = await record(m);
   if (await ownsRecord(m, existing)) return { started: false, pid: existing.pid, url: existing.url, root: existing.root, log: m.logFile };
   const problem = await siteProblem(m.projectRoot, m.siteRoot);
-  if (problem && m.isolated) throw new Error(`canonical site is stale or incomplete: ${problem} is missing; run node scripts/build-pages.mjs`);
+  if (problem && m.isolated) throw new Error(`canonical site is stale or incomplete: ${problem}; run node scripts/build-pages.mjs`);
   await removeRecord(m);
   await mkdir(m.stateDir, { recursive: true });
   const log = await open(m.logFile, 'w');
