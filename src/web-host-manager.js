@@ -81,9 +81,9 @@ const removeRecord = async (m) => {
   await rm(m.logFile, { force: true });
 };
 
-const waitForUrl = async (url, timeoutMs = 5000) => {
+const waitForUrl = async (url, child, timeoutMs = 5000) => {
   const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
+  while (Date.now() < until && child.exitCode === null && child.signalCode === null) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(500) });
       if (response.ok) return true;
@@ -119,8 +119,12 @@ export async function startManagedHost(options) {
   });
   child.unref();
   await log.close();
-  if (!(await waitForUrl(m.url))) throw new Error(`web host failed to answer ${m.url}; see ${m.logFile}`);
   await writeFile(m.pidFile, `${JSON.stringify({ pid: child.pid, url: m.url, root: m.siteRoot, identity: m.identity, startedAt: new Date().toISOString() })}\n`);
+  if (!(await waitForUrl(m.url, child))) {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await rm(m.pidFile, { force: true });
+    throw new Error(`web host failed to answer ${m.url}${child.exitCode === null ? '' : ` (exited with code ${child.exitCode})`}; see ${m.logFile}`);
+  }
   return { started: true, pid: child.pid, url: m.url, root: m.siteRoot, log: m.logFile };
 }
 
