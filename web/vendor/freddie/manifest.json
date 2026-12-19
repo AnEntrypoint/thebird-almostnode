@@ -1,7 +1,7 @@
 {
   "generator": "scripts/vendor-freddie.mjs",
   "source": "freddie",
-  "commit": "4a8db3699d44c9491ce7c79219995bb76373017d",
+  "commit": "2c1517d5e97b5406ab1525aaebdc13dce600e3ed",
   "dirty": false,
   "builder": {
     "esbuild": "0.28.2"
@@ -81,7 +81,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1039557,
-    "sha256": "62a27a4a3fa2c994f69689048948a1138fb9bc0807fe5970ec3028a304af24a3"
+    "bytes": 1040020,
+    "sha256": "7f2028ea18e72f3789e2e993d10acaa8f852f9d2045c1ec3a7d40c31c11695b7"
   }
 }
