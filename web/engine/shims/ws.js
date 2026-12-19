@@ -22,6 +22,7 @@ try {
   messageChannel = new BroadcastChannel("vite-ws-channel");
 } catch {
 }
+messageChannel?.unref?.();
 const servers =  new Map();
 let clientIdCounter = 0;
 class WebSocket extends EventEmitter {
