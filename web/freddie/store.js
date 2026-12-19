@@ -1,4 +1,4 @@
-import { freddieMount } from '../shims/sandbox.js';
+import { DEFAULT_SANDBOX, freddieMount, sandboxId } from '../shims/sandbox.js';
 import { memoryDirectory } from './memory-directory.js';
 
 const absent = (error) => {
@@ -117,13 +117,18 @@ export const createStore = (root) => {
 
 const LOCK_WAIT_MS = 4000;
 
-export const claimFreddieStore = (mount, locks = globalThis.navigator?.locks) => {
+const busyMessage = (sandbox) => {
+  const other = sandbox === DEFAULT_SANDBOX ? 'second' : `${sandbox}-2`;
+  return `Freddie is already open in another tab on the sandbox "${sandbox}", and two tabs would overwrite each other's sessions. Close that tab and this one connects on its next retry, or give this tab its own sandbox by adding ?sandbox=${other} to the address.`;
+};
+
+export const claimFreddieStore = (mount, locks = globalThis.navigator?.locks, sandbox = sandboxId()) => {
   if (!locks) return Promise.resolve();
   return new Promise((resolve, reject) => {
     locks.request(`freddie-ui:${mount}`, { signal: AbortSignal.timeout(LOCK_WAIT_MS) }, () => {
       resolve();
       return new Promise(() => {});
-    }).catch(() => reject(new Error(`Freddie is already open in another tab for the sandbox "${mount}", and two tabs would overwrite each other's sessions. Close the other tab, or open this one on a different sandbox (add ?sandbox=<name> to the address), then reload.`)));
+    }).catch(() => reject(new Error(busyMessage(sandbox))));
   });
 };
 
