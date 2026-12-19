@@ -97,6 +97,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     sendPacket(PACKET.close, id, Buffer.from([reason]));
   };
   const openStream = async (id, payload) => {
+    if (streams.has(id)) return closeStream(id, REASON.invalid);
     if (payload.length < 3 || payload[0] !== 1) return sendPacket(PACKET.close, id, Buffer.from([REASON.invalid]));
     const port = payload.readUInt16LE(1);
     const host = payload.subarray(3).toString('utf8');
@@ -108,7 +109,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     } catch {
       return closeStream(id, REASON.unreachable);
     }
-    if (!streams.has(id)) return;
+    if (streams.get(id) !== entry) return;
     if (port === 0 || !permitted(classify(address), policy, port)) return closeStream(id, REASON.blocked);
     entry.target = connect({ host: address, port });
     entry.target.on('data', (chunk) => sendPacket(PACKET.data, id, chunk));
