@@ -300,7 +300,7 @@ test('a superagent root starts a peer in a folder that does not exist yet, refus
     assert.match(results[3], /lowercase letters, digits and dashes.*My Project; try my-project/);
     assert.match(results[4], /no peer named ghost; peers: fresh/);
     assert.match(results[5], /peer fresh already exists in .*midi-adapter; instruct it/);
-    assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: (list_projects, start, cycle, stop, status, instruct, journal)/);
+    assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: cycle, instruct, journal, list_projects, start, status, stop"/);
   } finally {
     await freddie.dispose();
     await stub.close();
