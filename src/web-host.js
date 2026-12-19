@@ -70,7 +70,9 @@ export async function createThebirdHandler({ projectRoot, isolated = true } = {}
     if (pathname === '/__thebird/craft/processes' && req.method === 'GET') { json(res, await craftRuntime(projectRoot), 200, isolated); return true; }
     if (pathname === '/__thebird/craft/samples' && req.method === 'POST') { json(res, { ok: true, samples: await createSamples(projectRoot) }, 200, isolated); return true; }
     if (pathname.startsWith('/__thebird/mcp/')) {
-      const app = (await readCraftConfig(projectRoot))[pathname.slice('/__thebird/mcp/'.length)];
+      const apps = await readCraftConfig(projectRoot);
+      const id = pathname.slice('/__thebird/mcp/'.length);
+      const app = Object.hasOwn(apps, id) ? apps[id] : null;
       if (!app) { json(res, { error: 'unknown craft app' }, 404, isolated); return true; }
       if (req.method === 'GET') { json(res, await craftDescriptor(projectRoot, app), 200, isolated); return true; }
       if (req.method === 'POST') { const body = await bodyJson(req); await createSamples(projectRoot); const result = await callCraft(projectRoot, app.id, body.method, body.params ?? {}); json(res, { ok: result.ok, result }, result.ok ? 200 : 500, isolated); return true; }

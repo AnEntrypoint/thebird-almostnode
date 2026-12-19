@@ -9,12 +9,14 @@ const run = promisify(execFile);
 
 async function newestSource(projectRoot) {
   let newest = 0;
-  for (const dir of [join(projectRoot, 'web'), join(projectRoot, 'web', 'shims')]) {
-    for (const name of await readdir(dir).catch(() => [])) {
-      const info = await stat(join(dir, name)).catch(() => null);
-      if (info?.isFile()) newest = Math.max(newest, info.mtimeMs);
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else newest = Math.max(newest, (await stat(path).catch(() => null))?.mtimeMs ?? 0);
     }
-  }
+  };
+  for (const dir of ['web', 'sdk']) await walk(join(projectRoot, dir));
   return newest;
 }
 
@@ -79,9 +81,9 @@ const removeRecord = async (m) => {
   await rm(m.logFile, { force: true });
 };
 
-const waitForUrl = async (url, timeoutMs = 5000) => {
+const waitForUrl = async (url, child, timeoutMs = 5000) => {
   const until = Date.now() + timeoutMs;
-  while (Date.now() < until) {
+  while (Date.now() < until && child.exitCode === null && child.signalCode === null) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(500) });
       if (response.ok) return true;
@@ -102,7 +104,7 @@ export async function startManagedHost(options) {
   const existing = await record(m);
   if (await ownsRecord(m, existing)) return { started: false, pid: existing.pid, url: existing.url, root: existing.root, log: m.logFile };
   const problem = await siteProblem(m.projectRoot, m.siteRoot);
-  if (problem && m.isolated) throw new Error(`canonical site is stale or incomplete: ${problem} is missing; run node scripts/build-pages.mjs`);
+  if (problem && m.isolated) throw new Error(`canonical site is stale or incomplete: ${problem}; run node scripts/build-pages.mjs`);
   await removeRecord(m);
   await mkdir(m.stateDir, { recursive: true });
   const log = await open(m.logFile, 'w');
@@ -117,8 +119,12 @@ export async function startManagedHost(options) {
   });
   child.unref();
   await log.close();
-  if (!(await waitForUrl(m.url))) throw new Error(`web host failed to answer ${m.url}; see ${m.logFile}`);
   await writeFile(m.pidFile, `${JSON.stringify({ pid: child.pid, url: m.url, root: m.siteRoot, identity: m.identity, startedAt: new Date().toISOString() })}\n`);
+  if (!(await waitForUrl(m.url, child))) {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await rm(m.pidFile, { force: true });
+    throw new Error(`web host failed to answer ${m.url}${child.exitCode === null ? '' : ` (exited with code ${child.exitCode})`}; see ${m.logFile}`);
+  }
   return { started: true, pid: child.pid, url: m.url, root: m.siteRoot, log: m.logFile };
 }
 

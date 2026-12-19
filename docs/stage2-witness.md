@@ -17,8 +17,8 @@ Run on the final tree of the stage 2 commit, on a local relay (`node scripts/sta
 
 Changes that made 7 pass (see the commit):
 - `web/terminal.js`: tab list kept in sessionStorage (`thebird.tabs`); each tab keeps its gm session id (`thebird.tab.<key>`); a restored tab runs `gm --resume <id>`; a visible `New session` control in the tab bar.
-- `web/gm-tui.js`: `runGmTui` reports the session id on start, on reset and on exit.
-- `web/gm-session.js`: `load` returns null for a session that was never saved, so resuming it starts fresh instead of failing with ENOENT.
+- `web/gm-tui.js` (now gm-lib `src/tui/tui.js`): `runGmTui` reports the session id on start, on reset and on exit.
+- `web/gm-session.js` (now gm-lib `src/core/session.js`): `load` returns null for a session that was never saved, so resuming it starts fresh instead of failing with ENOENT.
 - `web/shell-worker.js`: `fsOp` now flushes to OPFS after each call. Before, a gm session file written through `fsOp` stayed in memory and was lost on refresh.
 - `test/gm-session-resume.test.mjs`: the store returns null for an unsaved session and round-trips a saved one.
 

@@ -2,7 +2,6 @@ import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
-const UPSTREAM_TIMEOUT_MS = 30000;
 const BAD_GATEWAY = 'HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n';
 
 const dropHop = (headers) => Object.fromEntries(Object.entries(headers).filter(([name]) => !HOP.has(name)));
@@ -23,10 +22,9 @@ export function proxyHttp(req, res, { port, basePath, extraHeaders = {} }) {
   if (req.headers.host) headers['x-forwarded-host'] = req.headers.host;
 
   let settled = false;
-  const finish = () => { settled = true; clearTimeout(timer); };
   const fail = (status, body) => {
     if (settled) return;
-    finish();
+    settled = true;
     upstream.destroy();
     if (res.headersSent) return res.destroy();
     res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
@@ -34,17 +32,16 @@ export function proxyHttp(req, res, { port, basePath, extraHeaders = {} }) {
   };
 
   const upstream = httpRequest({ host: '127.0.0.1', port, method: req.method, path: targetPath(req.url, basePath), headers });
-  const timer = setTimeout(() => fail(504, 'app timed out'), UPSTREAM_TIMEOUT_MS);
 
   upstream.on('error', () => fail(502, 'app not reachable'));
   upstream.on('response', (up) => {
-    finish();
+    settled = true;
     res.writeHead(up.statusCode, { ...dropHop(up.headers), ...extraHeaders });
     up.on('error', () => res.destroy());
     up.on('aborted', () => res.destroy());
     up.pipe(res);
   });
-  res.on('close', () => { finish(); upstream.destroy(); });
+  res.on('close', () => { settled = true; upstream.destroy(); });
   req.pipe(upstream);
 }
 

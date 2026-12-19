@@ -23,10 +23,14 @@ export function classify(address) {
     if (first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168) || (first === 100 && second >= 64 && second <= 127)) return 'private';
     return 'public';
   }
-  const lower = address.toLowerCase();
+  const lower = new URL(`http://[${address.split('%')[0]}]/`).hostname.slice(1, -1);
   if (lower === '::1') return 'loopback';
   if (lower === '::') return 'unspecified';
-  if (lower.startsWith('::ffff:') && isIP(lower.slice(7)) === 4) return classify(lower.slice(7));
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
+  if (mapped) {
+    const [high, low] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+    return classify(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  }
   if (/^fe[89ab]/.test(lower)) return 'link-local';
   if (/^f[cd]/.test(lower)) return 'private';
   return 'public';
@@ -93,6 +97,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     sendPacket(PACKET.close, id, Buffer.from([reason]));
   };
   const openStream = async (id, payload) => {
+    if (streams.has(id)) return closeStream(id, REASON.invalid);
     if (payload.length < 3 || payload[0] !== 1) return sendPacket(PACKET.close, id, Buffer.from([REASON.invalid]));
     const port = payload.readUInt16LE(1);
     const host = payload.subarray(3).toString('utf8');
@@ -104,7 +109,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     } catch {
       return closeStream(id, REASON.unreachable);
     }
-    if (!streams.has(id)) return;
+    if (streams.get(id) !== entry) return;
     if (port === 0 || !permitted(classify(address), policy, port)) return closeStream(id, REASON.blocked);
     entry.target = connect({ host: address, port });
     entry.target.on('data', (chunk) => sendPacket(PACKET.data, id, chunk));
