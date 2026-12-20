@@ -142,6 +142,20 @@ test('bash and sh take options before a script file, -c or -s, as bash does: -x,
   assert.equal(await run('bash -c 2>&1; echo rc=$?'), 'bash: -c: option requires an argument\nrc=2\n');
 });
 
+test('a command with no command word has status 0 or its last command substitution\'s, so set -e survives an assignment after a failed test, and cmd || rc=$? still reads the failure', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run(`bash -c 'set -e; if false; then :; else x=1; fi; echo done=$x'`), 'done=1\n');
+  assert.equal(await run(`bash -c 'set -e; [[ -n "" ]] && echo yes; y=2; echo y=$y'`), 'y=2\n');
+  assert.equal(await run(`bash -c 'set -e; f() { if false; then :; else v=(a b); fi; }; f; echo ok=\${#v[@]}'`), 'ok=2\n');
+  assert.equal(await run(`bash -c 'false || rc=$?; echo rc=$rc'`), 'rc=1\n');
+  assert.equal(await run(`bash -c 'false; x=1; echo st=$?'`), 'st=0\n');
+  assert.equal(await run(`bash -c 'x=$(exit 3); echo st=$?'`), 'st=3\n');
+  assert.equal(await run(`bash -c 'false; y=$(( $? + 1 )) m=(a $? b); echo "$y \${m[*]}"'`), '2 a 1 b\n');
+  assert.equal(await run(`mkdir -p /workspace/barestatus && cd /workspace/barestatus && false; > made; echo st=$?; ls made`), 'st=0\nmade\n');
+  assert.equal(await run('set -x; false || z=1; set +x'), '+ false\n+ z=1\n+ set +x\n');
+});
+
 test('a failing git command exits non-zero with the error on stderr, so set -e stops the script', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/dead/.git');

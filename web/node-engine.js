@@ -6,7 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
-import { PATH_COMMAND, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
+import { PATH_COMMAND, assignmentStatus, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
 import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { abortGate, catViews, createRun, gateVfs, lsModes, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
@@ -123,6 +123,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     bash.registerCommand(defineCommand('trap', trapCommand(frames)));
     bash.registerTransformPlugin(scriptPaths);
     bash.registerTransformPlugin(setClusters);
+    bash.registerTransformPlugin(assignmentStatus);
     bash.registerTransformPlugin(trapFunctions(frames));
     return bash;
   };
