@@ -136,6 +136,62 @@ export const versionProbe = (version = JUST_BASH_VERSION) => (name, execute) => 
   return (args, ctx) => (args.length === 1 && flags.includes(args[0]) ? { stdout: `${name} (in-page shell, just-bash ${version})\n`, stderr: '', exitCode: 0 } : execute(args, ctx));
 };
 
+const SHELLS = new Set(['bash', 'sh']);
+const PASSED_THROUGH = new Set(['--help', '--version']);
+const IGNORED_LETTERS = new Set(['i', 'l', 'r', 'D']);
+const IGNORED_LONG = new Set(['--login', '--norc', '--noprofile', '--noediting', '--restricted', '--debugger', '--dump-strings']);
+const VALUED_LONG = new Set(['--rcfile', '--init-file']);
+const LONG_SETS = { '--posix': ['-o', 'posix'], '--verbose': ['-v'] };
+const shellWord = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
+
+export const shellOptions = (name, execute) => {
+  if (!SHELLS.has(name)) return execute;
+  return async (args, ctx) => {
+    if (args.length === 0 || PASSED_THROUGH.has(args[0]) || (args[0] === '-c' && args.length > 1) || !/^[-+]/.test(args[0])) return execute(args, ctx);
+    const sets = [];
+    const shopts = [];
+    let command = false;
+    let fromStdin = false;
+    let at = 0;
+    for (; at < args.length; at++) {
+      const arg = args[at];
+      if (arg === '--' || arg === '-') {
+        at++;
+        break;
+      }
+      if (IGNORED_LONG.has(arg)) continue;
+      if (VALUED_LONG.has(arg)) {
+        at++;
+        continue;
+      }
+      if (LONG_SETS[arg]) {
+        sets.push(...LONG_SETS[arg]);
+        continue;
+      }
+      if (!/^[-+][A-Za-z]+$/.test(arg)) break;
+      const sign = arg[0];
+      for (const letter of arg.slice(1)) {
+        if (letter === 'c' && sign === '-') command = true;
+        else if (letter === 's' && sign === '-') fromStdin = true;
+        else if (IGNORED_LETTERS.has(letter)) continue;
+        else if (letter === 'o' && at + 1 < args.length) sets.push(`${sign}o`, args[++at]);
+        else if (letter === 'O' && at + 1 < args.length) shopts.push(`shopt ${sign === '-' ? '-s' : '-u'} ${shellWord(args[++at])}`);
+        else sets.push(`${sign}${letter}`);
+      }
+    }
+    const operands = args.slice(at);
+    const prefix = [...(sets.length ? [`set ${sets.map(shellWord).join(' ')}`] : []), ...shopts].map((line) => `${line}; `).join('');
+    if (command) {
+      if (operands.length === 0) return { stdout: '', stderr: `${name}: -c: option requires an argument\n`, exitCode: 2 };
+      return execute(['-c', `${prefix}${operands[0]}`, ...operands.slice(1)], ctx);
+    }
+    if (fromStdin || operands.length === 0) return execute(['-c', `${prefix}${ctx.stdin ?? ''}`, name, ...operands], ctx);
+    const text = await ctx.fs.readFile(ctx.fs.resolvePath(ctx.cwd, operands[0])).catch(() => null);
+    if (text === null) return execute(operands, ctx);
+    return execute(['-c', `${prefix}${text}`, ...operands], ctx);
+  };
+};
+
 const CAT_VIEWS = { v: 'v', A: 'vET', e: 'vE', t: 'vT', E: 'E', T: 'T' };
 
 const viewOf = (text, views) => {
