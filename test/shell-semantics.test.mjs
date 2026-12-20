@@ -518,3 +518,12 @@ test('in-page git show prints a commit, its patch or stat, or a committed file, 
     assert.match(refused, /^rc=1$/m, command);
   }
 });
+
+test('a commit leaves no .thebird directory behind in the repository, and keeps one that was already there', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitclean && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitclean && cd /workspace/gitclean && git init -q && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first');
+  assert.equal(await run('ls -A'), '.git\nAGENTS.md\nARCHITECTURE.md\nDESIGN.md\nREADME.md\n');
+  await run('mkdir .thebird && echo keep > .thebird/own.txt && echo more >> README.md && git commit -q -a -m second');
+  assert.equal(await run('ls -A .thebird'), 'own.txt\n');
+});

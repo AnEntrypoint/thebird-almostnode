@@ -4,7 +4,8 @@ import * as fsp from './shims/fs-promises.js';
 const SOURCE = /\.(?:mjs|js|cjs)$/;
 const DOCS = ['README.md', 'AGENTS.md', 'ARCHITECTURE.md', 'DESIGN.md'];
 const BINARY_PROBE = 8000;
-const SMOKE_DIR = '.thebird/gate-smoke';
+const SMOKE_PARENT = '.thebird';
+const SMOKE_DIR = `${SMOKE_PARENT}/gate-smoke`;
 const SMOKE_TEXT = 'gate smoke\n';
 const SMOKE_OID = 'd3a9ff9b9a59ac94d87b5d90d53453586a75e58a';
 
@@ -44,7 +45,9 @@ async function committedBytes(lib, fs, dir, rows) {
 
 async function smoke(lib, fs, dir) {
   const root = `${dir}/${SMOKE_DIR}`;
+  const parent = `${dir}/${SMOKE_PARENT}`;
   const file = `${root}/probe.txt`;
+  const parentExisted = await fsp.stat(parent).then(() => true, () => false);
   await fsp.mkdir(root, { recursive: true });
   try {
     await fsp.writeFile(file, SMOKE_TEXT);
@@ -54,7 +57,7 @@ async function smoke(lib, fs, dir) {
     const ok = back === SMOKE_TEXT && oid === SMOKE_OID && changed !== SMOKE_OID;
     return check('smoke', ok, ok ? 'file round trip matches and the git blob hash matches git; a changed payload hashes differently' : `round trip ${back === SMOKE_TEXT}, blob hash ${oid}`);
   } finally {
-    await fsp.rm(root, { recursive: true, force: true });
+    await fsp.rm(parentExisted ? root : parent, { recursive: true, force: true });
   }
 }
 
