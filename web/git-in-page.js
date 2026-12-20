@@ -39,7 +39,7 @@ const namespaceFactory = (text) => {
   return `(function () {\n${text.slice(0, match.index)}\nreturn { ${exported.join(', ')} };\n})()`;
 };
 
-const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir) => [
+const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd = dir) => [
   'const native = globalThis.__thebirdFs;',
   'delete globalThis.__thebirdFs;',
   `globalThis.Buffer = (function () {\n${moduleBody(buffer)}\nreturn Buffer;\n})();`,
@@ -48,7 +48,7 @@ const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir) => 
   `const isomorphic = ${namespaceFactory(isomorphic)}.default;`,
   `const acornModule = ${namespaceFactory(acorn)};`,
   `const gate = (function (parse, fsp) {\n${moduleBody(gate)}\nreturn { runCommitGate, NOT_COVERED };\n})(acornModule.parse, fsp);`,
-  `try {\n  console.log(await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}));\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}`,
+  `try {\n  console.log(await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)}));\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}`,
 ].join('\n');
 
 const failureText = (output) => output.split('\n')
@@ -71,7 +71,7 @@ export async function gitBuiltin(argv, cwd = DIR) {
   if (REMOTE_VERBS.has(sub)) throw new Error(`git ${sub}: remote access is refused in the in-page shell before any request is made`);
   const dir = repositoryDirFor(sub, cwd, existsSync);
   const { program, isomorphic, acorn, gate, buffer } = await loadSources();
-  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
+  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
   let out = '';
   const capture = console.log;
   console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };

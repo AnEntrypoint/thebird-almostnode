@@ -237,6 +237,8 @@ async function gitLog(dir, args) {
     let format = MEDIUM;
     let detail = 'none';
     let decorate = false;
+    let all = false;
+    const starts = [];
     for (let at = 0; at < args.length; at++) {
         const arg = args[at];
         const count = arg.match(/^(?:-n|--max-count=|-)(\d+)$/);
@@ -247,7 +249,9 @@ async function gitLog(dir, args) {
         else if (DETAILS[arg]) detail = DETAILS[arg];
         else if (DECORATE.has(arg)) decorate = true;
         else if (arg === '--no-decorate') decorate = false;
-        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --decorate, --stat, --name-only, --name-status and -p`);
+        else if (arg === '--all' || arg === '--branches') all = true;
+        else if (!arg.startsWith('-') && !arg.includes('..')) starts.push(arg);
+        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --decorate, --stat, --name-only, --name-status, -p, --all and <revision>... (no ranges, paths or --graph)`);
         if (depth !== undefined && !(Number.isInteger(depth) && depth >= 0)) throw new Error('git log -n needs a count');
     }
     if (depth === 0) return '';
@@ -255,7 +259,7 @@ async function gitLog(dir, args) {
     if (decorate) format = decoratedOf(format);
     let commits;
     try {
-        commits = await isomorphic.log({ ...io(dir), ...(depth ? { depth } : {}) });
+        commits = await logOf(dir, all ? await isomorphic.listBranches(io(dir)) : starts, depth);
     } catch (err) {
         if (err.code === 'NotFoundError') throw new Error('no commits yet');
         throw err;
@@ -266,6 +270,16 @@ async function gitLog(dir, args) {
         return entries.join(format.block ? '\n\n' : '\n');
     }
     return commits.map(({ oid, commit }) => format(oid, commit)).join('\n');
+}
+
+async function logOf(dir, starts, depth) {
+    if (starts.length <= 1) return isomorphic.log({ ...io(dir), ...(starts.length ? { ref: await revision(dir, starts[0]) } : {}), ...(depth ? { depth } : {}) });
+    const seen = new Map();
+    for (const start of starts) {
+        for (const entry of await isomorphic.log({ ...io(dir), ref: await revision(dir, start), ...(depth ? { depth } : {}) })) seen.set(entry.oid, entry);
+    }
+    const sorted = [...seen.values()].sort((a, b) => b.commit.committer.timestamp - a.commit.committer.timestamp);
+    return depth ? sorted.slice(0, depth) : sorted;
 }
 
 const CONFIG_KEY = /^[A-Za-z][\w-]*(\.[\w-]+)*\.[A-Za-z][\w-]*$/;
@@ -456,14 +470,144 @@ async function gitInit(dir, args) {
     return quiet ? '' : `Initialized empty Git repository in ${target}/.git/`;
 }
 
-async function gitBranches(dir) {
+async function gitBranches(dir, verbose) {
     const current = await isomorphic.currentBranch(io(dir));
-    return (await isomorphic.listBranches(io(dir))).map((name) => `${name === current ? '*' : ' '} ${name}`).join('\n');
+    const names = await isomorphic.listBranches(io(dir));
+    const width = Math.max(0, ...names.map((name) => name.length));
+    const rows = [];
+    for (const name of names) {
+        const mark = name === current ? '*' : ' ';
+        if (!verbose) {
+            rows.push(`${mark} ${name}`);
+            continue;
+        }
+        const oid = await isomorphic.resolveRef({ ...io(dir), ref: name });
+        const { commit } = await isomorphic.readCommit({ ...io(dir), oid });
+        rows.push(`${mark} ${name.padEnd(width)} ${oid.slice(0, 7)} ${commit.message.split('\n')[0]}`);
+    }
+    return rows.join('\n');
 }
 
-async function gitCreateBranch(dir, name) {
-    await isomorphic.branch({ ...io(dir), ref: name });
+async function branchOid(dir, name) {
+    if (!(await isomorphic.listBranches(io(dir))).includes(name)) return null;
+    return isomorphic.resolveRef({ ...io(dir), ref: name });
+}
+
+async function gitCreateBranch(dir, [name, start, ...extra], force) {
+    if (!name || extra.length > 0) throw new Error('git branch takes a name and an optional start point');
+    if ((await branchOid(dir, name)) !== null) {
+        if (!force) throw new Error(`a branch named '${name}' already exists`);
+        if ((await isomorphic.currentBranch(io(dir))) === name) throw new Error(`cannot force update the branch '${name}' used by worktree at '${dir}'`);
+    }
+    await isomorphic.branch({ ...io(dir), ref: name, object: await revision(dir, start ?? 'HEAD'), force });
     return '';
+}
+
+async function gitDeleteBranches(dir, names, force) {
+    if (names.length === 0) throw new Error('branch name required');
+    const current = await isomorphic.currentBranch(io(dir));
+    const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    const out = [];
+    for (const name of names) {
+        const oid = await branchOid(dir, name);
+        if (oid === null) throw new Error(`branch '${name}' not found`);
+        if (name === current) throw new Error(`cannot delete branch '${name}' used by worktree at '${dir}'`);
+        const merged = oid === head || (head !== null && (await isomorphic.isDescendent({ ...io(dir), oid: head, ancestor: oid, depth: -1 })));
+        if (!force && !merged) throw new Error(`the branch '${name}' is not fully merged\nIf you are sure you want to delete it, run 'git branch -D ${name}'`);
+        await isomorphic.deleteBranch({ ...io(dir), ref: name });
+        out.push(`Deleted branch ${name} (was ${oid.slice(0, 7)}).`);
+    }
+    return out.join('\n');
+}
+
+async function gitRenameBranch(dir, names, force) {
+    const current = await isomorphic.currentBranch(io(dir));
+    const [from, to] = names.length === 1 ? [current, names[0]] : names;
+    if (!from || !to || names.length > 2) throw new Error('git branch -m takes [<old>] <new>');
+    if ((await branchOid(dir, from)) === null) throw new Error(`no branch named '${from}'`);
+    if (from !== to && (await branchOid(dir, to)) !== null) {
+        if (!force) throw new Error(`a branch named '${to}' already exists`);
+        await isomorphic.deleteBranch({ ...io(dir), ref: to });
+    }
+    await isomorphic.renameBranch({ ...io(dir), oldref: from, ref: to, checkout: from === current });
+    return '';
+}
+
+const BRANCH_LIST = new Set(['-l', '--list', '-a', '--all']);
+const BRANCH_VERBOSE = new Set(['-v', '-vv', '--verbose']);
+
+async function gitBranch(dir, args) {
+    const [flag, ...names] = args;
+    if (flag === undefined || (BRANCH_LIST.has(flag) && names.length === 0)) return gitBranches(dir, false);
+    if (BRANCH_VERBOSE.has(flag) && names.length === 0) return gitBranches(dir, true);
+    if (flag === '--show-current' && names.length === 0) return (await isomorphic.currentBranch(io(dir))) ?? '';
+    if (flag === '-d' || flag === '--delete' || flag === '-D') return gitDeleteBranches(dir, names, flag === '-D');
+    if (flag === '-m' || flag === '--move' || flag === '-M') return gitRenameBranch(dir, names, flag === '-M');
+    if (flag === '-f' || flag === '--force') return gitCreateBranch(dir, names, true);
+    if (flag.startsWith('-')) throw new Error(`git branch ${flag} is not supported in the in-page shell; use git branch [-v|--show-current], git branch [-f] <name> [<start>], -d/-D <name>... or -m/-M [<old>] <new>`);
+    return gitCreateBranch(dir, args, false);
+}
+
+const cleanRow = ([, head, workdir, stage]) => (head === 1 && workdir === 1 && stage === 1) || (head === 0 && stage === 0);
+
+async function gitMerge(dir, args) {
+    let message;
+    let fastForward = true;
+    let fastForwardOnly = false;
+    const names = [];
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at];
+        if (arg === '-m') message = args[++at];
+        else if (arg.startsWith('--message=')) message = arg.slice('--message='.length);
+        else if (arg === '--no-ff') fastForward = false;
+        else if (arg === '--ff-only') fastForwardOnly = true;
+        else if (arg === '--ff' || arg === '--no-edit') continue;
+        else if (arg.startsWith('-')) throw new Error(`git merge ${arg} is not supported in the in-page shell; use git merge [--ff|--no-ff|--ff-only] [-m <message>] <branch>`);
+        else names.push(arg);
+    }
+    if (names.length !== 1 || message === undefined && args.includes('-m')) throw new Error('git merge takes one branch or commit to merge');
+    const current = await isomorphic.currentBranch(io(dir));
+    if (!current) throw new Error('git merge needs a branch checked out');
+    if (!(await statusRows(dir)).every(cleanRow)) throw new Error('your local changes would be overwritten by merge; commit them first (git merge in the in-page shell needs a clean working tree and index)');
+    const before = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' });
+    const theirs = await revision(dir, names[0]);
+    const author = await authorOf(dir);
+    let result;
+    try {
+        result = await isomorphic.merge({ ...io(dir), ours: current, theirs, fastForward, fastForwardOnly, author, committer: author, message: message ?? `Merge branch '${names[0]}'` });
+    } catch (err) {
+        if (err.code === 'FastForwardError') throw new Error('Not possible to fast-forward, aborting.');
+        if (err.code === 'MergeConflictError') throw new Error(`merging '${names[0]}' into '${current}' conflicts in ${(err.data?.filepaths ?? []).join(', ')}, and the in-page shell cannot leave a conflicted merge to resolve; nothing was changed`);
+        if (err.code === 'MergeNotSupportedError') throw new Error(`merging '${names[0]}' into '${current}' needs a merge the in-page shell cannot make (${err.message}); nothing was changed`);
+        throw err;
+    }
+    if (result.alreadyMerged || result.oid === before) return 'Already up to date.';
+    await isomorphic.checkout({ ...io(dir), ref: current });
+    const changes = await treeChanges(dir, before, result.oid);
+    const stat = changes.length > 0 ? `\n${statOf(changes)}` : '';
+    return result.fastForward ? `Updating ${before.slice(0, 7)}..${result.oid.slice(0, 7)}\nFast-forward${stat}` : `Merge made by the 'ort' strategy.${stat}`;
+}
+
+async function gitRevParse(dir, args, cwd) {
+    let short = 0;
+    let abbrev = false;
+    const out = [];
+    for (const arg of args) {
+        if (arg === '--short') short = 7;
+        else if (/^--short=\d+$/.test(arg)) short = Math.max(4, Number(arg.slice('--short='.length)));
+        else if (arg === '--abbrev-ref') abbrev = true;
+        else if (arg === '--verify' || arg === '-q' || arg === '--quiet') continue;
+        else if (arg === '--show-toplevel') out.push(dir);
+        else if (arg === '--git-dir') out.push(cwd === dir ? '.git' : `${dir}/.git`);
+        else if (arg === '--is-inside-work-tree') out.push('true');
+        else if (arg === '--show-prefix') out.push(cwd.startsWith(`${dir}/`) ? `${cwd.slice(dir.length + 1)}/` : '');
+        else if (arg.startsWith('-')) throw new Error(`git rev-parse ${arg} is not supported in the in-page shell; use [--short[=<n>]|--abbrev-ref|--verify] <revision>, --show-toplevel, --show-prefix, --git-dir or --is-inside-work-tree`);
+        else {
+            const oid = await revision(dir, arg);
+            out.push(abbrev ? (arg === 'HEAD' ? (await isomorphic.currentBranch(io(dir))) ?? 'HEAD' : arg) : short ? oid.slice(0, short) : oid);
+        }
+    }
+    return out.join('\n');
 }
 
 async function gitCheckout(dir, args, verb = 'checkout', createFlag = '-b') {
@@ -589,7 +733,11 @@ async function treeFiles(dir, oid) {
 
 async function commitChanges(dir, oid) {
     const { commit } = await isomorphic.readCommit({ ...io(dir), oid });
-    const [after, before] = await Promise.all([treeFiles(dir, oid), treeFiles(dir, commit.parent[0])]);
+    return { commit, changes: await treeChanges(dir, commit.parent[0], oid) };
+}
+
+async function treeChanges(dir, from, to) {
+    const [after, before] = await Promise.all([treeFiles(dir, to), treeFiles(dir, from)]);
     const read = async (entry) => (entry ? (await isomorphic.readBlob({ ...io(dir), oid: entry.oid })).blob : null);
     const changes = [];
     for (const path of [...new Set([...before.keys(), ...after.keys()])].sort()) {
@@ -602,7 +750,7 @@ async function commitChanges(dir, oid) {
         const lines = binary ? [] : !was ? b.split('\n').slice(0, lineCount(b)).map((text) => '+' + text) : !now ? a.split('\n').slice(0, lineCount(a)).map((text) => '-' + text) : changedLines(a, b);
         changes.push({ path, was, now, binary, lines });
     }
-    return { commit, changes };
+    return changes;
 }
 
 const modeText = (mode) => (mode & 0o111 ? '100755' : '100644');
@@ -689,7 +837,7 @@ async function gitLsFiles(dir, args) {
     return (await isomorphic.listFiles(io(dir))).filter((path) => !ignoredPath(path) && matches(path)).join('\n');
 }
 
-async function gitMain(argv, dir) {
+async function gitMain(argv, dir, cwd = dir) {
     const [sub, ...rest] = argv;
     const tasks = {
         '--version': () => `git version ${isomorphic.version()} (in-page, isomorphic-git)`,
@@ -705,15 +853,13 @@ async function gitMain(argv, dir) {
         reset: () => unstage(dir, rest.filter((arg) => !['--mixed', '--soft'].includes(arg)), true),
         restore: () => (rest.includes('--staged') ? unstage(dir, rest, false) : Promise.reject(new Error('git restore only supports --staged in the in-page shell; edit or write the file to change the working tree'))),
         rm: () => (rest.includes('--cached') ? untrack(dir, rest.filter((arg) => arg !== '-r')) : Promise.reject(new Error('git rm only supports --cached in the in-page shell; delete the file, then git add it'))),
-        branch: () => {
-            if (rest.length === 0) return gitBranches(dir);
-            if (rest[0].startsWith('-') || rest.length > 1) throw new Error('branch flags and multiple names are not supported in the in-page shell');
-            return gitCreateBranch(dir, rest[0]);
-        },
+        branch: () => gitBranch(dir, rest),
+        merge: () => gitMerge(dir, rest),
+        'rev-parse': () => gitRevParse(dir, rest, cwd),
         checkout: () => gitCheckout(dir, rest),
         switch: () => gitCheckout(dir, rest, 'switch', '-c'),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout and switch; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }

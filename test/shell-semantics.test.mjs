@@ -698,3 +698,28 @@ test('an executable file run by path starts the interpreter its #! line names, a
   assert.equal(await run('./bare.sh'), 'argv from ./bare.sh\n');
   assert.equal(await run('./plain.txt 2>&1; echo rc=$?; ./missing 2>&1; echo rc=$?'), 'bash: ./plain.txt: Permission denied\nrc=126\nbash: ./missing: No such file or directory\nrc=127\n');
 });
+
+test('in-page git merges a branch, parses revisions, logs other branches and deletes, renames and moves branches', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitmerge && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitmerge && cd /workspace/gitmerge && git init -q -b main && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first && git switch -c side && echo x > x.txt && git add x.txt && git commit -q -m "add x" && git switch main');
+  assert.match(await run('git log --oneline side'), /^[0-9a-f]{7} add x\n[0-9a-f]{7} first\n$/);
+  assert.match(await run('git log --oneline --all'), /^[0-9a-f]{7} (add x|first)\n[0-9a-f]{7} (add x|first)\n$/);
+  assert.equal(await run('git rev-parse --abbrev-ref HEAD'), 'main\n');
+  assert.equal(await run('git rev-parse --short side'), `${(await run('git rev-parse side')).slice(0, 7)}\n`);
+  assert.equal(await run('git rev-parse --show-toplevel --git-dir --is-inside-work-tree'), '/workspace/gitmerge\n.git\ntrue\n');
+  assert.match(await run('git branch -v'), /^\* main [0-9a-f]{7} first\n  side [0-9a-f]{7} add x\n$/);
+  assert.match(await run('git merge side'), /^Updating [0-9a-f]{7}\.\.[0-9a-f]{7}\nFast-forward\n x\.txt \| 1 \+\n 1 file changed, 1 insertion\(\+\)\n$/);
+  assert.equal(await run('cat x.txt && git merge side'), 'x\nAlready up to date.\n');
+  assert.match(await run('git branch -d side'), /^Deleted branch side \(was [0-9a-f]{7}\)\.\n$/);
+  await run('git switch -c a && echo a > a.txt && git add a.txt && git commit -q -m a && git switch main && echo b > b.txt && git add b.txt && git commit -q -m b');
+  assert.equal(await run('git merge a -m "merge a"'), "Merge made by the 'ort' strategy.\n a.txt | 1 +\n 1 file changed, 1 insertion(+)\n");
+  assert.match(await run('cat a.txt b.txt && git log -1 --format="%s %P"'), /^a\nb\nmerge a [0-9a-f]{40} [0-9a-f]{40}\n$/);
+  await run('git switch -c c && echo c >> README.md && git commit -q -a -m c && git switch main && echo d >> README.md && git commit -q -a -m d');
+  assert.equal(await run('git merge c 2>&1; echo rc=$?; git status --short'), "git: merging 'c' into 'main' conflicts in README.md, and the in-page shell cannot leave a conflicted merge to resolve; nothing was changed\nrc=1\n");
+  assert.equal(await run('git branch -d c 2>&1; echo rc=$?'), "git: the branch 'c' is not fully merged\nIf you are sure you want to delete it, run 'git branch -D c'\nrc=1\n");
+  assert.match(await run('git branch -D c'), /^Deleted branch c \(was [0-9a-f]{7}\)\.\n$/);
+  assert.equal(await run('git branch -m main trunk && git branch && git branch --show-current'), '  a\n* trunk\ntrunk\n');
+  assert.equal(await run('git branch -f a HEAD~1 && git rev-parse a HEAD~1 | uniq | wc -l'), '1\n');
+  assert.equal(await run('git branch a 2>&1; echo rc=$?'), "git: a branch named 'a' already exists\nrc=1\n");
+});
