@@ -585,3 +585,20 @@ test('a node program reads /dev/null as empty, writes to it without effect, and 
   const shell = await createShell();
   assert.equal((await shell.run('node /workspace/devnull.js 2>&1; cat /dev/null | wc -c')).output, '"" 0 true false true 0\n0\n');
 });
+
+test('node:fs/promises has rm, mkdtemp and constants next to the functions it already had', async () => {
+  writeFileSync('/workspace/fsp.mjs', [
+    "import { mkdtemp, rm, writeFile, constants, access } from 'node:fs/promises';",
+    "import { existsSync } from 'node:fs';",
+    '(async () => {',
+    "  const dir = await mkdtemp('/tmp/fsp-');",
+    "  await writeFile(`${dir}/a.txt`, 'a');",
+    '  await access(`${dir}/a.txt`, constants.R_OK);',
+    '  await rm(dir, { recursive: true, force: true });',
+    "  console.log(dir.startsWith('/tmp/fsp-'), existsSync(dir), typeof constants.F_OK);",
+    '})();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/fsp.mjs 2>&1')).output, 'true false number\n');
+});

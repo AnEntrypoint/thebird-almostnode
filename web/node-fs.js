@@ -268,6 +268,8 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 }
 
+const FD_BASED = new Set(['exists', 'open', 'close', 'read', 'write', 'fstat', 'ftruncate', 'fsync', 'fdatasync']);
+
 export const extendFsShim = (shim, vfs, cwd) => {
   const where = (path) => posix.resolve(cwd(), String(path));
   const sync = {
@@ -290,7 +292,12 @@ export const extendFsShim = (shim, vfs, cwd) => {
         callback(() => shim[name](...args), done);
       };
     }
-    if (shim.promises && typeof shim.promises[base] !== 'function') shim.promises[base] = async (...args) => shim[name](...args);
   }
+  for (const name of Object.keys(shim)) {
+    const base = name.slice(0, -4);
+    if (!name.endsWith('Sync') || FD_BASED.has(base) || typeof shim[name] !== 'function' || !shim.promises || typeof shim.promises[base] === 'function') continue;
+    shim.promises[base] = async (...args) => shim[name](...args);
+  }
+  if (shim.promises && !shim.promises.constants) shim.promises.constants = shim.constants;
   return shim;
 };
