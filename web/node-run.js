@@ -11,6 +11,10 @@ export const NODE_VERSION = 'v20.0.0';
 const NODE_PATH = '/usr/bin/node';
 const GRACE_MS = 30;
 const EXIT_PREFIX = 'Process exited with code';
+const isExit = (error) => error instanceof Error && error.message.startsWith(EXIT_PREFIX);
+globalThis.addEventListener?.('unhandledrejection', (event) => {
+  if (isExit(event.reason)) event.preventDefault();
+});
 let evalCount = 0;
 const TEST_VALUE_FLAGS = new Set(['--test-reporter', '--test-reporter-destination', '--test-concurrency', '--test-timeout', '--test-skip-pattern', '--test-shard']);
 
@@ -108,11 +112,14 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   let stdout = '';
   let stderr = '';
   let exitCode = null;
+  let exited = false;
   const out = (text) => {
+    if (exited) return;
     stdout += text;
     onChunk?.('stdout', text);
   };
   const err = (text) => {
+    if (exited) return;
     stderr += text;
     onChunk?.('stderr', text);
   };
@@ -142,16 +149,20 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   proc.exit = (code) => {
     if (exitCode === null) {
       exitCode = Number(code ?? proc.exitCode) || 0;
-      proc.emit('exit', exitCode);
-      finish();
-    }
+      try {
+        proc.emit('exit', exitCode);
+      } finally {
+        exited = true;
+        finish();
+      }
+    } else if (exited) return;
     throw new Error(`${EXIT_PREFIX} ${exitCode}`);
   };
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, ...argv];
   installStdin(proc, runtime.fsShim, stdin);
   const uncaught = (error) => {
-    if (error instanceof Error && error.message.startsWith(EXIT_PREFIX)) return;
+    if (isExit(error)) return;
     if (proc.listenerCount('uncaughtException') > 0) {
       proc.emit('uncaughtException', error, 'uncaughtException');
       return;
@@ -162,7 +173,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   };
   const rejected = (event) => {
     const reason = event.reason;
-    if (reason instanceof Error && reason.message.startsWith(EXIT_PREFIX)) {
+    if (isExit(reason)) {
       event.preventDefault();
       return;
     }
@@ -184,14 +195,14 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
             settling = false;
           }, (error) => {
             settling = false;
-            if (error instanceof Error && error.message.startsWith(EXIT_PREFIX)) return;
+            if (isExit(error)) return;
             err(`${formatError(error)}\n`);
             if (exitCode === null) exitCode = 1;
             finish();
           });
         }
       } catch (error) {
-        if (error instanceof Error && error.message.startsWith(EXIT_PREFIX)) return;
+        if (isExit(error)) return;
         err(`${formatError(error)}\n`);
         if (exitCode === null) exitCode = 1;
         finish();
@@ -211,7 +222,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
       try {
         proc.emit('exit', exitCode);
       } catch (error) {
-        if (!(error instanceof Error && error.message.startsWith(EXIT_PREFIX))) err(`${formatError(error)}\n`);
+        if (!isExit(error)) err(`${formatError(error)}\n`);
       }
     }
   } finally {

@@ -427,11 +427,14 @@ test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a fi
   assert.equal((await shell.run('mktemp nox')).exitCode, 1);
 });
 
-test('node exits with process.exitCode when a script ends on its own or calls process.exit(), and emits exit', async () => {
+test('node exits with process.exitCode when a script ends on its own or calls process.exit(), emits exit, and runs nothing after process.exit() that a catch could print', async () => {
   const shell = await createShell();
   assert.equal((await shell.run('node -e "process.exitCode = 3"; echo "rc=$?"')).output, 'rc=3\n');
   assert.equal((await shell.run(`node -e "process.on('exit', (code) => console.log('exit', code)); process.exitCode = 2"; echo "rc=$?"`)).output, 'exit 2\nrc=2\n');
   assert.equal((await shell.run('node -e "process.exitCode = 4; process.exit()"; echo "rc=$?"')).output, 'rc=4\n');
+  mkdirSync('/workspace/exit-caught', { recursive: true });
+  writeFileSync('/workspace/exit-caught/main.js', "process.on('exit', (code) => console.log('exit listener', code));\nasync function main() {\n  console.log('working');\n  process.exit(3);\n}\nmain().catch((error) => {\n  console.error('main failed:', error);\n  process.exit(1);\n});\ntry {\n  process.exit(0);\n} catch (error) {\n  console.log('caught', error.message);\n}\n");
+  assert.equal((await shell.run('cd /workspace/exit-caught && node main.js; echo "rc=$?"')).output, 'working\nexit listener 3\nrc=3\n');
 });
 
 test('require.main is the module node was asked to run, in that script and in what it requires', async () => {
