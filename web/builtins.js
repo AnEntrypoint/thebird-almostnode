@@ -11,8 +11,8 @@ export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs
 const RUNNERS = {
   git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
   sqlite3: ({ argv, cwd, stdin, signal }) => sqliteBuiltin(argv, { cwd, stdin, signal }),
-  python3: ({ argv, signal, stdin, cwd }) => pythonBuiltin(argv, signal, stdin, cwd),
-  python: ({ argv, signal, stdin, cwd }) => pythonBuiltin(argv, signal, stdin, cwd),
+  python3: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
+  python: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
   pip: ({ argv, signal }) => pipBuiltin(argv, signal),
   curl: ({ argv, cwd, signal }) => curlBuiltin('curl', argv, cwd, signal),
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
@@ -24,4 +24,4 @@ const RUNNERS = {
   nproc: () => nprocCommand(),
 };
 
-export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin });
+export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin, exec, env } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin, exec, env });

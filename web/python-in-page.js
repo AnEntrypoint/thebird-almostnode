@@ -16,6 +16,8 @@ export class UsageError extends Error {
 let python = null;
 const known = new Map();
 let synced = 0;
+const shells = new Map();
+let nextRun = 0;
 
 const parentOf = (path) => path.slice(0, path.lastIndexOf('/'));
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -26,7 +28,7 @@ function spawn(bundle) {
   if (python) return python;
   const worker = new Worker(new URL('./python-worker.js', import.meta.url), { type: 'module' });
   worker.onerror = (event) => stop(new Error(event.message || 'python worker failed'));
-  python = link(worker);
+  python = link(worker, { exec: runChild });
   python.load(bundle).catch(() => {});
   return python;
 }
@@ -106,15 +108,28 @@ function inbound(writes, drops) {
   }
 }
 
-async function runPython(payload, signal) {
+async function runChild({ run, line, cwd, stdin, env, writes, drops }) {
+  const shell = shells.get(run);
+  if (!shell) return { stdout: '', stderr: 'subprocess: this Python program has no shell to run commands in\n', exitCode: 127, put: [], drops: [] };
+  inbound(writes, drops);
+  const result = await shell.exec(line, { cwd, env: env ?? shell.env, stdin });
+  const changed = outbound();
+  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, put: changed.put, drops: changed.drops };
+}
+
+async function runPython(payload, signal, shell) {
   const { put, drops, keep } = outbound();
+  const run = ++nextRun;
+  if (shell?.exec) shells.set(run, shell);
   let reply;
   try {
-    reply = await request('run', { ...payload, put, drops, keep }, signal);
+    reply = await request('run', { ...payload, put, drops, keep, run }, signal);
   } catch (err) {
     known.clear();
     synced = 0;
     throw err;
+  } finally {
+    shells.delete(run);
   }
   inbound(reply.writes, reply.drops);
   return reply;
@@ -133,7 +148,7 @@ function exited({ stdout, stderr, status, error }) {
 
 const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file | -] [arg] ...\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
 
-export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE) {
+export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, shell = null) {
   const [first, ...rest] = argv;
   let source;
   let filename;
@@ -160,7 +175,7 @@ export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE) {
   } else {
     throw new UsageError(PYTHON_USAGE);
   }
-  return exited(await runPython({ source, filename, argv: args, stdin, cwd }, signal));
+  return exited(await runPython({ source, filename, argv: args, stdin, cwd }, signal, shell));
 }
 
 export async function pipBuiltin(argv, signal) {

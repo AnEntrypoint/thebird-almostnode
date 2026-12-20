@@ -34,7 +34,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0 });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
-      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children });
+      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children, exec: ctx.exec });
       if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {

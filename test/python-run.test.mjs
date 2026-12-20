@@ -50,3 +50,53 @@ test('a Python program run in the page exits with its SystemExit or os._exit sta
   assert.deepEqual(first, { status: 0, stdout: '__main__\n', stderr: '' });
   assert.deepEqual(second, { status: 0, stdout: 'False\n', stderr: '' });
 });
+
+const CHILD_HARNESS = `
+import json, sys, types, subprocess
+calls = []
+ffi = types.ModuleType('pyodide.ffi')
+ffi.can_run_sync = lambda: True
+ffi.run_sync = lambda value: value
+sys.modules['pyodide'] = types.ModuleType('pyodide')
+sys.modules['pyodide.ffi'] = ffi
+shell = types.ModuleType('_thebird_shell')
+def run(line, cwd, stdin, env):
+    calls.append([line, cwd, stdin, env])
+    if line.startswith('exit'):
+        return json.dumps({'stdout': '', 'stderr': 'bad\\n', 'exitCode': int(line.split()[1])})
+    return json.dumps({'stdout': 'out\\n', 'stderr': 'err\\n', 'exitCode': 0})
+shell.run = run
+sys.modules['_thebird_shell'] = shell
+results = {}
+results['capture'] = subprocess.run(['node', 'a b.js', "it's"], capture_output=True, text=True, cwd='/w', input='fed').__dict__
+results['bytes'] = repr(subprocess.check_output('echo x', shell=True))
+results['merged'] = subprocess.run('echo', shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+try:
+    subprocess.run('exit 3', shell=True, check=True)
+except subprocess.CalledProcessError as error:
+    results['check'] = error.returncode
+results['call'] = subprocess.call(['exit', '2'])
+import os
+results['system'] = os.system('exit 5')
+with os.popen('echo') as piped:
+    results['popen'] = piped.read()
+results['popen_status'] = os.popen('exit 1').close()
+results['calls'] = calls
+print(json.dumps(results, default=str))
+`;
+
+test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge', { skip: !python && 'python3 is not installed' }, () => {
+  const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\n${CHILD_HARNESS}`], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+  const results = JSON.parse(done.stdout.split('\n').filter(Boolean).at(-1));
+  assert.deepEqual(results.capture, { args: ['node', 'a b.js', "it's"], returncode: 0, stdout: 'out\n', stderr: 'err\n' });
+  assert.equal(results.bytes, "b'out\\n'");
+  assert.equal(results.merged, 'out\nerr\n');
+  assert.equal(results.check, 3);
+  assert.equal(results.call, 2);
+  assert.equal(results.system, 5 << 8);
+  assert.equal(results.popen, 'out\n');
+  assert.equal(results.popen_status, 1 << 8);
+  assert.deepEqual(results.calls[0], ["node 'a b.js' 'it'\"'\"'s'", '/w', 'fed', null]);
+  assert.equal(results.calls[1][0], 'echo x');
+});

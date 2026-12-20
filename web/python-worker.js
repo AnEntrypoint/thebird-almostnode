@@ -21,11 +21,79 @@ def _thebird_drain():
     paths = sorted(_thebird_touched)
     _thebird_touched.clear()
     return paths
-import builtins as _thebird_builtins, traceback as _thebird_traceback
+import builtins as _thebird_builtins, traceback as _thebird_traceback, io as _thebird_io, json as _thebird_json, shlex as _thebird_shlex, subprocess as _thebird_subprocess
 def _thebird_os_exit(status):
     raise SystemExit(status)
 os._exit = _thebird_os_exit
+_thebird_native_run = _thebird_subprocess.run
+def _thebird_command_line(args, shell):
+    if isinstance(args, (str, bytes, os.PathLike)):
+        args = os.fsdecode(args) if shell else [args]
+    if shell:
+        return args if isinstance(args, str) else ' '.join(os.fsdecode(arg) for arg in args)
+    return ' '.join(_thebird_shlex.quote(os.fsdecode(arg)) for arg in args)
+def _thebird_run_child(args, *, stdin=None, input=None, stdout=None, stderr=None, capture_output=False, shell=False, cwd=None, timeout=None, check=False, encoding=None, errors=None, text=None, universal_newlines=None, env=None, **unsupported):
+    from pyodide.ffi import can_run_sync, run_sync
+    if unsupported or not can_run_sync() or stdin not in (None, _thebird_subprocess.DEVNULL, _thebird_subprocess.PIPE):
+        return _thebird_native_run(args, stdin=stdin, input=input, stdout=stdout, stderr=stderr, capture_output=capture_output, shell=shell, cwd=cwd, timeout=timeout, check=check, encoding=encoding, errors=errors, text=text, universal_newlines=universal_newlines, env=env, **unsupported)
+    if capture_output:
+        stdout = stderr = _thebird_subprocess.PIPE
+    textual = bool(text or universal_newlines or encoding or errors)
+    if isinstance(input, bytes):
+        input = input.decode(encoding or 'utf-8', errors or 'strict')
+    import _thebird_shell
+    reply = _thebird_json.loads(run_sync(_thebird_shell.run(_thebird_command_line(args, shell), os.path.abspath(os.fsdecode(cwd)) if cwd is not None else os.getcwd(), input or '', None if env is None else _thebird_json.dumps({os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}))))
+    out, err = reply['stdout'], reply['stderr']
+    if stderr == _thebird_subprocess.STDOUT:
+        out, err = out + err, ''
+    def shown(data, target, stream):
+        if target == _thebird_subprocess.PIPE:
+            return data if textual else data.encode(encoding or 'utf-8', errors or 'strict')
+        if target is None:
+            stream.write(data)
+            stream.flush()
+        return None
+    result = _thebird_subprocess.CompletedProcess(args, reply['exitCode'], shown(out, stdout, sys.stdout), shown(err, None if stderr == _thebird_subprocess.STDOUT else stderr, sys.stderr))
+    if check:
+        result.check_returncode()
+    return result
+_thebird_subprocess.run = _thebird_run_child
+def _thebird_call(*args, **kwargs):
+    return _thebird_run_child(*args, **kwargs).returncode
+def _thebird_check_call(*args, **kwargs):
+    return _thebird_run_child(*args, check=True, **kwargs).returncode
+def _thebird_check_output(*args, **kwargs):
+    kwargs.setdefault('stdout', _thebird_subprocess.PIPE)
+    return _thebird_run_child(*args, check=True, **kwargs).stdout
+def _thebird_getstatusoutput(command):
+    done = _thebird_run_child(command, shell=True, stdout=_thebird_subprocess.PIPE, stderr=_thebird_subprocess.STDOUT, text=True)
+    return done.returncode, done.stdout[:-1] if done.stdout.endswith('\\n') else done.stdout
+def _thebird_system(command):
+    return _thebird_run_child(command, shell=True).returncode << 8
+_thebird_subprocess.call = _thebird_call
+_thebird_subprocess.check_call = _thebird_check_call
+_thebird_subprocess.check_output = _thebird_check_output
+_thebird_subprocess.getstatusoutput = _thebird_getstatusoutput
+_thebird_subprocess.getoutput = lambda command: _thebird_getstatusoutput(command)[1]
+os.system = _thebird_system
+class _thebird_popen_file(_thebird_io.StringIO):
+    def __init__(self, text, status):
+        super().__init__(text)
+        self._thebird_status = status
+    def close(self):
+        super().close()
+        return None if self._thebird_status == 0 else self._thebird_status << 8
+    def __exit__(self, *details):
+        self.close()
+_thebird_native_popen = os.popen
+def _thebird_os_popen(command, mode='r', buffering=-1):
+    if mode not in ('r', 'rt'):
+        return _thebird_native_popen(command, mode, buffering)
+    done = _thebird_run_child(command, shell=True, stdout=_thebird_subprocess.PIPE, text=True)
+    return _thebird_popen_file(done.stdout, done.returncode)
+os.popen = _thebird_os_popen
 def _thebird_run(source, filename, argv, path0):
+    outer = sys.argv, sys.path[0]
     sys.argv = list(argv)
     sys.path[0] = path0
     before = set(sys.modules)
@@ -49,6 +117,7 @@ def _thebird_run(source, filename, argv, path0):
     finally:
         sys.stdout.flush()
         sys.stderr.flush()
+        sys.argv, sys.path[0] = outer
         for name in set(sys.modules) - before:
             if (getattr(sys.modules[name], '__file__', None) or '').startswith('/workspace/'):
                 del sys.modules[name]
@@ -57,6 +126,8 @@ def _thebird_run(source, filename, argv, path0):
 
 let runtime = null;
 let captured = null;
+let parent = null;
+let active = null;
 let mirror = new Map();
 let micropipLoaded = null;
 let bundle = null;
@@ -103,6 +174,7 @@ const pythonRuntime = () => {
     });
     py.setStdout({ write: (bytes) => streamTo('stdout', bytes) });
     py.setStderr({ write: (bytes) => streamTo('stderr', bytes) });
+    py.registerJsModule('_thebird_shell', { run: (line, cwd, input, env) => runChild(py, line, cwd, input, env) });
     py.runPython(JOURNAL);
     return py;
   })().catch((err) => {
@@ -164,6 +236,13 @@ function collect(py, touched) {
   return { writes, drops };
 }
 
+async function runChild(py, line, cwd, input, env) {
+  const { writes, drops } = collect(py, drainJournal(py));
+  const reply = await parent.call('exec', [{ run: active, line, cwd, stdin: input, env: env === null || env === undefined ? null : JSON.parse(env), writes, drops }]);
+  reconcile(py, reply.put, reply.drops, null);
+  return JSON.stringify({ stdout: reply.stdout, stderr: reply.stderr, exitCode: reply.exitCode });
+}
+
 function streamTo(name, bytes) {
   if (captured) captured[name] += captured.decoders[name].decode(bytes, { stream: true });
   return bytes.length;
@@ -171,6 +250,7 @@ function streamTo(name, bytes) {
 
 async function capture(body) {
   const streams = { stdout: '', stderr: '', decoders: { stdout: new TextDecoder(), stderr: new TextDecoder() } };
+  const outer = captured;
   captured = streams;
   let failure = null;
   let status = 0;
@@ -179,7 +259,7 @@ async function capture(body) {
   } catch (err) {
     failure = err;
   } finally {
-    captured = null;
+    captured = outer;
   }
   return {
     stdout: streams.stdout + streams.decoders.stdout.decode(),
@@ -243,8 +323,9 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE }) {
+  async run({ put, drops, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE, run = null }) {
     const py = await pythonRuntime();
+    const outer = { active, cwd: py.FS.cwd() };
     py.FS.mkdirTree(WORKSPACE);
     py.FS.chdir(WORKSPACE);
     reconcile(py, put, drops, keep);
@@ -257,13 +338,16 @@ const handlers = {
       await py.loadPackagesFromImports(source, { messageCallback: () => {}, errorCallback: (text) => captured && (captured.stderr += `${text}\n`) });
       const runner = py.globals.get('_thebird_run');
       const args = py.toPy(argv);
+      active = run;
       try {
-        return runner(source, filename, args, filename.startsWith('<') ? '' : parentOf(filename));
+        return await runner.callPromising(source, filename, args, filename.startsWith('<') ? '' : parentOf(filename));
       } finally {
+        active = outer.active;
         args.destroy();
         runner.destroy();
       }
     });
+    py.FS.chdir(outer.cwd);
     return { ...result, ...collect(py, drainJournal(py)) };
   },
   async install({ names }) {
@@ -276,4 +360,4 @@ const handlers = {
   },
 };
 
-link(self, handlers);
+parent = link(self, handlers);
