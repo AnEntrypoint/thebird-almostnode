@@ -581,7 +581,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         consoleWrapper,
         { url: importMetaUrl, dirname, filename: resolvedPath },
         dynamicImport
-      );
+      ).call(module.exports);
       module.loaded = true;
     } catch (error) {
       delete moduleCache[resolvedPath];
@@ -947,7 +947,7 @@ class Runtime {
         consoleWrapper,
         { url: importMetaUrl, dirname, filename },
         dynamicImport
-      );
+      ).call(module.exports);
       module.loaded = true;
     } catch (error) {
       delete this.moduleCache[filename];
@@ -1039,15 +1039,19 @@ while (true) {
     };
   }
 }
+const MODULE_HEADER = "(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {var exports = $exports; var require = $require; var module = $module; var __filename = $filename; var __dirname = $dirname; var process = $process; var console = $console; var import_meta = $importMeta; var __dynamicImport = $dynamicImport; var global = globalThis; globalThis.process = $process; global.process = $process; return function () {";
 function wrapModuleCode(code, filename) {
-  return `(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {var exports = $exports; var require = $require; var module = $module; var __filename = $filename; var __dirname = $dirname; var process = $process; var console = $console; var import_meta = $importMeta; var __dynamicImport = $dynamicImport; var global = globalThis; globalThis.process = $process; global.process = $process; return (function() {${code}
-}).call($exports);
+  return `${MODULE_HEADER}${code}
+};
 })
 //# sourceURL=${filename}`;
+}
+function moduleStack(stack) {
+  return String(stack).replace(/^(\s+at (?:.*? \()?\/[^:()]*:1:)(\d+)(\)?)$/gm, (line, head, column, close) => Number(column) > MODULE_HEADER.length ? `${head}${Number(column) - MODULE_HEADER.length}${close}` : line);
 }
 function execute(code2, vfs2, options2) {
   const runtime = new Runtime(vfs2, options2);
   return runtime.execute(code2);
 }
 
-export { Runtime, builtinModules };
+export { Runtime, builtinModules, moduleStack };

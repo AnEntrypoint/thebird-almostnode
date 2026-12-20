@@ -236,10 +236,26 @@ test('kill %N stops a background job started with & and an unknown job is a clea
 
 test('node -e gives its arguments to process.argv after the node path, as node does, and a script keeps its own path first', async () => {
   const shell = await createShell();
-  assert.equal((await shell.run('node -e "console.log(JSON.stringify(process.argv))" foo bar')).output, '["node","foo","bar"]\n');
+  assert.equal((await shell.run('node -e "console.log(JSON.stringify(process.argv))" foo bar')).output, '["/usr/bin/node","foo","bar"]\n');
+  assert.equal((await shell.run('node -p "[process.argv0, process.execPath].join()"; command -v node')).output, 'node,/usr/bin/node\n/usr/bin/node\n');
   assert.equal((await shell.run('node -p "process.argv.slice(1).join()" x y')).output, 'x,y\n');
   await shell.run("printf 'console.log(JSON.stringify(process.argv.slice(1)))\\n' > /workspace/argv.js");
   assert.equal((await shell.run('node /workspace/argv.js a b')).output, '["/workspace/argv.js","a","b"]\n');
+});
+
+test('an uncaught error names the throw\'s own line and column on the first line too, and no frame of the module wrapper follows the script\'s frames', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'function boom() { throw new Error(\"first line\"); }\\nboom();\\n' > /workspace/first-line.js");
+  const result = await shell.run('node /workspace/first-line.js');
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /^Error: first line\n    at boom \(\/workspace\/first-line\.js:1:25\)\n    at Object\.eval \(\/workspace\/first-line\.js:2:1\)\n/);
+  assert.equal(result.output.match(/first-line\.js/g).length, 2);
+});
+
+test('uname -m and -a name the same architecture as node\'s process.arch', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('uname -m; uname -a; node -p "process.arch + \' \' + require(\'os\').arch()"')).output, 'x86_64\nLinux localhost in-page thebird x86_64 GNU/Linux\nx64 x64\n');
+  assert.equal((await shell.run('uname -p -i')).output, 'unknown unknown\n');
 });
 
 test('an uncaught error in a script prints stack frames with the script path and the line of the throw', async () => {
@@ -354,7 +370,7 @@ test('git init creates the repository in the directory it is given, quietly with
 test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a file or a directory that is really there', async () => {
   const shell = await createShell();
   assert.equal((await shell.run('uname')).output, 'Linux\n');
-  assert.match((await shell.run('uname -a')).output, /^Linux localhost .* wasm32 GNU\/Linux\n$/);
+  assert.match((await shell.run('uname -a')).output, /^Linux localhost .* x86_64 GNU\/Linux\n$/);
   assert.equal((await shell.run('id -un')).output, (await shell.run('whoami')).output);
   assert.match((await shell.run('id')).output, /^uid=1000\(user\) gid=1000\(user\)/);
   assert.match((await shell.run('nproc')).output, /^\d+\n$/);

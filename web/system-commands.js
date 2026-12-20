@@ -3,7 +3,7 @@ import { posix } from 'gm-lib';
 
 const USER = 'user';
 const IDS = { uid: 1000, gid: 1000 };
-const UNAME = { s: 'Linux', n: 'localhost', r: 'in-page', v: 'thebird', m: 'wasm32', o: 'GNU/Linux' };
+const UNAME = { s: 'Linux', n: 'localhost', r: 'in-page', v: 'thebird', m: 'x86_64', p: 'unknown', i: 'unknown', o: 'GNU/Linux' };
 const UNAME_ORDER = ['s', 'n', 'r', 'v', 'm'];
 const SUFFIX = 'abcdefghijklmnopqrstuvwxyz0123456789';
 

@@ -1,4 +1,4 @@
-import { Runtime } from './engine/index.js';
+import { Runtime, moduleStack } from './engine/index.js';
 import { extendFsShim } from './node-fs.js';
 import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';
@@ -6,6 +6,7 @@ import { installBuiltins, patchProcess } from './node-builtins.js';
 import { format } from './engine/shims/util.js';
 
 export const NODE_VERSION = 'v20.0.0';
+const NODE_PATH = '/usr/bin/node';
 const GRACE_MS = 30;
 const EXIT_PREFIX = 'Process exited with code';
 let evalCount = 0;
@@ -14,7 +15,7 @@ const tick = (ms) => new Promise((resolve) => nativeSetTimeout(resolve, ms));
 
 const formatError = (error) => {
   if (!error || typeof error !== 'object' || !error.stack) return String(error);
-  const lines = String(error.stack).split('\n').filter((line) => !/https?:\/\/[^\s)]*\/web\//.test(line));
+  const lines = moduleStack(error.stack).split('\n').filter((line) => !/https?:\/\/[^\s)]*\/web\//.test(line));
   return lines.join('\n');
 };
 
@@ -135,7 +136,8 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     }
     throw new Error(`${EXIT_PREFIX} ${exitCode}`);
   };
-  proc.argv = ['node', ...argv];
+  proc.execPath = NODE_PATH;
+  proc.argv = [NODE_PATH, ...argv];
   installStdin(proc, runtime.fsShim, stdin);
   const rejected = (event) => {
     const reason = event.reason;
