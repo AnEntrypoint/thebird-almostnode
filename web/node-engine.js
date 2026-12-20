@@ -115,6 +115,8 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       executionLimits: LIMITS,
     });
     wrapCommands(bash, [catViews, lsModes, versionProbe(), abortGate(run)]);
+    const exec = bash.exec.bind(bash);
+    bash.exec = (script, options) => exec(script, { rawScript: true, ...options });
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
     bash.registerTransformPlugin(scriptPaths);
     return bash;

@@ -738,3 +738,10 @@ test('an error thrown in a node timer or fs callback ends the program with exit 
   assert.equal(await run('node handled.js; echo rc=$?'), 'handled late\nstill running\nrc=0\n');
   assert.equal(await run('node exits.js; echo rc=$?'), 'rc=3\n');
 });
+
+test('a quoted string that spans lines keeps the leading whitespace of each line', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('printf "%s|" "\nfor x in y:\n    print(x)\n"')).output, '\nfor x in y:\n    print(x)\n|');
+  assert.equal((await shell.run("echo 'a\n  b'; node -e \"\n  console.log(1)\n\"")).output, 'a\n  b\n1\n');
+  assert.equal((await shell.run('  if true; then\n    echo in\n  fi\ncat <<-EOF\n\tx\n\tEOF')).output, 'in\nx\n');
+});
