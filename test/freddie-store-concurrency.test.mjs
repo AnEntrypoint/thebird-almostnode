@@ -50,10 +50,10 @@ test('claiming the Freddie store a second time fails with a message that names t
       resolve(work());
     }),
   };
-  await claimFreddieStore('thebird-freddie', locks, 'default');
-  await assert.rejects(claimFreddieStore('thebird-freddie', locks, 'default'), /already open in another tab on the sandbox "default".*Close that tab and this one connects on its next retry.*\?sandbox=second/);
-  await claimFreddieStore('thebird-freddie--work', locks, 'work');
-  await assert.rejects(claimFreddieStore('thebird-freddie--work', locks, 'work'), /on the sandbox "work".*\?sandbox=work-2/);
+  await claimFreddieStore('thebird-freddie', { locks, sandbox: 'default' });
+  await assert.rejects(claimFreddieStore('thebird-freddie', { locks, sandbox: 'default' }), /already open in another tab on the sandbox "default".*Close that tab and this one connects on its next retry.*\?sandbox=second/);
+  await claimFreddieStore('thebird-freddie--work', { locks, sandbox: 'work' });
+  await assert.rejects(claimFreddieStore('thebird-freddie--work', { locks, sandbox: 'work' }), /on the sandbox "work".*\?sandbox=work-2/);
 });
 
 test('a browser that refuses file storage still gets a working store that lives only for the page, with a warning', async () => {

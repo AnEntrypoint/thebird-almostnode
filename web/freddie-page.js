@@ -1,22 +1,59 @@
 import { thebirdGmTools } from './gm-host-tools.js';
-import { openFreddieStore } from './freddie/store.js';
+import { openFreddieStore, USE_HERE } from './freddie/store.js';
+import { sandboxId } from './shims/sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
 
 const HOST_URL = new URL('./vendor/freddie/host.js', import.meta.url).href;
 const TUNNEL = 'freddie-tunnel';
 const INTERNAL_BASE = 'http://freddie.internal';
 
+const RELEASE_WAIT_MS = 5000;
+
 const started = new Map();
+const watchers = new Set();
 
 const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0));
 
-export const startPageFreddie = (gmHost, { ui = false } = {}) => {
-  if (!started.has(ui)) {
-    const booting = Promise.all([import(HOST_URL), ui ? openFreddieStore() : undefined]).then(([{ start }, store]) => start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store }));
-    booting.catch(() => started.delete(ui));
-    started.set(ui, booting);
-  }
-  return started.get(ui);
+const announce = (state, detail) => {
+  for (const watcher of watchers) watcher(state, detail);
+};
+
+export const watchFreddieOwner = (watcher) => {
+  watchers.add(watcher);
+  return () => watchers.delete(watcher);
+};
+
+const handOver = async (ui, booting, store, freddie) => {
+  if (started.get(ui) !== booting) return;
+  started.delete(ui);
+  await Promise.race([Promise.resolve().then(() => freddie.dispose()).catch(() => {}), new Promise((done) => setTimeout(done, RELEASE_WAIT_MS))]);
+  await store.close();
+  store.lease.release();
+  announce('moved');
+};
+
+const boot = (gmHost, ui, takeover) => {
+  const opening = ui ? openFreddieStore(undefined, { takeover }) : Promise.resolve();
+  const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
+    const freddie = await start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
+    if (store) store.lease.onTakeover = () => handOver(ui, booting, store, freddie);
+    return freddie;
+  });
+  started.set(ui, booting);
+  booting.then(() => ui && announce('here'), (error) => {
+    if (started.get(ui) === booting) started.delete(ui);
+    opening.then((store) => store?.close().then(() => store.lease.release()), () => {});
+    if (ui) announce(error?.name === 'FreddieBusyError' ? 'busy' : 'failed', error);
+  });
+  return booting;
+};
+
+export const startPageFreddie = (gmHost, { ui = false, takeover = false } = {}) => {
+  const running = started.get(ui);
+  if (!running) return boot(gmHost, ui, takeover && ui);
+  if (!takeover) return running;
+  const again = () => started.get(ui) ?? boot(gmHost, ui, true);
+  return running.then(() => (started.get(ui) === running ? running : again()), again);
 };
 
 export const listenFreddieTunnel = ({ target = globalThis, start }) => {
@@ -56,18 +93,58 @@ export const listenFreddieTunnel = ({ target = globalThis, start }) => {
       live.get(message.id)?.abort();
       return;
     }
+    if (message.kind === 'takeover') {
+      start({ takeover: true }).catch(() => {});
+      return;
+    }
     if (message.kind !== 'request') return;
     const origin = event.origin === 'null' ? '*' : event.origin;
     serve(message, (body, transfer) => event.source.postMessage({ ns: TUNNEL, id: message.id, ...body }, origin, transfer ?? []));
   });
 };
 
+const OWNER_TEXT = {
+  busy: (sandbox, error) => (error?.stuck ? error.message : `Freddie is open in another tab on the sandbox "${sandbox}".`),
+  moved: (sandbox) => `Freddie moved to another tab on the sandbox "${sandbox}"; this tab no longer keeps its sessions.`,
+  asking: () => 'Asking the other tab to finish its writes and let Freddie go...',
+};
+
+export const freddieOwnerBar = (doc, takeover) => {
+  let bar;
+  const show = (state, detail) => {
+    if (!OWNER_TEXT[state]) {
+      bar?.remove();
+      bar = undefined;
+      return;
+    }
+    if (!bar) {
+      bar = doc.createElement('div');
+      bar.id = 'freddie-owner';
+      bar.setAttribute('role', 'alert');
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.textContent = USE_HERE;
+      button.addEventListener('click', () => {
+        show('asking');
+        takeover().catch(() => {});
+      });
+      bar.append(doc.createElement('span'), button);
+      doc.body.append(bar);
+    }
+    bar.firstChild.textContent = OWNER_TEXT[state](sandboxId(), detail);
+    bar.lastChild.disabled = state === 'asking';
+  };
+  return show;
+};
+
 export const createFreddieBridge = (gmHost) => {
-  const start = () => startPageFreddie(gmHost, { ui: true });
+  const start = (options) => startPageFreddie(gmHost, { ...options, ui: true });
+  const takeover = () => start({ takeover: true });
+  if (globalThis.document) watchFreddieOwner(freddieOwnerBar(globalThis.document, takeover));
   if (globalThis.parent && globalThis.parent !== globalThis) {
     listenFreddieTunnel({ start });
     globalThis.parent.postMessage({ ns: TUNNEL, kind: 'ready' }, '*');
     idle(() => start().catch(() => {}));
   }
-  return { start: () => startPageFreddie(gmHost), startUi: start };
+  return { start: () => startPageFreddie(gmHost), startUi: () => start(), takeover };
 };
