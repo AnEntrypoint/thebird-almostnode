@@ -986,6 +986,15 @@ class Runtime {
     return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2, true);
   }
 
+  check(filename2) {
+    const source = this.vfs.readFileSync(filename2, "utf8");
+    const code = source.replace(/^#![^\n]*/, "");
+    try {
+      compileModule(filename2.endsWith(".cjs") ? code : transformEsmToCjs(code, filename2), filename2);
+    } catch (error) {
+      throw locatedSyntaxError(error, source, filename2);
+    }
+  }
 
   runFileSync = this.runFile;
 

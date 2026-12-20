@@ -30,10 +30,11 @@ const formatError = (error) => {
 const printExpression = (code) => `const __value = eval(${JSON.stringify(code)}); if (__value !== undefined) console.log(typeof __value === 'string' ? __value : require('util').inspect(__value));`;
 
 export const parseNodeArgs = (argv) => {
-  const flags = { eval: null, print: false, version: false, script: null, rest: [], test: false, testFiles: [], testPatterns: [] };
+  const flags = { eval: null, print: false, version: false, check: false, script: null, rest: [], test: false, testFiles: [], testPatterns: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '-v' || arg === '--version') flags.version = true;
+    else if ((arg === '-c' || arg === '--check') && flags.script === null) flags.check = true;
     else if (arg === '--test') flags.test = true;
     else if (arg.startsWith('--test-name-pattern')) flags.testPatterns.push(arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[++i]);
     else if (TEST_VALUE_FLAGS.has(arg)) i += 1;
@@ -241,6 +242,15 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   return { stdout, stderr, exitCode: exitCode ?? 0 };
 };
 
+const checkSyntax = (vfs, path, cwd) => {
+  try {
+    new Runtime(vfs, { cwd }).check(path);
+    return { stdout: '', stderr: '', exitCode: 0 };
+  } catch (error) {
+    return { stdout: '', stderr: `${formatError(error)}\n`, exitCode: 1 };
+  }
+};
+
 export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec }) => {
   const flags = parseNodeArgs(argv);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
@@ -257,6 +267,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
   if (flags.script !== null) {
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
+    if (flags.check) return checkSyntax(vfs, path, cwd);
     return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec });
   }
   if (stdin) {
