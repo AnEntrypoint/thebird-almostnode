@@ -124,7 +124,7 @@ export class WorkspaceFS extends VirtualFS {
 
   readFile(path, options, done) {
     const next = typeof options === 'function' ? options : done;
-    const encoding = typeof options === 'object' && options ? options.encoding : undefined;
+    const encoding = typeof options === 'string' ? options : typeof options === 'object' && options ? options.encoding : undefined;
     callback(() => this.readFileSync(path, encoding), next);
   }
 

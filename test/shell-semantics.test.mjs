@@ -754,3 +754,11 @@ test('ls with several file operands lists them as one block, without a blank lin
   assert.match((await shell.run('cd /workspace/lsfiles && ls -l a b')).output, /^-rw-r--r-- [^\n]* a\n-rw-r--r-- [^\n]* b\n$/);
   assert.equal((await shell.run('cd /workspace/lsfiles && ls a d')).output, 'a\n\nd:\n');
 });
+
+test('fs.readFile in a node program takes its encoding as a string and gives a Buffer without one', async () => {
+  mkdirSync('/workspace/readfile', { recursive: true });
+  writeFileSync('/workspace/readfile/a.txt', 'hi\n');
+  writeFileSync('/workspace/readfile/read.js', "const fs = require('fs');\nfs.readFile('a.txt', 'utf8', (error, text) => {\n  fs.readFile('a.txt', (error2, bytes) => {\n    fs.readFile('a.txt', 'base64', (error3, encoded) => console.log(JSON.stringify([typeof text, text, bytes.toString(), Buffer.isBuffer(bytes), encoded])));\n  });\n});\n");
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/readfile && node read.js')).output, '["string","hi\\n","hi\\n",true,"aGkK"]\n');
+});

@@ -34,6 +34,7 @@ class Dirent {
   }
 }
 function createBuffer(data) {
+  if (globalThis.Buffer?.from && data instanceof Uint8Array) return globalThis.Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   const buffer = data;
   Object.defineProperty(buffer, "toString", {
     value: function(encoding) {
@@ -530,7 +531,9 @@ function createFsShim(vfs, getCwd) {
     },
     readFile(pathLike, optionsOrCallback, callback) {
       const path = resolvePath(pathLike);
-      vfs.readFile(path, optionsOrCallback, callback);
+      const done = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
+      const encoding = typeof optionsOrCallback === "string" ? optionsOrCallback : typeof optionsOrCallback === "object" && optionsOrCallback ? optionsOrCallback.encoding : void 0;
+      vfs.readFile(path, encoding ? { encoding } : {}, (error, data) => done?.(error, error ? void 0 : typeof data === "string" ? data : createBuffer(data)));
     },
     stat(pathLike, callback) {
       vfs.stat(resolvePath(pathLike), callback);
