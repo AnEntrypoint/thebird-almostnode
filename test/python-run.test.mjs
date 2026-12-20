@@ -119,6 +119,12 @@ test('a Python program run from the shell sees the shell\'s variables in os.envi
   assert.deepEqual(after, { status: 0, stdout: 'None\n', stderr: '' });
 });
 
+test('the journal records the directories a Python program makes and removes, so the shell gets them too', { skip: !python && 'python3 is not installed' }, () => {
+  const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\nimport json, os, tempfile\nroot = tempfile.mkdtemp()\n_thebird_drain()\nos.makedirs(os.path.join(root, 'a', 'b'))\nos.rmdir(os.path.join(root, 'a', 'b'))\nprint(json.dumps([path[len(root):] for path in _thebird_drain()]))`], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+  assert.deepEqual(JSON.parse(done.stdout), ['/a', '/a/b']);
+});
+
 test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge, and sys.executable is the shell\'s python3', { skip: !python && 'python3 is not installed' }, () => {
   const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\n${CHILD_HARNESS}`], { encoding: 'utf8' });
   assert.equal(done.status, 0, done.stderr);

@@ -13,7 +13,7 @@ def _thebird_journal(event, args):
         writes = (isinstance(args[1], str) and any(c in args[1] for c in 'wax+')) or (isinstance(args[2], int) and args[2] & _thebird_write)
         if writes:
             _thebird_touched.add(os.path.abspath(args[0]))
-    elif event in ('os.remove', 'os.rmdir', 'os.rename', 'os.replace', 'sqlite3.connect') and isinstance(args[0], str):
+    elif event in ('os.mkdir', 'os.remove', 'os.rmdir', 'os.rename', 'os.replace', 'sqlite3.connect') and isinstance(args[0], str):
         _thebird_touched.add(os.path.abspath(args[0]))
         if len(args) > 1 and isinstance(args[1], str):
             _thebird_touched.add(os.path.abspath(args[1]))
@@ -215,6 +215,16 @@ const isFile = (py, path) => {
   }
 };
 
+const isDir = (py, path) => {
+  try {
+    return py.FS.isDir(py.FS.stat(path).mode);
+  } catch {
+    return false;
+  }
+};
+
+const folders = new Set();
+
 function drainJournal(py) {
   const drained = py.globals.get('_thebird_drain')();
   const paths = drained.toJs();
@@ -222,15 +232,21 @@ function drainJournal(py) {
   return paths;
 }
 
-function reconcile(py, put, drops, keep) {
+function reconcile(py, put, drops, keep, dirs = []) {
+  for (const path of dirs) {
+    py.FS.mkdirTree(path);
+    folders.add(path);
+  }
   for (const [path, bytes] of put) {
     py.FS.mkdirTree(parentOf(path));
     py.FS.writeFile(path, bytes);
     mirror.set(path, { bytes });
   }
-  for (const path of drops) {
+  for (const path of [...drops].sort().reverse()) {
     if (isFile(py, path)) py.FS.unlink(path);
+    else if (isDir(py, path) && py.FS.readdir(path).length === 2) py.FS.rmdir(path);
     mirror.delete(path);
+    folders.delete(path);
   }
   if (!keep) return;
   const wanted = new Set(keep);
@@ -244,25 +260,32 @@ function reconcile(py, put, drops, keep) {
 function collect(py, touched) {
   const writes = [];
   const drops = [];
+  const dirs = [];
   for (const path of touched) {
     if (!SHARED.test(path) || SKIPPED.test(path)) continue;
     const known = mirror.get(path);
+    if (isDir(py, path)) {
+      if (!folders.has(path)) dirs.push(path);
+      folders.add(path);
+      continue;
+    }
     if (!isFile(py, path)) {
-      if (known) drops.push(path);
+      if (known || folders.has(path)) drops.push(path);
       mirror.delete(path);
+      folders.delete(path);
       continue;
     }
     const bytes = py.FS.readFile(path);
     if (!known || !sameBytes(known.bytes, bytes)) writes.push([path, bytes]);
     mirror.set(path, { bytes });
   }
-  return { writes, drops };
+  return { writes, drops, dirs };
 }
 
 async function runChild(py, line, cwd, input, env) {
-  const { writes, drops } = collect(py, drainJournal(py));
-  const reply = await parent.call('exec', [{ run: active, line, cwd, stdin: input, env: env === null || env === undefined ? null : JSON.parse(env), writes, drops }]);
-  reconcile(py, reply.put, reply.drops, null);
+  const { writes, drops, dirs } = collect(py, drainJournal(py));
+  const reply = await parent.call('exec', [{ run: active, line, cwd, stdin: input, env: env === null || env === undefined ? null : JSON.parse(env), writes, drops, dirs }]);
+  reconcile(py, reply.put, reply.drops, null, reply.dirs);
   return JSON.stringify({ stdout: reply.stdout, stderr: reply.stderr, exitCode: reply.exitCode });
 }
 
@@ -346,12 +369,12 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE, env = null, run = null }) {
+  async run({ put, drops, dirs, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE, env = null, run = null }) {
     const py = await pythonRuntime();
     const outer = { active, cwd: py.FS.cwd() };
     py.FS.mkdirTree(WORKSPACE);
     py.FS.chdir(WORKSPACE);
-    reconcile(py, put, drops, keep);
+    reconcile(py, put, drops, keep, dirs);
     const home = SHARED.test(cwd) ? cwd : WORKSPACE;
     py.FS.mkdirTree(home);
     py.FS.chdir(home);

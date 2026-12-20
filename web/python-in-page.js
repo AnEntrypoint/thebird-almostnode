@@ -15,6 +15,7 @@ export class UsageError extends Error {
 
 let python = null;
 const known = new Map();
+const knownDirs = new Set();
 let synced = 0;
 const shells = new Map();
 let nextRun = 0;
@@ -24,6 +25,7 @@ const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte =
 const SHARED = /^\/(workspace|tmp)\//;
 const shared = (path) => SHARED.test(path) && !SKIPPED.test(path);
 const isFile = (path) => fs.lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
+const isDir = (path) => fs.lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 
 function spawn(bundle) {
   if (python) return python;
@@ -47,6 +49,7 @@ function stop(reason) {
   python?.close(reason);
   python = null;
   known.clear();
+  knownDirs.clear();
   synced = 0;
 }
 
@@ -79,60 +82,75 @@ async function send(op, payload, signal) {
 
 function outbound() {
   const full = synced === 0;
-  const candidates = (full ? fs.listFiles() : fs.changedSince(synced)).filter(shared);
+  const candidates = (full ? [...fs.listDirs(), ...fs.listFiles()] : fs.changedSince(synced)).filter(shared);
   const put = [];
   const drops = [];
+  const dirs = [];
   for (const path of candidates) {
     if (isFile(path)) {
       const bytes = fs.readFileSync(path);
       if (!known.has(path) || !sameBytes(known.get(path), bytes)) put.push([path, bytes]);
       known.set(path, bytes);
-    } else if (known.delete(path)) {
+    } else if (isDir(path)) {
+      if (!knownDirs.has(path)) dirs.push(path);
+      knownDirs.add(path);
+    } else if (known.delete(path) || knownDirs.delete(path)) {
       drops.push(path);
     }
   }
   synced = fs.currentRevision();
-  return { put, drops, keep: full ? candidates : null };
+  return { put, drops, dirs, keep: full ? candidates.filter((path) => known.has(path)) : null };
 }
 
-function inbound(writes, drops) {
+function inbound(writes, drops, dirs = []) {
+  for (const path of dirs) {
+    if (SKIPPED.test(path)) continue;
+    fs.mkdirSync(path, { recursive: true });
+    knownDirs.add(path);
+  }
   for (const [path, bytes] of writes) {
     if (SKIPPED.test(path)) continue;
     fs.mkdirSync(parentOf(path), { recursive: true });
     fs.writeFileSync(path, bytes);
     known.set(path, bytes);
   }
-  for (const path of drops) {
+  for (const path of [...drops].sort().reverse()) {
     if (SKIPPED.test(path)) continue;
-    fs.rmSync(path, { force: true });
-    known.delete(path);
+    if (isDir(path)) {
+      if (fs.readdirSync(path).length === 0) fs.rmdirSync(path);
+      knownDirs.delete(path);
+    } else {
+      fs.rmSync(path, { force: true });
+      known.delete(path);
+    }
   }
 }
 
-async function runChild({ run, line, cwd, stdin, env, writes, drops }) {
+async function runChild({ run, line, cwd, stdin, env, writes, drops, dirs }) {
   const shell = shells.get(run);
-  if (!shell) return { stdout: '', stderr: 'subprocess: this Python program has no shell to run commands in\n', exitCode: 127, put: [], drops: [] };
-  inbound(writes, drops);
+  if (!shell) return { stdout: '', stderr: 'subprocess: this Python program has no shell to run commands in\n', exitCode: 127, put: [], drops: [], dirs: [] };
+  inbound(writes, drops, dirs);
   const result = await shell.exec(line, { cwd, env: env ?? shell.env, stdin });
   const changed = outbound();
-  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, put: changed.put, drops: changed.drops };
+  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode, put: changed.put, drops: changed.drops, dirs: changed.dirs };
 }
 
 async function runPython(payload, signal, shell) {
-  const { put, drops, keep } = outbound();
+  const { put, drops, dirs, keep } = outbound();
   const run = ++nextRun;
   if (shell?.exec) shells.set(run, shell);
   let reply;
   try {
-    reply = await request('run', { ...payload, put, drops, keep, run }, signal);
+    reply = await request('run', { ...payload, put, drops, dirs, keep, run }, signal);
   } catch (err) {
     known.clear();
+    knownDirs.clear();
     synced = 0;
     throw err;
   } finally {
     shells.delete(run);
   }
-  inbound(reply.writes, reply.drops);
+  inbound(reply.writes, reply.drops, reply.dirs);
   return reply;
 }
 

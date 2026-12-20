@@ -65,6 +65,10 @@ export function listFiles() {
   return [...files.keys()];
 }
 
+export function listDirs() {
+  return [...dirs];
+}
+
 function markTree(path, op) {
   for (const file of files.keys()) if (file === path || file.startsWith(path + '/')) mark(file, op);
   for (const dir of dirs) if (dir === path || dir.startsWith(path + '/')) mark(dir, op);
