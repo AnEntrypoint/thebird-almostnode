@@ -60,6 +60,9 @@ test('Use Freddie here moves the running UI host between two tabs on one sandbox
   const seen = { a: [], b: [] };
   tabA.watchFreddieOwner((state) => seen.a.push(state));
   tabB.watchFreddieOwner((state) => seen.b.push(state));
+  const told = { a: [], b: [] };
+  tabA.postFreddieOwner({ postMessage: (message, origin) => told.a.push([message, origin]) });
+  tabB.postFreddieOwner({ postMessage: (message, origin) => told.b.push([message, origin]) });
   try {
     const a = await tabA.startPageFreddie(gmHost, { ui: true });
     const workspace = await call(a, 'workspace.create', { path: '/workspace' });
@@ -76,13 +79,19 @@ test('Use Freddie here moves the running UI host between two tabs on one sandbox
     await mux.cancel();
     await assert.rejects(tabB.startPageFreddie(gmHost, { ui: true }), { name: 'FreddieBusyError' });
     const b = await tabB.startPageFreddie(gmHost, { ui: true, takeover: true });
-    assert.deepEqual(seen, { a: ['here', 'moved'], b: ['busy', 'here'] });
+    assert.deepEqual(seen, { a: ['here', 'moved'], b: ['busy', 'asking', 'here'] });
     const listed = await call(b, 'session.list', {});
     assert.ok(JSON.stringify(listed).includes(created.value.sessionId), JSON.stringify(listed));
     await assert.rejects(tabA.startPageFreddie(gmHost, { ui: true }), { name: 'FreddieBusyError', reason: 'moved', message: /moved to another tab on the sandbox "default".*to take it back/ });
     const back = await tabA.startPageFreddie(gmHost, { ui: true, takeover: true });
     assert.notEqual(back, a);
-    assert.deepEqual(seen, { a: ['here', 'moved', 'here'], b: ['busy', 'here', 'moved'] });
+    assert.deepEqual(seen, { a: ['here', 'moved', 'asking', 'here'], b: ['busy', 'asking', 'here', 'moved'] });
+    const states = (list) => list.map(([message]) => message.state);
+    assert.deepEqual({ a: states(told.a), b: states(told.b) }, { a: ['none', 'here', 'moved', 'asking', 'here'], b: ['none', 'busy', 'asking', 'here', 'moved'] });
+    assert.ok([...told.a, ...told.b].every(([message, origin]) => message.ns === 'freddie-tunnel' && message.kind === 'owner' && message.sandbox === 'default' && origin === '*'));
+    assert.deepEqual(told.b.map(([message]) => Boolean(message.message)), [false, true, false, false, true]);
+    assert.match(told.b.at(-1)[0].message, /moved to another tab on the sandbox "default".*to take it back/);
+    assert.match(told.b[1][0].message, /already open in another tab/);
     assert.ok(JSON.stringify(await call(back, 'session.list', {})).includes(created.value.sessionId));
     await back.dispose();
   } finally {

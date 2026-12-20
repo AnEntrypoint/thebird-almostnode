@@ -11,6 +11,7 @@ const RELEASE_WAIT_MS = 5000;
 
 const started = new Map();
 const watchers = new Set();
+const retaken = new WeakSet();
 let owner = { state: 'none' };
 
 const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0));
@@ -26,6 +27,12 @@ export const watchFreddieOwner = (watcher) => {
   return () => watchers.delete(watcher);
 };
 
+export const postFreddieOwner = (target) => {
+  const tell = (state, detail) => target.postMessage({ ns: TUNNEL, kind: 'owner', state, sandbox: sandboxId(), ...(detail?.message && { message: detail.message }) }, '*');
+  tell(owner.state, owner.detail);
+  return watchFreddieOwner(tell);
+};
+
 const handOver = async (ui, booting, store, freddie) => {
   if (started.get(ui) !== booting) return;
   started.delete(ui);
@@ -36,6 +43,7 @@ const handOver = async (ui, booting, store, freddie) => {
 };
 
 const boot = (gmHost, ui, takeover) => {
+  if (takeover) announce('asking');
   const opening = ui ? openFreddieStore(undefined, { takeover, moved: owner.state === 'moved' }) : Promise.resolve();
   const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
     const freddie = await start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
@@ -46,7 +54,7 @@ const boot = (gmHost, ui, takeover) => {
   booting.then(() => ui && announce('here'), (error) => {
     if (started.get(ui) === booting) started.delete(ui);
     opening.then((store) => store?.close().then(() => store.lease.release()), () => {});
-    if (ui) announce(error?.name === 'FreddieBusyError' ? (error.reason === 'moved' ? 'moved' : 'busy') : 'failed', error);
+    if (ui && !retaken.has(booting)) announce(error?.name === 'FreddieBusyError' ? (error.reason === 'moved' ? 'moved' : 'busy') : 'failed', error);
   });
   return booting;
 };
@@ -55,6 +63,10 @@ export const startPageFreddie = (gmHost, { ui = false, takeover = false } = {}) 
   const running = started.get(ui);
   if (!running) return boot(gmHost, ui, takeover && ui);
   if (!takeover) return running;
+  if (ui && owner.state !== 'here') {
+    retaken.add(running);
+    announce('asking');
+  }
   const again = () => started.get(ui) ?? boot(gmHost, ui, true);
   return running.then(() => (started.get(ui) === running ? running : again()), again);
 };
@@ -156,6 +168,7 @@ export const createFreddieBridge = (gmHost) => {
     const tunnel = listenFreddieTunnel({ start });
     watchFreddieOwner((state, detail) => state === 'moved' && tunnel.drop(detail.message));
     globalThis.parent.postMessage({ ns: TUNNEL, kind: 'ready' }, '*');
+    postFreddieOwner(globalThis.parent);
     idle(() => start().catch(() => {}));
   }
   return { start: () => startPageFreddie(gmHost), startUi: () => start(), takeover };

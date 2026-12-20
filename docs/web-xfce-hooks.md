@@ -23,6 +23,21 @@ Post `{ thebirdDesktop: 1, replyTo, op, id?, ... }` to the page window; the repl
 
 - `fs` { request: { op, path, ... } }: one file operation on the page's file system (`/workspace` and the rest of the tree), the same operations as the agent's file tools: write (content or base64), mkdir, remove, rename, copy, stat, readBase64, list. The change is flushed to OPFS (`thebird-workspace/` at the origin, or `thebird-workspace--<id>/` when the page was opened with `?sandbox=<id>`: 1 to 40 letters, digits or dashes, anything else fails the page loudly; the shell worker and the embedded terminal and panel pages carry the param) before the reply, so a desktop on the same origin that reads OPFS sees it at once.
 
+## Freddie owner state (`freddie-tunnel`)
+
+Freddie runs in one tab per sandbox, so the page that hosts it for an embedding window (web-xfce's engine frame) tells its parent where Freddie is: `{ ns: "freddie-tunnel", kind: "owner", state, sandbox, message? }`, posted to `parent` with target origin `*` once right after `{ ns: "freddie-tunnel", kind: "ready" }` (the current state) and again on every change. `sandbox` is the sandbox id (`default` when the address has none); `message` is the text to show and is present for `busy`, `moved` and `failed`. A desktop offers "Use Freddie here" only in the states marked below, and takes over by posting `{ ns: "freddie-tunnel", kind: "takeover" }` to the page.
+
+| `state` | Meaning | "Use Freddie here" |
+|---|---|---|
+| `none` | this page has not started Freddie yet | no |
+| `here` | this page hosts Freddie | no |
+| `busy` | another tab on the sandbox hosts Freddie and this page's requests are refused with `message` | yes |
+| `moved` | this page hosted Freddie until another tab took it over; its Freddie window shows Reconnecting and `message` says how to take it back | yes, it takes Freddie back |
+| `asking` | a takeover is waiting for the other tab to finish its writes and let go (at most 15 s); it ends in `here`, or in `busy` with a message that the other tab did not let go | no, one is under way |
+| `failed` | Freddie did not start for another reason; `message` is the error | no |
+
+`postFreddieOwner` in `web/freddie-page.js` sends them; the takeover itself is described in docs/freddie-page-host.md.
+
 ## Windows
 
 Each registration has a `url` to load as a window; see docs/desktop-windows.md.
