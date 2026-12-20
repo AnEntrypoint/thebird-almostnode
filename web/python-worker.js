@@ -4,7 +4,7 @@ const PYODIDE_HOSTS = ['https://cdn.jsdelivr.net/pyodide/v314.0.7/full/', 'https
 const INDEX_URL = 'https://pyodide.invalid/v314.0.7/';
 const MICROPIP_WHEEL = 'micropip-0.11.1-py3-none-any.whl';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
-const JOURNAL = `import os, sys
+export const JOURNAL = `import os, sys
 _thebird_touched = set()
 _thebird_write = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 def _thebird_journal(event, args):
@@ -21,6 +21,38 @@ def _thebird_drain():
     paths = sorted(_thebird_touched)
     _thebird_touched.clear()
     return paths
+import builtins as _thebird_builtins, traceback as _thebird_traceback
+def _thebird_os_exit(status):
+    raise SystemExit(status)
+os._exit = _thebird_os_exit
+def _thebird_run(source, filename, argv, path0):
+    sys.argv = list(argv)
+    sys.path[0] = path0
+    before = set(sys.modules)
+    scope = {'__name__': '__main__', '__builtins__': _thebird_builtins}
+    if not filename.startswith('<'):
+        scope['__file__'] = filename
+    try:
+        exec(compile(source, filename, 'exec'), scope)
+        status = 0
+    except SystemExit as error:
+        if error.code is None:
+            status = 0
+        elif isinstance(error.code, int):
+            status = error.code % 256
+        else:
+            print(error.code, file=sys.stderr)
+            status = 1
+    except BaseException as error:
+        _thebird_traceback.print_exception(type(error), error, error.__traceback__.tb_next)
+        status = 1
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        for name in set(sys.modules) - before:
+            if (getattr(sys.modules[name], '__file__', None) or '').startswith('/workspace/'):
+                del sys.modules[name]
+    return status
 `;
 
 let runtime = null;
@@ -68,9 +100,9 @@ const pythonRuntime = () => {
       packageBaseUrl: INDEX_URL,
       lockFileContents: bundle.lock,
       createPyodideModule,
-      stdout: (text) => captured?.push(text),
-      stderr: (text) => captured?.push(text),
     });
+    py.setStdout({ write: (bytes) => streamTo('stdout', bytes) });
+    py.setStderr({ write: (bytes) => streamTo('stderr', bytes) });
     py.runPython(JOURNAL);
     return py;
   })().catch((err) => {
@@ -132,19 +164,27 @@ function collect(py, touched) {
   return { writes, drops };
 }
 
+function streamTo(name, bytes) {
+  if (captured) captured[name] += captured.decoders[name].decode(bytes, { stream: true });
+  return bytes.length;
+}
+
 async function capture(body) {
-  const buffer = [];
-  captured = buffer;
+  const streams = { stdout: '', stderr: '', decoders: { stdout: new TextDecoder(), stderr: new TextDecoder() } };
+  captured = streams;
   let failure = null;
+  let status = 0;
   try {
-    await body();
+    status = (await body()) ?? 0;
   } catch (err) {
     failure = err;
   } finally {
     captured = null;
   }
   return {
-    output: buffer.join('\n'),
+    stdout: streams.stdout + streams.decoders.stdout.decode(),
+    stderr: streams.stderr + streams.decoders.stderr.decode(),
+    status,
     error: failure === null ? null : failure.message.trim().split('\n').pop(),
   };
 }
@@ -191,7 +231,7 @@ function feedStdin(py, text) {
 
 const handlers = {
   pythonVersion() {
-    return { output: JSON.parse(bundle.lock).info.python, error: null };
+    return { stdout: JSON.parse(bundle.lock).info.python, stderr: '', error: null };
   },
   async version() {
     const py = await pythonRuntime();
@@ -203,7 +243,7 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, keep, source, filename, stdin = '', cwd = WORKSPACE }) {
+  async run({ put, drops, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE }) {
     const py = await pythonRuntime();
     py.FS.mkdirTree(WORKSPACE);
     py.FS.chdir(WORKSPACE);
@@ -214,8 +254,15 @@ const handlers = {
     drainJournal(py);
     feedStdin(py, stdin);
     const result = await capture(async () => {
-      await py.loadPackagesFromImports(source, { messageCallback: () => {}, errorCallback: (text) => captured?.push(text) });
-      py.runPython(source, { filename });
+      await py.loadPackagesFromImports(source, { messageCallback: () => {}, errorCallback: (text) => captured && (captured.stderr += `${text}\n`) });
+      const runner = py.globals.get('_thebird_run');
+      const args = py.toPy(argv);
+      try {
+        return runner(source, filename, args, filename.startsWith('<') ? '' : parentOf(filename));
+      } finally {
+        args.destroy();
+        runner.destroy();
+      }
     });
     return { ...result, ...collect(py, drainJournal(py)) };
   },

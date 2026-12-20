@@ -45,7 +45,7 @@ test('the shell file system lists, stats and reads the registered commands under
 });
 
 test('python3 takes its flags the way python does instead of reading them as file names', async () => {
-  assert.match(await pythonBuiltin(['-h']), /^usage: python3 \[option\] \.\.\. \[-c cmd \| file\]/);
+  assert.match(await pythonBuiltin(['-h']), /^usage: python3 \[option\] \.\.\. \[-c cmd \| file \| -\] \[arg\] \.\.\.\n/);
   assert.match(await pythonBuiltin(['--help']), /^usage: python3/);
   for (const [argv, message] of [[['-x'], /Unknown option: -x/], [['-m', 'http.server'], /-m is not available/], [['-'], /reads the program from stdin, and nothing was piped in/], [['-c'], /Argument expected for the -c option/], [[], /^usage: python3/]]) {
     await assert.rejects(pythonBuiltin(argv), (error) => error instanceof UsageError && error.exitCode === 2 && message.test(error.message));

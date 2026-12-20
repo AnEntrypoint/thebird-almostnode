@@ -47,7 +47,20 @@ function stop(reason) {
   synced = 0;
 }
 
-async function request(op, payload, signal) {
+const DEAD = /Pyodide already exited|Pyodide has suffered a fatal error/;
+
+async function request(op, payload, signal, retried = false) {
+  try {
+    return await send(op, payload, signal);
+  } catch (err) {
+    if (!DEAD.test(String(err?.message))) throw err;
+    stop(err);
+    if (retried || !/already exited/.test(err.message)) throw err;
+    return request(op, payload, signal, true);
+  }
+}
+
+async function send(op, payload, signal) {
   if (signal?.aborted) throw new Error(CANCELLED);
   const bundle = await bundleFor(signal);
   if (signal?.aborted) throw new Error(CANCELLED);
@@ -107,37 +120,47 @@ async function runPython(payload, signal) {
   return reply;
 }
 
-function finish({ output, error }) {
+function finish({ stdout, stderr, error }) {
+  const output = `${stdout}${stderr}`.replace(/\n$/, '');
   if (error === null) return output;
   throw new Error([output, error].filter(Boolean).join('\n').replace(/https?:\/\//g, ''));
 }
 
-const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file]\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i, arguments after the file\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise';
+function exited({ stdout, stderr, status, error }) {
+  if (error !== null) return finish({ stdout, stderr, error });
+  return { stdout, stderr, exitCode: status };
+}
+
+const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file | -] [arg] ...\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
 
 export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE) {
   const [first, ...rest] = argv;
   let source;
   let filename;
+  let args;
   if (first === '--version' || first === '-V') return `Python ${finish(await request('pythonVersion', {}, signal)).trim()}`;
   if (first === '-h' || first === '--help') return PYTHON_USAGE;
   if (first === '-c') {
     if (rest.length === 0) throw new UsageError('Argument expected for the -c option\n' + PYTHON_USAGE);
-    source = rest.join(' ');
+    [source, ...args] = rest;
     filename = '<string>';
+    args = ['-c', ...args];
   } else if (first?.startsWith('-') && first !== '-') {
     throw new UsageError(`${first === '-m' ? 'python3: -m is not available in the page' : `Unknown option: ${first}`}\n${PYTHON_USAGE}`);
   } else if (first === '-') {
     if (stdin === '') throw new UsageError(`python3: - reads the program from stdin, and nothing was piped in\n${PYTHON_USAGE}`);
     source = stdin;
     filename = '<stdin>';
+    args = ['-', ...rest];
     stdin = '';
   } else if (first) {
     filename = posix.resolve(cwd, first);
     source = fs.readFileSync(filename, 'utf8');
+    args = [first, ...rest];
   } else {
     throw new UsageError(PYTHON_USAGE);
   }
-  return finish(await runPython({ source, filename, stdin, cwd }, signal));
+  return exited(await runPython({ source, filename, argv: args, stdin, cwd }, signal));
 }
 
 export async function pipBuiltin(argv, signal) {

@@ -35,9 +35,10 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
       const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children });
+      if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {
-      if (error?.stdout !== undefined) return result({ stdout: error.stdout, exitCode: error?.exitCode ?? 1 });
+      if (error?.stdout !== undefined) return result({ stdout: error.stdout, stderr: error.stderr, exitCode: error?.exitCode ?? 1 });
       const message = String(error?.message ?? error);
       const own = name === 'sqlite3' || message.startsWith(`${name}:`) || message.startsWith(`${name} `);
       return result({ stderr: `${own ? '' : `${name}: `}${message}\n`, exitCode: error?.exitCode ?? 1 });
