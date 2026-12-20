@@ -442,3 +442,22 @@ test('require.main is the module node was asked to run, in that script and in wh
   assert.equal((await shell.run('cd /workspace/main-module && node cli.js')).output, 'direct {"libIsMain":false,"mainFile":"/workspace/main-module/cli.js"}\n');
   assert.equal((await shell.run('cd /workspace/main-module && node -e "console.log(require.main)"')).output, 'undefined\n');
 });
+
+test('assert has the loose equal, notEqual, deepEqual and notDeepEqual, and assert/strict maps them to the strict forms', async () => {
+  const shell = await createShell();
+  const script = [
+    "const assert = require('assert');",
+    "assert.equal(1, '1'); assert.notEqual(1, 2); assert.deepEqual({ a: [1] }, { a: ['1'] }); assert.notDeepEqual({ a: 1 }, { a: 2 });",
+    "for (const check of [() => require('assert/strict').equal(1, '1'), () => assert.strict.deepEqual({ a: 1 }, { a: '1' }), () => assert.strictEqual(1, 2), () => assert.equal(1, 2)]) {",
+    "  try { check(); console.log('passed'); } catch (error) { console.log(error.code, JSON.stringify(error.message)); }",
+    '}',
+  ].join('\n');
+  writeFileSync('/workspace/asserts.js', `${script}\n`);
+  assert.equal((await shell.run('node /workspace/asserts.js')).output, [
+    'ERR_ASSERTION "Expected values to be strictly equal:\\n\\n1 !== \'1\'\\n"',
+    'ERR_ASSERTION "Expected values to be strictly deep-equal:\\n\\n{\\"a\\":1}\\n\\nshould equal\\n\\n{\\"a\\":\\"1\\"}\\n"',
+    'ERR_ASSERTION "Expected values to be strictly equal:\\n\\n1 !== 2\\n"',
+    'ERR_ASSERTION "1 == 2"',
+    '',
+  ].join('\n'));
+});

@@ -1,3 +1,13 @@
+const shown = (value) => typeof value === "string" ? `'${value}'` : typeof value === "bigint" ? `${value}n` : value === void 0 || typeof value === "function" || typeof value === "symbol" || Number.isNaN(value) ? String(value) : JSON.stringify(value);
+const GENERATED = {
+  "===": (actual, expected) => `Expected values to be strictly equal:\n\n${shown(actual)} !== ${shown(expected)}\n`,
+  "!==": (actual) => `Expected "actual" to be strictly unequal to: ${shown(actual)}`,
+  deepStrictEqual: (actual, expected) => `Expected values to be strictly deep-equal:\n\n${shown(actual)}\n\nshould equal\n\n${shown(expected)}\n`,
+  notDeepStrictEqual: (actual) => `Expected "actual" not to be strictly deep-equal to: ${shown(actual)}`,
+  deepEqual: (actual, expected) => `Expected values to be loosely deep-equal:\n\n${shown(actual)}\n\nshould loosely deep-equal\n\n${shown(expected)}`,
+  notDeepEqual: (actual) => `Expected "actual" not to be loosely deep-equal to: ${shown(actual)}`
+};
+const generatedMessage = ({ actual, expected, operator = "==" }) => GENERATED[operator]?.(actual, expected) ?? `${shown(actual)} ${operator} ${shown(expected)}`;
 class AssertionError extends Error {
   actual;
   expected;
@@ -5,7 +15,7 @@ class AssertionError extends Error {
   generatedMessage;
   code = "ERR_ASSERTION";
   constructor(options) {
-    const message = options.message || `${JSON.stringify(options.actual)} ${options.operator || "=="} ${JSON.stringify(options.expected)}`;
+    const message = options.message || generatedMessage(options);
     super(message);
     this.name = "AssertionError";
     this.actual = options.actual;
@@ -484,7 +494,58 @@ assert.ifError = function ifError(value) {
     });
   }
 };
+function isLooseDeepEqual(actual, expected) {
+  if (actual == expected) {
+    return true;
+  }
+  if (actual === null || expected === null || typeof actual !== "object" || typeof expected !== "object") {
+    return Number.isNaN(actual) && Number.isNaN(expected);
+  }
+  if (actual instanceof Date && expected instanceof Date) {
+    return actual.getTime() === expected.getTime();
+  }
+  if (actual instanceof RegExp && expected instanceof RegExp) {
+    return String(actual) === String(expected);
+  }
+  if (Array.isArray(actual) !== Array.isArray(expected)) {
+    return false;
+  }
+  if (actual instanceof Map && expected instanceof Map) {
+    return actual.size === expected.size && [...actual].every(([key, value]) => expected.has(key) && isLooseDeepEqual(value, expected.get(key)));
+  }
+  if (actual instanceof Set && expected instanceof Set) {
+    return actual.size === expected.size && [...actual].every((value) => expected.has(value) || [...expected].some((other) => isLooseDeepEqual(value, other)));
+  }
+  const actualKeys = Object.keys(actual);
+  const expectedKeys = Object.keys(expected);
+  return actualKeys.length === expectedKeys.length && actualKeys.every((key) => Object.prototype.hasOwnProperty.call(expected, key) && isLooseDeepEqual(actual[key], expected[key]));
+}
+function comparison(pass, operator) {
+  return function compare(actual, expected, message) {
+    if (pass(actual, expected)) {
+      return;
+    }
+    if (message instanceof Error) {
+      throw message;
+    }
+    throw new AssertionError({ message, actual, expected, operator, stackStartFn: compare });
+  };
+}
+assert.equal = comparison((actual, expected) => actual == expected || Number.isNaN(actual) && Number.isNaN(expected), "==");
+assert.notEqual = comparison((actual, expected) => !(actual == expected || Number.isNaN(actual) && Number.isNaN(expected)), "!=");
+assert.deepEqual = comparison(isLooseDeepEqual, "deepEqual");
+assert.notDeepEqual = comparison((actual, expected) => !isLooseDeepEqual(actual, expected), "notDeepEqual");
 assert.AssertionError = AssertionError;
-assert.strict = assert;
+function strict(value, message) {
+  return assert(value, message);
+}
+Object.assign(strict, assert, {
+  equal: assert.strictEqual,
+  notEqual: assert.notStrictEqual,
+  deepEqual: assert.deepStrictEqual,
+  notDeepEqual: assert.notDeepStrictEqual
+});
+strict.strict = strict;
+assert.strict = strict;
 var stdin_default = assert;
 export { stdin_default as default };
