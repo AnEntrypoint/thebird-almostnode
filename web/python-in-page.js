@@ -21,7 +21,8 @@ let nextRun = 0;
 
 const parentOf = (path) => path.slice(0, path.lastIndexOf('/'));
 const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
-const inWorkspace = (path) => path.startsWith(`${WORKSPACE}/`) && !SKIPPED.test(path);
+const SHARED = /^\/(workspace|tmp)\//;
+const shared = (path) => SHARED.test(path) && !SKIPPED.test(path);
 const isFile = (path) => fs.lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 function spawn(bundle) {
@@ -78,7 +79,7 @@ async function send(op, payload, signal) {
 
 function outbound() {
   const full = synced === 0;
-  const candidates = (full ? fs.listFiles() : fs.changedSince(synced)).filter(inWorkspace);
+  const candidates = (full ? fs.listFiles() : fs.changedSince(synced)).filter(shared);
   const put = [];
   const drops = [];
   for (const path of candidates) {
@@ -146,7 +147,7 @@ function exited({ stdout, stderr, status, error }) {
   return { stdout, stderr, exitCode: status };
 }
 
-const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n-c cmd : run the program text cmd\n-m mod : run library module as a script (-m pip runs the in-page pip)\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
+const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n-c cmd : run the program text cmd\n-m mod : run library module as a script (-m pip runs the in-page pip)\nfile   : run the program in a file under /workspace or /tmp\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
 
 export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, shell = null) {
   const [first, ...rest] = argv;

@@ -4,6 +4,7 @@ const PYODIDE_HOSTS = ['https://cdn.jsdelivr.net/pyodide/v314.0.7/full/', 'https
 const INDEX_URL = 'https://pyodide.invalid/v314.0.7/';
 const MICROPIP_WHEEL = 'micropip-0.11.1-py3-none-any.whl';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
+const SHARED = /^\/(workspace|tmp)(\/|$)/;
 export const JOURNAL = `import os, sys
 _thebird_touched = set()
 _thebird_write = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
@@ -244,7 +245,7 @@ function collect(py, touched) {
   const writes = [];
   const drops = [];
   for (const path of touched) {
-    if (!path.startsWith(`${WORKSPACE}/`) || SKIPPED.test(path)) continue;
+    if (!SHARED.test(path) || SKIPPED.test(path)) continue;
     const known = mirror.get(path);
     if (!isFile(py, path)) {
       if (known) drops.push(path);
@@ -351,7 +352,7 @@ const handlers = {
     py.FS.mkdirTree(WORKSPACE);
     py.FS.chdir(WORKSPACE);
     reconcile(py, put, drops, keep);
-    const home = cwd === WORKSPACE || cwd.startsWith(`${WORKSPACE}/`) ? cwd : WORKSPACE;
+    const home = SHARED.test(cwd) ? cwd : WORKSPACE;
     py.FS.mkdirTree(home);
     py.FS.chdir(home);
     drainJournal(py);
