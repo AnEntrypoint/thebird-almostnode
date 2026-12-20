@@ -1,5 +1,5 @@
 import { thebirdGmTools } from './gm-host-tools.js';
-import { openFreddieStore, USE_HERE } from './freddie/store.js';
+import { FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
 import { sandboxId } from './shims/sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
 
@@ -11,10 +11,13 @@ const RELEASE_WAIT_MS = 5000;
 
 const started = new Map();
 const watchers = new Set();
+let owner = { state: 'none' };
 
 const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0));
 
 const announce = (state, detail) => {
+  if (state === owner.state && detail?.message === owner.detail?.message) return;
+  owner = { state, detail };
   for (const watcher of watchers) watcher(state, detail);
 };
 
@@ -29,11 +32,11 @@ const handOver = async (ui, booting, store, freddie) => {
   await Promise.race([Promise.resolve().then(() => freddie.dispose()).catch(() => {}), new Promise((done) => setTimeout(done, RELEASE_WAIT_MS))]);
   await store.close();
   store.lease.release();
-  announce('moved');
+  announce('moved', new FreddieBusyError(sandboxId(), 'moved'));
 };
 
 const boot = (gmHost, ui, takeover) => {
-  const opening = ui ? openFreddieStore(undefined, { takeover }) : Promise.resolve();
+  const opening = ui ? openFreddieStore(undefined, { takeover, moved: owner.state === 'moved' }) : Promise.resolve();
   const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
     const freddie = await start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
     if (store) store.lease.onTakeover = () => handOver(ui, booting, store, freddie);
@@ -43,7 +46,7 @@ const boot = (gmHost, ui, takeover) => {
   booting.then(() => ui && announce('here'), (error) => {
     if (started.get(ui) === booting) started.delete(ui);
     opening.then((store) => store?.close().then(() => store.lease.release()), () => {});
-    if (ui) announce(error?.name === 'FreddieBusyError' ? 'busy' : 'failed', error);
+    if (ui) announce(error?.name === 'FreddieBusyError' ? (error.reason === 'moved' ? 'moved' : 'busy') : 'failed', error);
   });
   return booting;
 };
@@ -60,7 +63,7 @@ export const listenFreddieTunnel = ({ target = globalThis, start }) => {
   const live = new Map();
   const serve = async (message, reply) => {
     const controller = new AbortController();
-    live.set(message.id, controller);
+    live.set(message.id, { controller, reply });
     let reader;
     controller.signal.addEventListener('abort', () => reader?.cancel().catch(() => {}));
     try {
@@ -79,7 +82,7 @@ export const listenFreddieTunnel = ({ target = globalThis, start }) => {
         if (done) break;
         reply({ kind: 'chunk', bytes: value }, [value.buffer]);
       }
-      reply({ kind: 'end' });
+      if (!controller.signal.aborted) reply({ kind: 'end' });
     } catch (error) {
       if (!controller.signal.aborted) reply({ kind: 'fail', message: String(error?.message ?? error) });
     } finally {
@@ -90,7 +93,7 @@ export const listenFreddieTunnel = ({ target = globalThis, start }) => {
     const message = event.data;
     if (!message || message.ns !== TUNNEL || event.source === null || event.source !== target.parent || event.source === target) return;
     if (message.kind === 'abort') {
-      live.get(message.id)?.abort();
+      live.get(message.id)?.controller.abort();
       return;
     }
     if (message.kind === 'takeover') {
@@ -101,6 +104,14 @@ export const listenFreddieTunnel = ({ target = globalThis, start }) => {
     const origin = event.origin === 'null' ? '*' : event.origin;
     serve(message, (body, transfer) => event.source.postMessage({ ns: TUNNEL, id: message.id, ...body }, origin, transfer ?? []));
   });
+  return {
+    drop: (text) => {
+      for (const { controller, reply } of live.values()) {
+        controller.abort();
+        reply({ kind: 'fail', message: text });
+      }
+    },
+  };
 };
 
 const OWNER_TEXT = {
@@ -142,7 +153,8 @@ export const createFreddieBridge = (gmHost) => {
   const takeover = () => start({ takeover: true });
   if (globalThis.document) watchFreddieOwner(freddieOwnerBar(globalThis.document, takeover));
   if (globalThis.parent && globalThis.parent !== globalThis) {
-    listenFreddieTunnel({ start });
+    const tunnel = listenFreddieTunnel({ start });
+    watchFreddieOwner((state, detail) => state === 'moved' && tunnel.drop(detail.message));
     globalThis.parent.postMessage({ ns: TUNNEL, kind: 'ready' }, '*');
     idle(() => start().catch(() => {}));
   }

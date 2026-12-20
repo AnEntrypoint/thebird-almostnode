@@ -138,22 +138,24 @@ const MESSAGES = {
     const other = sandbox === DEFAULT_SANDBOX ? 'second' : `${sandbox}-2`;
     return `Freddie is already open in another tab on the sandbox "${sandbox}", and two tabs would overwrite each other's sessions. Choose "${USE_HERE}" on this tab's Thebird terminal to move it here (the other tab finishes its writes and lets go first). Close that tab and this one connects on its next retry, or give this tab its own sandbox by adding ?sandbox=${other} to the address.`;
   },
+  moved: (sandbox) => `Freddie moved to another tab on the sandbox "${sandbox}", which keeps its sessions now. Choose "${USE_HERE}" on this tab's Thebird terminal to take it back (the other tab finishes its writes and lets go first).`,
   stuck: (sandbox) => `The tab that has Freddie open on the sandbox "${sandbox}" did not let go within ${TAKEOVER_WAIT_MS / 1000} s, so Freddie stays there. Close that tab and this one connects on its next retry.`,
 };
 
 export class FreddieBusyError extends Error {
   name = 'FreddieBusyError';
 
-  constructor(sandbox, takeover) {
-    super(MESSAGES[takeover ? 'stuck' : 'busy'](sandbox));
+  constructor(sandbox, reason = 'busy') {
+    super(MESSAGES[reason](sandbox));
     this.sandbox = sandbox;
-    this.stuck = takeover;
+    this.reason = reason;
+    this.stuck = reason === 'stuck';
   }
 }
 
 const lockName = (mount) => `freddie-ui:${mount}`;
 
-export const claimFreddieStore = (mount, { locks = globalThis.navigator?.locks, sandbox = sandboxId(), takeover = false, Channel = globalThis.BroadcastChannel } = {}) => {
+export const claimFreddieStore = (mount, { locks = globalThis.navigator?.locks, sandbox = sandboxId(), takeover = false, moved = false, Channel = globalThis.BroadcastChannel } = {}) => {
   const lease = { onTakeover: () => {}, release: () => {} };
   if (!locks) return Promise.resolve(lease);
   const name = lockName(mount);
@@ -167,7 +169,7 @@ export const claimFreddieStore = (mount, { locks = globalThis.navigator?.locks, 
         release();
       };
       resolve(lease);
-    })).catch(() => reject(new FreddieBusyError(sandbox, takeover)));
+    })).catch(() => reject(new FreddieBusyError(sandbox, takeover ? 'stuck' : moved ? 'moved' : 'busy')));
     if (takeover && Channel) {
       const ask = new Channel(name);
       ask.postMessage({ kind: 'takeover' });

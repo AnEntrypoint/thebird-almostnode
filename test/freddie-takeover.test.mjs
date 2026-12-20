@@ -79,14 +79,29 @@ test('Use Freddie here moves the running UI host between two tabs on one sandbox
     assert.deepEqual(seen, { a: ['here', 'moved'], b: ['busy', 'here'] });
     const listed = await call(b, 'session.list', {});
     assert.ok(JSON.stringify(listed).includes(created.value.sessionId), JSON.stringify(listed));
-    await assert.rejects(tabA.startPageFreddie(gmHost, { ui: true }), { name: 'FreddieBusyError' });
+    await assert.rejects(tabA.startPageFreddie(gmHost, { ui: true }), { name: 'FreddieBusyError', reason: 'moved', message: /moved to another tab on the sandbox "default".*to take it back/ });
     const back = await tabA.startPageFreddie(gmHost, { ui: true, takeover: true });
     assert.notEqual(back, a);
-    assert.deepEqual(seen, { a: ['here', 'moved', 'busy', 'here'], b: ['busy', 'here', 'moved'] });
+    assert.deepEqual(seen, { a: ['here', 'moved', 'here'], b: ['busy', 'here', 'moved'] });
     assert.ok(JSON.stringify(await call(back, 'session.list', {})).includes(created.value.sessionId));
     await back.dispose();
   } finally {
     delete globalThis.THEBIRD_GM;
     await stub.close();
   }
+});
+
+test('a tab that loses Freddie fails the tunnel requests it is still serving, so the UI reconnects at once', async () => {
+  const { listenFreddieTunnel } = await import('../web/freddie-page.js?tab=tunnel');
+  const sent = [];
+  const parent = { postMessage: (message) => sent.push(message) };
+  const target = Object.assign(new EventTarget(), { parent });
+  const stream = new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode('event: hello\n\n')) });
+  const tunnel = listenFreddieTunnel({ target, start: async () => ({ fetch: async () => new Response(stream, { headers: { 'content-type': 'text/event-stream' } }) }) });
+  target.dispatchEvent(Object.assign(new Event('message'), { source: parent, origin: 'null', data: { ns: 'freddie-tunnel', kind: 'request', id: 'r1', method: 'GET', path: '/api/events.mux', headers: [], body: null } }));
+  while (!sent.some((message) => message.kind === 'chunk')) await new Promise((done) => setTimeout(done, 5));
+  tunnel.drop('Freddie moved to another tab');
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(sent.map((message) => message.kind), ['head', 'chunk', 'fail']);
+  assert.deepEqual(sent.at(-1), { ns: 'freddie-tunnel', id: 'r1', kind: 'fail', message: 'Freddie moved to another tab' });
 });
