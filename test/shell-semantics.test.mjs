@@ -554,3 +554,21 @@ test('child_process runs commands in the shell itself, with arguments quoted, th
     '',
   ].join('\n'));
 });
+
+test('fs.rmSync and fs.promises.lstat work when taken off the module, as a named import is', async () => {
+  mkdirSync('/workspace/unbound', { recursive: true });
+  writeFileSync('/workspace/unbound/run.mjs', [
+    "import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';",
+    "import { lstat } from 'node:fs/promises';",
+    "mkdirSync('/workspace/unbound/tree/a', { recursive: true });",
+    "writeFileSync('/workspace/unbound/tree/a/f.txt', 'x');",
+    "(async () => {",
+    "  console.log((await lstat('/workspace/unbound/tree/a/f.txt')).isFile());",
+    "  rmSync('/workspace/unbound/tree', { recursive: true, force: true });",
+    "  console.log(existsSync('/workspace/unbound/tree'));",
+    '})();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/unbound/run.mjs 2>&1')).output, 'true\nfalse\n');
+});

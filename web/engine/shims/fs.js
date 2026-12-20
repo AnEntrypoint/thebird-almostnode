@@ -152,7 +152,7 @@ function createFsShim(vfs, getCwd) {
       });
     },
     lstat(pathLike) {
-      return this.stat(resolvePath(pathLike));
+      return promises.stat(resolvePath(pathLike));
     },
     readdir(pathLike, options) {
       return new Promise((resolve, reject) => {
@@ -471,7 +471,7 @@ function createFsShim(vfs, getCwd) {
       vfs.mkdirSync(resolvedPath, { recursive: true });
       return resolvedPath;
     },
-    rmSync(pathLike, options) {
+    rmSync: function rmSync(pathLike, options) {
       const path = resolvePath(pathLike);
       if (!vfs.existsSync(path)) {
         if (options?.force) return;
@@ -483,7 +483,7 @@ function createFsShim(vfs, getCwd) {
           const entries = vfs.readdirSync(path);
           for (const entry of entries) {
             const entryPath = path.endsWith("/") ? path + entry : path + "/" + entry;
-            this.rmSync(entryPath, options);
+            rmSync(entryPath, options);
           }
           vfs.rmdirSync(path);
         } else {
