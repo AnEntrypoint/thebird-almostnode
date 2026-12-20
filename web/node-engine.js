@@ -6,7 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
-import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
+import { PATH_COMMAND, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
 import { abortGate, catViews, createRun, gateVfs, lsModes, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -119,6 +119,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     bash.exec = (script, options) => exec(script, { rawScript: true, ...options });
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
     bash.registerTransformPlugin(scriptPaths);
+    bash.registerTransformPlugin(setClusters);
     return bash;
   };
 

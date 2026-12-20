@@ -93,6 +93,18 @@ test('exported variables and the working directory survive a cancelled command',
   assert.equal((await shell.run('pwd; echo $KEPT')).output, '/workspace/sub\nyes\n');
 });
 
+test('set takes -o inside a cluster of short options, as bash does, so set -euo pipefail works in a line, bash -c and a script file', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run(`bash -c 'set -euo pipefail; false | true; echo unreachable'; echo rc=$?`), 'rc=1\n');
+  assert.equal(await run(`bash -c 'set -ue -o pipefail; set +euo pipefail; false | true; echo rc=$?'`), 'rc=0\n');
+  assert.equal(await run(`bash -c 'set -euo pipefail a b; echo "$#:$1:$2"'`), '2:a:b\n');
+  assert.equal(await run(`bash -c 'set -oe pipefail; set -o | grep -E "^(errexit|pipefail) "'`), 'errexit         on\npipefail        on\n');
+  assert.match(await run(`bash -c 'set -euo bogus' 2>&1; echo rc=$?`), /^bash: set: bogus: invalid option name\n[\s\S]*rc=1\n$/);
+  assert.equal(await run(`mkdir -p /workspace/setclusters && printf 'set -euo pipefail\\necho file-ok\\n' > /workspace/setclusters/a.sh && bash /workspace/setclusters/a.sh && chmod +x /workspace/setclusters/a.sh && /workspace/setclusters/a.sh`), 'file-ok\nfile-ok\n');
+  assert.equal(await run(`set -euo pipefail; echo "set -euo pipefail"; set +euo pipefail`), 'set -euo pipefail\n');
+});
+
 test('a failing git command exits non-zero with the error on stderr, so set -e stops the script', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/dead/.git');

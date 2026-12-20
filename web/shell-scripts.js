@@ -28,6 +28,50 @@ export const scriptPaths = {
   },
 };
 
+const literalOf = (word) => (word?.type === 'Word' && word.parts.length === 1 && word.parts[0].type === 'Literal' ? word.parts[0].value : null);
+
+const literalWord = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
+
+const OPTION_CLUSTER = /^[-+][A-Za-z]*o[A-Za-z]*$/;
+
+const splitClusters = (args) => {
+  const out = [];
+  for (let at = 0; at < args.length; at++) {
+    const text = literalOf(args[at]);
+    if (text === null || text === '--' || !/^[-+]/.test(text)) return [...out, ...args.slice(at)];
+    if (!OPTION_CLUSTER.test(text) || text.length === 2) {
+      out.push(args[at]);
+      continue;
+    }
+    const [sign, letters] = [text[0], text.slice(1)];
+    const short = letters.replaceAll('o', '');
+    if (short) out.push(literalWord(`${sign}${short}`));
+    for (let count = letters.length - short.length; count > 0; count--) {
+      out.push(literalWord(`${sign}o`));
+      if (at + 1 < args.length) out.push(args[++at]);
+    }
+  }
+  return out;
+};
+
+const rewriteSet = (node) => {
+  if (Array.isArray(node)) {
+    for (const item of node) rewriteSet(item);
+    return;
+  }
+  if (node === null || typeof node !== 'object') return;
+  for (const value of Object.values(node)) rewriteSet(value);
+  if (node.type === 'SimpleCommand' && literalOf(node.name) === 'set') node.args = splitClusters(node.args);
+};
+
+export const setClusters = {
+  name: 'thebird-set-clusters',
+  transform({ ast }) {
+    rewriteSet(ast);
+    return { ast };
+  },
+};
+
 export const interpreterOf = (text) => {
   if (!text.startsWith('#!')) return null;
   const end = text.indexOf('\n');
