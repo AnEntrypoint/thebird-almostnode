@@ -6,6 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
+import { PATH_COMMAND, pathCommand, scriptPaths } from './shell-scripts.js';
 import { abortGate, catViews, createRun, gateVfs, lsModes, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -106,13 +107,15 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
 
   const build = (run) => {
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
     wrapCommands(bash, [catViews, lsModes, versionProbe(), abortGate(run)]);
+    bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
+    bash.registerTransformPlugin(scriptPaths);
     return bash;
   };
 
