@@ -108,10 +108,6 @@ const MAX_DIFF_CELLS = 4000000;
 const ignoredPath = (path) => /^\.(thebird|freddie)(\/|$)|^\.gm\/(sessions|gate)(\/|$)/.test(path);
 const io = (dir) => ({ fs: { promises: fsp }, dir });
 const statusRows = (dir) => isomorphic.statusMatrix({ ...io(dir), filter: (path) => !ignoredPath(path) });
-const valueOf = (args, flag) => {
-    const at = args.indexOf(flag);
-    return at === -1 ? undefined : args[at + 1];
-};
 
 function shortStatus([path, head, workdir, stage]) {
     if (head === 0 && stage === 0 && workdir === 2) return `?? ${path}`;
@@ -121,21 +117,150 @@ function shortStatus([path, head, workdir, stage]) {
     return `${x}${y} ${path}`;
 }
 
-async function gitStatus(dir) {
-    const branch = await isomorphic.currentBranch(io(dir));
-    const lines = (await statusRows(dir)).map(shortStatus).filter(Boolean);
-    return [`## ${branch ?? 'HEAD (no branch)'}`, ...lines].join('\n');
+const STATUS_FLAGS = { '-s': 'short', '--short': 'short', '--porcelain': 'short', '--porcelain=v1': 'short', '-b': 'branch', '--branch': 'branch', '-sb': 'both', '-bs': 'both' };
+
+const STAGED_WORDS = { A: 'new file', M: 'modified', D: 'deleted' };
+const UNSTAGED_WORDS = { M: 'modified', D: 'deleted' };
+
+function longStatus(branch, born, rows) {
+    const staged = [];
+    const unstaged = [];
+    const untracked = [];
+    for (const row of rows) {
+        const line = shortStatus(row);
+        if (!line) continue;
+        const path = line.slice(3);
+        if (line.startsWith('??')) untracked.push(`\t${path}`);
+        if (STAGED_WORDS[line[0]]) staged.push(`\t${`${STAGED_WORDS[line[0]]}:`.padEnd(12)}${path}`);
+        if (UNSTAGED_WORDS[line[1]]) unstaged.push(`\t${`${UNSTAGED_WORDS[line[1]]}:`.padEnd(12)}${path}`);
+    }
+    const out = [branch ? `On branch ${branch}` : 'HEAD detached'];
+    if (!born) out.push('', 'No commits yet');
+    const sections = [
+        ['Changes to be committed:', born ? '(use "git restore --staged <file>..." to unstage)' : '(use "git rm --cached <file>..." to unstage)', staged],
+        ['Changes not staged for commit:', '(use "git add <file>..." to update what will be committed)', unstaged],
+        ['Untracked files:', '(use "git add <file>..." to include in what will be committed)', untracked],
+    ];
+    for (const [title, hint, lines] of sections) {
+        if (lines.length) out.push('', title, `  ${hint}`, ...lines);
+    }
+    if (!staged.length && !unstaged.length && !untracked.length) out.push(born ? 'nothing to commit, working tree clean' : 'nothing to commit (create/copy files and use "git add" to track)');
+    else if (!staged.length) out.push('', unstaged.length ? 'no changes added to commit (use "git add" and/or "git commit -a")' : 'nothing added to commit but untracked files present (use "git add" to track)');
+    return out.join('\n');
 }
 
-async function gitLog(dir, count) {
+async function gitStatus(dir, args) {
+    let short = false;
+    let withBranch = false;
+    for (const arg of args) {
+        const kind = STATUS_FLAGS[arg];
+        if (!kind) throw new Error(`git status ${arg} is not supported in the in-page shell; use git status, -s, --short, --porcelain and -b`);
+        if (kind !== 'branch') short = true;
+        if (kind !== 'short') withBranch = true;
+    }
+    const branch = await isomorphic.currentBranch(io(dir));
+    const rows = await statusRows(dir);
+    if (!short) {
+        const born = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).then(() => true, () => false);
+        return longStatus(branch, born, rows);
+    }
+    const lines = rows.map(shortStatus).filter(Boolean);
+    return [...(withBranch ? [`## ${branch ?? 'HEAD (no branch)'}`] : []), ...lines].join('\n');
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function gitDate({ timestamp, timezoneOffset }) {
+    const offset = -timezoneOffset;
+    const at = new Date((timestamp + offset * 60) * 1000);
+    const two = (value) => String(value).padStart(2, '0');
+    const zone = `${offset < 0 ? '-' : '+'}${two(Math.floor(Math.abs(offset) / 60))}${two(Math.abs(offset) % 60)}`;
+    return `${DAYS[at.getUTCDay()]} ${MONTHS[at.getUTCMonth()]} ${at.getUTCDate()} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}:${two(at.getUTCSeconds())} ${at.getUTCFullYear()} ${zone}`;
+}
+
+function placeholders(format, oid, commit) {
+    const [subject, ...body] = commit.message.replace(/\n+$/, '').split('\n');
+    const values = {
+        H: oid, h: oid.slice(0, 7), T: commit.tree, t: commit.tree.slice(0, 7), P: commit.parent.join(' '), p: commit.parent.map((parent) => parent.slice(0, 7)).join(' '),
+        s: subject, b: body.join('\n').replace(/^\n+/, ''), B: commit.message.replace(/\n+$/, ''), n: '\n', '%': '%',
+        an: commit.author.name, ae: commit.author.email, ad: gitDate(commit.author), at: String(commit.author.timestamp),
+        cn: commit.committer.name, ce: commit.committer.email, cd: gitDate(commit.committer), ct: String(commit.committer.timestamp),
+    };
+    return format.replace(/%(an|ae|ad|at|cn|ce|cd|ct|[HhTtPpsbBn%])/g, (whole, key) => values[key] ?? whole);
+}
+
+const indented = (commit) => commit.message.replace(/\n+$/, '').split('\n').map((line) => (line ? `    ${line}` : '')).join('\n');
+const block = (head) => (oid, commit) => `${placeholders(head, oid, commit)}${indented(commit)}\n`;
+const line = (format) => (oid, commit) => placeholders(format, oid, commit);
+const MEDIUM = block('commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n');
+
+const formatOf = (spec) => {
+    if (spec === 'oneline') return line('%h %s');
+    if (spec === 'medium') return MEDIUM;
+    if (spec === 'short') return block('commit %H%nAuthor: %an <%ae>%n%n');
+    const custom = spec.match(/^t?format:([\s\S]*)$/);
+    if (custom) return line(custom[1]);
+    if (spec.includes('%')) return line(spec);
+    throw new Error(`git log --format=${spec} is not supported in the in-page shell; use oneline, short, medium or format:<placeholders>`);
+};
+
+async function gitLog(dir, args) {
+    let depth;
+    let format = MEDIUM;
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at];
+        const count = arg.match(/^(?:-n|--max-count=|-)(\d+)$/);
+        if (count) depth = Number(count[1]);
+        else if (arg === '-n' || arg === '--max-count') depth = Number(args[++at]);
+        else if (arg === '--oneline') format = line('%h %s');
+        else if (arg.startsWith('--format=') || arg.startsWith('--pretty=')) format = formatOf(arg.slice(arg.indexOf('=') + 1));
+        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count> and --format=<format>`);
+        if (depth !== undefined && !(Number.isInteger(depth) && depth >= 0)) throw new Error('git log -n needs a count');
+    }
+    if (depth === 0) return '';
     let commits;
     try {
-        commits = await isomorphic.log({ ...io(dir), depth: Math.max(1, Number(count) || 20) });
+        commits = await isomorphic.log({ ...io(dir), ...(depth ? { depth } : {}) });
     } catch (err) {
         if (err.code === 'NotFoundError') throw new Error('no commits yet');
         throw err;
     }
-    return commits.map(({ oid, commit }) => `${oid.slice(0, 7)} ${commit.message.split('\n')[0]}`).join('\n');
+    return commits.map(({ oid, commit }) => format(oid, commit)).join('\n');
+}
+
+const CONFIG_KEY = /^[A-Za-z][\w-]*(\.[\w-]+)*\.[A-Za-z][\w-]*$/;
+
+async function gitConfig(dir, args) {
+    const rest = args.filter((arg) => arg !== '--local' && arg !== '--get');
+    if (rest[0] === '--global' || rest[0] === '--system') throw new Error(`git config ${rest[0]} is not supported in the in-page shell; set the value in each repository with git config <key> <value>`);
+    if (rest[0] === '--list' || rest[0] === '-l') {
+        const text = await fsp.readFile(`${dir}/.git/config`, 'utf8');
+        let section = '';
+        const lines = [];
+        for (const raw of text.split('\n')) {
+            const line = raw.trim();
+            const head = line.match(/^\[([^\s\]]+)(?:\s+"([^"]*)")?\]$/);
+            if (head) section = head[2] === undefined ? head[1] : `${head[1]}.${head[2]}`;
+            else if (line && !line.startsWith('#') && !line.startsWith(';')) lines.push(`${section}.${line.replace(/\s*=\s*/, '=')}`);
+        }
+        return lines.join('\n');
+    }
+    const [key, value, extra] = rest;
+    if (!key || key.startsWith('-') || extra !== undefined) throw new Error('git config takes <key> to read a value, <key> <value> to set it, or --list; other forms are not supported in the in-page shell');
+    if (!CONFIG_KEY.test(key)) throw new Error(`error: invalid key: ${key}`);
+    if (value === undefined) {
+        const found = await isomorphic.getConfig({ ...io(dir), path: key });
+        if (found === undefined) throw new Error(`config: ${key} is not set`);
+        return String(found);
+    }
+    await isomorphic.setConfig({ ...io(dir), path: key, value });
+    return '';
+}
+
+async function authorOf(dir) {
+    const [name, email] = await Promise.all(['user.name', 'user.email'].map((path) => isomorphic.getConfig({ ...io(dir), path })));
+    return name && email ? { name, email } : GIT_AUTHOR;
 }
 
 function changedLines(before, after) {
@@ -161,7 +286,11 @@ function changedLines(before, after) {
     return out;
 }
 
-async function gitDiff(dir) {
+async function gitDiff(dir, args) {
+    for (const arg of args) {
+        if (arg === '--cached' || arg === '--staged') throw new Error(`git diff ${arg} is not supported in the in-page shell: git diff compares the working tree with HEAD, staged or not`);
+        if (arg !== 'HEAD') throw new Error(`git diff ${arg} is not supported in the in-page shell; git diff takes no arguments and compares the working tree with HEAD`);
+    }
     const headOid = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' });
     const sections = [];
     for (const [path, head, workdir] of await statusRows(dir)) {
@@ -331,7 +460,7 @@ async function gitCommit(dir, args) {
         const failed = gateResult.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`);
         throw new Error(`commit refused by the in-page gate: ${failed.join('; ')}`);
     }
-    const oid = await isomorphic.commit({ ...io(dir), message, author: GIT_AUTHOR });
+    const oid = await isomorphic.commit({ ...io(dir), message, author: await authorOf(dir) });
     if (quiet) return '';
     return [
         ...gateResult.checks.map((item) => `gate ${item.name}: ${item.detail}`),
@@ -344,9 +473,10 @@ async function gitMain(argv, dir) {
     const tasks = {
         '--version': () => `git version ${isomorphic.version()} (in-page, isomorphic-git)`,
         init: () => gitInit(dir, rest),
-        status: () => gitStatus(dir),
-        log: () => gitLog(dir, valueOf(rest, '-n')),
-        diff: () => gitDiff(dir),
+        status: () => gitStatus(dir, rest),
+        log: () => gitLog(dir, rest),
+        diff: () => gitDiff(dir, rest),
+        config: () => gitConfig(dir, rest),
         add: () => gitAdd(dir, rest),
         commit: () => gitCommit(dir, rest),
         reset: () => unstage(dir, rest.filter((arg) => !['--mixed', '--soft'].includes(arg)), 'unstaged'),
@@ -360,6 +490,6 @@ async function gitMain(argv, dir) {
         checkout: () => gitCheckout(dir, rest),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, diff, add, commit, reset, restore --staged, rm --cached, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }

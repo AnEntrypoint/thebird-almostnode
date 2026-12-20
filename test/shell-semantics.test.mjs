@@ -239,15 +239,47 @@ test('an uncaught error in a script prints stack frames with the script path and
   assert.match(result.output, /^Error: boom\n    at f \(\/workspace\/throws\.js:2:9\)\n    at .*\(\/workspace\/throws\.js:4:1\)/);
 });
 
+test('in-page git status, log and config read like git: a long status by default, log formats, per-repository user config as the author, and a loud refusal of the flags it does not take', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitread && ${command} 2>&1`)).output;
+  await shell.run('mkdir -p /workspace/gitread && cd /workspace/gitread && git init -q && echo a > a.txt && echo b > b.txt');
+  assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\ta.txt\n\tb.txt\n\nnothing added to commit but untracked files present (use "git add" to track)\n');
+  assert.equal(await run('git status -sb'), '## master\n?? a.txt\n?? b.txt\n');
+  assert.equal(await run('git status --porcelain'), '?? a.txt\n?? b.txt\n');
+  assert.equal(await run('git config user.name'), 'git: config: user.name is not set\n');
+  await run('git config user.name "Ada Lovelace" && git config user.email ada@example.com');
+  assert.equal(await run('git config user.email'), 'ada@example.com\n');
+  const listed = await run('git config --list');
+  assert.match(listed, /^user\.name=Ada Lovelace$/m);
+  assert.match(listed, /^user\.email=ada@example\.com$/m);
+  assert.match(await run('git config --global user.name x'), /--global is not supported/);
+  await run('git add a.txt && echo c >> b.txt');
+  assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nChanges to be committed:\n  (use "git rm --cached <file>..." to unstage)\n\tnew file:   a.txt\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tb.txt\n');
+  await shell.run('cd /workspace/gitread && printf "# r\\n" > README.md && cp README.md AGENTS.md && cp README.md ARCHITECTURE.md && cp README.md DESIGN.md && git add -A && git commit -q -m first -m "the body"');
+  assert.equal(await run('git status'), 'On branch master\nnothing to commit, working tree clean\n');
+  assert.match(await run('git log'), /^commit [0-9a-f]{40}\nAuthor: Ada Lovelace <ada@example\.com>\nDate:   \w{3} \w{3} \d+ \d\d:\d\d:\d\d \d{4} [+-]\d{4}\n\n    first\n\n    the body\n$/);
+  assert.match(await run("git log --format='%h|%an|%ae|%s|%b'"), /^[0-9a-f]{7}\|Ada Lovelace\|ada@example\.com\|first\|the body\n$/);
+  assert.match(await run('git log --oneline -n 1'), /^[0-9a-f]{7} first\n$/);
+  assert.equal(await run('git log -0'), '');
+  await run('echo changed > a.txt');
+  assert.equal(await run('git status'), 'On branch master\n\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use "git add" and/or "git commit -a")\n');
+  assert.match(await run('git diff'), /^diff --git a\/a\.txt b\/a\.txt\n--- a\/a\.txt\n\+\+\+ b\/a\.txt\n-a\n\+changed\n$/);
+  for (const [command, refusal] of [['git log --graph', /git log --graph is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --cached', /--cached is not supported in the in-page shell: git diff compares the working tree with HEAD/], ['git diff --stat', /git diff --stat is not supported/]]) {
+    const refused = await run(`${command}; echo rc=$?`);
+    assert.match(refused, refusal, command);
+    assert.match(refused, /^rc=1$/m, command);
+  }
+});
+
 test('in-page git stages with -A, -u, a directory and a file, unstages with reset and restore --staged, and rejects a pathspec that matches nothing', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;
   await shell.run('mkdir -p /workspace/gitcase && cd /workspace/gitcase && git init');
   await shell.run('cd /workspace/gitcase && mkdir -p src && echo a > top.txt && echo b > src/a.txt && echo c > src/b.txt');
   assert.match(await run('git add -A'), /staged 3 paths/);
-  assert.match(await run('git status'), /A  top\.txt[\s\S]*A  src\/a\.txt|A  src\/a\.txt[\s\S]*A  top\.txt/);
+  assert.match(await run('git status -s'), /A  top\.txt[\s\S]*A  src\/a\.txt|A  src\/a\.txt[\s\S]*A  top\.txt/);
   assert.match(await run('git reset top.txt'), /unstaged 1 path/);
-  assert.match(await run('git status'), /\?\? top\.txt/);
+  assert.match(await run('git status --short'), /\?\? top\.txt/);
   assert.match(await run('git restore --staged src/a.txt'), /unstaged 1 path/);
   assert.match(await run('git add src'), /staged 1 path/);
   assert.match(await run('git add nonexistent.txt'), /pathspec 'nonexistent\.txt' did not match any files/);
