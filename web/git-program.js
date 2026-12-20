@@ -256,9 +256,32 @@ async function unstage(dir, args, label) {
     return `${label} ${count} path${count === 1 ? '' : 's'}`;
 }
 
-async function gitInit(dir) {
-    await isomorphic.init(io(dir));
-    return `Initialized empty Git repository in ${dir}/.git/`;
+function resolveIn(dir, path) {
+    const parts = [];
+    for (const part of (path.startsWith('/') ? path : `${dir}/${path}`).split('/')) {
+        if (part === '..') parts.pop();
+        else if (part && part !== '.') parts.push(part);
+    }
+    return `/${parts.join('/')}`;
+}
+
+async function gitInit(dir, args) {
+    let quiet = false;
+    let defaultBranch;
+    const paths = [];
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at];
+        if (arg === '-q' || arg === '--quiet') quiet = true;
+        else if (arg === '-b' || arg === '--initial-branch') defaultBranch = args[++at];
+        else if (arg.startsWith('--initial-branch=')) defaultBranch = arg.slice('--initial-branch='.length);
+        else if (arg.startsWith('-')) throw new Error(`git init ${arg} is not supported in the in-page shell; use git init [-q] [-b <branch>] [<directory>]`);
+        else paths.push(arg);
+    }
+    if (paths.length > 1 || defaultBranch === '') throw new Error('git init takes at most one directory, and -b needs a branch name');
+    const target = paths.length ? resolveIn(dir, paths[0]) : dir;
+    await fsp.mkdir(target, { recursive: true });
+    await isomorphic.init({ ...io(target), ...(defaultBranch ? { defaultBranch } : {}) });
+    return quiet ? '' : `Initialized empty Git repository in ${target}/.git/`;
 }
 
 async function gitBranches(dir) {
@@ -283,21 +306,24 @@ async function gitCheckout(dir, args) {
 const commitArgs = (args) => {
     const messages = [];
     let all = false;
+    let quiet = false;
     for (let at = 0; at < args.length; at++) {
         const arg = args[at];
         if (arg === '-m' || arg === '--message') messages.push(args[++at]);
+        else if (arg === '-q' || arg === '--quiet') quiet = true;
         else if (arg.startsWith('--message=')) messages.push(arg.slice('--message='.length));
         else if (arg === '-a' || arg === '--all') all = true;
-        else if (/^-[am]+$/.test(arg) && arg.length > 2) {
+        else if (/^-[aqm]+$/.test(arg) && arg.length > 2 && !arg.slice(0, -1).includes('m')) {
             if (arg.includes('a')) all = true;
+            if (arg.includes('q')) quiet = true;
             if (arg.endsWith('m')) messages.push(args[++at]);
-        } else throw new Error(`git commit ${arg} is not supported in the in-page shell; use -m <message>, -a and --message=<message>`);
+        } else throw new Error(`git commit ${arg} is not supported in the in-page shell; use -m <message>, -a, -q and --message=<message>`);
     }
-    return { message: messages.filter((part) => part !== undefined).join('\n\n'), all };
+    return { message: messages.filter((part) => part !== undefined).join('\n\n'), all, quiet };
 };
 
 async function gitCommit(dir, args) {
-    const { message, all } = commitArgs(args);
+    const { message, all, quiet } = commitArgs(args);
     if (!message) throw new Error('commit needs -m <message>');
     if (all) await stageRows(dir, await statusRows(dir), () => true, true);
     const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows: await statusRows(dir) });
@@ -306,6 +332,7 @@ async function gitCommit(dir, args) {
         throw new Error(`commit refused by the in-page gate: ${failed.join('; ')}`);
     }
     const oid = await isomorphic.commit({ ...io(dir), message, author: GIT_AUTHOR });
+    if (quiet) return '';
     return [
         ...gateResult.checks.map((item) => `gate ${item.name}: ${item.detail}`),
         `committed ${oid.slice(0, 7)}`,
@@ -316,7 +343,7 @@ async function gitMain(argv, dir) {
     const [sub, ...rest] = argv;
     const tasks = {
         '--version': () => `git version ${isomorphic.version()} (in-page, isomorphic-git)`,
-        init: () => gitInit(dir),
+        init: () => gitInit(dir, rest),
         status: () => gitStatus(dir),
         log: () => gitLog(dir, valueOf(rest, '-n')),
         diff: () => gitDiff(dir),

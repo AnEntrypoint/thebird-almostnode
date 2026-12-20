@@ -240,6 +240,20 @@ test('in-page git stages with -A, -u, a directory and a file, unstages with rese
   assert.equal((await shell.run('cd /workspace/gitcase && git add nonexistent.txt')).exitCode, 1);
 });
 
+test('git init creates the repository in the directory it is given, quietly with -q, with -b as its first branch', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/initcase && cd /workspace/initcase');
+  assert.equal((await shell.run('cd /workspace/initcase && git init -q fresh/repo')).output, '');
+  assert.equal(existsSync('/workspace/initcase/fresh/repo/.git/HEAD'), true);
+  assert.equal(existsSync('/workspace/initcase/.git'), false);
+  assert.equal((await shell.run('cd /workspace/initcase && git init -b trunk ../initcase/other')).output, 'Initialized empty Git repository in /workspace/initcase/other/.git/\n');
+  assert.match((await shell.run('cat /workspace/initcase/other/.git/HEAD')).output, /refs\/heads\/trunk/);
+  assert.doesNotMatch((await shell.run('cd /workspace/initcase/fresh/repo && echo x > f && git add f && git commit -qam init')).output, /not supported/);
+  const bad = await shell.run('cd /workspace/initcase && git init --bare');
+  assert.equal(bad.exitCode, 1);
+  assert.match(bad.output, /git init --bare is not supported/);
+});
+
 test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a file or a directory that is really there', async () => {
   const shell = await createShell();
   assert.equal((await shell.run('uname')).output, 'Linux\n');
