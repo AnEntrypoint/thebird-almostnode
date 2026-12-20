@@ -7,6 +7,7 @@ import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
+import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { abortGate, catViews, createRun, gateVfs, lsModes, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -107,6 +108,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   };
 
   const build = (run) => {
+    const frames = [];
     const bash = new Bash({
       fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND]), run),
       cwd,
@@ -116,10 +118,12 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     });
     wrapCommands(bash, [catViews, lsModes, versionProbe(), abortGate(run)]);
     const exec = bash.exec.bind(bash);
-    bash.exec = (script, options) => exec(script, { rawScript: true, ...options });
+    bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
+    bash.registerCommand(defineCommand('trap', trapCommand(frames)));
     bash.registerTransformPlugin(scriptPaths);
     bash.registerTransformPlugin(setClusters);
+    bash.registerTransformPlugin(trapFunctions(frames));
     return bash;
   };
 

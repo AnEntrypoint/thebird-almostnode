@@ -105,6 +105,22 @@ test('set takes -o inside a cluster of short options, as bash does, so set -euo 
   assert.equal(await run(`set -euo pipefail; echo "set -euo pipefail"; set +euo pipefail`), 'set -euo pipefail\n');
 });
 
+test('trap runs an EXIT handler when the call, bash -c or script that set it ends, by its end, exit or set -e, with its functions, its last variables and $?', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run(`trap 'echo bye $?' EXIT; echo t1`), 't1\nbye 0\n');
+  assert.equal(await run('echo next'), 'next\n');
+  assert.equal(await run(`bash -c 'tmp=/a; trap "echo cleaning \\$tmp" EXIT; tmp=/b; exit 3'; echo rc=$?`), 'cleaning /b\nrc=3\n');
+  await run(`mkdir -p /workspace/traps && printf 'set -euo pipefail\\ncleanup() {\\n  echo "cleanup $1 rc=$?"\\n  rm -rf "$tmp"\\n}\\ntmp=$(mktemp -d)\\necho "$tmp" > /workspace/traps/made\\ntrap "cleanup now" EXIT\\necho work\\nfalse\\necho unreachable\\n' > /workspace/traps/a.sh`);
+  assert.equal(await run('bash /workspace/traps/a.sh; echo rc=$?'), 'work\ncleanup now rc=1\nrc=1\n');
+  assert.equal(await run('test -e "$(cat /workspace/traps/made)"; echo gone=$?'), 'gone=1\n');
+  assert.equal(await run(`cd /tmp && trap 'pwd' EXIT; cd /workspace`), '/workspace\n');
+  assert.equal(await run(`trap 'echo x' EXIT INT; trap -p; trap - EXIT; trap`), "trap -- 'echo x' EXIT\ntrap -- 'echo x' SIGINT\ntrap -- 'echo x' SIGINT\n");
+  assert.equal(await run(`trap 'y' BOGUS 2>&1; echo rc=$?`), 'bash: trap: BOGUS: invalid signal specification\nrc=1\n');
+  assert.equal(await run(`trap 'echo e' ERR 2>&1; echo rc=$?`), 'bash: trap: the in-page shell does not run ERR traps\nrc=0\n');
+  assert.equal(await run('trap -l | head -1'), ' 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n');
+});
+
 test('a failing git command exits non-zero with the error on stderr, so set -e stops the script', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/dead/.git');
