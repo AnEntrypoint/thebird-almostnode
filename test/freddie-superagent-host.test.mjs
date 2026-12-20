@@ -9,6 +9,7 @@ import { requestView, startProviderServer } from 'gm-lib/testing';
 import { fakeDirectory, fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
 import { uiRoster } from '../web/freddie/roster.js';
+import manifest from '../web/vendor/freddie/manifest.json' with { type: 'json' };
 
 const BASE = 'http://freddie.internal';
 
@@ -126,7 +127,8 @@ test('the page host composes a roster: the standard preset carries the page tool
     await settled(freddie.ctx.get('agents'), plain.value.sessionId);
     const plainView = requestView(stub.requests.find((request) => firstUserOf(request.body) === 'hello' && request.body.tools?.length));
     const boundedHost = typeof freddie.ctx.get('subagents').retire === 'function';
-    assert.deepEqual(plainView.tools.sort(), ['bash', ...boundedHost ? ['close_agent'] : [], 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write']);
+    const asksUser = manifest.presetRows.includes('@freddie/freddie-tool-ask-user');
+    assert.deepEqual(plainView.tools.sort(), [...asksUser ? ['ask_user_question'] : [], 'bash', ...boundedHost ? ['close_agent'] : [], 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write']);
 
     const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
     assert.equal(root.ok, true, JSON.stringify(root));

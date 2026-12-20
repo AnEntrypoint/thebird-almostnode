@@ -63,6 +63,7 @@ const PRESETS = [
       row('tool-subagent-control', '@freddie/freddie-tool-subagent-control'),
       row('tool-subagent-list-agents', '@freddie/freddie-tool-subagent-control/list-agents'),
       row('tool-subagent', '@freddie/freddie-tool-subagent', { provider: 'spawn', toolName: 'subagent', backgroundMode: 'continuable', ...SUBAGENT_BOUNDS }),
+      row('tool-ask-user', '@freddie/freddie-tool-ask-user'),
     ],
   },
   {
