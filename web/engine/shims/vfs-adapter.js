@@ -1,6 +1,6 @@
 import { createNodeError } from "../virtual-fs.js";
-import { uint8ToBinaryString } from "../utils/binary-encoding.js";
-const _decoder = new TextDecoder();
+import { encodedContent, uint8ToBinaryString } from "../utils/binary-encoding.js";
+const _encoder = new TextEncoder();
 class VirtualFSAdapter {
   constructor(vfs) {
     this.vfs = vfs;
@@ -23,18 +23,22 @@ class VirtualFSAdapter {
     return this.vfs.readFileSync(path);
   }
 
-  async writeFile(path, content, _options) {
-    this.vfs.writeFileSync(path, content);
+  async writeFile(path, content, options) {
+    this.vfs.writeFileSync(path, encodedContent(content, options));
   }
 
-  async appendFile(path, content, _options) {
-    let existing = "";
+  async appendFile(path, content, options) {
+    let existing = new Uint8Array(0);
     try {
-      existing = this.vfs.readFileSync(path, "utf8");
+      existing = this.vfs.readFileSync(path);
     } catch {
     }
-    const newContent = typeof content === "string" ? content : _decoder.decode(content);
-    this.vfs.writeFileSync(path, existing + newContent);
+    const added = encodedContent(content, options);
+    const bytes = typeof added === "string" ? _encoder.encode(added) : added;
+    const joined = new Uint8Array(existing.length + bytes.length);
+    joined.set(existing);
+    joined.set(bytes, existing.length);
+    this.vfs.writeFileSync(path, joined);
   }
 
   async exists(path) {

@@ -1,4 +1,5 @@
 import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
+import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
 import { guard } from './node-activity.js';
 import { posix } from 'gm-lib';
@@ -240,8 +241,8 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
     }));
   }
 
-  async appendFile(path, content) {
-    if (path !== NULL) fs.appendFileSync(path, bytesOf(content));
+  async appendFile(path, content, options) {
+    if (path !== NULL) fs.appendFileSync(path, bytesOf(encodedContent(content, options)));
   }
 
   async chmod(path, mode) {

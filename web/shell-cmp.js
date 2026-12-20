@@ -1,3 +1,5 @@
+import { stdinBytes } from './shell-bytes.js';
+
 const USAGE = "cmp: usage: cmp [-l | -s] [-n LIMIT] [-i SKIP] FILE1 [FILE2]\n";
 const SILENT = new Set(['-s', '--silent', '--quiet']);
 const VERBOSE = new Set(['-l', '--verbose']);
@@ -5,7 +7,7 @@ const VERBOSE = new Set(['-l', '--verbose']);
 const done = (stdout, stderr, exitCode) => ({ stdout, stderr, exitCode });
 
 const bytesOf = async (name, ctx) => {
-  if (name === '-') return new TextEncoder().encode(ctx.stdin ?? '');
+  if (name === '-') return stdinBytes(ctx.stdin);
   const path = ctx.fs.resolvePath(ctx.cwd, name);
   const info = await ctx.fs.stat(path).catch(() => null);
   if (!info) throw new Error(`cmp: ${name}: No such file or directory\n`);

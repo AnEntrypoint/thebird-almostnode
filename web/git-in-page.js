@@ -107,6 +107,7 @@ export async function gitBuiltin(given, start = DIR) {
     exitCode = await runner(nativeFs, null);
   } catch (err) {
     const text = failureText(String(err?.message ?? err));
+    if (text.startsWith('fatal: ')) return { stdout: out, stderr: `${text}\n`, exitCode: 128 };
     throw new Error(text.startsWith('git') ? text : `git: ${text}`);
   } finally {
     console.log = capture;

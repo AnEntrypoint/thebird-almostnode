@@ -9,7 +9,8 @@ import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, assignmentStatus, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
 import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
-import { abortGate, catViews, createRun, envExports, gateVfs, lsModes, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
+import { xxdCommand } from './shell-xxd.js';
+import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -33,7 +34,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     notifyLocalServers();
   });
 
-  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0 });
+  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutEncoding ? { stdoutEncoding: value.stdoutEncoding } : {}) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
       const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children, exec: ctx.exec });
@@ -61,6 +62,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: run.children }))),
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
+      defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
@@ -118,7 +120,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
-    wrapCommands(bash, [shellOptions, envExports, catViews, lsModes, versionProbe(), abortGate(run)]);
+    wrapCommands(bash, [shellOptions, envExports, catViews, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

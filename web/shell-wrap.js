@@ -1,3 +1,6 @@
+import { asStdin, fileBytes, stdinBytes } from './shell-bytes.js';
+import { binaryStringToUint8 } from './engine/utils/binary-encoding.js';
+
 export const JUST_BASH_VERSION = '2.14.5';
 
 const GRACE_MS = 250;
@@ -325,6 +328,60 @@ export const lsModes = (name, execute) => {
       return line;
     }));
     return { ...result, stdout: lines.join('\n') };
+  };
+};
+
+const OD_TYPES = new Set(['x1', 'c', 'o', 'o1']);
+const OD_RADIXES = new Set(['n', 'o']);
+const odRefusal = (arg) => ({ stdout: '', stderr: `od: ${arg} is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1 and addresses with -A n or -A o\n`, exitCode: 1 });
+
+export const odFormats = (name, execute) => {
+  if (name !== 'od') return execute;
+  return async (args, ctx) => {
+    const kept = [];
+    const names = [];
+    for (let at = 0; at < args.length; at++) {
+      const arg = args[at];
+      const option = /^-([tA])(.*)$/.exec(arg);
+      if (option) {
+        const value = option[2] || args[++at];
+        if (option[1] === 't' && !OD_TYPES.has(value)) return odRefusal(`-t ${value ?? ''}`.trim());
+        if (option[1] === 'A' && !OD_RADIXES.has(value)) return odRefusal(`-A ${value ?? ''}`.trim());
+        if (option[1] === 't') kept.push('-t', value);
+        else if (value === 'n') kept.push('-An');
+        continue;
+      }
+      if (arg === '-v') continue;
+      if (arg !== '-' && arg !== '-c' && arg.startsWith('-')) return odRefusal(arg);
+      if (arg === '-c') kept.push(arg);
+      else names.push(arg);
+    }
+    if (!names.length) return execute(kept, ctx);
+    const parts = [];
+    for (const name of names) {
+      if (name === '-') {
+        parts.push(stdinBytes(ctx.stdin));
+        continue;
+      }
+      const read = await fileBytes(name, ctx);
+      if (read.error) return { stdout: '', stderr: `od: ${name}: ${read.error}\n`, exitCode: 1 };
+      parts.push(read.bytes);
+    }
+    const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+    parts.reduce((at, part) => (joined.set(part, at), at + part.length), 0);
+    return execute(kept, { ...ctx, stdin: asStdin(joined) });
+  };
+};
+
+const HIGH_ESCAPE = /\\(?:x[89a-fA-F][0-9a-fA-F]|0?[23][0-7]{2})/;
+const ASCII_ONLY = /^[\x00-\x7f]*$/;
+
+export const highBytes = (name, execute) => {
+  if (name !== 'printf' && name !== 'echo') return execute;
+  return async (args, ctx) => {
+    const result = await execute(args, ctx);
+    if (result.stdoutEncoding || !args.some((arg) => HIGH_ESCAPE.test(arg)) || !args.every((arg) => ASCII_ONLY.test(arg)) || binaryStringToUint8(result.stdout ?? '') === null) return result;
+    return { ...result, stdoutEncoding: 'binary' };
   };
 };
 

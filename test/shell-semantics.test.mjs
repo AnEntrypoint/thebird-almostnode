@@ -411,7 +411,7 @@ test('in-page git status, log and config read like git: a long status by default
   assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\ta.txt\n\tb.txt\n\nnothing added to commit but untracked files present (use "git add" to track)\n');
   assert.equal(await run('git status -sb'), '## master\n?? a.txt\n?? b.txt\n');
   assert.equal(await run('git status --porcelain'), '?? a.txt\n?? b.txt\n');
-  assert.equal(await run('git config user.name'), 'git: config: user.name is not set\n');
+  assert.equal(await run('git config user.name; echo "rc=$?"'), 'rc=1\n');
   await run('git config user.name "Ada Lovelace" && git config user.email ada@example.com');
   assert.equal(await run('git config user.email'), 'ada@example.com\n');
   const listed = await run('git config --list');
@@ -1003,4 +1003,86 @@ test('fs.readFile in a node program takes its encoding as a string and gives a B
   writeFileSync('/workspace/readfile/read.js', "const fs = require('fs');\nfs.readFile('a.txt', 'utf8', (error, text) => {\n  fs.readFile('a.txt', (error2, bytes) => {\n    fs.readFile('a.txt', 'base64', (error3, encoded) => console.log(JSON.stringify([typeof text, text, bytes.toString(), Buffer.isBuffer(bytes), encoded])));\n  });\n});\n");
   const shell = await createShell();
   assert.equal((await shell.run('cd /workspace/readfile && node read.js')).output, '["string","hi\\n","hi\\n",true,"aGkK"]\n');
+});
+
+test('in-page git log on a branch with no commits prints git\'s fatal line and exits 128', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/gitunborn && cd /workspace/gitunborn && git init -q');
+  const result = await shell.run('cd /workspace/gitunborn && git log --oneline');
+  assert.equal(result.exitCode, 128);
+  assert.match(result.output, /^fatal: your current branch 'master' does not have any commits yet\n$/);
+  assert.match((await shell.run('cd /workspace/gitunborn && git log --oneline || echo "status $?"')).output, /status 128\n/);
+});
+
+test('od reads -tx1 and -An as -t x1 and -A n, keeps the octal default, and refuses a format it cannot print instead of printing octal', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/odcase && printf hello > /workspace/odcase/h');
+  const out = async (command) => (await shell.run(`cd /workspace/odcase && ${command}`)).output;
+  assert.equal(await out('od -An -tx1 h'), ' 68 65 6c 6c 6f\n');
+  assert.equal(await out('od -A n -t x1 h'), ' 68 65 6c 6c 6f\n');
+  assert.equal(await out('od -Ao -tx1 h'), '0000000  68 65 6c 6c 6f\n0000005\n');
+  assert.equal(await out('od -An h'), ' 150 145 154 154 157\n');
+  assert.equal(await out('od -An -c h'), '   h   e   l   l   o\n');
+  const refused = await shell.run('cd /workspace/odcase && od -An -tx2 h');
+  assert.equal(refused.exitCode, 1);
+  assert.equal(refused.output, 'od: -t x2 is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1 and addresses with -A n or -A o\n');
+  assert.match(await out('od -x h'), /^od: -x is not supported/);
+  assert.match(await out('od -Ad h'), /^od: -A d is not supported/);
+});
+
+test('xxd dumps, prints plain hex, reverses plain hex, and refuses what it cannot do', async () => {
+  const shell = await createShell();
+  await shell.run("mkdir -p /workspace/xxdcase && printf 'AB\\n' > /workspace/xxdcase/ab && printf '#include <stdio.h>' > /workspace/xxdcase/inc");
+  const out = async (command) => (await shell.run(`cd /workspace/xxdcase && ${command}`)).output;
+  assert.equal(await out('xxd ab'), `00000000: 4142 0a${' '.repeat(34)}AB.\n`);
+  assert.equal(await out('xxd inc'), '00000000: 2369 6e63 6c75 6465 203c 7374 6469 6f2e  #include <stdio.\n00000010: 683e                                     h>\n');
+  assert.equal(await out('printf hello | xxd -p'), '68656c6c6f\n');
+  assert.equal(await out('printf hello | xxd -u -c 4 -s 1 -l 3'), '00000001: 656C 6C    ell\n');
+  assert.equal(await out('printf 68656c6c6f | xxd -r -p'), 'hello');
+  assert.equal(await out('xxd -p ab | xxd -r -p > back && cmp ab back && echo same'), 'same\n');
+  assert.equal(await out('xxd -p ab hex.txt && cat hex.txt'), '41420a\n');
+  assert.match(await out('xxd -r ab'), /^xxd: -r without -p is not supported/);
+  assert.match(await out('xxd -b ab'), /^xxd: -b is not supported in the in-page shell/);
+  assert.equal((await shell.run('cd /workspace/xxdcase && xxd missing')).exitCode, 2);
+  assert.equal(await out('command -v xxd'), '/usr/bin/xxd\n');
+});
+
+test('binary bytes survive a redirect, an append and a hex round trip, and od, xxd and cmp read them as bytes', async () => {
+  mkdirSync('/workspace/bincase', { recursive: true });
+  writeFileSync('/workspace/bincase/bin', new Uint8Array([255, 128, 0, 65]));
+  writeFileSync('/workspace/bincase/utf', new TextEncoder().encode('é\n'));
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/bincase && ${command}`)).output;
+  const shimFs = await import('../web/shims/fs.js');
+  const hex = (name) => Buffer.from(shimFs.readFileSync(`/workspace/bincase/${name}`)).toString('hex');
+  await out('cat bin > c1 && cat bin >> c1 && cp bin c2 && cat utf > u2 && printf ff80 | xxd -r -p > x1');
+  assert.equal(hex('c1'), 'ff800041ff800041');
+  assert.equal(hex('c2'), 'ff800041');
+  assert.equal(hex('u2'), 'c3a90a');
+  assert.equal(hex('x1'), 'ff80');
+  assert.equal(await out('od -An -tx1 bin'), ' ff 80 00 41\n');
+  assert.equal(await out('od -An -tx1 utf bin'), ' c3 a9 0a ff 80 00 41\n');
+  assert.equal(await out('cat bin | od -An -tx1 -'), ' ff 80 00 41\n');
+  assert.equal(await out('xxd -p bin && cat bin | xxd -p'), 'ff800041\nff800041\n');
+  assert.equal(await out('printf ff80c3 | xxd -r -p | xxd -p'), 'ff80c3\n');
+  assert.equal(await out('cmp bin c2 && echo same'), 'same\n');
+  assert.match(await out('od nothere'), /^od: nothere: No such file or directory\n$/);
+});
+
+test('printf and echo -e write the bytes their high escapes name, keep literal text UTF-8, and xxd -g and od -v work', async () => {
+  mkdirSync('/workspace/esccase', { recursive: true });
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/esccase && ${command}`)).output;
+  const shimFs = await import('../web/shims/fs.js');
+  const hex = (name) => Buffer.from(shimFs.readFileSync(`/workspace/esccase/${name}`)).toString('hex');
+  await out("printf '\\xff\\x80\\x00\\x41' > p1 && printf '\\377\\200' > p2 && echo -ne '\\xfe' > e1 && printf 'é\\n' > t1 && printf '%s\\n' é > t2 && printf 'A\\x08' > l1");
+  assert.equal(hex('p1'), 'ff800041');
+  assert.equal(hex('p2'), 'ff80');
+  assert.equal(hex('e1'), 'fe');
+  assert.equal(hex('t1'), 'c3a90a');
+  assert.equal(hex('t2'), 'c3a90a');
+  assert.equal(hex('l1'), '4108');
+  assert.equal(await out('xxd -g 1 p1'), `00000000: ff 80 00 41${' '.repeat(38)}...A\n`);
+  assert.equal(await out('xxd -g4 p1'), `00000000: ff800041${' '.repeat(29)}...A\n`);
+  assert.equal(await out('od -An -tx1 -v p1'), ' ff 80 00 41\n');
 });

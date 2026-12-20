@@ -304,6 +304,8 @@ async function gitLog(dir, args) {
     try {
         commits = await logOf(dir, all ? await isomorphic.listBranches(io(dir)) : starts, graph ? undefined : depth);
     } catch (err) {
+        const unborn = err.code === 'NotFoundError' && !starts.length && !all ? await isomorphic.currentBranch(io(dir)).catch(() => undefined) : undefined;
+        if (unborn) throw new Error(`fatal: your current branch '${unborn}' does not have any commits yet`);
         if (err.code === 'NotFoundError') throw new Error('no commits yet');
         throw err;
     }
@@ -407,7 +409,7 @@ async function gitConfig(dir, args) {
     if (!CONFIG_KEY.test(key)) throw new Error(`error: invalid key: ${key}`);
     if (value === undefined) {
         const found = await isomorphic.getConfig({ ...io(dir), path: key });
-        if (found === undefined) throw new Error(`config: ${key} is not set`);
+        if (found === undefined) return { output: '', exitCode: 1 };
         return String(found);
     }
     await isomorphic.setConfig({ ...io(dir), path: key, value });
