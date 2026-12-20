@@ -548,6 +548,18 @@ test('in-page git log --graph draws branches and merges in topological order, as
   assert.match(await run('git log -1 --format=short HEAD~1'), new RegExp(`^commit [0-9a-f]{40}\nMerge: ${first} ${second}\nAuthor: T`));
 });
 
+test('git takes -C <dir>, -c <key>=<value> for the author and the first branch, and --no-pager before the command', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace && ${command}`)).output;
+  assert.equal(await run('git -c init.defaultBranch=trunk init -q gitglobal && git -C gitglobal symbolic-ref --short HEAD'), 'trunk\n');
+  await run('cd gitglobal && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done');
+  assert.equal(await run('git -C gitglobal add -A && git -C /workspace/gitglobal -c user.name="Grace Hopper" -c user.email=grace@example.com commit -q -m first; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run("git --no-pager -C gitglobal log --format='%an <%ae> %s'"), 'Grace Hopper <grace@example.com> first\n');
+  assert.equal(await run('mkdir -p gitglobal/sub && git -C gitglobal/sub rev-parse --show-prefix'), 'sub/\n');
+  assert.match(await run('git -C nowhere status 2>&1; echo rc=$?'), /^git: cannot change to 'nowhere': No such file or directory\nrc=1\n$/);
+  assert.match(await run('git -c nokey status 2>&1; echo rc=$?'), /key does not contain a section: nokey\nrc=1\n$/);
+});
+
 test('in-page git show prints a commit, its patch or stat, or a committed file, log takes --stat and --name-status, and ls-files lists the tracked files', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitshow && ${command}`)).output;

@@ -377,8 +377,10 @@ async function gitConfig(dir, args) {
     return '';
 }
 
+let overrides = {};
+
 async function authorOf(dir) {
-    const [name, email] = await Promise.all(['user.name', 'user.email'].map((path) => isomorphic.getConfig({ ...io(dir), path })));
+    const [name, email] = await Promise.all(['user.name', 'user.email'].map(async (path) => overrides[path] ?? (await isomorphic.getConfig({ ...io(dir), path }))));
     if (name && email) return { name, email };
     if (!name && !email) return GIT_AUTHOR;
     const missing = name ? 'user.email' : 'user.name';
@@ -667,6 +669,7 @@ async function gitInit(dir, args) {
         else if (arg.startsWith('-')) throw new Error(`git init ${arg} is not supported in the in-page shell; use git init [-q] [-b <branch>] [<directory>]`);
         else paths.push(arg);
     }
+    defaultBranch ??= overrides['init.defaultbranch'];
     if (paths.length > 1 || defaultBranch === '') throw new Error('git init takes at most one directory, and -b needs a branch name');
     const target = paths.length ? resolveIn(dir, paths[0]) : dir;
     await fsp.mkdir(target, { recursive: true });
@@ -1061,7 +1064,8 @@ async function gitLsFiles(dir, args) {
     return (await isomorphic.listFiles(io(dir))).filter((path) => !ignoredPath(path) && matches(path)).join('\n');
 }
 
-async function gitMain(argv, dir, cwd = dir) {
+async function gitMain(argv, dir, cwd = dir, config = {}) {
+    overrides = config;
     const [sub, ...rest] = argv;
     const tasks = {
         '--version': () => `git version ${isomorphic.version()} (in-page, isomorphic-git)`,
