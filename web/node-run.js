@@ -135,6 +135,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   patchProcess(proc);
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
   let finish = () => {};
+  let settling = false;
   const finished = new Promise((resolve) => {
     finish = resolve;
   });
@@ -166,8 +167,19 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   try {
     scope.run(() => {
       try {
-        if (source !== undefined) runtime.execute(source, file);
-        else runtime.runFile(file);
+        const ran = source !== undefined ? runtime.execute(source, file) : runtime.runFile(file);
+        if (ran.done) {
+          settling = true;
+          ran.done.then(() => {
+            settling = false;
+          }, (error) => {
+            settling = false;
+            if (error instanceof Error && error.message.startsWith(EXIT_PREFIX)) return;
+            err(`${formatError(error)}\n`);
+            if (exitCode === null) exitCode = 1;
+            finish();
+          });
+        }
       } catch (error) {
         if (error instanceof Error && error.message.startsWith(EXIT_PREFIX)) return;
         err(`${formatError(error)}\n`);
@@ -179,7 +191,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS)]);
       if (exitCode !== null) break;
-      if (scope.idle() && !keepAlive?.() && !tests.busy() && !children?.busy()) quiet += 1;
+      if (scope.idle() && !keepAlive?.() && !tests.busy() && !children?.busy() && !settling) quiet += 1;
       else quiet = 0;
       if (quiet >= 2) break;
     }

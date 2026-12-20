@@ -562,10 +562,9 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
     const consoleWrapper = createConsoleWrapper(options.onConsole);
     try {
       const importMetaUrl = "file://" + resolvedPath;
-      const wrappedCode = wrapModuleCode(code, resolvedPath);
       let fn;
       try {
-        fn = eval(wrappedCode);
+        fn = compileModule(code, resolvedPath).fn;
       } catch (evalError) {
         const msg = evalError instanceof Error ? evalError.message : String(evalError);
         throw new SyntaxError(`${msg} (in ${resolvedPath})`);
@@ -945,10 +944,9 @@ class Runtime {
     }
     try {
       const importMetaUrl = "file://" + filename;
-      const wrappedCode = wrapModuleCode(code, filename);
       const dynamicImport = createDynamicImport(require);
-      const fn = eval(wrappedCode);
-      fn(
+      const { fn, async } = compileModule(code, filename);
+      const ran = fn(
         module.exports,
         require,
         module,
@@ -959,6 +957,11 @@ class Runtime {
         { url: importMetaUrl, dirname, filename },
         dynamicImport
       ).call(module.exports);
+      if (async || ran instanceof Promise) {
+        return { exports: module.exports, module, done: ran.then(() => {
+          module.loaded = true;
+        }) };
+      }
       module.loaded = true;
     } catch (error) {
       delete this.moduleCache[filename];
@@ -1050,8 +1053,17 @@ while (true) {
   }
 }
 const MODULE_HEADER = "(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {var exports = $exports; var require = $require; var module = $module; var __filename = $filename; var __dirname = $dirname; var process = $process; var console = $console; var import_meta = $importMeta; var __dynamicImport = $dynamicImport; var global = globalThis; globalThis.process = $process; global.process = $process; return function () {";
-function wrapModuleCode(code, filename) {
-  return `${MODULE_HEADER}${code}
+const ASYNC_MODULE_HEADER = MODULE_HEADER.replace("return function () {", "return async () => {");
+function compileModule(code, filename) {
+  try {
+    return { fn: eval(wrapModuleCode(code, filename)), async: false };
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || !/await is only valid/.test(error.message)) throw error;
+    return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
+  }
+}
+function wrapModuleCode(code, filename, header = MODULE_HEADER) {
+  return `${header}${code}
 };
 })
 //# sourceURL=${filename}`;

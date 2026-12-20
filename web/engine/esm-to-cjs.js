@@ -1,4 +1,4 @@
-const HELPERS = `const __thebird_O = globalThis.Object, __thebird_require = require, __thebird_exports = exports, __thebird_esm = Symbol.for('thebird.esm');
+const HELPERS = `const __thebird_O = globalThis.Object, __thebird_require = require, __thebird_exports = exports, __thebird_esm = Symbol.for('thebird.esm'), __thebird_pending = Symbol.for('thebird.pending');
 if (!exports.__esModule) __thebird_O.defineProperty(exports, '__esModule', { value: true });
 __thebird_O.defineProperty(exports, __thebird_esm, { value: true });
 const __thebird_default = (m) => (m && m[__thebird_esm] ? m.default : m);
@@ -42,17 +42,28 @@ const boundNames = (pattern, out = []) => {
 
 const nameOf = (node) => (node.type === 'Identifier' ? node.name : node.value);
 
+const FUNCTION_NODES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+
+const hasTopLevelAwait = (node) => {
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(hasTopLevelAwait);
+  if (FUNCTION_NODES.has(node.type)) return false;
+  if (node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) return true;
+  return Object.entries(node).some(([key, value]) => key !== 'type' && value && typeof value === 'object' && hasTopLevelAwait(value));
+};
+
 export const createEsmTransform = (parse) => (code) => {
   const ast = parse(code, { ecmaVersion: 'latest', sourceType: 'module' });
   if (!ast.body.some((node) => /^(Import|Export)/.test(node.type))) return code;
   const edits = [];
   const imports = [];
   const getters = [];
+  const awaits = ast.body.some(hasTopLevelAwait);
   let counter = 0;
   const getter = (exported, expression) => getters.push(`__thebird_O.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, get() { return ${expression}; }, set(value) { __thebird_O.defineProperty(__thebird_exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, writable: true, value }); } });`);
   const load = (source) => {
     const id = `__thebird_m${counter++}`;
-    imports.push(`const ${id} = __thebird_require(${JSON.stringify(source)});`);
+    imports.push(`const ${id} = __thebird_require(${JSON.stringify(source)});${awaits ? ` await ${id}?.[__thebird_pending];` : ''}`);
     return id;
   };
   const member = (id, name) => (name === 'default' ? `__thebird_default(${id})` : `${id}[${JSON.stringify(name)}]`);
@@ -100,5 +111,6 @@ export const createEsmTransform = (parse) => (code) => {
   edits.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
   let body = code;
   for (const [start, end, text] of edits) body = body.slice(0, start) + text + body.slice(end);
+  if (awaits) return `${HELPERS}const __thebird_run = (async function () {\n"use strict";\n${getters.join('\n')}\n${imports.join('\n')}\n${body}\n}).call(undefined);\n__thebird_O.defineProperty(exports, __thebird_pending, { value: __thebird_run });\nreturn __thebird_run;\n`;
   return `${HELPERS}(function () {\n"use strict";\n${imports.join('\n')}\n${getters.join('\n')}\n${body}\n}).call(undefined);\n`;
 };

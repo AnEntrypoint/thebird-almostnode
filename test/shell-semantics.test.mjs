@@ -630,3 +630,20 @@ test('assert.throws and assert.rejects take a validation function, a class, a Re
     '',
   ].join('\n'));
 });
+
+test('top-level await runs in a module, waits for an imported module that uses it, and a late throw or process.exit sets the exit code', async () => {
+  mkdirSync('/workspace/tla', { recursive: true });
+  writeFileSync('/workspace/tla/dep.mjs', "export const value = await Promise.resolve('from dep');\n");
+  writeFileSync('/workspace/tla/main.mjs', "import { value } from './dep.mjs';\nconst waited = await new Promise((resolve) => setTimeout(() => resolve(42), 20));\nconsole.log(waited, value);\n");
+  writeFileSync('/workspace/tla/bare.mjs', "const n = await Promise.resolve(7);\nconsole.log('bare', n);\n");
+  writeFileSync('/workspace/tla/late.mjs', "await null;\nthrow new Error('late failure');\n");
+  writeFileSync('/workspace/tla/exit.mjs', "await null;\nprocess.exit(5);\n");
+  writeFileSync('/workspace/tla/nested.mjs', 'function f() { await 1; }\n');
+  const shell = await createShell();
+  const run = async (file) => (await shell.run(`cd /workspace/tla && node ${file} 2>&1; echo "rc=$?"`)).output;
+  assert.equal(await run('main.mjs'), '42 from dep\nrc=0\n');
+  assert.equal(await run('bare.mjs'), 'bare 7\nrc=0\n');
+  assert.match(await run('late.mjs'), /^Error: late failure\n[^]*rc=1\n$/);
+  assert.equal(await run('exit.mjs'), 'rc=5\n');
+  assert.match(await run('nested.mjs'), /^SyntaxError: await is only valid in async functions[^]*rc=1\n$/);
+});
