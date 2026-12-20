@@ -30,13 +30,15 @@ Freddie runs in one tab per sandbox, so the page that hosts it for an embedding 
 | `state` | Meaning | "Use Freddie here" |
 |---|---|---|
 | `none` | this page has not started Freddie yet | no |
-| `here` | this page hosts Freddie | no |
+| `warm` | this page hosts Freddie only because it prewarmed it (its own idle start, no Freddie request served yet); it hands Freddie to a tab that opens Freddie, and turns `here` on its first served request | no |
+| `here` | this page hosts Freddie and has served it | no |
 | `busy` | another tab on the sandbox hosts Freddie and this page's requests are refused with `message` | yes |
 | `moved` | this page hosted Freddie until another tab took it over; its Freddie window shows Reconnecting and `message` says how to take it back | yes, it takes Freddie back |
+| `yielded` | this page only prewarmed Freddie and handed it to a tab that opened it; nothing to tell the user | yes |
 | `asking` | a takeover is waiting for the other tab to finish its writes and let go (at most 15 s); it ends in `here`, or in `busy` with a message that the other tab did not let go | no, one is under way |
 | `failed` | Freddie did not start for another reason; `message` is the error | no |
 
-`postFreddieOwner` in `web/freddie-page.js` sends them; the takeover itself is described in docs/freddie-page-host.md.
+A page with a parent starts Freddie by itself on idle right after `ready`, as a prewarm, and every tunnel `request` counts as opening Freddie, so a desktop needs no request of its own to warm the host: a request it sends and aborts at once is not counted as use once the abort arrives, but it still asks a `warm` tab to hand Freddie over. `postFreddieOwner` in `web/freddie-page.js` sends the messages; the takeover itself is described in docs/freddie-page-host.md.
 
 ## Windows
 

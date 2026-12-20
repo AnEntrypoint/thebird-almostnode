@@ -1,6 +1,6 @@
 import { thebirdGmTools } from './gm-host-tools.js';
-import { FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
-import { sandboxId } from './shims/sandbox.js';
+import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
+import { freddieMount, sandboxId } from './shims/sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
 
 const HOST_URL = new URL('./vendor/freddie/host.js', import.meta.url).href;
@@ -13,6 +13,7 @@ const started = new Map();
 const watchers = new Set();
 const retaken = new WeakSet();
 let owner = { state: 'none' };
+const demand = { used: false, waiting: 0 };
 
 const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0));
 
@@ -20,6 +21,29 @@ const announce = (state, detail) => {
   if (state === owner.state && detail?.message === owner.detail?.message) return;
   owner = { state, detail };
   for (const watcher of watchers) watcher(state, detail);
+};
+
+const holding = () => owner.state === 'here' || owner.state === 'warm';
+
+const wanted = () => demand.used || demand.waiting > 0;
+
+const use = () => {
+  demand.used = true;
+  if (owner.state === 'warm') announce('here');
+};
+
+const want = (signal, starting) => {
+  if (!signal) return use();
+  demand.waiting += 1;
+  let open = true;
+  const settle = (served) => {
+    if (!open) return;
+    open = false;
+    demand.waiting -= 1;
+    if (served) use();
+  };
+  signal.addEventListener('abort', () => settle(false), { once: true });
+  starting.then(() => settle(!signal.aborted), () => settle(false));
 };
 
 export const watchFreddieOwner = (watcher) => {
@@ -33,25 +57,25 @@ export const postFreddieOwner = (target) => {
   return watchFreddieOwner(tell);
 };
 
-const handOver = async (ui, booting, store, freddie) => {
+const handOver = async (ui, booting, store, freddie, state) => {
   if (started.get(ui) !== booting) return;
   started.delete(ui);
   await Promise.race([Promise.resolve().then(() => freddie.dispose()).catch(() => {}), new Promise((done) => setTimeout(done, RELEASE_WAIT_MS))]);
   await store.close();
   store.lease.release();
-  announce('moved', new FreddieBusyError(sandboxId(), 'moved'));
+  announce(state, state === 'moved' ? new FreddieBusyError(sandboxId(), 'moved') : undefined);
 };
 
-const boot = (gmHost, ui, takeover) => {
+const boot = (gmHost, ui, takeover, using) => {
   if (takeover) announce('asking');
-  const opening = ui ? openFreddieStore(undefined, { takeover, moved: owner.state === 'moved' }) : Promise.resolve();
+  const opening = ui ? openFreddieStore(undefined, { takeover, use: using, moved: owner.state === 'moved' }) : Promise.resolve();
   const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
     const freddie = await start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
-    if (store) store.lease.onTakeover = () => handOver(ui, booting, store, freddie);
+    store?.lease.answer({ takeover: () => handOver(ui, booting, store, freddie, wanted() ? 'moved' : 'yielded'), yield: () => !wanted() && handOver(ui, booting, store, freddie, 'yielded') });
     return freddie;
   });
   started.set(ui, booting);
-  booting.then(() => ui && announce('here'), (error) => {
+  booting.then(() => ui && announce(wanted() ? 'here' : 'warm'), (error) => {
     if (started.get(ui) === booting) started.delete(ui);
     opening.then((store) => store?.close().then(() => store.lease.release()), () => {});
     if (ui && !retaken.has(booting)) announce(error?.name === 'FreddieBusyError' ? (error.reason === 'moved' ? 'moved' : 'busy') : 'failed', error);
@@ -59,16 +83,22 @@ const boot = (gmHost, ui, takeover) => {
   return booting;
 };
 
-export const startPageFreddie = (gmHost, { ui = false, takeover = false } = {}) => {
-  const running = started.get(ui);
-  if (!running) return boot(gmHost, ui, takeover && ui);
-  if (!takeover) return running;
-  if (ui && owner.state !== 'here') {
+const retake = (gmHost, ui, running) => {
+  if (ui && !holding()) {
     retaken.add(running);
     announce('asking');
   }
-  const again = () => started.get(ui) ?? boot(gmHost, ui, true);
+  const again = () => started.get(ui) ?? boot(gmHost, ui, true, true);
   return running.then(() => (started.get(ui) === running ? running : again()), again);
+};
+
+export const startPageFreddie = (gmHost, { ui = false, takeover = false, warm = false, signal } = {}) => {
+  const using = ui && !warm;
+  const running = started.get(ui);
+  if (using && running && !takeover && !holding()) askFreddieStore(freddieMount(), 'yield');
+  const starting = !running ? boot(gmHost, ui, takeover && ui, using) : takeover ? retake(gmHost, ui, running) : running;
+  if (using) want(signal, starting);
+  return starting;
 };
 
 export const listenFreddieTunnel = ({ target = globalThis, start }) => {
@@ -79,7 +109,7 @@ export const listenFreddieTunnel = ({ target = globalThis, start }) => {
     let reader;
     controller.signal.addEventListener('abort', () => reader?.cancel().catch(() => {}));
     try {
-      const freddie = await start();
+      const freddie = await start({ signal: controller.signal });
       const hasBody = message.method !== 'GET' && message.method !== 'HEAD' && message.body !== null;
       const response = await freddie.fetch(new Request(new URL(message.path, INTERNAL_BASE), {
         method: message.method,
@@ -169,7 +199,7 @@ export const createFreddieBridge = (gmHost) => {
     watchFreddieOwner((state, detail) => state === 'moved' && tunnel.drop(detail.message));
     globalThis.parent.postMessage({ ns: TUNNEL, kind: 'ready' }, '*');
     postFreddieOwner(globalThis.parent);
-    idle(() => start().catch(() => {}));
+    idle(() => start({ warm: true }).catch(() => {}));
   }
   return { start: () => startPageFreddie(gmHost), startUi: () => start(), takeover };
 };

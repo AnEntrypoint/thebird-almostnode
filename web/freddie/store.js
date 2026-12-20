@@ -155,26 +155,37 @@ export class FreddieBusyError extends Error {
 
 const lockName = (mount) => `freddie-ui:${mount}`;
 
-export const claimFreddieStore = (mount, { locks = globalThis.navigator?.locks, sandbox = sandboxId(), takeover = false, moved = false, Channel = globalThis.BroadcastChannel } = {}) => {
-  const lease = { onTakeover: () => {}, release: () => {} };
+const ASKS = ['takeover', 'yield'];
+
+export const askFreddieStore = (mount, kind, Channel = globalThis.BroadcastChannel) => {
+  if (!Channel) return;
+  const ask = new Channel(lockName(mount));
+  ask.postMessage({ kind });
+  ask.close();
+};
+
+export const claimFreddieStore = (mount, { locks = globalThis.navigator?.locks, sandbox = sandboxId(), takeover = false, moved = false, use = false, Channel = globalThis.BroadcastChannel } = {}) => {
+  const lease = { answer: () => {}, release: () => {} };
   if (!locks) return Promise.resolve(lease);
   const name = lockName(mount);
   return new Promise((resolve, reject) => {
     locks.request(name, { signal: AbortSignal.timeout(takeover ? TAKEOVER_WAIT_MS : LOCK_WAIT_MS) }, () => new Promise((release) => {
+      const asked = [];
+      let answers;
       const channel = Channel && new Channel(name);
       channel?.unref?.();
-      if (channel) channel.onmessage = ({ data }) => data?.kind === 'takeover' && lease.onTakeover();
+      if (channel) channel.onmessage = ({ data }) => ASKS.includes(data?.kind) && (answers ? answers[data.kind]?.() : asked.push(data.kind));
+      lease.answer = (given) => {
+        answers = given;
+        for (const kind of asked.splice(0)) answers[kind]?.();
+      };
       lease.release = () => {
         channel?.close();
         release();
       };
       resolve(lease);
     })).catch(() => reject(new FreddieBusyError(sandbox, takeover ? 'stuck' : moved ? 'moved' : 'busy')));
-    if (takeover && Channel) {
-      const ask = new Channel(name);
-      ask.postMessage({ kind: 'takeover' });
-      ask.close();
-    }
+    if (takeover || use) askFreddieStore(mount, takeover ? 'takeover' : 'yield', Channel);
   });
 };
 

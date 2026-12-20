@@ -26,21 +26,21 @@ test('a takeover waits until the holding tab has finished its writes and closed 
   const holder = createStore(fakeDirectory());
   const order = [];
   const first = await claimFreddieStore(mount, { sandbox: 'default' });
-  first.onTakeover = async () => {
+  first.answer({ takeover: async () => {
     order.push('asked');
     const writing = holder.write('sessions/a.jsonl', 'last line\n').then(() => order.push('written'));
     await holder.close();
     order.push('closed');
     await writing;
     first.release();
-  };
+  } });
   await assert.rejects(claimFreddieStore(mount, { sandbox: 'default' }), { name: 'FreddieBusyError', message: /Choose "Use Freddie here"/ });
   const second = await claimFreddieStore(mount, { sandbox: 'default', takeover: true });
   order.push('claimed');
   assert.deepEqual(order, ['asked', 'written', 'closed', 'claimed']);
   assert.equal(await holder.text('sessions/a.jsonl'), 'last line\n');
   await assert.rejects(holder.write('sessions/a.jsonl', 'late\n'), { name: 'StoreClosedError' });
-  second.onTakeover = () => {};
+  second.answer({});
   await assert.rejects(claimFreddieStore(mount, { sandbox: 'work', takeover: true }), { name: 'FreddieBusyError', stuck: true, message: /on the sandbox "work" did not let go within 15 s/ });
   second.release();
   (await claimFreddieStore(mount, { sandbox: 'default' })).release();
