@@ -144,10 +144,18 @@ const VALUED_LONG = new Set(['--rcfile', '--init-file']);
 const LONG_SETS = { '--posix': ['-o', 'posix'], '--verbose': ['-v'] };
 const shellWord = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
+const runScript = (text, zero, operands, ctx) => {
+  const env = { ...(ctx.exportedEnv ?? {}), 0: zero, '#': String(operands.length), '@': operands.join(' '), '*': operands.join(' ') };
+  operands.forEach((operand, at) => {
+    env[String(at + 1)] = operand;
+  });
+  return ctx.exec(text, { env, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
+};
+
 export const shellOptions = (name, execute) => {
   if (!SHELLS.has(name)) return execute;
   return async (args, ctx) => {
-    if (args.length === 0 || PASSED_THROUGH.has(args[0]) || (args[0] === '-c' && args.length > 1) || !/^[-+]/.test(args[0])) return execute(args, ctx);
+    if (PASSED_THROUGH.has(args[0])) return execute(args, ctx);
     const sets = [];
     const shopts = [];
     let command = false;
@@ -183,12 +191,15 @@ export const shellOptions = (name, execute) => {
     const prefix = [...(sets.length ? [`set ${sets.map(shellWord).join(' ')}`] : []), ...shopts].map((line) => `${line}; `).join('');
     if (command) {
       if (operands.length === 0) return { stdout: '', stderr: `${name}: -c: option requires an argument\n`, exitCode: 2 };
-      return execute(['-c', `${prefix}${operands[0]}`, ...operands.slice(1)], ctx);
+      return runScript(`${prefix}${operands[0]}`, operands[1] ?? name, operands.slice(2), ctx);
     }
-    if (fromStdin || operands.length === 0) return execute(['-c', `${prefix}${ctx.stdin ?? ''}`, name, ...operands], ctx);
+    if (fromStdin || operands.length === 0) {
+      if (!prefix && !fromStdin && !ctx.stdin?.trim()) return { stdout: '', stderr: '', exitCode: 0 };
+      return runScript(`${prefix}${ctx.stdin ?? ''}`, name, operands, ctx);
+    }
     const text = await ctx.fs.readFile(ctx.fs.resolvePath(ctx.cwd, operands[0])).catch(() => null);
-    if (text === null) return execute(operands, ctx);
-    return execute(['-c', `${prefix}${text}`, ...operands], ctx);
+    if (text === null) return { stdout: '', stderr: `${name}: ${operands[0]}: No such file or directory\n`, exitCode: 127 };
+    return runScript(`${prefix}${text}`, operands[0], operands.slice(1), ctx);
   };
 };
 

@@ -121,7 +121,7 @@ test('trap runs an EXIT handler when the call, bash -c or script that set it end
   assert.equal(await run('trap -l | head -1'), ' 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n');
 });
 
-test('bash and sh take options before a script file, -c or -s, as bash does: -x, -e, -euo pipefail, -n, -O, --, and -l, -i and --norc, which change nothing in the page', async () => {
+test('bash and sh take options before a script file, -c or -s, as bash does: -x, -e, -euo pipefail, -n, -O, --, and -l, -i and --norc, which change nothing in the page, and leave a script\'s own --help to the script', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/bashopts && ${command}`)).output;
   await shell.run(`mkdir -p /workspace/bashopts && cd /workspace/bashopts && printf '#!/bin/bash\\necho "0=$0 1=$1 n=$#"\\nfalse\\necho after\\n' > s.sh && printf 'if then\\n' > bad.sh`);
@@ -140,6 +140,7 @@ test('bash and sh take options before a script file, -c or -s, as bash does: -x,
   assert.equal(await run(`bash --norc --noprofile -i -c 'echo plain $0' nm`), 'plain nm\n');
   assert.equal(await run('bash -e missing.sh 2>&1; echo rc=$?'), 'bash: missing.sh: No such file or directory\nrc=127\n');
   assert.equal(await run('bash -c 2>&1; echo rc=$?'), 'bash: -c: option requires an argument\nrc=2\n');
+  assert.equal(await run('chmod +x s.sh && ./s.sh --help 2>&1; bash s.sh --help; bash -c \'echo "$0 $1"\' name --help'), '0=./s.sh 1=--help n=1\nafter\n0=s.sh 1=--help n=1\nafter\nname --help\n');
 });
 
 test('a command with no command word has status 0 or its last command substitution\'s, so set -e survives an assignment after a failed test, and cmd || rc=$? still reads the failure', async () => {
