@@ -32,7 +32,10 @@ export const parseNodeArgs = (argv) => {
       flags.rest = argv.slice(i + 1);
       break;
     } else if (arg.startsWith('-') && flags.script === null) continue;
-    else {
+    else if (flags.eval !== null) {
+      flags.rest = argv.slice(i);
+      break;
+    } else {
       flags.script = arg;
       flags.rest = argv.slice(i + 1);
       break;
@@ -92,7 +95,7 @@ const installStdin = (proc, fsShim, text) => {
   };
 };
 
-export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, stdin = '', signal, onChunk, keepAlive }) => {
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive }) => {
   const scope = createScope();
   let stdout = '';
   let stderr = '';
@@ -132,7 +135,7 @@ export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, s
     }
     throw new Error(`${EXIT_PREFIX} ${exitCode}`);
   };
-  proc.argv = ['node', file, ...args];
+  proc.argv = ['node', ...argv];
   installStdin(proc, runtime.fsShim, stdin);
   const rejected = (event) => {
     const reason = event.reason;
@@ -184,7 +187,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
     try {
-      return await runNodeProgram({ vfs, file, source, args: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive });
+      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive });
     } finally {
       rmSync(file, { force: true });
     }
@@ -192,12 +195,12 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
   if (flags.script !== null) {
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
-    return runNodeProgram({ vfs, file: path, args: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive });
+    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive });
   }
   if (stdin) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: stdin, args: [], cwd, env, signal, onChunk, keepAlive });
+      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive });
     } finally {
       rmSync(file, { force: true });
     }

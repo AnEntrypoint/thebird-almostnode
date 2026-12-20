@@ -552,6 +552,6 @@ export const runNpx = async ({ vfs, argv, cwd, context, signal, onChunk }) => {
     target = packageDirOf(cacheRoot, commandName, primary);
   }
   if (!target) return { stdout: '', stderr: `${notices.join('')}npx: ${specs.join(', ')} has no executable ${commandName}\n`, exitCode: 1 };
-  const result = await runNodeProgram({ vfs, file: target, args, cwd, env: { ...context.env, PATH: [...binPath(cwd), context.env?.PATH].filter(Boolean).join(':') }, signal, onChunk });
+  const result = await runNodeProgram({ vfs, file: target, argv: [target, ...args], cwd, env: { ...context.env, PATH: [...binPath(cwd), context.env?.PATH].filter(Boolean).join(':') }, signal, onChunk });
   return { ...result, stderr: `${notices.join('')}${result.stderr}` };
 };

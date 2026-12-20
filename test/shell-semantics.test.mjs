@@ -223,6 +223,14 @@ test('kill %N stops a background job started with & and an unknown job is a clea
   assert.match(missing.output, /kill: %9: no such job/);
 });
 
+test('node -e gives its arguments to process.argv after the node path, as node does, and a script keeps its own path first', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('node -e "console.log(JSON.stringify(process.argv))" foo bar')).output, '["node","foo","bar"]\n');
+  assert.equal((await shell.run('node -p "process.argv.slice(1).join()" x y')).output, 'x,y\n');
+  await shell.run("printf 'console.log(JSON.stringify(process.argv.slice(1)))\\n' > /workspace/argv.js");
+  assert.equal((await shell.run('node /workspace/argv.js a b')).output, '["/workspace/argv.js","a","b"]\n');
+});
+
 test('in-page git stages with -A, -u, a directory and a file, unstages with reset and restore --staged, and rejects a pathspec that matches nothing', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;
