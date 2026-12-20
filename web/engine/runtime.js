@@ -686,35 +686,15 @@ ${code}
   return require;
 }
 function createConsoleWrapper(onConsole) {
+  const emit = (method, args) => (onConsole ? onConsole(method, args) : console[method](...args));
   const wrapper = {
-    log: (...args) => {
-      console.log(...args);
-      onConsole?.("log", args);
-    },
-    error: (...args) => {
-      console.error(...args);
-      onConsole?.("error", args);
-    },
-    warn: (...args) => {
-      console.warn(...args);
-      onConsole?.("warn", args);
-    },
-    info: (...args) => {
-      console.info(...args);
-      onConsole?.("info", args);
-    },
-    debug: (...args) => {
-      console.debug(...args);
-      onConsole?.("debug", args);
-    },
-    trace: (...args) => {
-      console.trace(...args);
-      onConsole?.("trace", args);
-    },
-    dir: (obj) => {
-      console.dir(obj);
-      onConsole?.("dir", [obj]);
-    },
+    log: (...args) => emit("log", args),
+    error: (...args) => emit("error", args),
+    warn: (...args) => emit("warn", args),
+    info: (...args) => emit("info", args),
+    debug: (...args) => emit("debug", args),
+    trace: (...args) => emit("trace", args),
+    dir: (obj) => emit("dir", [obj]),
     time: console.time.bind(console),
     timeEnd: console.timeEnd.bind(console),
     timeLog: console.timeLog.bind(console),

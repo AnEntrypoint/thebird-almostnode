@@ -3,6 +3,7 @@ import { extendFsShim } from './node-fs.js';
 import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';
 import { installBuiltins, patchProcess } from './node-builtins.js';
+import { format } from './engine/shims/util.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const GRACE_MS = 30;
@@ -108,7 +109,7 @@ export const runNodeProgram = async ({ vfs, file, source, args = [], cwd, env, s
     cwd,
     env,
     onConsole: (method, values) => {
-      const line = `${values.map(String).join(' ')}\n`;
+      const line = `${format(...values)}\n`;
       if (method === 'error' || method === 'warn') err(line);
       else out(line);
     },

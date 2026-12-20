@@ -240,6 +240,21 @@ test('in-page git stages with -A, -u, a directory and a file, unstages with rese
   assert.equal((await shell.run('cd /workspace/gitcase && git add nonexistent.txt')).exitCode, 1);
 });
 
+test('a node program prints its console arguments as Node formats them, and nothing reaches the page console', async () => {
+  const shell = await createShell();
+  const leaked = [];
+  const real = { log: console.log, error: console.error };
+  console.log = (...args) => leaked.push(args);
+  console.error = (...args) => leaked.push(args);
+  try {
+    const result = await shell.run(`node -e "console.log({ a: 1, b: [1, 2] }); console.log([1, 'x']); console.log('%s=%d', 'n', 5, 'rest', { r: true }); console.log(null, undefined, 3n); console.error('to', 'stderr')"`);
+    assert.equal(result.output, "{ a: 1, b: [ 1, 2 ] }\n[ 1, 'x' ]\nn=5 rest { r: true }\nnull undefined 3\nto stderr\n");
+  } finally {
+    Object.assign(console, real);
+  }
+  assert.deepEqual(leaked, []);
+});
+
 test('git init creates the repository in the directory it is given, quietly with -q, with -b as its first branch', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/initcase && cd /workspace/initcase');
