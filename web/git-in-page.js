@@ -84,6 +84,6 @@ export async function gitBuiltin(argv, cwd = DIR) {
   } finally {
     console.log = capture;
   }
-  const text = out.trimEnd();
+  const text = out.replace(/\n+$/, '');
   return exitCode === 0 ? text : { stdout: text ? `${text}\n` : '', stderr: '', exitCode };
 }

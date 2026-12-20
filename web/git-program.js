@@ -238,6 +238,7 @@ async function gitLog(dir, args) {
     let detail = 'none';
     let decorate = false;
     let all = false;
+    let graph = false;
     const starts = [];
     for (let at = 0; at < args.length; at++) {
         const arg = args[at];
@@ -250,8 +251,9 @@ async function gitLog(dir, args) {
         else if (DECORATE.has(arg)) decorate = true;
         else if (arg === '--no-decorate') decorate = false;
         else if (arg === '--all' || arg === '--branches') all = true;
+        else if (arg === '--graph') graph = true;
         else if (!arg.startsWith('-') && !arg.includes('..')) starts.push(arg);
-        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --decorate, --stat, --name-only, --name-status, -p, --all and <revision>... (no ranges, paths or --graph)`);
+        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --decorate, --graph, --stat, --name-only, --name-status, -p, --all and <revision>... (no ranges or paths)`);
         if (depth !== undefined && !(Number.isInteger(depth) && depth >= 0)) throw new Error('git log -n needs a count');
     }
     if (depth === 0) return '';
@@ -259,10 +261,16 @@ async function gitLog(dir, args) {
     if (decorate) format = decoratedOf(format);
     let commits;
     try {
-        commits = await logOf(dir, all ? await isomorphic.listBranches(io(dir)) : starts, depth);
+        commits = await logOf(dir, all ? await isomorphic.listBranches(io(dir)) : starts, graph ? undefined : depth);
     } catch (err) {
         if (err.code === 'NotFoundError') throw new Error('no commits yet');
         throw err;
+    }
+    if (graph) {
+        const ordered = topoOrder(commits).slice(0, depth);
+        const texts = [];
+        for (const { oid, commit } of ordered) texts.push((detail === 'none' ? format(oid, commit) : await commitEntry(dir, oid, format, detail)).replace(/\n+$/, ''));
+        return graphOf(ordered, texts, Boolean(format.block));
     }
     if (detail !== 'none') {
         const entries = [];
@@ -270,6 +278,59 @@ async function gitLog(dir, args) {
         return entries.join(format.block ? '\n\n' : '\n');
     }
     return commits.map(({ oid, commit }) => format(oid, commit)).join('\n');
+}
+
+function topoOrder(commits) {
+    const byOid = new Map(commits.map((entry) => [entry.oid, entry]));
+    const children = new Map(commits.map(({ oid }) => [oid, 0]));
+    for (const { commit } of commits) {
+        for (const parent of commit.parent) if (byOid.has(parent)) children.set(parent, children.get(parent) + 1);
+    }
+    const stack = commits.filter(({ oid }) => children.get(oid) === 0).sort((a, b) => a.commit.committer.timestamp - b.commit.committer.timestamp);
+    const ordered = [];
+    while (stack.length) {
+        const entry = stack.pop();
+        ordered.push(entry);
+        for (const parent of entry.commit.parent) {
+            if (!byOid.has(parent)) continue;
+            children.set(parent, children.get(parent) - 1);
+            if (children.get(parent) === 0) stack.push(byOid.get(parent));
+        }
+    }
+    return ordered;
+}
+
+const laneRow = (count, width) => '| '.repeat(count).padEnd(width);
+
+function graphOf(commits, texts, block) {
+    let columns = [];
+    const out = [];
+    commits.forEach(({ oid, commit }, index) => {
+        const waiting = columns.length;
+        let at = columns.indexOf(oid);
+        if (at < 0) {
+            at = columns.length;
+            columns.push(oid);
+        }
+        const added = commit.parent.slice(1).filter((parent) => !columns.includes(parent));
+        const next = [...columns.slice(0, at), ...commit.parent.slice(0, 1), ...added, ...columns.slice(at + 1)];
+        const width = 2 * Math.max(columns.length, next.length);
+        if (index > 0 && block) out.push(laneRow(waiting, width));
+        const rows = [columns.map((_, lane) => (lane === at ? '*' : '|')).join(' ').padEnd(width)];
+        if (added.length) rows.push(`${'| '.repeat(at)}|\\${' \\'.repeat(added.length - 1 + columns.length - at - 1)}`.padEnd(width));
+        for (let lane = 1; lane < next.length; lane++) {
+            if (next.indexOf(next[lane]) === lane) continue;
+            next.splice(lane, 1);
+            rows.push(`${'| '.repeat(lane - 1)}|/${' /'.repeat(next.length - lane)}`.padEnd(width));
+            lane--;
+        }
+        columns = next;
+        const continuation = laneRow(columns.length, width);
+        const lines = texts[index].split('\n');
+        lines.forEach((line, row) => out.push(`${rows[row] ?? continuation}${line}`));
+        out.push(...rows.slice(lines.length));
+    });
+    return out.join('\n');
 }
 
 async function logOf(dir, starts, depth) {

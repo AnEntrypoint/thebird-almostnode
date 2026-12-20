@@ -336,7 +336,7 @@ test('in-page git status, log and config read like git: a long status by default
   await run('echo changed > a.txt');
   assert.equal(await run('git status'), 'On branch master\n\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use "git add" and/or "git commit -a")\n');
   assert.match(await run('git diff'), /^diff --git a\/a\.txt b\/a\.txt\n(index [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n)?--- a\/a\.txt\n\+\+\+ b\/a\.txt\n(@@ -1 \+1 @@\n)?-a\n\+changed\n$/);
-  for (const [command, refusal] of [['git log --graph', /git log --graph is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
+  for (const [command, refusal] of [['git log --reverse', /git log --reverse is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
     const refused = await run(`${command}; echo rc=$?`);
     assert.match(refused, refusal, command);
     assert.match(refused, /^rc=1$/m, command);
@@ -533,6 +533,16 @@ test('in-page git diff prints hunks with context, compares the index, a commit o
     assert.match(refused, refusal, command);
     assert.match(refused, /^rc=1$/m, command);
   }
+});
+
+test('in-page git log --graph draws branches and merges in topological order, as git does', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitgraph && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitgraph && cd /workspace/gitgraph && git init -q -b main && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m base');
+  await run('git checkout -b f && echo 1 > f && git add f && git commit -q -m F1 && echo 2 >> f && git add f && git commit -q -m F2 && git checkout main && echo m > m && git add m && git commit -q -m M1 && git merge --no-ff f -m "Merge f" && git checkout -b g && echo g > g && git add g && git commit -q -m G1 && git checkout main && git merge --no-ff g -m "Merge g" && echo x > x && git add x && git commit -q -m after');
+  assert.equal(await run('git log --graph --format=%s'), '* after\n*   Merge g\n|\\  \n| * G1\n|/  \n*   Merge f\n|\\  \n| * F2\n| * F1\n* | M1\n|/  \n* base\n');
+  assert.match(await run('git log --graph'), /^\* commit [0-9a-f]{40}\n\| Author: T <t@example\.com>\n\| Date: [^\n]+\n\| \n\|     after\n\|   \n\*   commit [0-9a-f]{40}\n\|\\  (Merge: [0-9a-f]{7} [0-9a-f]{7}\n\| \| )?Author: [^]*\n\| \* commit [0-9a-f]{40}\n\|\/  Author: T <t@example\.com>\n\|   Date: [^\n]+\n\|   \n\|       G1\n\|   \n\*   commit [^]*\n\* commit [0-9a-f]{40}\n  Author: T <t@example\.com>\n  Date: [^\n]+\n  \n      base\n$/);
+  assert.equal(await run('git log --graph --format=%s -3'), '* after\n*   Merge g\n|\\  \n| * G1\n|/  \n');
 });
 
 test('in-page git show prints a commit, its patch or stat, or a committed file, log takes --stat and --name-status, and ls-files lists the tracked files', async () => {
