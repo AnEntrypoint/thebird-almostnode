@@ -602,3 +602,31 @@ test('node:fs/promises has rm, mkdtemp and constants next to the functions it al
   const shell = await createShell();
   assert.equal((await shell.run('node /workspace/fsp.mjs 2>&1')).output, 'true false number\n');
 });
+
+test('assert.throws and assert.rejects take a validation function, a class, a RegExp or an object of expected properties', async () => {
+  writeFileSync('/workspace/expect.js', [
+    "const assert = require('assert');",
+    "const boom = () => { throw Object.assign(new TypeError('boom'), { code: 'E_BOOM' }); };",
+    "const checks = [",
+    "  () => assert.throws(boom, (error) => error.code === 'E_BOOM'),",
+    "  () => assert.throws(boom, TypeError),",
+    "  () => assert.throws(boom, /bo+m/),",
+    "  () => assert.throws(boom, { name: 'TypeError', message: /boom/, code: 'E_BOOM' }),",
+    "  () => assert.throws(boom, { name: 'RangeError' }),",
+    "  () => assert.throws(boom, () => false),",
+    "  () => assert.throws(boom, RangeError),",
+    "];",
+    "for (const check of checks) { try { check(); console.log('ok'); } catch (error) { console.log(error.code, error.message.split('\\n')[0]); } }",
+    "assert.rejects(Promise.reject(new Error('later')), (error) => error.message === 'later').then(() => console.log('rejects ok'));",
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/expect.js 2>&1')).output, [
+    'ok', 'ok', 'ok', 'ok',
+    'ERR_ASSERTION Expected values to be strictly deep-equal at "name":',
+    'ERR_ASSERTION The validation function is expected to return "true". Received false',
+    'ERR_ASSERTION The error is expected to be an instance of "RangeError". Received "TypeError"',
+    'rejects ok',
+    '',
+  ].join('\n'));
+});
