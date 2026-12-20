@@ -4,6 +4,13 @@ import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 
 const args = process.argv.slice(2);
+const USAGE = 'usage: node scripts/pin-gm-lib.mjs [--check] [--sha <40-hex commit>] [--gm-lib <dir>] [--freddie <dir>] [--web-xfce <dir>]';
+const VALUED = ['--sha', '--gm-lib', '--freddie', '--web-xfce'];
+if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); process.exit(0); }
+for (let at = 0; at < args.length; at++) {
+  if (VALUED.includes(args[at]) && args[at + 1] !== undefined && !args[at + 1].startsWith('--')) at++;
+  else if (args[at] !== '--check') { console.error(`unknown or incomplete option '${args[at]}'\n${USAGE}`); process.exit(2); }
+}
 const flag = (name) => args.includes(`--${name}`);
 const option = (name, fallback) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : fallback; };
 
@@ -55,19 +62,22 @@ const integrityOf = async (commit) => {
 
 const lock = filesOf.freddie.find((file) => file.endsWith('pnpm-lock.yaml'));
 const oldIntegrity = (commit) => new RegExp(`gm-lib/tar\\.gz/${commit}[^\\n]*?\\n\\s+resolution: \\{gitHosted: true, integrity: (sha512-[A-Za-z0-9+/=]+)`).exec(readFileSync(lock, 'utf8'))?.[1];
-const before = report();
-if (before === sha) { console.log('already pinned'); process.exit(0); }
+console.log('before:');
+if (report() === sha) { console.log('already pinned'); process.exit(0); }
 
-const oldDigest = before && oldIntegrity(before);
+const files = [...filesOf.thebird, ...filesOf.freddie];
+for (const file of files) if (!existsSync(file)) throw new Error(`missing ${file}`);
+const olds = [...new Set(files.flatMap(pinsIn))].filter((pin) => pin !== sha);
+const oldDigests = olds.map(oldIntegrity).filter(Boolean);
 const newDigest = await integrityOf(sha);
-for (const file of [...filesOf.thebird, ...filesOf.freddie]) {
-  if (!existsSync(file)) throw new Error(`missing ${file}`);
-  let text = readFileSync(file, 'utf8').replaceAll(before, sha);
-  if (oldDigest && file === lock) text = text.replaceAll(oldDigest, newDigest);
+for (const file of files) {
+  let text = readFileSync(file, 'utf8');
+  for (const pin of olds) text = text.replaceAll(pin, sha);
+  if (file === lock) for (const digest of oldDigests) text = text.replaceAll(digest, newDigest);
   writeFileSync(file, text);
 }
 execFileSync('node', [join(repos.xfce, 'scripts/vendor-gm-events.mjs')], { cwd: repos.xfce, stdio: 'inherit', env: { ...process.env, GM_LIB_REPO: repos.gmLib, GM_LIB_COMMIT: sha } });
 execFileSync('node', [join(repos.xfce, 'scripts/vendor-gm-events.mjs'), '--verify'], { cwd: repos.xfce, stdio: 'inherit', env: { ...process.env, GM_LIB_REPO: repos.gmLib } });
 console.log('after:');
-report();
+if (!report()) process.exit(1);
 console.log('next: pnpm install --frozen-lockfile in freddie, npm install in thebird, then re-vendor the Freddie host and run the tests');
