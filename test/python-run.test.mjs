@@ -85,6 +85,7 @@ results['system'] = os.system('exit 5')
 with os.popen('echo') as piped:
     results['popen'] = piped.read()
 results['popen_status'] = os.popen('exit 1').close()
+results['executable'] = subprocess.run([sys.executable, '-V']).args[0]
 results['calls'] = calls
 print(json.dumps(results, default=str))
 `;
@@ -109,7 +110,7 @@ test('a Python program that closes its standard streams leaves them open for the
   assert.match(missing.stderr, /: No module named no_such_module\n$/);
 });
 
-test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge', { skip: !python && 'python3 is not installed' }, () => {
+test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge, and sys.executable is the shell\'s python3', { skip: !python && 'python3 is not installed' }, () => {
   const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\n${CHILD_HARNESS}`], { encoding: 'utf8' });
   assert.equal(done.status, 0, done.stderr);
   const results = JSON.parse(done.stdout.split('\n').filter(Boolean).at(-1));
@@ -123,4 +124,6 @@ test('subprocess.run, check_output, call, os.system and os.popen in the page run
   assert.equal(results.popen_status, 1 << 8);
   assert.deepEqual(results.calls[0], ["node 'a b.js' 'it'\"'\"'s'", '/w', 'fed', null]);
   assert.equal(results.calls[1][0], 'echo x');
+  assert.equal(results.executable, '/usr/bin/python3');
+  assert.equal(results.calls.at(-1)[0], '/usr/bin/python3 -V');
 });

@@ -25,6 +25,7 @@ import builtins as _thebird_builtins, traceback as _thebird_traceback, io as _th
 def _thebird_os_exit(status):
     raise SystemExit(status)
 os._exit = _thebird_os_exit
+sys.executable = sys._base_executable = '/usr/bin/python3'
 _thebird_native_run = _thebird_subprocess.run
 def _thebird_command_line(args, shell):
     if isinstance(args, (str, bytes, os.PathLike)):
