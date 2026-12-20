@@ -656,8 +656,14 @@ async function loadTree() {
     }
   }
   await walk(root, '');
+  loadSidecars();
+  peers ??= openPeers();
+}
+
+function loadSidecars() {
   const storedAttrs = files.get(ATTR_FILE);
   if (storedAttrs) {
+    attrs.clear();
     for (const [path, value] of JSON.parse(Buffer.from(storedAttrs).toString('utf8'))) {
       attrs.set(path, value);
       if (value.mtimeMs !== undefined && meta.has(path)) meta.set(path, { mtimeMs: value.mtimeMs });
@@ -665,10 +671,48 @@ async function loadTree() {
   }
   const stored = files.get(LINKS_FILE);
   if (stored) {
+    for (const link of links.keys()) meta.delete(link);
+    links.clear();
     for (const [link, target] of JSON.parse(Buffer.from(stored).toString('utf8'))) {
       links.set(link, target);
       meta.set(link, meta.get(LINKS_FILE) ?? { mtimeMs: 0 });
     }
+  }
+}
+
+let peers = null;
+let applying = Promise.resolve();
+
+function openPeers() {
+  if (!globalThis.BroadcastChannel) return null;
+  const channel = new BroadcastChannel(`thebird-fs:${MOUNT}`);
+  channel.unref?.();
+  channel.onmessage = ({ data }) => {
+    if (Array.isArray(data)) applying = applying.then(() => applyPeerChanges(data)).catch(() => {});
+  };
+  return channel;
+}
+
+function dropTree(path) {
+  for (const file of [...files.keys()]) {
+    if ((file === path || file.startsWith(path + '/')) && !dirty.has(file)) {
+      files.delete(file);
+      meta.delete(file);
+      revisions.set(file, ++revision);
+    }
+  }
+  for (const dir of [...dirs]) if (dir !== '/' && (dir === path || dir.startsWith(path + '/')) && !dirty.has(dir)) dirs.delete(dir);
+}
+
+async function applyPeerChanges(changes) {
+  for (const { path, op, dir } of changes) {
+    if (typeof path !== 'string' || dirty.has(path)) continue;
+    if (op === 'delete') dropTree(path);
+    else if (dir) {
+      const parts = path.split('/').filter(Boolean);
+      for (let at = 1; at <= parts.length; at++) dirs.add('/' + parts.slice(0, at).join('/'));
+    } else await refreshFromDisk(path);
+    if (path === LINKS_FILE || path === ATTR_FILE) loadSidecars();
   }
 }
 
@@ -710,5 +754,6 @@ export async function flushFs() {
   dirty.clear();
   const changes = pending.map(([path, op]) => ({ path, op, dir: dirs.has(path) }));
   for (const [path, op] of pending) await writeOne(path, op);
+  if (changes.length) peers?.postMessage(changes);
   for (const listener of flushListeners) listener(changes);
 }
