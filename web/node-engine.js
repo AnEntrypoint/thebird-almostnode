@@ -6,7 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
-import { PATH_COMMAND, pathCommand, scriptPaths } from './shell-scripts.js';
+import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
 import { abortGate, catViews, createRun, gateVfs, lsModes, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -146,7 +146,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       } finally {
         run.release();
       }
-      return { exitCode: response.exitCode, stdout: response.stdout, stderr: response.stderr, cwd: state.cwd };
+      return { exitCode: response.exitCode, stdout: untraced(response.stdout), stderr: untraced(response.stderr), cwd: state.cwd };
     },
     cwd: () => state.cwd,
     fork: () => createEngine({ cwd: state.cwd, builtins, extraNames, vfs, env: state.env }),

@@ -3,6 +3,8 @@ import { shellQuote } from './node-child.js';
 
 export const PATH_COMMAND = '__thebird_path';
 
+export const untraced = (text) => text.replace(/^(\++ )__thebird_path /gm, '$1');
+
 const literalSlash = (word) => word?.type === 'Word' && word.parts.some((part) => part.type === 'Literal' && part.value.includes('/'));
 
 const rewrite = (node) => {

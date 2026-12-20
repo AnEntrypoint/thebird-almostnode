@@ -696,6 +696,7 @@ test('an executable file run by path starts the interpreter its #! line names, a
   assert.equal(await run('echo piped | ./stdin.js'), 'piped\n');
   assert.equal(await run('FOO=z ./exits.sh one <<< in; echo rc=$?'), 'sh one z\nin\nrc=3\n');
   assert.equal(await run('./bare.sh'), 'argv from ./bare.sh\n');
+  assert.equal(await run('set -x; ./cli.js t; set +x'), 'argv t\n+ ./cli.js t\n+ set +x\n');
   assert.equal(await run('./plain.txt 2>&1; echo rc=$?; ./missing 2>&1; echo rc=$?'), 'bash: ./plain.txt: Permission denied\nrc=126\nbash: ./missing: No such file or directory\nrc=127\n');
 });
 
