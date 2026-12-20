@@ -45,8 +45,11 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
   const command = async (message) => {
     const { op, id } = message;
     if (op === 'list') return { interfaces: [...interfaces.values()] };
-    if (op === 'get') {
+    const known = () => {
       if (!interfaces.has(id)) throw new Error('no interface ' + id + '; list shows the ids');
+    };
+    if (op === 'get') {
+      known();
       return { interface: interfaces.get(id) };
     }
     if (op === 'notify') {
@@ -60,6 +63,7 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
     if (!OPENED[op]) throw new Error('unknown desktop op ' + op);
     if (typeof id !== 'string' || !id) throw new Error(op + ' needs the id of an interface');
     if (!handlers[op]) throw new Error('this page cannot ' + op + ' a window');
+    known();
     const result = await handlers[op](id, message);
     send({ type: OPENED[op], id });
     return { ok: true, ...(result ?? {}) };

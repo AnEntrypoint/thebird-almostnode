@@ -30,6 +30,8 @@ test('open, focus and close run the page handler and tell the desktop', async ()
   const { bridge, sent } = make();
   const calls = [];
   bridge.handle({ open: async (id) => calls.push(['open', id]), focus: async (id) => calls.push(['focus', id]), close: async (id) => calls.push(['close', id]) });
+  bridge.register('panel:a', { kind: 'panel' });
+  sent.length = 0;
   await bridge.command({ op: 'open', id: 'panel:a' });
   await bridge.command({ op: 'focus', id: 'panel:a' });
   await bridge.command({ op: 'close', id: 'panel:a' });
@@ -40,7 +42,20 @@ test('open, focus and close run the page handler and tell the desktop', async ()
 test('a refused handler reaches the caller as an error and sends no window event', async () => {
   const { bridge, sent } = make();
   bridge.handle({ close: async () => { throw new Error('the terminal stays visible'); } });
+  bridge.register('term:primary', { kind: 'terminal' });
+  sent.length = 0;
   await assert.rejects(bridge.command({ op: 'close', id: 'term:primary' }), /terminal stays visible/);
+  assert.deepEqual(sent, []);
+});
+
+test('open, focus and close refuse an id that is not a registered interface, before the page handler runs', async () => {
+  const { bridge, sent } = make();
+  const calls = [];
+  bridge.handle({ open: async (id) => calls.push(id), focus: async (id) => calls.push(id), close: async (id) => calls.push(id) });
+  bridge.register('term:primary', { kind: 'terminal' });
+  sent.length = 0;
+  for (const op of ['open', 'focus', 'close']) await assert.rejects(bridge.command({ op, id: 'panel:observability' }), /no interface panel:observability; list shows the ids/);
+  assert.deepEqual(calls, []);
   assert.deepEqual(sent, []);
 });
 
