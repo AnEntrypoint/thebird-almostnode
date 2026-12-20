@@ -21,7 +21,7 @@ def _thebird_drain():
     paths = sorted(_thebird_touched)
     _thebird_touched.clear()
     return paths
-import builtins as _thebird_builtins, traceback as _thebird_traceback, io as _thebird_io, json as _thebird_json, shlex as _thebird_shlex, subprocess as _thebird_subprocess
+import builtins as _thebird_builtins, traceback as _thebird_traceback, io as _thebird_io, types as _thebird_types, json as _thebird_json, shlex as _thebird_shlex, subprocess as _thebird_subprocess
 def _thebird_os_exit(status):
     raise SystemExit(status)
 os._exit = _thebird_os_exit
@@ -92,12 +92,18 @@ def _thebird_os_popen(command, mode='r', buffering=-1):
     done = _thebird_run_child(command, shell=True, stdout=_thebird_subprocess.PIPE, text=True)
     return _thebird_popen_file(done.stdout, done.returncode)
 os.popen = _thebird_os_popen
+def _thebird_stream(fd, mode, like):
+    return open(fd, mode, buffering=1 if mode == 'w' and like.line_buffering else -1, encoding=like.encoding, errors=like.errors, closefd=False)
 def _thebird_run(source, filename, argv, path0):
-    outer = sys.argv, sys.path[0]
+    outer = sys.argv, sys.path[0], sys.stdin, sys.stdout, sys.stderr, sys.modules['__main__']
     sys.argv = list(argv)
     sys.path[0] = path0
+    streams = _thebird_stream(0, 'r', sys.__stdin__), _thebird_stream(1, 'w', sys.__stdout__), _thebird_stream(2, 'w', sys.__stderr__)
+    sys.stdin, sys.stdout, sys.stderr = streams
     before = set(sys.modules)
-    scope = {'__name__': '__main__', '__builtins__': _thebird_builtins}
+    main = sys.modules['__main__'] = _thebird_types.ModuleType('__main__')
+    scope = main.__dict__
+    scope['__builtins__'] = _thebird_builtins
     if not filename.startswith('<'):
         scope['__file__'] = filename
     try:
@@ -112,12 +118,15 @@ def _thebird_run(source, filename, argv, path0):
             print(error.code, file=sys.stderr)
             status = 1
     except BaseException as error:
-        _thebird_traceback.print_exception(type(error), error, error.__traceback__.tb_next)
+        frames = error.__traceback__.tb_next
+        while frames is not None and frames.tb_frame.f_code.co_filename == '<run_module>':
+            frames = frames.tb_next
+        _thebird_traceback.print_exception(type(error), error, frames)
         status = 1
     finally:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        sys.argv, sys.path[0] = outer
+        for stream in streams:
+            stream.close()
+        sys.argv, sys.path[0], sys.stdin, sys.stdout, sys.stderr, sys.modules['__main__'] = outer
         for name in set(sys.modules) - before:
             if (getattr(sys.modules[name], '__file__', None) or '').startswith('/workspace/'):
                 del sys.modules[name]

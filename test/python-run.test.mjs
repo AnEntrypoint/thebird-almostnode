@@ -8,15 +8,19 @@ const { JOURNAL } = await import('../web/python-worker.js');
 const python = spawnSync('python3', ['--version']).status === 0;
 
 const HARNESS = `
-import io, json, sys
+import json, os, sys, tempfile
 results = []
+saved = os.dup(1), os.dup(2)
 for source, filename, argv in json.loads(sys.argv[1]):
-    out, err = io.StringIO(), io.StringIO()
-    sys.stdout, sys.stderr = out, err
+    files = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+    os.dup2(files[0].fileno(), 1)
+    os.dup2(files[1].fileno(), 2)
     status = _thebird_run(source, filename, argv, '')
-    sys.stdout, sys.stderr = sys.__stdout__, sys.__stderr__
-    results.append({'status': status, 'stdout': out.getvalue(), 'stderr': err.getvalue()})
-print(json.dumps(results))
+    os.dup2(saved[0], 1)
+    os.dup2(saved[1], 2)
+    out, err = (file.seek(0) or file.read().decode() for file in files)
+    results.append({'status': status, 'stdout': out, 'stderr': err})
+os.write(saved[0], json.dumps(results).encode())
 `;
 
 const runAll = (cases) => {
@@ -84,6 +88,26 @@ results['popen_status'] = os.popen('exit 1').close()
 results['calls'] = calls
 print(json.dumps(results, default=str))
 `;
+
+test('a Python program that closes its standard streams leaves them open for the next program, and -m runs a module as CPython does', { skip: !python && 'python3 is not installed' }, () => {
+  const [closer, after, module, missing, shadow, main] = runAll([
+    ['import sys\nprint("bye")\nsys.stdout.close()\nsys.stderr.close()\n', '<string>', ['-c']],
+    ['print("still open")\n', '<string>', ['-c']],
+    ['import runpy\nrunpy._run_module_as_main("json.tool")\n', '<run_module>', ['-m', '/nonexistent.json']],
+    ['import runpy\nrunpy._run_module_as_main("no_such_module")\n', '<run_module>', ['-m']],
+    ['import runpy\nrunpy._run_module_as_main("py_compile")\n', '<run_module>', ['-m', '/nonexistent.py']],
+    ['import __main__, sys\nx = 1\nprint(__main__.x, sys.modules["__main__"] is __main__)\n', '<string>', ['-c']],
+  ]);
+  assert.equal(shadow.status, 1);
+  assert.deepEqual(main, { status: 0, stdout: '1 True\n', stderr: '' });
+  assert.deepEqual(closer, { status: 0, stdout: 'bye\n', stderr: '' });
+  assert.deepEqual(after, { status: 0, stdout: 'still open\n', stderr: '' });
+  assert.equal(module.status, 1);
+  assert.match(module.stderr, /^Traceback \(most recent call last\):\n  File "<frozen runpy>"[^]*FileNotFoundError[^]*nonexistent\.json/);
+  assert.doesNotMatch(module.stderr, /<run_module>|_thebird_run/);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /: No module named no_such_module\n$/);
+});
 
 test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge', { skip: !python && 'python3 is not installed' }, () => {
   const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\n${CHILD_HARNESS}`], { encoding: 'utf8' });

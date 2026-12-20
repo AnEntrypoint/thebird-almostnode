@@ -146,7 +146,7 @@ function exited({ stdout, stderr, status, error }) {
   return { stdout, stderr, exitCode: status };
 }
 
-const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file | -] [arg] ...\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
+const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n-c cmd : run the program text cmd\n-m mod : run library module as a script (-m pip runs the in-page pip)\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
 
 export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, shell = null) {
   const [first, ...rest] = argv;
@@ -160,8 +160,15 @@ export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, s
     [source, ...args] = rest;
     filename = '<string>';
     args = ['-c', ...args];
+  } else if (first === '-m') {
+    const [module, ...moduleArgs] = rest;
+    if (!module) throw new UsageError('Argument expected for the -m option\n' + PYTHON_USAGE);
+    if (module === 'pip') return pipBuiltin(moduleArgs, signal);
+    source = `import runpy\nrunpy._run_module_as_main(${JSON.stringify(module)})\n`;
+    filename = '<run_module>';
+    args = ['-m', ...moduleArgs];
   } else if (first?.startsWith('-') && first !== '-') {
-    throw new UsageError(`${first === '-m' ? 'python3: -m is not available in the page' : `Unknown option: ${first}`}\n${PYTHON_USAGE}`);
+    throw new UsageError(`Unknown option: ${first}\n${PYTHON_USAGE}`);
   } else if (first === '-') {
     if (stdin === '') throw new UsageError(`python3: - reads the program from stdin, and nothing was piped in\n${PYTHON_USAGE}`);
     source = stdin;
