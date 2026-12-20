@@ -566,8 +566,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
       try {
         fn = compileModule(code, resolvedPath).fn;
       } catch (evalError) {
-        const msg = evalError instanceof Error ? evalError.message : String(evalError);
-        throw new SyntaxError(`${msg} (in ${resolvedPath})`);
+        throw locatedSyntaxError(evalError, rawCode, resolvedPath);
       }
       const dynamicImport = createDynamicImport(moduleRequire);
       fn(
@@ -938,6 +937,7 @@ class Runtime {
       this.process.mainModule = module;
     }
     const consoleWrapper = createConsoleWrapper(this.options.onConsole);
+    const source = code;
     code = code.replace(/^#![^\n]*/, "");
     if (!filename.endsWith(".cjs")) {
       code = transformEsmToCjs(code, filename);
@@ -945,7 +945,13 @@ class Runtime {
     try {
       const importMetaUrl = "file://" + filename;
       const dynamicImport = createDynamicImport(require);
-      const { fn, async } = compileModule(code, filename);
+      let compiled;
+      try {
+        compiled = compileModule(code, filename);
+      } catch (error) {
+        throw locatedSyntaxError(error, source, filename);
+      }
+      const { fn, async } = compiled;
       const ran = fn(
         module.exports,
         require,
@@ -979,6 +985,7 @@ class Runtime {
   runFile(filename2) {
     return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2, true);
   }
+
 
   runFileSync = this.runFile;
 
@@ -1061,6 +1068,32 @@ function compileModule(code, filename) {
     if (!(error instanceof SyntaxError) || !/await is only valid/.test(error.message)) throw error;
     return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
   }
+}
+const SCRIPT_OPTIONS = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true };
+function syntaxLocation(source) {
+  for (const sourceType of ["script", "module"]) {
+    try {
+      acorn.parse(source, { ...SCRIPT_OPTIONS, sourceType });
+      return null;
+    } catch (parseError) {
+      if (sourceType === "module" || !/sourceType: module/.test(parseError.message)) return parseError.loc ?? null;
+    }
+  }
+  return null;
+}
+function shownName(filename) {
+  if (/\/\.thebird-eval-\d+\.js$/.test(filename)) return "[eval]";
+  if (/\/\.thebird-stdin-\d+\.js$/.test(filename)) return "[stdin]";
+  return filename;
+}
+function locatedSyntaxError(error, source, filename) {
+  if (!(error instanceof SyntaxError) || error.located) return error;
+  const loc = syntaxLocation(source);
+  const where = loc ? `${shownName(filename)}:${loc.line}\n${source.split("\n")[loc.line - 1]}\n${" ".repeat(loc.column)}^\n` : shownName(filename);
+  const located = new SyntaxError(error.message);
+  located.located = true;
+  located.stack = `${where}\n${located.name}: ${located.message}`;
+  return located;
 }
 function wrapModuleCode(code, filename, header = MODULE_HEADER) {
   return `${header}${code}

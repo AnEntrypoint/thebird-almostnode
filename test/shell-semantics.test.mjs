@@ -693,7 +693,21 @@ test('top-level await runs in a module, waits for an imported module that uses i
   assert.equal(await run('bare.mjs'), 'bare 7\nrc=0\n');
   assert.match(await run('late.mjs'), /^Error: late failure\n[^]*rc=1\n$/);
   assert.equal(await run('exit.mjs'), 'rc=5\n');
-  assert.match(await run('nested.mjs'), /^SyntaxError: await is only valid in async functions[^]*rc=1\n$/);
+  assert.match(await run('nested.mjs'), /^\/workspace\/tla\/nested\.mjs:1\nfunction f\(\) \{ await 1; \}\n +\^\n\nSyntaxError: await is only valid in async functions[^]*rc=1\n$/);
+});
+
+test('a syntax error names the file and line and points at the column, as Node prints it', async () => {
+  mkdirSync('/workspace/syntax', { recursive: true });
+  writeFileSync('/workspace/syntax/bad.js', "const a = 1;\nconsole.log('ran');\nconst s = [1].join(');\n");
+  writeFileSync('/workspace/syntax/lib.js', 'module.exports = {\n  a: 1,\n  b: ,\n};\n');
+  writeFileSync('/workspace/syntax/bad.mjs', "import fs from 'fs';\nconst x = ;\n");
+  writeFileSync('/workspace/syntax/ok.js', "console.log('ran');\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/syntax && ${command} 2>&1; echo "rc=$?"`)).output;
+  assert.equal(await run('node bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^\n\nSyntaxError: Invalid or unexpected token\nrc=1\n");
+  assert.equal(await run(`node -e "require('./lib.js')"`), '/workspace/syntax/lib.js:3\n  b: ,\n     ^\n\nSyntaxError: Unexpected token \',\'\nrc=1\n');
+  assert.equal(await run('node bad.mjs'), "/workspace/syntax/bad.mjs:2\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\nrc=1\n");
+  assert.equal(await run('node -e "const x = ;"'), "[eval]:1\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\nrc=1\n");
 });
 
 test('an error in a module with import or export reports the line it is on in the file', async () => {
