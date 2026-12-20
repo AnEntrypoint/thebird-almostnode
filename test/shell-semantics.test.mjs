@@ -601,6 +601,8 @@ test('child_process runs commands in the shell itself, with arguments quoted, th
     'rejected 3',
     '',
   ].join('\n'));
+  const sync = await shell.run(`cd /workspace/child-proc && node -e "for (const name of ['execSync', 'execFileSync', 'spawnSync']) { try { require('child_process')[name]('ls'); } catch (e) { console.log(e.message.split(':')[0]); } }"`);
+  assert.equal(sync.output, 'child_process.execSync is not available in the in-page node\nchild_process.execFileSync is not available in the in-page node\nchild_process.spawnSync is not available in the in-page node\n');
 });
 
 test('fs.rmSync and fs.promises.lstat work when taken off the module, as a named import is', async () => {
