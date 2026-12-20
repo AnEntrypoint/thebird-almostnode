@@ -480,6 +480,7 @@ function hunksOf(before, after) {
 }
 
 const DIFF_DETAILS = { '--stat': 'stat', '--name-only': 'names', '--name-status': 'status', '-p': 'patch', '--patch': 'patch', '-u': 'patch' };
+
 const DIFF_IGNORED = new Set(['--no-color', '--color=never', '--no-ext-diff', '--no-renames']);
 
 const normalPath = (path) => {
@@ -743,15 +744,25 @@ async function gitRenameBranch(dir, names, force) {
 const BRANCH_LIST = new Set(['-l', '--list', '-a', '--all']);
 const BRANCH_VERBOSE = new Set(['-v', '-vv', '--verbose']);
 
+const REMOTES = new Set(['-r', '--remotes']);
+
+const listingFlags = (args) => {
+    const flags = args.flatMap((arg) => (/^-[alrv]{2,}$/.test(arg) ? [...arg.slice(1)].map((letter) => `-${letter}`) : [arg]));
+    return flags.every((flag) => BRANCH_LIST.has(flag) || BRANCH_VERBOSE.has(flag) || REMOTES.has(flag)) ? flags : null;
+};
+
 async function gitBranch(dir, args) {
     const [flag, ...names] = args;
-    if (flag === undefined || (BRANCH_LIST.has(flag) && names.length === 0)) return gitBranches(dir, false);
-    if (BRANCH_VERBOSE.has(flag) && names.length === 0) return gitBranches(dir, true);
+    const listing = listingFlags(args);
+    if (listing) {
+        if (listing.some((item) => REMOTES.has(item)) && !listing.some((item) => item === '-a' || item === '--all')) return '';
+        return gitBranches(dir, listing.some((item) => BRANCH_VERBOSE.has(item)));
+    }
     if (flag === '--show-current' && names.length === 0) return (await isomorphic.currentBranch(io(dir))) ?? '';
     if (flag === '-d' || flag === '--delete' || flag === '-D') return gitDeleteBranches(dir, names, flag === '-D');
     if (flag === '-m' || flag === '--move' || flag === '-M') return gitRenameBranch(dir, names, flag === '-M');
     if (flag === '-f' || flag === '--force') return gitCreateBranch(dir, names, true);
-    if (flag.startsWith('-')) throw new Error(`git branch ${flag} is not supported in the in-page shell; use git branch [-v|--show-current], git branch [-f] <name> [<start>], -d/-D <name>... or -m/-M [<old>] <new>`);
+    if (flag.startsWith('-')) throw new Error(`git branch ${flag} is not supported in the in-page shell; use git branch [-a|-r|-v|-vv|--show-current], git branch [-f] <name> [<start>], -d/-D <name>... or -m/-M [<old>] <new>`);
     return gitCreateBranch(dir, args, false);
 }
 

@@ -509,7 +509,7 @@ test('node:test runs a file\'s tests with the spec report, and node --test finds
   assert.equal((await shell.run('cd /workspace/node-test && node --test missing.test.js 2>&1; echo "rc=$?"')).output, "Could not find '/workspace/node-test/missing.test.js'\nrc=1\n");
 });
 
-test('in-page git diff prints hunks with context, compares the index, a commit or two commits, takes --stat, --name-only, --name-status, --quiet and paths', async () => {
+test('in-page git diff prints hunks with context, compares the index, a commit or two commits, takes --stat, --name-only, --name-status, --quiet and paths, and git branch takes -a, -r and -vv', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitdiff && ${command}`)).output;
   await shell.run('mkdir -p /workspace/gitdiff/sub && cd /workspace/gitdiff && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && seq 1 12 > code.txt && printf "a\\nb" > nn.txt && echo s > sub/s.txt && git add -A && git commit -q -m first');
@@ -528,6 +528,9 @@ test('in-page git diff prints hunks with context, compares the index, a commit o
   assert.equal(await run('git diff; git diff --quiet; echo rc=$?'), 'rc=0\n');
   assert.equal(await run('git diff HEAD~1 HEAD --name-only'), 'code.txt\nnn.txt\nsub/s.txt\n');
   assert.equal(await run('git diff HEAD~1..HEAD --stat -- sub'), ' sub/s.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n');
+  assert.equal(await run('git branch -avv'), (await run('git branch -v')));
+  assert.equal(await run('git branch -a -v'), (await run('git branch -v')));
+  assert.equal(await run('git branch -r'), '');
   for (const [command, refusal] of [['git diff nope', /ambiguous argument 'nope': unknown revision or path not in the working tree/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
     const refused = await run(`${command}; echo rc=$?`);
     assert.match(refused, refusal, command);
