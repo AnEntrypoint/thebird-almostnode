@@ -98,6 +98,8 @@ const script = (body) => {
   return { usage, text: 'plain reply' };
 };
 
+const ROW_TOOLS = { '@freddie/freddie-tool-ask-user': 'ask_user_question', '@freddie/freddie-plan-mode': 'exit_plan_mode', '@freddie/freddie-tool-todo': 'todo_write' };
+
 const settled = async (agents, id) => {
   const agent = agents.get(id);
   await agent.whenIdle();
@@ -127,8 +129,8 @@ test('the page host composes a roster: the standard preset carries the page tool
     await settled(freddie.ctx.get('agents'), plain.value.sessionId);
     const plainView = requestView(stub.requests.find((request) => firstUserOf(request.body) === 'hello' && request.body.tools?.length));
     const boundedHost = typeof freddie.ctx.get('subagents').retire === 'function';
-    const asksUser = manifest.presetRows.includes('@freddie/freddie-tool-ask-user');
-    assert.deepEqual(plainView.tools.sort(), [...asksUser ? ['ask_user_question'] : [], 'bash', ...boundedHost ? ['close_agent'] : [], 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write']);
+    const rowTools = Object.entries(ROW_TOOLS).filter(([name]) => manifest.presetRows.includes(name)).map(([, tool]) => tool);
+    assert.deepEqual(plainView.tools.sort(), ['bash', ...boundedHost ? ['close_agent'] : [], 'edit', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'read', 'send_message', 'subagent', 'write', ...rowTools].sort());
 
     const root = await call(freddie, 'session.create', { cwd: '/workspace', workspaceId, agentPreset: 'superagent' });
     assert.equal(root.ok, true, JSON.stringify(root));

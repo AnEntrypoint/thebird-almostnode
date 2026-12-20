@@ -1,5 +1,6 @@
 import { Context } from '@freddie/cordis';
 import Loader from '@freddie/cordis-plugin-loader';
+import Group from '@freddie/cordis-plugin-group';
 import { SessionId } from '@freddie/freddie-session';
 import { createUserMessage } from '@freddie/freddie-llm';
 import { installModelSelection } from '@freddie/freddie-agent';
@@ -14,6 +15,7 @@ export const startFreddieHost = async ({ modules, build, host, tools = [], gm, g
   ctx.provide('gmSessionHost', host);
   ctx.provide('thebirdHost', { ...host, tools, store, gm, gmSync, build });
   await ctx.plugin(Loader);
+  ctx.loader.builtins.group = Group;
   ctx.loader.internal = {
     import: async (name) => {
       const found = modules[name];

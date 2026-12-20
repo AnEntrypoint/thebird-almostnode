@@ -8,6 +8,9 @@ import { createFsOps } from 'gm-lib';
 import { startProviderServer } from 'gm-lib/testing';
 import { fakeStore } from './support/fake-opfs.mjs';
 import { start } from '../web/vendor/freddie/host.js';
+import manifest from '../web/vendor/freddie/manifest.json' with { type: 'json' };
+
+const ROW_COMMANDS = { '@freddie/freddie-command-compact': 'compact', '@freddie/freddie-plan-mode': 'plan' };
 
 const BASE = 'http://freddie.internal';
 
@@ -52,7 +55,9 @@ test('the page host answers the typert routes the Freddie UI calls, over the rea
     assert.equal(put.value.ok, true, JSON.stringify(put));
     assert.deepEqual((await call('sessionArtifacts/list', request({}))).value.value.items.map((item) => [item.name, item.content]), [['plan', 'ship it']]);
 
-    assert.deepEqual(await call('commands/list', { args: { agentId: sessionId } }), { ok: true, value: [] });
+    const commands = await call('commands/list', { args: { agentId: sessionId } });
+    assert.equal(commands.ok, true);
+    assert.deepEqual(commands.value.map((command) => command.name).sort(), Object.entries(ROW_COMMANDS).filter(([row]) => manifest.presetRows.includes(row)).map(([, name]) => name).sort());
     assert.deepEqual(await call('dynamicCordisRunner/inventory', { args: {} }), { ok: true, value: [] });
     assert.deepEqual(await call('dynamicCordisRunner/syncInspectManifest', { args: { providers: [] } }), { ok: true, value: null });
 
