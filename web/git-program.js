@@ -191,7 +191,7 @@ function placeholders(format, oid, commit) {
 }
 
 const indented = (commit) => commit.message.replace(/\n+$/, '').split('\n').map((line) => (line ? `    ${line}` : '')).join('\n');
-const block = (head) => (oid, commit) => `${placeholders(head, oid, commit)}${indented(commit)}\n`;
+const block = (head) => Object.assign((oid, commit) => `${placeholders(head, oid, commit)}${indented(commit)}\n`, { block: true });
 const line = (format) => (oid, commit) => placeholders(format, oid, commit);
 const MEDIUM = block('commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n');
 
@@ -208,6 +208,7 @@ const formatOf = (spec) => {
 async function gitLog(dir, args) {
     let depth;
     let format = MEDIUM;
+    let detail = 'none';
     for (let at = 0; at < args.length; at++) {
         const arg = args[at];
         const count = arg.match(/^(?:-n|--max-count=|-)(\d+)$/);
@@ -215,7 +216,8 @@ async function gitLog(dir, args) {
         else if (arg === '-n' || arg === '--max-count') depth = Number(args[++at]);
         else if (arg === '--oneline') format = line('%h %s');
         else if (arg.startsWith('--format=') || arg.startsWith('--pretty=')) format = formatOf(arg.slice(arg.indexOf('=') + 1));
-        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count> and --format=<format>`);
+        else if (DETAILS[arg]) detail = DETAILS[arg];
+        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --stat, --name-only, --name-status and -p`);
         if (depth !== undefined && !(Number.isInteger(depth) && depth >= 0)) throw new Error('git log -n needs a count');
     }
     if (depth === 0) return '';
@@ -225,6 +227,11 @@ async function gitLog(dir, args) {
     } catch (err) {
         if (err.code === 'NotFoundError') throw new Error('no commits yet');
         throw err;
+    }
+    if (detail !== 'none') {
+        const entries = [];
+        for (const { oid } of commits) entries.push(await commitEntry(dir, oid, format, detail));
+        return entries.join(format.block ? '\n\n' : '\n');
     }
     return commits.map(({ oid, commit }) => format(oid, commit)).join('\n');
 }
@@ -509,6 +516,138 @@ async function gitCommit(dir, args) {
     return commitSummary(await isomorphic.currentBranch(io(dir)), root, oid, message, stats);
 }
 
+const unknownRevision = (spec) => new Error(`ambiguous argument '${spec}': unknown revision or path not in the working tree`);
+
+async function revision(dir, spec) {
+    const [, base, steps] = spec.match(/^(.*?)((?:[~^]\d*)*)$/);
+    const name = base || 'HEAD';
+    let oid = await isomorphic.resolveRef({ ...io(dir), ref: name }).catch(() => null);
+    if (!oid && /^[0-9a-f]{4,40}$/.test(name)) oid = await isomorphic.expandOid({ ...io(dir), oid: name }).catch(() => null);
+    if (!oid) throw unknownRevision(spec);
+    for (const [, op, digits] of steps.matchAll(/([~^])(\d*)/g)) {
+        const count = digits === '' ? 1 : Number(digits);
+        if (op === '^') {
+            if (count === 0) continue;
+            oid = (await isomorphic.readCommit({ ...io(dir), oid })).commit.parent[count - 1];
+        } else {
+            for (let step = 0; step < count && oid; step++) oid = (await isomorphic.readCommit({ ...io(dir), oid })).commit.parent[0];
+        }
+        if (!oid) throw unknownRevision(spec);
+    }
+    return oid;
+}
+
+async function treeFiles(dir, oid) {
+    const files = new Map();
+    if (!oid) return files;
+    await isomorphic.walk({
+        ...io(dir),
+        trees: [isomorphic.TREE({ ref: oid })],
+        map: async (path, [entry]) => {
+            if (path !== '.' && (await entry.type()) === 'blob') files.set(path, { oid: await entry.oid(), mode: await entry.mode() });
+            return true;
+        },
+    });
+    return files;
+}
+
+async function commitChanges(dir, oid) {
+    const { commit } = await isomorphic.readCommit({ ...io(dir), oid });
+    const [after, before] = await Promise.all([treeFiles(dir, oid), treeFiles(dir, commit.parent[0])]);
+    const read = async (entry) => (entry ? (await isomorphic.readBlob({ ...io(dir), oid: entry.oid })).blob : null);
+    const changes = [];
+    for (const path of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+        const was = before.get(path);
+        const now = after.get(path);
+        if (was?.oid === now?.oid) continue;
+        const [old, current] = await Promise.all([read(was), read(now)]);
+        const binary = (old && isBinary(old)) || (current && isBinary(current));
+        const [a, b] = [old, current].map((bytes) => (bytes === null ? '' : new TextDecoder().decode(bytes)));
+        const lines = binary ? [] : !was ? b.split('\n').slice(0, lineCount(b)).map((text) => '+' + text) : !now ? a.split('\n').slice(0, lineCount(a)).map((text) => '-' + text) : changedLines(a, b);
+        changes.push({ path, was, now, binary, lines });
+    }
+    return { commit, changes };
+}
+
+const modeText = (mode) => (mode & 0o111 ? '100755' : '100644');
+
+const patchOf = (changes) => changes.map(({ path, was, now, binary, lines }) => [
+    `diff --git a/${path} b/${path}`,
+    ...(!was ? [`new file mode ${modeText(now.mode)}`] : !now ? [`deleted file mode ${modeText(was.mode)}`] : []),
+    ...(binary ? [`Binary files ${was ? `a/${path}` : '/dev/null'} and ${now ? `b/${path}` : '/dev/null'} differ`] : [`--- ${was ? `a/${path}` : '/dev/null'}`, `+++ ${now ? `b/${path}` : '/dev/null'}`, ...lines]),
+].join('\n')).join('\n');
+
+const statOf = (changes) => {
+    const width = Math.max(0, ...changes.map(({ path }) => path.length));
+    const counts = changes.map(({ lines }) => [lines.filter((text) => text[0] === '+').length, lines.filter((text) => text[0] === '-').length]);
+    const most = Math.max(1, ...counts.map(([plus, minus]) => plus + minus));
+    const scale = most > 50 ? 50 / most : 1;
+    const rows = changes.map(({ path, binary }, index) => {
+        const [plus, minus] = counts[index];
+        if (binary) return ` ${path.padEnd(width)} | Bin`;
+        const bar = '+'.repeat(Math.round(plus * scale)) + '-'.repeat(Math.round(minus * scale));
+        return ` ${path.padEnd(width)} | ${plus + minus}${bar ? ` ${bar}` : ''}`;
+    });
+    const insertions = counts.reduce((sum, [plus]) => sum + plus, 0);
+    const deletions = counts.reduce((sum, [, minus]) => sum + minus, 0);
+    const summary = [`${plural(changes.length, 'file')} changed`];
+    if (insertions) summary.push(`${plural(insertions, 'insertion')}(+)`);
+    if (deletions) summary.push(`${plural(deletions, 'deletion')}(-)`);
+    return [...rows, ` ${summary.join(', ')}`].join('\n');
+};
+
+const DETAILS = { '--stat': 'stat', '--name-only': 'names', '--name-status': 'status', '-p': 'patch', '--patch': 'patch', '-s': 'none', '--no-patch': 'none' };
+
+const detailOf = (changes, detail) => {
+    if (detail === 'stat') return statOf(changes);
+    if (detail === 'names') return changes.map(({ path }) => path).join('\n');
+    if (detail === 'status') return changes.map(({ path, was, now }) => `${!was ? 'A' : !now ? 'D' : 'M'}\t${path}`).join('\n');
+    if (detail === 'patch') return patchOf(changes);
+    return '';
+};
+
+async function commitEntry(dir, oid, format, detail) {
+    const { commit, changes } = detail === 'none' ? { commit: (await isomorphic.readCommit({ ...io(dir), oid })).commit, changes: [] } : await commitChanges(dir, oid);
+    const head = format(oid, commit).replace(/\n$/, '');
+    const body = detailOf(changes, detail);
+    if (!body) return head;
+    return `${head}\n${format.block ? '\n' : ''}${body}`;
+}
+
+async function gitShow(dir, args) {
+    let format = MEDIUM;
+    let detail = 'patch';
+    const specs = [];
+    for (const arg of args) {
+        if (DETAILS[arg]) detail = DETAILS[arg];
+        else if (arg === '--oneline') format = line('%h %s');
+        else if (arg.startsWith('--format=') || arg.startsWith('--pretty=')) format = formatOf(arg.slice(arg.indexOf('=') + 1));
+        else if (arg.startsWith('-')) throw new Error(`git show ${arg} is not supported in the in-page shell; use --stat, --name-only, --name-status, -s, --oneline, --format=<format>, <revision> and <revision>:<path>`);
+        else specs.push(arg);
+    }
+    const out = [];
+    for (const spec of specs.length ? specs : ['HEAD']) {
+        const colon = spec.indexOf(':');
+        if (colon >= 0) {
+            const oid = await revision(dir, spec.slice(0, colon) || 'HEAD');
+            const filepath = spec.slice(colon + 1).replace(/^\.?\//, '');
+            const { blob } = await isomorphic.readBlob({ ...io(dir), oid, filepath }).catch(() => {
+                throw new Error(`path '${filepath}' does not exist in '${spec.slice(0, colon) || 'HEAD'}'`);
+            });
+            out.push(new TextDecoder().decode(blob).replace(/\n$/, ''));
+        } else out.push(await commitEntry(dir, await revision(dir, spec), format, detail));
+    }
+    return out.join('\n');
+}
+
+async function gitLsFiles(dir, args) {
+    const unsupported = args.find((arg) => arg.startsWith('-') && arg !== '--cached' && arg !== '-c');
+    if (unsupported) throw new Error(`git ls-files ${unsupported} is not supported in the in-page shell; git ls-files [--cached] [<path>...] lists the tracked files from the repository root`);
+    const specs = args.filter((arg) => !arg.startsWith('-')).map((arg) => arg.replace(/^\.\//, '').replace(/\/$/, ''));
+    const matches = specs.length ? matcherOf(specs) : () => true;
+    return (await isomorphic.listFiles(io(dir))).filter((path) => !ignoredPath(path) && matches(path)).join('\n');
+}
+
 async function gitMain(argv, dir) {
     const [sub, ...rest] = argv;
     const tasks = {
@@ -517,6 +656,8 @@ async function gitMain(argv, dir) {
         status: () => gitStatus(dir, rest),
         log: () => gitLog(dir, rest),
         diff: () => gitDiff(dir, rest),
+        show: () => gitShow(dir, rest),
+        'ls-files': () => gitLsFiles(dir, rest),
         config: () => gitConfig(dir, rest),
         add: () => gitAdd(dir, rest),
         commit: () => gitCommit(dir, rest),
@@ -531,6 +672,6 @@ async function gitMain(argv, dir) {
         checkout: () => gitCheckout(dir, rest),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }

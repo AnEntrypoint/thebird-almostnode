@@ -499,3 +499,22 @@ test('node:test runs a file\'s tests with the spec report, and node --test finds
   assert.match(failing.output, /ℹ fail 1\n[^]*✖ failing tests:\n\n✖ breaks[^]*rc=1\n$/);
   assert.equal((await shell.run('cd /workspace/node-test && node --test missing.test.js 2>&1; echo "rc=$?"')).output, "Could not find '/workspace/node-test/missing.test.js'\nrc=1\n");
 });
+
+test('in-page git show prints a commit, its patch or stat, or a committed file, log takes --stat and --name-status, and ls-files lists the tracked files', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitshow && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitshow && cd /workspace/gitshow && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && printf "a\\nb\\n" > code.txt && mkdir -p src && echo x > src/m.js && git add -A && git commit -q -m first');
+  await run('printf "a\\nc\\nd\\n" > code.txt && rm src/m.js && echo new > n.txt && git add -A && git commit -q -m second');
+  assert.match(await run('git show'), /^commit [0-9a-f]{40}\nAuthor: T <t@example\.com>\nDate: [^\n]+\n\n    second\n\ndiff --git a\/code\.txt b\/code\.txt\n--- a\/code\.txt\n\+\+\+ b\/code\.txt\n-b\n\+c\n\+d\ndiff --git a\/n\.txt b\/n\.txt\nnew file mode 100644\n--- \/dev\/null\n\+\+\+ b\/n\.txt\n\+new\ndiff --git a\/src\/m\.js b\/src\/m\.js\ndeleted file mode 100644\n--- a\/src\/m\.js\n\+\+\+ \/dev\/null\n-x\n$/);
+  assert.match(await run('git show --stat'), /\n\n    second\n\n code\.txt \| 3 \+\+-\n n\.txt    \| 1 \+\n src\/m\.js \| 1 -\n 3 files changed, 3 insertions\(\+\), 2 deletions\(-\)\n$/);
+  assert.match(await run('git log --oneline --name-status'), /^[0-9a-f]{7} second\nM\tcode\.txt\nA\tn\.txt\nD\tsrc\/m\.js\n[0-9a-f]{7} first\nA\tAGENTS\.md\n/);
+  assert.match(await run('git log --stat'), /\n 3 files changed, 3 insertions\(\+\), 2 deletions\(-\)\n\ncommit [0-9a-f]{40}\n[^]*\n 6 files changed, 7 insertions\(\+\)\n$/);
+  assert.equal(await run('git show HEAD~1:code.txt'), 'a\nb\n');
+  assert.match(await run('git show --oneline -s HEAD^'), /^[0-9a-f]{7} first\n$/);
+  assert.equal(await run('git ls-files'), 'AGENTS.md\nARCHITECTURE.md\nDESIGN.md\nREADME.md\ncode.txt\nn.txt\n');
+  for (const [command, refusal] of [['git show nope', /ambiguous argument 'nope': unknown revision/], ['git show HEAD:missing.txt', /path 'missing\.txt' does not exist in 'HEAD'/], ['git ls-files -o', /git ls-files -o is not supported/], ['git show --raw', /git show --raw is not supported/]]) {
+    const refused = await run(`${command}; echo rc=$?`);
+    assert.match(refused, refusal, command);
+    assert.match(refused, /^rc=1$/m, command);
+  }
+});
