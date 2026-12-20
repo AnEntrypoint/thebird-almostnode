@@ -446,6 +446,12 @@ test('require.main is the module node was asked to run, in that script and in wh
   assert.equal((await shell.run('cd /workspace/main-module && node -e "console.log(require.main)"')).output, 'undefined\n');
 });
 
+test('os.homedir() is $HOME and os.tmpdir() is $TMPDIR or /tmp, as in Node', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run(`node -e "const os = require('os'); console.log(os.homedir(), os.tmpdir(), os.homedir === require('node:os').homedir)"`)).output, '/workspace /tmp true\n');
+  assert.equal((await shell.run(`HOME=/home/ada TMPDIR=/var/tmp/ node --input-type=module -e "import { homedir, tmpdir } from 'node:os'; console.log(homedir(), tmpdir())"`)).output, '/home/ada /var/tmp\n');
+});
+
 test('assert has the loose equal, notEqual, deepEqual and notDeepEqual, and assert/strict maps them to the strict forms', async () => {
   const shell = await createShell();
   const script = [

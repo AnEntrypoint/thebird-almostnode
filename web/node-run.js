@@ -4,6 +4,7 @@ import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';
 import { installBuiltins, patchProcess } from './node-builtins.js';
 import { format } from './engine/shims/util.js';
+import * as osShim from './engine/shims/os.js';
 import { createTestModule, createTotals, findTestFiles, reportTests } from './node-test.js';
 import { createChildProcess } from './node-child.js';
 
@@ -107,6 +108,12 @@ const installStdin = (proc, fsShim, text) => {
   };
 };
 
+const osFor = (env) => ({
+  ...osShim,
+  homedir: () => env().HOME || osShim.homedir(),
+  tmpdir: () => (env().TMPDIR || env().TMP || env().TEMP || osShim.tmpdir()).replace(/(.)\/$/, '$1'),
+});
+
 export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun, exec }) => {
   const scope = createScope((error) => uncaught(error));
   let stdout = '';
@@ -128,7 +135,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   const runtime = new Runtime(vfs, {
     cwd,
     env,
-    modules: { test: tests.module, ...(children ? { child_process: children.module } : {}) },
+    modules: { test: tests.module, os: osFor(() => proc.env), ...(children ? { child_process: children.module } : {}) },
     onConsole: (method, values) => {
       const line = `${format(...values)}\n`;
       if (method === 'error' || method === 'warn') err(line);
