@@ -650,7 +650,9 @@ async function writeOne(path, op) {
   const parts = path.split('/').filter(Boolean);
   if (op === 'delete') {
     let dir = root;
-    for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part).catch(() => null);
+    for (const part of parts.slice(0, -1)) {
+      if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
+    }
     if (dir) await dir.removeEntry(parts.at(-1), { recursive: true }).catch(() => {});
     return;
   }

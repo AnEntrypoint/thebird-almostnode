@@ -87,3 +87,13 @@ test('another window on the sandbox takes the directory times the writing window
   await first.flushFs();
   assert.equal(await settled(() => !second.existsSync('/workspace/shared/new.txt') && mtime(second, '/workspace/shared') === mtime(first, '/workspace/shared')), true);
 });
+
+test('removing a tree that was never written to disk flushes without touching a missing directory', async () => {
+  const fs = await openWindow(fakeDirectory());
+  fs.mkdirSync('/workspace/never/a/b', { recursive: true });
+  fs.writeFileSync('/workspace/never/a/b/c.txt', 'c');
+  fs.rmSync('/workspace/never/a', { recursive: true });
+  await fs.flushFs();
+  assert.equal(fs.existsSync('/workspace/never/a'), false);
+  assert.equal(fs.existsSync('/workspace/never'), true);
+});
