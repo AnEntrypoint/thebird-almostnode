@@ -66,6 +66,12 @@ sys.modules['pyodide.ffi'] = ffi
 shell = types.ModuleType('_thebird_shell')
 def run(line, cwd, stdin, env):
     calls.append([line, cwd, stdin, env])
+    if line.startswith('nope'):
+        return json.dumps({'stdout': '', 'stderr': 'bash: ' + line.split()[0] + ': command not found\\n', 'exitCode': 127})
+    if line == '/w/dir':
+        return json.dumps({'stdout': '', 'stderr': 'bash: /w/dir: Permission denied\\n', 'exitCode': 126})
+    if line == 'gone':
+        return json.dumps({'stdout': '', 'stderr': 'bash: other: command not found\\n', 'exitCode': 127})
     if line.startswith('exit'):
         return json.dumps({'stdout': '', 'stderr': 'bad\\n', 'exitCode': int(line.split()[1])})
     return json.dumps({'stdout': 'out\\n', 'stderr': 'err\\n', 'exitCode': 0})
@@ -85,6 +91,14 @@ results['system'] = os.system('exit 5')
 with os.popen('echo') as piped:
     results['popen'] = piped.read()
 results['popen_status'] = os.popen('exit 1').close()
+for name, command in (('missing', ['nope-bin', '-x']), ('missing_str', 'nope-bin'), ('directory', ['/w/dir'])):
+    try:
+        subprocess.run(command, capture_output=True)
+    except OSError as error:
+        import errno
+        results[name] = [type(error).__name__, errno.errorcode[error.errno], error.filename, error.strerror]
+results['missing_shell'] = subprocess.run('nope-bin', shell=True, capture_output=True, text=True).returncode
+results['inner_missing'] = subprocess.run(['gone'], capture_output=True, text=True).returncode
 results['executable'] = subprocess.run([sys.executable, '-V']).args[0]
 results['calls'] = calls
 print(json.dumps(results, default=str))
@@ -125,7 +139,7 @@ test('the journal records the directories a Python program makes and removes, so
   assert.deepEqual(JSON.parse(done.stdout), ['/a', '/a/b']);
 });
 
-test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge, and sys.executable is the shell\'s python3', { skip: !python && 'python3 is not installed' }, () => {
+test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge, a program that cannot be found or run raises FileNotFoundError or PermissionError, and sys.executable is the shell\'s python3', { skip: !python && 'python3 is not installed' }, () => {
   const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\n${CHILD_HARNESS}`], { encoding: 'utf8' });
   assert.equal(done.status, 0, done.stderr);
   const results = JSON.parse(done.stdout.split('\n').filter(Boolean).at(-1));
@@ -139,6 +153,11 @@ test('subprocess.run, check_output, call, os.system and os.popen in the page run
   assert.equal(results.popen_status, 1 << 8);
   assert.deepEqual(results.calls[0], ["node 'a b.js' 'it'\"'\"'s'", '/w', 'fed', null]);
   assert.equal(results.calls[1][0], 'echo x');
+  assert.deepEqual(results.missing, ['FileNotFoundError', 'ENOENT', 'nope-bin', 'No such file or directory']);
+  assert.deepEqual(results.missing_str, ['FileNotFoundError', 'ENOENT', 'nope-bin', 'No such file or directory']);
+  assert.deepEqual(results.directory, ['PermissionError', 'EACCES', '/w/dir', 'Permission denied']);
+  assert.equal(results.missing_shell, 127);
+  assert.equal(results.inner_missing, 127);
   assert.equal(results.executable, '/usr/bin/python3');
   assert.equal(results.calls.at(-1)[0], '/usr/bin/python3 -V');
 });

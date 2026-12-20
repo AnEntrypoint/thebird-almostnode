@@ -49,6 +49,12 @@ def _thebird_run_child(args, *, stdin=None, input=None, stdout=None, stderr=None
         env = os.environ
     reply = _thebird_json.loads(run_sync(_thebird_shell.run(_thebird_command_line(args, shell), os.path.abspath(os.fsdecode(cwd)) if cwd is not None else os.getcwd(), input or '', None if env is None else _thebird_json.dumps({os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}))))
     out, err = reply['stdout'], reply['stderr']
+    if not shell and reply['exitCode'] in (126, 127):
+        program = os.fsdecode(args if isinstance(args, (str, bytes, os.PathLike)) else args[0])
+        import errno
+        number = {f'bash: {program}: command not found\\n': errno.ENOENT, f'bash: {program}: No such file or directory\\n': errno.ENOENT, f'bash: {program}: Permission denied\\n': errno.EACCES}.get(err)
+        if number is not None:
+            raise (FileNotFoundError if number == errno.ENOENT else PermissionError)(number, os.strerror(number), program)
     if stderr == _thebird_subprocess.STDOUT:
         out, err = out + err, ''
     def shown(data, target, stream):
