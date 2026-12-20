@@ -104,7 +104,7 @@ const installStdin = (proc, fsShim, text) => {
 };
 
 export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun, exec }) => {
-  const scope = createScope();
+  const scope = createScope((error) => uncaught(error));
   let stdout = '';
   let stderr = '';
   let exitCode = null;
@@ -150,6 +150,16 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, ...argv];
   installStdin(proc, runtime.fsShim, stdin);
+  const uncaught = (error) => {
+    if (error instanceof Error && error.message.startsWith(EXIT_PREFIX)) return;
+    if (proc.listenerCount('uncaughtException') > 0) {
+      proc.emit('uncaughtException', error, 'uncaughtException');
+      return;
+    }
+    err(`${formatError(error)}\n`);
+    if (exitCode === null) exitCode = 1;
+    finish();
+  };
   const rejected = (event) => {
     const reason = event.reason;
     if (reason instanceof Error && reason.message.startsWith(EXIT_PREFIX)) {

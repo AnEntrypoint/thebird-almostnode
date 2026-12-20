@@ -1,5 +1,6 @@
 import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
 import * as fs from './shims/fs.js';
+import { guard } from './node-activity.js';
 import { posix } from 'gm-lib';
 
 const NO = () => false;
@@ -18,14 +19,15 @@ const statOf = (info) => (info === undefined ? undefined : {
 });
 
 const callback = (work, done) => {
+  const reply = guard(done);
   let result;
   try {
     result = work();
   } catch (error) {
-    queueMicrotask(() => done(error));
+    queueMicrotask(() => reply(error));
     return;
   }
-  queueMicrotask(() => done(null, result));
+  queueMicrotask(() => reply(null, result));
 };
 
 const toMs = (value) => (value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : Number(value) * 1000);

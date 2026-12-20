@@ -724,3 +724,17 @@ test('in-page git merges a branch, parses revisions, logs other branches and del
   assert.equal(await run('git branch -f a HEAD~1 && git rev-parse a HEAD~1 | uniq | wc -l'), '1\n');
   assert.equal(await run('git branch a 2>&1; echo rc=$?'), "git: a branch named 'a' already exists\nrc=1\n");
 });
+
+test('an error thrown in a node timer or fs callback ends the program with exit 1 and its stack, unless process.on(uncaughtException) takes it', async () => {
+  mkdirSync('/workspace/uncaught', { recursive: true });
+  writeFileSync('/workspace/uncaught/timer.js', "setTimeout(() => { throw new Error('late'); }, 10);\nsetTimeout(() => console.log('not reached'), 200);\n");
+  writeFileSync('/workspace/uncaught/fs.js', "require('fs').readFile('/nope', () => { throw new TypeError('in callback'); });\nsetTimeout(() => console.log('not reached'), 200);\n");
+  writeFileSync('/workspace/uncaught/handled.js', "process.on('uncaughtException', (error) => console.log('handled', error.message));\nsetTimeout(() => { throw new Error('late'); }, 10);\nsetTimeout(() => console.log('still running'), 100);\n");
+  writeFileSync('/workspace/uncaught/exits.js', "setTimeout(() => process.exit(3), 10);\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/uncaught && ${command}`)).output;
+  assert.match(await run('node timer.js 2>&1; echo rc=$?'), /^Error: late\n    at [^\n]*timer\.js:1:\d+[^]*\nrc=1\n$/);
+  assert.match(await run('node fs.js 2>&1; echo rc=$?'), /^TypeError: in callback\n    at [^]*\nrc=1\n$/);
+  assert.equal(await run('node handled.js; echo rc=$?'), 'handled late\nstill running\nrc=0\n');
+  assert.equal(await run('node exits.js; echo rc=$?'), 'rc=3\n');
+});
