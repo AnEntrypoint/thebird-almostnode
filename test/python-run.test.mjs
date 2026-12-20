@@ -11,11 +11,11 @@ const HARNESS = `
 import json, os, sys, tempfile
 results = []
 saved = os.dup(1), os.dup(2)
-for source, filename, argv in json.loads(sys.argv[1]):
+for source, filename, argv, *env in json.loads(sys.argv[1]):
     files = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     os.dup2(files[0].fileno(), 1)
     os.dup2(files[1].fileno(), 2)
-    status = _thebird_run(source, filename, argv, '')
+    status = _thebird_run(source, filename, argv, '', json.dumps(env[0]) if env else None)
     os.dup2(saved[0], 1)
     os.dup2(saved[1], 2)
     out, err = (file.seek(0) or file.read().decode() for file in files)
@@ -108,6 +108,15 @@ test('a Python program that closes its standard streams leaves them open for the
   assert.doesNotMatch(module.stderr, /<run_module>|_thebird_run/);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /: No module named no_such_module\n$/);
+});
+
+test('a Python program run from the shell sees the shell\'s variables in os.environ, and the runtime\'s own come back afterwards', { skip: !python && 'python3 is not installed' }, () => {
+  const [shell, after] = runAll([
+    ['import os\nprint(os.environ.get("FOO"), os.environ["HOME"], os.path.expanduser("~"), "LD_LIBRARY_PATH" in os.environ)\n', '<string>', ['-c'], { FOO: 'bar', HOME: '/workspace', PATH: '/usr/bin:/bin' }],
+    ['import os\nprint(os.environ.get("FOO"))\n', '<string>', ['-c']],
+  ]);
+  assert.deepEqual(shell, { status: 0, stdout: 'bar /workspace /workspace False\n', stderr: '' });
+  assert.deepEqual(after, { status: 0, stdout: 'None\n', stderr: '' });
 });
 
 test('subprocess.run, check_output, call, os.system and os.popen in the page run their command line through the shell bridge, and sys.executable is the shell\'s python3', { skip: !python && 'python3 is not installed' }, () => {

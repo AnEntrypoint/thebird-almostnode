@@ -33,6 +33,7 @@ def _thebird_command_line(args, shell):
     if shell:
         return args if isinstance(args, str) else ' '.join(os.fsdecode(arg) for arg in args)
     return ' '.join(_thebird_shlex.quote(os.fsdecode(arg)) for arg in args)
+_thebird_shell_env = [False]
 def _thebird_run_child(args, *, stdin=None, input=None, stdout=None, stderr=None, capture_output=False, shell=False, cwd=None, timeout=None, check=False, encoding=None, errors=None, text=None, universal_newlines=None, env=None, **unsupported):
     from pyodide.ffi import can_run_sync, run_sync
     if unsupported or not can_run_sync() or stdin not in (None, _thebird_subprocess.DEVNULL, _thebird_subprocess.PIPE):
@@ -43,6 +44,8 @@ def _thebird_run_child(args, *, stdin=None, input=None, stdout=None, stderr=None
     if isinstance(input, bytes):
         input = input.decode(encoding or 'utf-8', errors or 'strict')
     import _thebird_shell
+    if env is None and _thebird_shell_env[0]:
+        env = os.environ
     reply = _thebird_json.loads(run_sync(_thebird_shell.run(_thebird_command_line(args, shell), os.path.abspath(os.fsdecode(cwd)) if cwd is not None else os.getcwd(), input or '', None if env is None else _thebird_json.dumps({os.fsdecode(k): os.fsdecode(v) for k, v in env.items()}))))
     out, err = reply['stdout'], reply['stderr']
     if stderr == _thebird_subprocess.STDOUT:
@@ -95,8 +98,13 @@ def _thebird_os_popen(command, mode='r', buffering=-1):
 os.popen = _thebird_os_popen
 def _thebird_stream(fd, mode, like):
     return open(fd, mode, buffering=1 if mode == 'w' and like.line_buffering else -1, encoding=like.encoding, errors=like.errors, closefd=False)
-def _thebird_run(source, filename, argv, path0):
+def _thebird_run(source, filename, argv, path0, env=None):
     outer = sys.argv, sys.path[0], sys.stdin, sys.stdout, sys.stderr, sys.modules['__main__']
+    outer_env = dict(os.environ), _thebird_shell_env[0]
+    if env is not None:
+        os.environ.clear()
+        os.environ.update(_thebird_json.loads(env))
+        _thebird_shell_env[0] = True
     sys.argv = list(argv)
     sys.path[0] = path0
     streams = _thebird_stream(0, 'r', sys.__stdin__), _thebird_stream(1, 'w', sys.__stdout__), _thebird_stream(2, 'w', sys.__stderr__)
@@ -128,6 +136,10 @@ def _thebird_run(source, filename, argv, path0):
         for stream in streams:
             stream.close()
         sys.argv, sys.path[0], sys.stdin, sys.stdout, sys.stderr, sys.modules['__main__'] = outer
+        if env is not None:
+            os.environ.clear()
+            os.environ.update(outer_env[0])
+            _thebird_shell_env[0] = outer_env[1]
         for name in set(sys.modules) - before:
             if (getattr(sys.modules[name], '__file__', None) or '').startswith('/workspace/'):
                 del sys.modules[name]
@@ -333,7 +345,7 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE, run = null }) {
+  async run({ put, drops, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE, env = null, run = null }) {
     const py = await pythonRuntime();
     const outer = { active, cwd: py.FS.cwd() };
     py.FS.mkdirTree(WORKSPACE);
@@ -350,7 +362,7 @@ const handlers = {
       const args = py.toPy(argv);
       active = run;
       try {
-        return await runner.callPromising(source, filename, args, filename.startsWith('<') ? '' : parentOf(filename));
+        return await runner.callPromising(source, filename, args, filename.startsWith('<') ? '' : parentOf(filename), env === null ? null : JSON.stringify(env));
       } finally {
         active = outer.active;
         args.destroy();

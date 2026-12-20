@@ -182,7 +182,7 @@ export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, s
   } else {
     throw new UsageError(PYTHON_USAGE);
   }
-  return exited(await runPython({ source, filename, argv: args, stdin, cwd }, signal, shell));
+  return exited(await runPython({ source, filename, argv: args, stdin, cwd, env: shell?.env ?? null }, signal, shell));
 }
 
 export async function pipBuiltin(argv, signal) {
