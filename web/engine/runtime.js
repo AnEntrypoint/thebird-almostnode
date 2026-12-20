@@ -361,13 +361,13 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         }
         searchDir2 = pathShim.dirname(searchDir2);
       }
-      throw new Error(`Cannot find module '${id}'`);
+      throw notFound(id);
     }
     const cacheKey = `${fromDir}|${id}`;
     const cached = resolutionCache.get(cacheKey);
     if (cached !== void 0) {
       if (cached === null) {
-        throw new Error(`Cannot find module '${id}'`);
+        throw notFound(id);
       }
       return cached;
     }
@@ -401,7 +401,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         }
       }
       resolutionCache.set(cacheKey, null);
-      throw new Error(`Cannot find module '${id}' from '${fromDir}'`);
+      throw notFound(id, fromDir);
     }
     function resolveDirectory(directory) {
       const manifest = getParsedPackageJson(pathShim.join(directory, "package.json"));
@@ -510,7 +510,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
       return rootResolved;
     }
     resolutionCache.set(cacheKey, null);
-    throw new Error(`Cannot find module '${id}'`);
+    throw notFound(id);
   };
   const loadModule = (resolvedPath) => {
     if (moduleCache[resolvedPath]) {
@@ -591,7 +591,9 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
     return module;
   };
   const require = (id) => {
-    if (id.startsWith("node:")) {
+    const builtinOnly = id.startsWith("node:");
+    const asked = id;
+    if (builtinOnly) {
       id = id.slice(5);
     }
     if (id === "fs") {
@@ -633,6 +635,9 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
     }
     if (builtinModules[id]) {
       return builtinModules[id];
+    }
+    if (builtinOnly) {
+      throw unknownBuiltin(asked);
     }
     if (id === "rollup" || id.startsWith("rollup/") || id.startsWith("@rollup/")) {
       console.log("[runtime] Intercepted rollup:", id);
@@ -1077,6 +1082,16 @@ function compileModule(code, filename) {
     if (!(error instanceof SyntaxError) || !/await is only valid/.test(error.message)) throw error;
     return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
   }
+}
+function notFound(id, fromDir) {
+  const error = new Error(fromDir ? `Cannot find module '${id}' from '${fromDir}'` : `Cannot find module '${id}'`);
+  error.code = "MODULE_NOT_FOUND";
+  return error;
+}
+function unknownBuiltin(id) {
+  const error = new Error(`No such built-in module: ${id}`);
+  error.code = "ERR_UNKNOWN_BUILTIN_MODULE";
+  return error;
 }
 const SCRIPT_OPTIONS = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true };
 function syntaxLocation(source) {

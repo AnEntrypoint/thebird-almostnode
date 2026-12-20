@@ -696,6 +696,15 @@ test('top-level await runs in a module, waits for an imported module that uses i
   assert.match(await run('nested.mjs'), /^\/workspace\/tla\/nested\.mjs:1\nfunction f\(\) \{ await 1; \}\n +\^\n\nSyntaxError: await is only valid in async functions[^]*rc=1\n$/);
 });
 
+test('require of a missing module or an unknown node: builtin fails with Node\'s code and message', async () => {
+  const shell = await createShell();
+  const probe = (id) => `node -e "try { require('${id}'); } catch (e) { console.log(e.code, e.message.split('\\n')[0]); }"`;
+  assert.equal((await shell.run(probe('no-such-package'))).output, "MODULE_NOT_FOUND Cannot find module 'no-such-package'\n");
+  assert.equal((await shell.run(probe('./missing.js'))).output.split(' ')[0], 'MODULE_NOT_FOUND');
+  assert.equal((await shell.run(probe('node:sqlite'))).output, 'ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:sqlite\n');
+  assert.equal((await shell.run(`node -e "console.log(typeof require('node:fs').readFileSync, typeof require('node:test'))"`)).output, 'function function\n');
+});
+
 test('a syntax error names the file and line and points at the column, as Node prints it, and node --check only checks', async () => {
   mkdirSync('/workspace/syntax', { recursive: true });
   writeFileSync('/workspace/syntax/bad.js', "const a = 1;\nconsole.log('ran');\nconst s = [1].join(');\n");
