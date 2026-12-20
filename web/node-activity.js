@@ -76,11 +76,12 @@ const install = () => {
 
 export const createScope = () => {
   install();
-  const scope = { pending: 0, dead: false };
+  const scope = { pending: 0, dead: false, outer: null };
   return {
     dispose: () => {
       scope.dead = true;
       scope.pending = 0;
+      if (current === scope) current = scope.outer?.dead === false ? scope.outer : null;
       for (const [id, owner] of timers) {
         if (owner !== scope) continue;
         timers.delete(id);
@@ -93,6 +94,7 @@ export const createScope = () => {
       }
     },
     run: (work) => {
+      scope.outer = current;
       enter(scope);
       return work();
     },

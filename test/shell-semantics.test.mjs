@@ -252,6 +252,19 @@ test('an uncaught error names the throw\'s own line and column on the first line
   assert.equal(result.output.match(/first-line\.js/g).length, 2);
 });
 
+test('a script that throws at once does not take the shell\'s timers with it: sleep and the next command still run', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'throw new Error(\"at once\")\\n' > /workspace/throws.js");
+  const started = Date.now();
+  const watchdog = new Promise((resolve) => {
+    const poll = () => (Date.now() - started > 5000 ? resolve({ output: 'still running after 5 s' }) : setImmediate(poll));
+    poll();
+  });
+  const result = await Promise.race([shell.run('node /workspace/throws.js 2>/dev/null; sleep 0.1; echo next'), watchdog]);
+  assert.equal(result.output, 'next\n');
+  assert.equal(await new Promise((resolve) => setTimeout(() => resolve('fired'), 10)), 'fired');
+});
+
 test('running a script with node leaves the script file as it was: its modification time does not move', async () => {
   const shell = await createShell();
   await shell.run("printf 'console.log(\"ran\")\\n' > /workspace/untouched.js");
