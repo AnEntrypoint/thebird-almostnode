@@ -203,6 +203,38 @@ export const shellOptions = (name, execute) => {
   };
 };
 
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENV_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/;
+const BARE_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+const commandWord = (text) => (BARE_WORD.test(text) ? text : shellWord(text));
+
+export const envExports = (name, execute) => {
+  if (name !== 'env') return execute;
+  return async (args, ctx) => {
+    const assigned = {};
+    const unset = new Set();
+    let clear = false;
+    let at = 0;
+    for (; at < args.length; at++) {
+      const arg = args[at];
+      const pair = ENV_ASSIGNMENT.exec(arg);
+      if (arg === '-i' || arg === '-' || arg === '--ignore-environment') clear = true;
+      else if (arg === '-u' || arg === '--unset') unset.add(args[++at]);
+      else if (arg.startsWith('--unset=')) unset.add(arg.slice('--unset='.length));
+      else if (arg === '--') {
+        at++;
+        break;
+      } else if (pair) assigned[pair[1]] = pair[2];
+      else if (arg.startsWith('-')) return execute(args, ctx);
+      else break;
+    }
+    if (at >= args.length) return execute(args, ctx);
+    const vars = Object.entries({ ...(clear ? {} : ctx.exportedEnv ?? {}), ...assigned }).filter(([key]) => ENV_NAME.test(key) && !unset.has(key));
+    const line = [...vars.map(([key, value]) => `${key}=${shellWord(value)}`), ...args.slice(at).map(commandWord)].join(' ');
+    return ctx.exec(line, { env: {}, replaceEnv: true, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
+  };
+};
+
 const CAT_VIEWS = { v: 'v', A: 'vET', e: 'vE', t: 'vT', E: 'E', T: 'T' };
 
 const viewOf = (text, views) => {

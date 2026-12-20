@@ -9,7 +9,7 @@ import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, assignmentStatus, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
 import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
-import { abortGate, catViews, createRun, gateVfs, lsModes, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
+import { abortGate, catViews, createRun, envExports, gateVfs, lsModes, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -118,7 +118,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
-    wrapCommands(bash, [shellOptions, catViews, lsModes, versionProbe(), abortGate(run)]);
+    wrapCommands(bash, [shellOptions, envExports, catViews, lsModes, versionProbe(), abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

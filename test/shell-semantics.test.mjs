@@ -171,6 +171,22 @@ test('cmp compares two files byte by byte as GNU cmp does: silent when equal, th
   assert.equal(await run('cmp a nope 2>&1; echo rc=$?'), 'cmp: nope: No such file or directory\nrc=2\n');
 });
 
+test('a script started by env, exec, command, timeout, xargs or find -exec runs by its #! line as when it is run by its path, and env exports its variables to the script', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/launchers && ${command}`)).output;
+  await shell.run(`mkdir -p /workspace/launchers && cd /workspace/launchers && printf '#!/usr/bin/env bash\\nset -euo pipefail\\nif false; then :; else got=1; fi\\necho "0=$0 1=\${1:-} FOO=\${FOO:-} got=$got"\\n' > s.sh && chmod +x s.sh`);
+  assert.equal(await run('env FOO=3 ./s.sh a'), '0=./s.sh 1=a FOO=3 got=1\n');
+  assert.equal(await run('env FOO=3 bash s.sh a'), '0=s.sh 1=a FOO=3 got=1\n');
+  assert.equal(await run('export FOO=9; env -u FOO ./s.sh a; env -i FOO=5 ./s.sh b'), '0=./s.sh 1=a FOO= got=1\n0=./s.sh 1=b FOO=5 got=1\n');
+  assert.equal(await run(`bash -c 'exec ./s.sh a'`), '0=./s.sh 1=a FOO= got=1\n');
+  assert.equal(await run('command ./s.sh a; command -v ./s.sh'), '0=./s.sh 1=a FOO= got=1\n./s.sh\n');
+  assert.equal(await run('timeout 5 ./s.sh a'), '0=./s.sh 1=a FOO= got=1\n');
+  assert.equal(await run('echo x | xargs ./s.sh; find . -name s.sh -exec ./s.sh {} \\;'), '0=./s.sh 1=x FOO= got=1\n0=./s.sh 1=./s.sh FOO= got=1\n');
+  const traced = await run('set -x; env FOO=2 ./s.sh q >/dev/null; set +x');
+  assert.match(traced, /^\+ env FOO=2 \.\/s\.sh q$/m);
+  assert.doesNotMatch(traced, /__thebird/);
+});
+
 test('a failing git command exits non-zero with the error on stderr, so set -e stops the script', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/dead/.git');
