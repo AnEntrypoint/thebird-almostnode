@@ -13,8 +13,8 @@ test('the page prompt is gm-lib\'s prompt with the audit discipline on, for the 
   assert.equal(prompt, systemPromptFor({ ...pageHostDefaults(), surface: 'all', auditor: true, environmentPrompt: `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}` }));
   assert.ok(prompt.includes(CAPABILITY_SHAPES));
   assert.match(prompt, /# Audit discipline/);
-  assert.equal(prompt.length, 20002);
-  assert.equal(hash(prompt), '581aa254f14e5085');
+  assert.equal(prompt.length, 20033);
+  assert.equal(hash(prompt), '6bc3ec1bfa4c4d6a');
   assert.notEqual(prompt, THEBIRD_GM_SYSTEM_PROMPT);
 });
 

@@ -28,8 +28,24 @@ function uint8ToBinaryString(bytes) {
   }
   return parts.join("");
 }
+function binaryStringToUint8(text) {
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code > 0xff) return null;
+    bytes[i] = code;
+  }
+  return bytes;
+}
+function encodedContent(content, options) {
+  const encoding = typeof options === "string" ? options : options?.encoding;
+  if (typeof content !== "string" || (encoding !== "binary" && encoding !== "latin1")) return content;
+  return binaryStringToUint8(content) ?? content;
+}
 export {
   base64ToUint8,
+  binaryStringToUint8,
+  encodedContent,
   uint8ToBase64,
   uint8ToBinaryString,
   uint8ToHex

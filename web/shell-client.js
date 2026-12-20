@@ -2,6 +2,10 @@ import { link } from './rpc.js';
 import { sandboxId, DEFAULT_SANDBOX, SANDBOX_PARAM } from './shims/sandbox.js';
 
 const CANCEL_GRACE_MS = 1500;
+const PING_MS = 1000;
+const RUN_CANCELLED = { ok: false, exitCode: 130, signal: null, output: 'cancelled\n' };
+const TOOL_RESTARTED = { ok: false, exitCode: 130, signal: null, output: 'cancelled: the command did not stop, so the shell was restarted (its working directory, variables and background commands are gone)\n' };
+const after = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value));
 
 const gmConfig = () => {
   const value = globalThis.THEBIRD_GM;
@@ -51,6 +55,8 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
   let stopRelay = null;
   let runId = null;
   let grace = null;
+  let toolId = null;
+  let toolWatch = null;
   let markReady;
   let markFailed;
   const ready = new Promise((ok, fail) => {
@@ -102,11 +108,27 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
   };
 
   const replaceWorker = () => {
-    const id = runId;
+    const settle = {};
+    if (runId !== null) settle[runId] = RUN_CANCELLED;
+    if (toolId !== null) settle[toolId] = TOOL_RESTARTED;
     settleRun();
-    peer.close(new Error('the shell restarted'), { [id]: { ok: false, exitCode: 130, signal: null, output: 'cancelled\n' } });
+    toolId = null;
+    peer.close(new Error('the shell restarted'), settle);
     spawn();
     peer.run('(exit 130)').catch(() => {});
+  };
+
+  const answers = () => Promise.race([peer.hasServer(0).then(() => true, () => true), after(PING_MS, false)]);
+
+  const watchTool = async (id) => {
+    while (toolId === id) {
+      await after(CANCEL_GRACE_MS);
+      if (toolId !== id) return;
+      if (!(await answers())) {
+        if (toolId === id) replaceWorker();
+        return;
+      }
+    }
   };
 
   spawn();
@@ -124,7 +146,19 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
       peer.post.cancel();
       if (runId !== null && grace === null) grace = setTimeout(replaceWorker, CANCEL_GRACE_MS);
     },
-    cancelTool: () => peer.post.cancelTool(),
+    tool(command) {
+      const running = peer.tool(command);
+      toolId = running.id;
+      running.then(() => toolId === running.id && (toolId = null), () => toolId === running.id && (toolId = null));
+      return running;
+    },
+    cancelTool() {
+      peer.post.cancelTool();
+      if (toolId === null || toolWatch !== null) return;
+      toolWatch = watchTool(toolId).finally(() => {
+        toolWatch = null;
+      });
+    },
     resize: (cols, rows) => peer.post.resize(cols, rows),
     close() {
       clearTimeout(grace);

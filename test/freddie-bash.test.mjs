@@ -282,7 +282,7 @@ test('a bash result cut to its tail without a saved copy says so and starts on a
   const freddie = await bootWith(stub, await shellHost());
   try {
     const [text] = resultTexts(await freddie.prompt('go'));
-    assert.match(text, /^\[earlier output was cut and is not saved; only the tail is shown/);
+    assert.match(text, /^\[earlier (?:output|stdout) was cut and is not saved; only (?:the|its) tail is shown/);
     assert.doesNotMatch(text, /\(unavailable\)/);
     const lines = text.split('\n').slice(1).filter((line) => /^\d+$/.test(line));
     assert.equal(lines.at(-1), '40000');

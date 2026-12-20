@@ -6,7 +6,11 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
-import { abortGate, catViews, createRun, gateVfs, lsModes, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
+import { PATH_COMMAND, assignmentStatus, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
+import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
+import { cmpCommand } from './shell-cmp.js';
+import { xxdCommand } from './shell-xxd.js';
+import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -30,13 +34,14 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     notifyLocalServers();
   });
 
-  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0 });
+  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutEncoding ? { stdoutEncoding: value.stdoutEncoding } : {}) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
-      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children });
+      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children, exec: ctx.exec });
+      if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {
-      if (error?.stdout !== undefined) return result({ stdout: error.stdout, exitCode: error?.exitCode ?? 1 });
+      if (error?.stdout !== undefined) return result({ stdout: error.stdout, stderr: error.stderr, exitCode: error?.exitCode ?? 1 });
       const message = String(error?.message ?? error);
       const own = name === 'sqlite3' || message.startsWith(`${name}:`) || message.startsWith(`${name} `);
       return result({ stderr: `${own ? '' : `${name}: `}${message}\n`, exitCode: error?.exitCode ?? 1 });
@@ -45,7 +50,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
 
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: run.children, keepAlive: () => false });
+    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: run.children, keepAlive: () => false, exec: ctx.exec });
     return [
       defineCommand('sleep', sleepCommand(run)),
       defineCommand('node', async (args, ctx) => result(await runNode({ ...nodeOptions(ctx), argv: args }))),
@@ -56,6 +61,8 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx }))),
       defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: run.children }))),
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
+      defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
+      defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
@@ -105,14 +112,23 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   };
 
   const build = (run) => {
+    const frames = [];
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
-    wrapCommands(bash, [catViews, lsModes, versionProbe(), abortGate(run)]);
+    wrapCommands(bash, [shellOptions, envExports, catViews, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
+    const exec = bash.exec.bind(bash);
+    bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
+    bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
+    bash.registerCommand(defineCommand('trap', trapCommand(frames)));
+    bash.registerTransformPlugin(scriptPaths);
+    bash.registerTransformPlugin(setClusters);
+    bash.registerTransformPlugin(assignmentStatus);
+    bash.registerTransformPlugin(trapFunctions(frames));
     return bash;
   };
 
@@ -142,7 +158,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       } finally {
         run.release();
       }
-      return { exitCode: response.exitCode, stdout: response.stdout, stderr: response.stderr, cwd: state.cwd };
+      return { exitCode: response.exitCode, stdout: untraced(response.stdout), stderr: untraced(response.stderr), cwd: state.cwd };
     },
     cwd: () => state.cwd,
     fork: () => createEngine({ cwd: state.cwd, builtins, extraNames, vfs, env: state.env }),

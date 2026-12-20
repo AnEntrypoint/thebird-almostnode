@@ -97,7 +97,7 @@ function transformEsmToCjsAst(code2, filename2) {
   if (hasImportDecl || hasExportDecl) {
     transformed = transformEsm(transformed);
     if (hasExportDecl) {
-      transformed = 'Object.defineProperty(exports, "__esModule", { value: true });\n' + transformed;
+      transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
     }
   }
   return transformed;
@@ -114,7 +114,7 @@ function transformEsmToCjsRegexFallback(code2, filename2) {
   if (hasImport || hasExport) {
     transformed = transformEsm(transformed);
     if (hasExport) {
-      transformed = 'Object.defineProperty(exports, "__esModule", { value: true });\n' + transformed;
+      transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
     }
   }
   return transformed;
@@ -361,13 +361,13 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         }
         searchDir2 = pathShim.dirname(searchDir2);
       }
-      throw new Error(`Cannot find module '${id}'`);
+      throw notFound(id);
     }
     const cacheKey = `${fromDir}|${id}`;
     const cached = resolutionCache.get(cacheKey);
     if (cached !== void 0) {
       if (cached === null) {
-        throw new Error(`Cannot find module '${id}'`);
+        throw notFound(id);
       }
       return cached;
     }
@@ -401,7 +401,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         }
       }
       resolutionCache.set(cacheKey, null);
-      throw new Error(`Cannot find module '${id}' from '${fromDir}'`);
+      throw notFound(id, fromDir);
     }
     function resolveDirectory(directory) {
       const manifest = getParsedPackageJson(pathShim.join(directory, "package.json"));
@@ -510,7 +510,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
       return rootResolved;
     }
     resolutionCache.set(cacheKey, null);
-    throw new Error(`Cannot find module '${id}'`);
+    throw notFound(id);
   };
   const loadModule = (resolvedPath) => {
     if (moduleCache[resolvedPath]) {
@@ -562,30 +562,11 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
     const consoleWrapper = createConsoleWrapper(options.onConsole);
     try {
       const importMetaUrl = "file://" + resolvedPath;
-      const wrappedCode = `(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {
-var exports = $exports;
-var require = $require;
-var module = $module;
-var __filename = $filename;
-var __dirname = $dirname;
-var process = $process;
-var console = $console;
-var import_meta = $importMeta;
-var __dynamicImport = $dynamicImport;
-// Set up global.process and globalThis.process for code that accesses them directly
-var global = globalThis;
-globalThis.process = $process;
-global.process = $process;
-return (function() {
-${code}
-}).call($exports);
-})`;
       let fn;
       try {
-        fn = eval(wrappedCode);
+        fn = compileModule(code, resolvedPath).fn;
       } catch (evalError) {
-        const msg = evalError instanceof Error ? evalError.message : String(evalError);
-        throw new SyntaxError(`${msg} (in ${resolvedPath})`);
+        throw locatedSyntaxError(evalError, rawCode, resolvedPath);
       }
       const dynamicImport = createDynamicImport(moduleRequire);
       fn(
@@ -598,7 +579,7 @@ ${code}
         consoleWrapper,
         { url: importMetaUrl, dirname, filename: resolvedPath },
         dynamicImport
-      );
+      ).call(module.exports);
       module.loaded = true;
     } catch (error) {
       delete moduleCache[resolvedPath];
@@ -610,7 +591,9 @@ ${code}
     return module;
   };
   const require = (id) => {
-    if (id.startsWith("node:")) {
+    const builtinOnly = id.startsWith("node:");
+    const asked = id;
+    if (builtinOnly) {
       id = id.slice(5);
     }
     if (id === "fs") {
@@ -647,8 +630,14 @@ ${code}
         }
       };
     }
+    if (options.modules?.[id]) {
+      return options.modules[id];
+    }
     if (builtinModules[id]) {
       return builtinModules[id];
+    }
+    if (builtinOnly) {
+      throw unknownBuiltin(asked);
     }
     if (id === "rollup" || id.startsWith("rollup/") || id.startsWith("@rollup/")) {
       console.log("[runtime] Intercepted rollup:", id);
@@ -683,38 +672,20 @@ ${code}
     return resolveModule(id, currentDir);
   };
   require.cache = moduleCache;
+  Object.defineProperty(require, "main", { get: () => mainModules.get(moduleCache), enumerable: true });
   return require;
 }
+const mainModules = new WeakMap();
 function createConsoleWrapper(onConsole) {
+  const emit = (method, args) => (onConsole ? onConsole(method, args) : console[method](...args));
   const wrapper = {
-    log: (...args) => {
-      console.log(...args);
-      onConsole?.("log", args);
-    },
-    error: (...args) => {
-      console.error(...args);
-      onConsole?.("error", args);
-    },
-    warn: (...args) => {
-      console.warn(...args);
-      onConsole?.("warn", args);
-    },
-    info: (...args) => {
-      console.info(...args);
-      onConsole?.("info", args);
-    },
-    debug: (...args) => {
-      console.debug(...args);
-      onConsole?.("debug", args);
-    },
-    trace: (...args) => {
-      console.trace(...args);
-      onConsole?.("trace", args);
-    },
-    dir: (obj) => {
-      console.dir(obj);
-      onConsole?.("dir", [obj]);
-    },
+    log: (...args) => emit("log", args),
+    error: (...args) => emit("error", args),
+    warn: (...args) => emit("warn", args),
+    info: (...args) => emit("info", args),
+    debug: (...args) => emit("debug", args),
+    trace: (...args) => emit("trace", args),
+    dir: (obj) => emit("dir", [obj]),
     time: console.time.bind(console),
     timeEnd: console.timeEnd.bind(console),
     timeLog: console.timeLog.bind(console),
@@ -942,8 +913,12 @@ class Runtime {
   }
 
   execute(code, filename = "/index.js") {
-    const dirname = pathShim.dirname(filename);
     this.vfs.writeFileSync(filename, code);
+    return this.evaluate(code, filename);
+  }
+
+  evaluate(code, filename, main = false) {
+    const dirname = pathShim.dirname(filename);
     const require = createRequire(
       this.vfs,
       this.fsShim,
@@ -962,37 +937,27 @@ class Runtime {
       paths: []
     };
     this.moduleCache[filename] = module;
-    const consoleWrapper = createConsoleWrapper(this.options.onConsole);
-    if (code.startsWith("#!")) {
-      code = code.slice(code.indexOf("\n") + 1);
+    if (main) {
+      mainModules.set(this.moduleCache, module);
+      this.process.mainModule = module;
     }
+    const consoleWrapper = createConsoleWrapper(this.options.onConsole);
+    const source = code;
+    code = code.replace(/^#![^\n]*/, "");
     if (!filename.endsWith(".cjs")) {
       code = transformEsmToCjs(code, filename);
     }
     try {
       const importMetaUrl = "file://" + filename;
-      const wrappedCode = `(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {
-var exports = $exports;
-var require = $require;
-var module = $module;
-var __filename = $filename;
-var __dirname = $dirname;
-var process = $process;
-var console = $console;
-var import_meta = $importMeta;
-var __dynamicImport = $dynamicImport;
-// Set up global.process and globalThis.process for code that accesses them directly
-var global = globalThis;
-globalThis.process = $process;
-global.process = $process;
-
-return (function() {
-${code}
-}).call($exports);
-})`;
       const dynamicImport = createDynamicImport(require);
-      const fn = eval(wrappedCode);
-      fn(
+      let compiled;
+      try {
+        compiled = compileModule(code, filename);
+      } catch (error) {
+        throw locatedSyntaxError(error, source, filename);
+      }
+      const { fn, async } = compiled;
+      const ran = fn(
         module.exports,
         require,
         module,
@@ -1002,7 +967,12 @@ ${code}
         consoleWrapper,
         { url: importMetaUrl, dirname, filename },
         dynamicImport
-      );
+      ).call(module.exports);
+      if (async || ran instanceof Promise) {
+        return { exports: module.exports, module, done: ran.then(() => {
+          module.loaded = true;
+        }) };
+      }
       module.loaded = true;
     } catch (error) {
       delete this.moduleCache[filename];
@@ -1018,8 +988,17 @@ ${code}
   }
 
   runFile(filename2) {
-    const code2 = this.vfs.readFileSync(filename2, "utf8");
-    return this.execute(code2, filename2);
+    return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2, true);
+  }
+
+  check(filename2) {
+    const source = this.vfs.readFileSync(filename2, "utf8");
+    const code = source.replace(/^#![^\n]*/, "");
+    try {
+      compileModule(filename2.endsWith(".cjs") ? code : transformEsmToCjs(code, filename2), filename2);
+    } catch (error) {
+      throw locatedSyntaxError(error, source, filename2);
+    }
   }
 
   runFileSync = this.runFile;
@@ -1094,9 +1073,64 @@ while (true) {
     };
   }
 }
+const MODULE_HEADER = "(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {var exports = $exports; var require = $require; var module = $module; var __filename = $filename; var __dirname = $dirname; var process = $process; var console = $console; var import_meta = $importMeta; var __dynamicImport = $dynamicImport; var global = globalThis; globalThis.process = $process; global.process = $process; return function () {";
+const ASYNC_MODULE_HEADER = MODULE_HEADER.replace("return function () {", "return async () => {");
+function compileModule(code, filename) {
+  try {
+    return { fn: eval(wrapModuleCode(code, filename)), async: false };
+  } catch (error) {
+    if (!(error instanceof SyntaxError) || !/await is only valid/.test(error.message)) throw error;
+    return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
+  }
+}
+function notFound(id, fromDir) {
+  const error = new Error(fromDir ? `Cannot find module '${id}' from '${fromDir}'` : `Cannot find module '${id}'`);
+  error.code = "MODULE_NOT_FOUND";
+  return error;
+}
+function unknownBuiltin(id) {
+  const error = new Error(`No such built-in module: ${id}`);
+  error.code = "ERR_UNKNOWN_BUILTIN_MODULE";
+  return error;
+}
+const SCRIPT_OPTIONS = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true };
+function syntaxLocation(source) {
+  for (const sourceType of ["script", "module"]) {
+    try {
+      acorn.parse(source, { ...SCRIPT_OPTIONS, sourceType });
+      return null;
+    } catch (parseError) {
+      if (sourceType === "module" || !/sourceType: module/.test(parseError.message)) return parseError.loc ?? null;
+    }
+  }
+  return null;
+}
+function shownName(filename) {
+  if (/\/\.thebird-eval-\d+\.js$/.test(filename)) return "[eval]";
+  if (/\/\.thebird-stdin-\d+\.js$/.test(filename)) return "[stdin]";
+  return filename;
+}
+function locatedSyntaxError(error, source, filename) {
+  if (!(error instanceof SyntaxError) || error.located) return error;
+  const loc = syntaxLocation(source);
+  const where = loc ? `${shownName(filename)}:${loc.line}\n${source.split("\n")[loc.line - 1]}\n${" ".repeat(loc.column)}^\n` : shownName(filename);
+  const located = new SyntaxError(error.message);
+  located.located = true;
+  located.stack = `${where}\n${located.name}: ${located.message}`;
+  return located;
+}
+function wrapModuleCode(code, filename, header = MODULE_HEADER) {
+  return `${header}${code}
+};
+})
+//# sourceURL=${filename}`;
+}
+function moduleStack(stack) {
+  return String(stack).replace(/^(\s+at (?:.*? \()?\/[^:()]*:1:)(\d+)(\)?)$/gm, (line, head, column, close) => Number(column) > MODULE_HEADER.length ? `${head}${Number(column) - MODULE_HEADER.length}${close}` : line);
+}
 function execute(code2, vfs2, options2) {
   const runtime = new Runtime(vfs2, options2);
   return runtime.execute(code2);
 }
 
-export { Runtime, builtinModules };
+export { Runtime, builtinModules, moduleStack };

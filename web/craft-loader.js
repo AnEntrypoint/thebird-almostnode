@@ -224,7 +224,13 @@ export const createCraftLoader = ({
   };
 
   const api = {
-    apps: async () => (await (await fetchFn(at('craft/index.json'), { cache: 'no-cache' })).json()).apps,
+    apps: async () => {
+      const response = await fetchFn(at('craft/index.json'), { cache: 'no-cache' }).catch((error) => {
+        throw new Error('craft apps are not mirrored on this site (craft/index.json: ' + (error.message ?? error) + ')');
+      });
+      if (!response.ok) throw new Error('craft apps are not mirrored on this site (craft/index.json answered HTTP ' + response.status + ')');
+      return (await response.json()).apps;
+    },
     load(app) {
       const r = run(app);
       r.promise ??= doLoad(app).finally(() => {
@@ -311,6 +317,7 @@ export const createCraftLoader = ({
             }
             if (CONTROL.includes(input.action)) {
               if (!control) return JSON.stringify({ error: 'app control needs the thebird page' });
+              if (input.app && !entry(input.app).active && run(input.app).phase === 'failed') return JSON.stringify({ error: input.app + ' is not running and its last load failed: ' + run(input.app).error });
               return JSON.stringify(await control[input.action](input));
             }
             if (input.action === 'switch') return JSON.stringify(await api.switch(input.app));
@@ -385,7 +392,7 @@ export const renderCraftPanel = (doc, loader = craftLoader) => {
     }
     paintLog();
   }, (error) => {
-    list.textContent = 'craft apps are not mirrored on this site: ' + error.message;
+    list.textContent = error.message;
   });
   loader.subscribe(() => {
     for (const paint of rows.values()) paint();

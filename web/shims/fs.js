@@ -13,6 +13,7 @@ const attrs = new Map();
 const meta = new Map();
 const dirty = new Map();
 const revisions = new Map();
+const timed = new Set();
 let revision = 0;
 const fds = new Map();
 let nextFd = 3;
@@ -64,6 +65,10 @@ export function listFiles() {
   return [...files.keys()];
 }
 
+export function listDirs() {
+  return [...dirs];
+}
+
 function markTree(path, op) {
   for (const file of files.keys()) if (file === path || file.startsWith(path + '/')) mark(file, op);
   for (const dir of dirs) if (dir === path || dir.startsWith(path + '/')) mark(dir, op);
@@ -75,10 +80,7 @@ function ensureParent(path, syscall) {
 }
 
 function saveLinks() {
-  if (!dirs.has('/.thebird')) {
-    dirs.add('/.thebird');
-    mark('/.thebird', 'write');
-  }
+  if (!dirs.has('/.thebird')) addDir('/.thebird');
   files.set(LINKS_FILE, Buffer.from(JSON.stringify([...links])));
   touch(LINKS_FILE);
   mark(LINKS_FILE, 'write');
@@ -98,10 +100,7 @@ function removeLinks(path) {
 }
 
 function saveAttrs() {
-  if (!dirs.has('/.thebird')) {
-    dirs.add('/.thebird');
-    mark('/.thebird', 'write');
-  }
+  if (!dirs.has('/.thebird')) addDir('/.thebird');
   files.set(ATTR_FILE, Buffer.from(JSON.stringify([...attrs])));
   meta.set(ATTR_FILE, { mtimeMs: Date.now() });
   mark(ATTR_FILE, 'write');
@@ -113,6 +112,33 @@ function touch(path) {
   if (attr?.mtimeMs !== undefined) {
     delete attr.mtimeMs;
     saveAttrs();
+  }
+}
+
+function touchDir(path) {
+  if (!dirs.has(path)) return;
+  touch(path);
+  timed.add(path);
+}
+
+function touchParent(path) {
+  touchDir(posix.dirname(path));
+}
+
+function addDir(path) {
+  dirs.add(path);
+  touchDir(path);
+  touchParent(path);
+  mark(path, 'write');
+}
+
+function holdDirs(path, mtimeMs) {
+  const parts = path.split('/').filter(Boolean);
+  for (let at = 1; at <= parts.length; at++) {
+    const dir = '/' + parts.slice(0, at).join('/');
+    if (dirs.has(dir)) continue;
+    dirs.add(dir);
+    meta.set(dir, { mtimeMs });
   }
 }
 
@@ -199,7 +225,7 @@ function statOf(path) {
   }
   if (dirs.has(path)) {
     const attr = attrs.get(path) ?? {};
-    const mtimeMs = attr.mtimeMs ?? 0;
+    const mtimeMs = attr.mtimeMs ?? meta.get(path)?.mtimeMs ?? 0;
     return {
       size: 0,
       mode: 0o40000 | (attr.mode ?? 0o755),
@@ -285,6 +311,7 @@ export function writeFileSync(path, data, options) {
   if (dirs.has(target)) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
   if (flag.includes('x') && files.has(target)) throw fail('EEXIST', 'open', target, 'file already exists');
   ensureParent(target, 'open');
+  if (!files.has(target)) touchParent(target);
   storeBytes(target, bytesFrom(data, encoding));
   touch(target);
   mark(target, 'write');
@@ -296,6 +323,7 @@ export function appendFileSync(path, data, options) {
   const previous = files.get(target) ?? Buffer.alloc(0);
   const next = Buffer.concat([previous, bytesFrom(data, encoding)]);
   ensureParent(target, 'open');
+  if (!files.has(target)) touchParent(target);
   storeBytes(target, next);
   touch(target);
   mark(target, 'write');
@@ -311,8 +339,7 @@ export function mkdirSync(path, options) {
       current += '/' + part;
       if (files.has(current)) throw fail('ENOTDIR', 'mkdir', target, 'not a directory');
       if (!dirs.has(current)) {
-        dirs.add(current);
-        mark(current, 'write');
+        addDir(current);
         first ??= current;
       }
     }
@@ -320,8 +347,7 @@ export function mkdirSync(path, options) {
   }
   if (dirs.has(target) || files.has(target) || links.has(target)) throw fail('EEXIST', 'mkdir', target, 'file already exists');
   ensureParent(target, 'mkdir');
-  dirs.add(target);
-  mark(target, 'write');
+  addDir(target);
   return undefined;
 }
 
@@ -363,7 +389,8 @@ export function setAttrSync(path, follow, attr, value) {
     if (attr === 'atime') next.atimeMs = value;
     if (attr === 'mtime') {
       next.mtimeMs = value;
-      if (!dirs.has(member)) meta.set(member, { mtimeMs: value });
+      meta.set(member, { mtimeMs: value });
+      if (dirs.has(member)) timed.add(member);
     }
     attrs.set(member, next);
   }
@@ -383,6 +410,7 @@ export function linkSync(existing, path) {
   attrs.set(target, { ...(attrs.get(source) ?? {}), hard: id, mtimeMs: undefined });
   files.set(target, files.get(source));
   touch(target);
+  touchParent(target);
   mark(target, 'write');
   saveAttrs();
 }
@@ -400,6 +428,7 @@ export function symlinkSync(target, path) {
   ensureParent(link, 'symlink');
   links.set(link, String(target));
   touch(link);
+  touchParent(link);
   saveLinks();
 }
 
@@ -414,6 +443,7 @@ export function rmSync(path, options) {
   if (links.has(node)) {
     links.delete(node);
     meta.delete(node);
+    touchParent(node);
     saveLinks();
     return;
   }
@@ -427,6 +457,7 @@ export function rmSync(path, options) {
     meta.delete(target);
     mark(target, 'delete');
     forgetAttrs(target);
+    touchParent(target);
     return;
   }
   const hasChildren = childrenOf(target).length > 0;
@@ -437,9 +468,14 @@ export function rmSync(path, options) {
     files.delete(file);
     meta.delete(file);
   }
-  for (const dir of [...dirs]) if (dir === target || dir.startsWith(prefix)) dirs.delete(dir);
+  for (const dir of [...dirs]) if (dir === target || dir.startsWith(prefix)) {
+    dirs.delete(dir);
+    meta.delete(dir);
+    timed.delete(dir);
+  }
   forgetAttrs(target);
   removeLinks(target);
+  touchParent(target);
 }
 
 export function unlinkSync(path) {
@@ -448,6 +484,7 @@ export function unlinkSync(path) {
     links.delete(target);
     meta.delete(target);
     forgetAttrs(target);
+    touchParent(target);
     saveLinks();
     return;
   }
@@ -455,6 +492,7 @@ export function unlinkSync(path) {
   files.delete(target);
   meta.delete(target);
   forgetAttrs(target);
+  touchParent(target);
   mark(target, 'delete');
 }
 
@@ -463,12 +501,14 @@ export function renameSync(from, to) {
   const target = resolvePath(to, false);
   if (links.has(source)) {
     ensureParent(target, 'rename');
-  replaceAttrs(source, target);
+    replaceAttrs(source, target);
     const value = links.get(source);
     links.delete(source);
     meta.delete(source);
     links.set(target, value);
     touch(target);
+    touchParent(source);
+    touchParent(target);
     saveLinks();
     return;
   }
@@ -476,6 +516,8 @@ export function renameSync(from, to) {
   ensureParent(target, 'rename');
   replaceAttrs(source, target);
   links.delete(target);
+  touchParent(source);
+  touchParent(target);
   if (files.has(source)) {
     files.set(target, files.get(source));
     touch(target);
@@ -495,8 +537,13 @@ export function renameSync(from, to) {
     meta.delete(file);
   }
   for (const dir of [...dirs]) if (dir === source || dir.startsWith(prefix)) {
+    const renamed = target + dir.slice(source.length);
     dirs.delete(dir);
-    dirs.add(target + dir.slice(source.length));
+    dirs.add(renamed);
+    meta.set(renamed, meta.get(dir) ?? { mtimeMs: Date.now() });
+    meta.delete(dir);
+    timed.delete(dir);
+    timed.add(renamed);
   }
   let relinked = false;
   for (const link of [...links.keys()]) if (link.startsWith(prefix)) {
@@ -517,6 +564,7 @@ export function openSync(path, flags = 'r') {
   if (flags.startsWith('r') && !files.has(target)) throw fail('ENOENT', 'open', target, 'no such file or directory');
   if (!files.has(target)) {
     ensureParent(target, 'open');
+    touchParent(target);
     storeBytes(target, Buffer.alloc(0));
     touch(target);
     mark(target, 'write');
@@ -606,7 +654,9 @@ async function writeOne(path, op) {
   const parts = path.split('/').filter(Boolean);
   if (op === 'delete') {
     let dir = root;
-    for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part).catch(() => null);
+    for (const part of parts.slice(0, -1)) {
+      if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
+    }
     if (dir) await dir.removeEntry(parts.at(-1), { recursive: true }).catch(() => {});
     return;
   }
@@ -656,8 +706,29 @@ async function loadTree() {
     }
   }
   await walk(root, '');
+  deriveDirTimes(Date.now());
+  loadSidecars();
+  peers ??= openPeers();
+}
+
+function deriveDirTimes(now) {
+  const newest = new Map();
+  const raise = (dir, mtimeMs) => {
+    if (mtimeMs > (newest.get(dir) ?? 0)) newest.set(dir, mtimeMs);
+  };
+  for (const [path, info] of meta) for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
+    raise(dir, info.mtimeMs);
+    if (dir === '/') break;
+  }
+  for (const dir of [...dirs].sort((a, b) => a.length - b.length)) {
+    meta.set(dir, { mtimeMs: newest.get(dir) ?? (dir === '/' ? now : meta.get(posix.dirname(dir)).mtimeMs) });
+  }
+}
+
+function loadSidecars() {
   const storedAttrs = files.get(ATTR_FILE);
   if (storedAttrs) {
+    attrs.clear();
     for (const [path, value] of JSON.parse(Buffer.from(storedAttrs).toString('utf8'))) {
       attrs.set(path, value);
       if (value.mtimeMs !== undefined && meta.has(path)) meta.set(path, { mtimeMs: value.mtimeMs });
@@ -665,10 +736,48 @@ async function loadTree() {
   }
   const stored = files.get(LINKS_FILE);
   if (stored) {
+    for (const link of links.keys()) meta.delete(link);
+    links.clear();
     for (const [link, target] of JSON.parse(Buffer.from(stored).toString('utf8'))) {
       links.set(link, target);
       meta.set(link, meta.get(LINKS_FILE) ?? { mtimeMs: 0 });
     }
+  }
+}
+
+let peers = null;
+let applying = Promise.resolve();
+
+function openPeers() {
+  if (!globalThis.BroadcastChannel) return null;
+  const channel = new BroadcastChannel(`thebird-fs:${MOUNT}`);
+  channel.unref?.();
+  channel.onmessage = ({ data }) => {
+    if (Array.isArray(data)) applying = applying.then(() => applyPeerChanges(data)).catch(() => {});
+  };
+  return channel;
+}
+
+function dropTree(path) {
+  for (const file of [...files.keys()]) {
+    if ((file === path || file.startsWith(path + '/')) && !dirty.has(file)) {
+      files.delete(file);
+      meta.delete(file);
+      revisions.set(file, ++revision);
+    }
+  }
+  for (const dir of [...dirs]) if (dir !== '/' && (dir === path || dir.startsWith(path + '/')) && !dirty.has(dir)) dirs.delete(dir);
+}
+
+async function applyPeerChanges(changes) {
+  for (const { path, op, dir, mtimeMs } of changes) {
+    if (typeof path !== 'string' || dirty.has(path)) continue;
+    if (op === 'delete') dropTree(path);
+    else if (dir) {
+      holdDirs(path, Number.isFinite(mtimeMs) ? mtimeMs : Date.now());
+      if (Number.isFinite(mtimeMs)) meta.set(path, { mtimeMs });
+    } else await refreshFromDisk(path);
+    if (path === LINKS_FILE || path === ATTR_FILE) loadSidecars();
   }
 }
 
@@ -692,7 +801,7 @@ export async function refreshFromDisk(path) {
   const bytes = Buffer.from(await file.arrayBuffer());
   const held = files.get(target);
   if (held && held.byteLength === bytes.byteLength && held.every((byte, at) => byte === bytes[at])) return;
-  for (let at = 1; at < parts.length; at++) dirs.add('/' + parts.slice(0, at).join('/'));
+  holdDirs(posix.dirname(target), file.lastModified);
   files.set(target, bytes);
   meta.set(target, { mtimeMs: file.lastModified });
   revisions.set(target, ++revision);
@@ -709,6 +818,9 @@ export async function flushFs() {
   const pending = [...dirty];
   dirty.clear();
   const changes = pending.map(([path, op]) => ({ path, op, dir: dirs.has(path) }));
+  const times = [...timed].filter((path) => dirs.has(path)).map((path) => ({ path, op: 'write', dir: true, mtimeMs: meta.get(path).mtimeMs }));
+  timed.clear();
   for (const [path, op] of pending) await writeOne(path, op);
+  if (changes.length || times.length) peers?.postMessage([...changes, ...times]);
   for (const listener of flushListeners) listener(changes);
 }

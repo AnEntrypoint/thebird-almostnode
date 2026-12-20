@@ -1,4 +1,5 @@
 import { startRelay } from '../src/relay.js';
+import { keepServing } from '../src/web-host.js';
 
 const argv = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -12,6 +13,7 @@ const relay = await startRelay({
   ensureHost: true,
 });
 console.log(`thebird terminal listening on ${relay.url}`);
+keepServing('thebird relay');
 const shutdown = async () => {
   await relay.close();
   process.exit(0);

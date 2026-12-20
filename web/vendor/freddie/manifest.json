@@ -1,7 +1,7 @@
 {
   "generator": "scripts/vendor-freddie.mjs",
   "source": "freddie",
-  "commit": "c23619a0052638229381725b1b604e9f80b7503e",
+  "commit": "ec357cc78f53c1f22725534f55a9991ea1ef03ed",
   "dirty": false,
   "builder": {
     "esbuild": "0.28.2"
@@ -42,6 +42,7 @@
     "@freddie/freddie-session-artifacts",
     "@freddie/freddie-host-plugin-inventory",
     "@freddie/freddie-api-workspace-files",
+    "@freddie/freddie-token-meter",
     "@freddie/freddie-cordis-host-runner",
     "@freddie/freddie-session-projection-cache",
     "@freddie/freddie-session-title",
@@ -52,6 +53,7 @@
   ],
   "presetRows": [
     "@freddie/freddie-persona",
+    "@freddie/freddie-agent-instructions",
     "@thebird/freddie-tool-thebird",
     "@thebird/freddie-events",
     "@freddie/freddie-tool-fs",
@@ -60,6 +62,12 @@
     "@freddie/freddie-tool-subagent-control",
     "@freddie/freddie-tool-subagent-control/list-agents",
     "@freddie/freddie-tool-subagent",
+    "@freddie/freddie-tool-ask-user",
+    "@freddie/freddie-tool-todo",
+    "@freddie/freddie-plan-mode",
+    "@freddie/freddie-compaction-basic",
+    "@freddie/freddie-command-compact",
+    "@freddie/freddie-compaction-tool-result-pruner",
     "@freddie/freddie-tool-superagent"
   ],
   "runtimeModules": [
@@ -76,12 +84,13 @@
     "runtime",
     "timers-promises",
     "url",
+    "util",
     "util-types",
     "vm"
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1040386,
-    "sha256": "69c0ca1b1489a2becdfde2cb7a72b896ecdf1eb32e75ab5871901c38bae3ffe4"
+    "bytes": 1118011,
+    "sha256": "299b1f07683372170944a48fce734da63291278b588c952a588adf5d4ecbdda9"
   }
 }

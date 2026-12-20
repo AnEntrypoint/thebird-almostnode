@@ -33,6 +33,10 @@ html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 #thebird-ask label { grid-column: 1 / -1 }
 #thebird-ask input { min-width: 0; padding: .4rem .5rem; border: 1px solid #31515a; border-radius: 6px; background: #0b1118; color: #edf5f7; font: inherit }
 #thebird-ask button { padding: .4rem .7rem; border: 1px solid #31515a; border-radius: 6px; background: #183c40; color: #edf5f7; font: inherit }
+#freddie-owner { position: fixed; z-index: 20; left: 50%; top: 44px; transform: translateX(-50%); width: min(36rem, calc(100vw - 2rem)); box-sizing: border-box; display: flex; gap: .75rem; align-items: center; padding: .6rem .75rem; background: #101820; border: 1px solid #6fe1c6; border-radius: 10px; color: #edf5f7; font: 13px Inter, ui-sans-serif, system-ui, sans-serif }
+#freddie-owner span { flex: 1 }
+#freddie-owner button { padding: .4rem .7rem; border: 1px solid #31515a; border-radius: 6px; background: #183c40; color: #edf5f7; font: inherit; cursor: pointer; white-space: nowrap }
+#freddie-owner button:disabled { opacity: .6; cursor: progress }
 @media (max-width: 700px) { #terminal, .term-box { inset: 0; top: 40px } }
 </style>
 <div id="terminal"></div>

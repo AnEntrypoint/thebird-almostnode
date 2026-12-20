@@ -39,7 +39,7 @@ const text = async (window, path, fresh = true) => (await window.fsOp({ op: 'rea
 const fires = [];
 const notify = { notify: async ({ sub }) => fires.push(sub.id) };
 
-test('a window that hydrated before another window saved sees the other window\'s file, its changes and its removal when the read is fresh, and only then', async () => {
+test('a window that hydrated before another window saved sees the other window\'s file, its changes and its removal when the read is fresh, before the other window\'s broadcast arrives', async () => {
   const opfs = fakeDirectory();
   const first = await openWindow(opfs);
   const second = await openWindow(opfs);
@@ -63,6 +63,31 @@ test('a fresh read never replaces a file the window has not flushed yet', async 
   second.shim.writeFileSync(STORE, 'unflushed');
   await second.shim.refreshFromDisk(STORE);
   assert.equal(second.shim.readFileSync(STORE, 'utf8'), 'unflushed');
+});
+
+test('a window\'s flushed writes, removals, directories and links reach every other window without a fresh read, and never replace an unflushed change', async () => {
+  const opfs = fakeDirectory();
+  const first = await openWindow(opfs);
+  const second = await openWindow(opfs);
+  const settled = async (check) => {
+    for (let tries = 0; tries < 100 && !check(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    return check();
+  };
+  const seen = (path) => (second.shim.existsSync(path) ? second.shim.readFileSync(path, 'utf8') : undefined);
+  await first.fsOp({ op: 'write', path: '/workspace/notes/a.txt', content: 'from the first window' });
+  assert.equal(await settled(() => seen('/workspace/notes/a.txt') === 'from the first window'), true);
+  await first.fsOp({ op: 'write', path: '/workspace/notes/a.txt', content: 'edited' });
+  assert.equal(await settled(() => seen('/workspace/notes/a.txt') === 'edited'), true);
+  first.shim.mkdirSync('/workspace/empty/inner', { recursive: true });
+  first.shim.symlinkSync('/workspace/notes/a.txt', '/workspace/link.txt');
+  await first.shim.flushFs();
+  assert.equal(await settled(() => second.shim.existsSync('/workspace/empty/inner') && seen('/workspace/link.txt') === 'edited'), true);
+  second.shim.writeFileSync('/workspace/notes/b.txt', 'unflushed here');
+  first.shim.writeFileSync('/workspace/notes/b.txt', 'flushed there');
+  await first.shim.flushFs();
+  await first.fsOp({ op: 'remove', path: '/workspace/notes/a.txt' });
+  assert.equal(await settled(() => !second.shim.existsSync('/workspace/notes/a.txt')), true);
+  assert.equal(seen('/workspace/notes/b.txt'), 'unflushed here');
 });
 
 test('the page starts the clock behind the Web Lock and marks the hub as queued first, so events_list can say another window ticks', async () => {

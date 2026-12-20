@@ -367,7 +367,7 @@ class VirtualFS {
 
   readFile(path, optionsOrCallback, callback) {
     const actualCallback = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
-    const options = typeof optionsOrCallback === "object" ? optionsOrCallback : void 0;
+    const options = typeof optionsOrCallback === "string" ? { encoding: optionsOrCallback } : typeof optionsOrCallback === "object" ? optionsOrCallback : void 0;
     try {
       const data = options?.encoding ? this.readFileSync(path, options.encoding) : this.readFileSync(path);
       if (actualCallback) {

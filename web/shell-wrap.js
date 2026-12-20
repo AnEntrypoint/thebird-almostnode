@@ -1,3 +1,6 @@
+import { asStdin, fileBytes, stdinBytes } from './shell-bytes.js';
+import { binaryStringToUint8 } from './engine/utils/binary-encoding.js';
+
 export const JUST_BASH_VERSION = '2.14.5';
 
 const GRACE_MS = 250;
@@ -136,6 +139,105 @@ export const versionProbe = (version = JUST_BASH_VERSION) => (name, execute) => 
   return (args, ctx) => (args.length === 1 && flags.includes(args[0]) ? { stdout: `${name} (in-page shell, just-bash ${version})\n`, stderr: '', exitCode: 0 } : execute(args, ctx));
 };
 
+const SHELLS = new Set(['bash', 'sh']);
+const PASSED_THROUGH = new Set(['--help', '--version']);
+const IGNORED_LETTERS = new Set(['i', 'l', 'r', 'D']);
+const IGNORED_LONG = new Set(['--login', '--norc', '--noprofile', '--noediting', '--restricted', '--debugger', '--dump-strings']);
+const VALUED_LONG = new Set(['--rcfile', '--init-file']);
+const LONG_SETS = { '--posix': ['-o', 'posix'], '--verbose': ['-v'] };
+const shellWord = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
+
+const runScript = (text, zero, operands, ctx) => {
+  const env = { ...(ctx.exportedEnv ?? {}), 0: zero, '#': String(operands.length), '@': operands.join(' '), '*': operands.join(' ') };
+  operands.forEach((operand, at) => {
+    env[String(at + 1)] = operand;
+  });
+  return ctx.exec(text, { env, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
+};
+
+export const shellOptions = (name, execute) => {
+  if (!SHELLS.has(name)) return execute;
+  return async (args, ctx) => {
+    if (PASSED_THROUGH.has(args[0])) return execute(args, ctx);
+    const sets = [];
+    const shopts = [];
+    let command = false;
+    let fromStdin = false;
+    let at = 0;
+    for (; at < args.length; at++) {
+      const arg = args[at];
+      if (arg === '--' || arg === '-') {
+        at++;
+        break;
+      }
+      if (IGNORED_LONG.has(arg)) continue;
+      if (VALUED_LONG.has(arg)) {
+        at++;
+        continue;
+      }
+      if (LONG_SETS[arg]) {
+        sets.push(...LONG_SETS[arg]);
+        continue;
+      }
+      if (!/^[-+][A-Za-z]+$/.test(arg)) break;
+      const sign = arg[0];
+      for (const letter of arg.slice(1)) {
+        if (letter === 'c' && sign === '-') command = true;
+        else if (letter === 's' && sign === '-') fromStdin = true;
+        else if (IGNORED_LETTERS.has(letter)) continue;
+        else if (letter === 'o' && at + 1 < args.length) sets.push(`${sign}o`, args[++at]);
+        else if (letter === 'O' && at + 1 < args.length) shopts.push(`shopt ${sign === '-' ? '-s' : '-u'} ${shellWord(args[++at])}`);
+        else sets.push(`${sign}${letter}`);
+      }
+    }
+    const operands = args.slice(at);
+    const prefix = [...(sets.length ? [`set ${sets.map(shellWord).join(' ')}`] : []), ...shopts].map((line) => `${line}; `).join('');
+    if (command) {
+      if (operands.length === 0) return { stdout: '', stderr: `${name}: -c: option requires an argument\n`, exitCode: 2 };
+      return runScript(`${prefix}${operands[0]}`, operands[1] ?? name, operands.slice(2), ctx);
+    }
+    if (fromStdin || operands.length === 0) {
+      if (!prefix && !fromStdin && !ctx.stdin?.trim()) return { stdout: '', stderr: '', exitCode: 0 };
+      return runScript(`${prefix}${ctx.stdin ?? ''}`, name, operands, ctx);
+    }
+    const text = await ctx.fs.readFile(ctx.fs.resolvePath(ctx.cwd, operands[0])).catch(() => null);
+    if (text === null) return { stdout: '', stderr: `${name}: ${operands[0]}: No such file or directory\n`, exitCode: 127 };
+    return runScript(`${prefix}${text}`, operands[0], operands.slice(1), ctx);
+  };
+};
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENV_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/;
+const BARE_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+const commandWord = (text) => (BARE_WORD.test(text) ? text : shellWord(text));
+
+export const envExports = (name, execute) => {
+  if (name !== 'env') return execute;
+  return async (args, ctx) => {
+    const assigned = {};
+    const unset = new Set();
+    let clear = false;
+    let at = 0;
+    for (; at < args.length; at++) {
+      const arg = args[at];
+      const pair = ENV_ASSIGNMENT.exec(arg);
+      if (arg === '-i' || arg === '-' || arg === '--ignore-environment') clear = true;
+      else if (arg === '-u' || arg === '--unset') unset.add(args[++at]);
+      else if (arg.startsWith('--unset=')) unset.add(arg.slice('--unset='.length));
+      else if (arg === '--') {
+        at++;
+        break;
+      } else if (pair) assigned[pair[1]] = pair[2];
+      else if (arg.startsWith('-')) return execute(args, ctx);
+      else break;
+    }
+    if (at >= args.length) return execute(args, ctx);
+    const vars = Object.entries({ ...(clear ? {} : ctx.exportedEnv ?? {}), ...assigned }).filter(([key]) => ENV_NAME.test(key) && !unset.has(key));
+    const line = [...vars.map(([key, value]) => `${key}=${shellWord(value)}`), ...args.slice(at).map(commandWord)].join(' ');
+    return ctx.exec(line, { env: {}, replaceEnv: true, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
+  };
+};
+
 const CAT_VIEWS = { v: 'v', A: 'vET', e: 'vE', t: 'vT', E: 'E', T: 'T' };
 
 const viewOf = (text, views) => {
@@ -176,17 +278,36 @@ export const catViews = (name, execute) => {
 const LS_LINE = /^[-d][rwx-]{9}( 1 user user +\d+ \w{3} +\d+ +[\d:]+ )(.*)$/;
 const LS_HEADING = /^(.+):$/;
 const CLASSIFIER = /[/@*=|]$/;
+const LS_DATE = / \w{3} +\d+ +[\d:]+ $/;
+const DOTS = new Set(['.', '..']);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const RECENT_MS = 4320 * 60 * 60 * 1000;
+
+const lsDate = (date) => {
+  const day = `${MONTHS[date.getMonth()]} ${String(date.getDate()).padStart(2, ' ')}`;
+  if (date > new Date(Date.now() - RECENT_MS)) return `${day} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${day}  ${date.getFullYear()}`;
+};
 
 const permissions = (mode) => [...'rwxrwxrwx'].map((letter, at) => (mode & (0o400 >> at) ? letter : '-')).join('');
+
+const allFiles = async (ctx, operands) => {
+  for (const operand of operands) {
+    const info = await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, operand)).catch(() => null);
+    if (!info || info.isDirectory) return false;
+  }
+  return true;
+};
 
 export const lsModes = (name, execute) => {
   if (name !== 'ls') return execute;
   return async (args, ctx) => {
-    const result = await execute(args, ctx);
+    const listed = await execute(args, ctx);
     const dashes = args.indexOf('--');
     const flags = dashes === -1 ? args : args.slice(0, dashes);
-    if (!flags.some((arg) => /^-[^-]*l/.test(arg))) return result;
     const operands = [...flags.filter((arg) => !arg.startsWith('-') || arg === '-'), ...(dashes === -1 ? [] : args.slice(dashes + 1))];
+    const result = operands.length > 1 && (await allFiles(ctx, operands)) ? { ...listed, stdout: listed.stdout.replace(/\n\n+/g, '\n') } : listed;
+    if (!flags.some((arg) => /^-[^-]*l/.test(arg))) return result;
     let base = null;
     const lines = await Promise.all(result.stdout.split('\n').map(async (line) => {
       const entry = LS_LINE.exec(line);
@@ -201,12 +322,66 @@ export const lsModes = (name, execute) => {
       for (const parent of bases) {
         for (const candidate of names) {
           const info = await ctx.fs.stat(ctx.fs.resolvePath(parent, candidate)).catch(() => null);
-          if (info?.mode !== undefined) return `${info.isDirectory ? 'd' : '-'}${permissions(info.mode)}${middle}${shown}`;
+          if (info?.mode !== undefined) return `${info.isDirectory ? 'd' : '-'}${permissions(info.mode)}${DOTS.has(shown) && info.mtime ? middle.replace(LS_DATE, ` ${lsDate(info.mtime)} `) : middle}${shown}`;
         }
       }
       return line;
     }));
     return { ...result, stdout: lines.join('\n') };
+  };
+};
+
+const OD_TYPES = new Set(['x1', 'c', 'o', 'o1']);
+const OD_RADIXES = new Set(['n', 'o']);
+const odRefusal = (arg) => ({ stdout: '', stderr: `od: ${arg} is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1 and addresses with -A n or -A o\n`, exitCode: 1 });
+
+export const odFormats = (name, execute) => {
+  if (name !== 'od') return execute;
+  return async (args, ctx) => {
+    const kept = [];
+    const names = [];
+    for (let at = 0; at < args.length; at++) {
+      const arg = args[at];
+      const option = /^-([tA])(.*)$/.exec(arg);
+      if (option) {
+        const value = option[2] || args[++at];
+        if (option[1] === 't' && !OD_TYPES.has(value)) return odRefusal(`-t ${value ?? ''}`.trim());
+        if (option[1] === 'A' && !OD_RADIXES.has(value)) return odRefusal(`-A ${value ?? ''}`.trim());
+        if (option[1] === 't') kept.push('-t', value);
+        else if (value === 'n') kept.push('-An');
+        continue;
+      }
+      if (arg === '-v') continue;
+      if (arg !== '-' && arg !== '-c' && arg.startsWith('-')) return odRefusal(arg);
+      if (arg === '-c') kept.push(arg);
+      else names.push(arg);
+    }
+    if (!names.length) return execute(kept, ctx);
+    const parts = [];
+    for (const name of names) {
+      if (name === '-') {
+        parts.push(stdinBytes(ctx.stdin));
+        continue;
+      }
+      const read = await fileBytes(name, ctx);
+      if (read.error) return { stdout: '', stderr: `od: ${name}: ${read.error}\n`, exitCode: 1 };
+      parts.push(read.bytes);
+    }
+    const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+    parts.reduce((at, part) => (joined.set(part, at), at + part.length), 0);
+    return execute(kept, { ...ctx, stdin: asStdin(joined) });
+  };
+};
+
+const HIGH_ESCAPE = /\\(?:x[89a-fA-F][0-9a-fA-F]|0?[23][0-7]{2})/;
+const ASCII_ONLY = /^[\x00-\x7f]*$/;
+
+export const highBytes = (name, execute) => {
+  if (name !== 'printf' && name !== 'echo') return execute;
+  return async (args, ctx) => {
+    const result = await execute(args, ctx);
+    if (result.stdoutEncoding || !args.some((arg) => HIGH_ESCAPE.test(arg)) || !args.every((arg) => ASCII_ONLY.test(arg)) || binaryStringToUint8(result.stdout ?? '') === null) return result;
+    return { ...result, stdoutEncoding: 'binary' };
   };
 };
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { startWebHost } from '../src/web-host.js';
+import { keepServing, startWebHost } from '../src/web-host.js';
 
 const options = {};
 const argv = process.argv.slice(2);
@@ -14,6 +14,7 @@ const server = await startWebHost(options);
 console.log(`thebird web host listening on ${server.url}`);
 console.log(`site root: ${server.root}`);
 console.log(`isolation: ${server.isolated ? 'coop-coep' : 'plain'}`);
+keepServing('thebird web host');
 process.on('SIGINT', async () => {
   await server.close();
   process.exit(0);

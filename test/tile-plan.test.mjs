@@ -139,3 +139,12 @@ test('a tile rectangle in pixels is never negative, even in an area smaller than
     assert.ok(px.width >= 0 && px.height >= 0, JSON.stringify(px));
   }
 });
+
+test('activate brings a tab of a group to the front and explains a tile in no group or a group led by the terminal', () => {
+  let state = reduceLayout(defaultState(), { action: 'tabs', ids: ['panel:weather', 'panel:widget'] }, SET);
+  state = reduceLayout(state, { action: 'activate', id: 'panel:widget' }, SET);
+  assert.equal(state.tabs[0].active, 'panel:widget');
+  assert.throws(() => reduceLayout(state, { action: 'activate', id: TERM }, SET), /activate brings one tab of a tab group to the front, and term:primary is in no tab group: it already shows in its own tile/);
+  const withTerminal = reduceLayout(defaultState(), { action: 'tabs', ids: [TERM, 'panel:status'] }, SET);
+  assert.throws(() => reduceLayout(withTerminal, { action: 'activate', id: 'panel:status' }, SET), /the terminal is always the active tab of its group/);
+});

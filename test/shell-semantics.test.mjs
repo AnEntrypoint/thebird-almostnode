@@ -8,7 +8,7 @@ globalThis.fetch = async (url) => (String(url).startsWith('file:') ? { ok: true,
 
 const { createShell } = await import('../web/bash-shell.js');
 const { JUST_BASH_VERSION } = await import('../web/shell-wrap.js');
-const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
+const { existsSync, mkdirSync, statSync, writeFileSync } = await import('../web/shims/fs.js');
 
 mkdirSync('/workspace', { recursive: true });
 
@@ -91,6 +91,100 @@ test('exported variables and the working directory survive a cancelled command',
   await shell.run('export KEPT=yes');
   await cancelAfter(shell, 200, 'sleep 5');
   assert.equal((await shell.run('pwd; echo $KEPT')).output, '/workspace/sub\nyes\n');
+});
+
+test('set takes -o inside a cluster of short options, as bash does, so set -euo pipefail works in a line, bash -c and a script file', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run(`bash -c 'set -euo pipefail; false | true; echo unreachable'; echo rc=$?`), 'rc=1\n');
+  assert.equal(await run(`bash -c 'set -ue -o pipefail; set +euo pipefail; false | true; echo rc=$?'`), 'rc=0\n');
+  assert.equal(await run(`bash -c 'set -euo pipefail a b; echo "$#:$1:$2"'`), '2:a:b\n');
+  assert.equal(await run(`bash -c 'set -oe pipefail; set -o | grep -E "^(errexit|pipefail) "'`), 'errexit         on\npipefail        on\n');
+  assert.match(await run(`bash -c 'set -euo bogus' 2>&1; echo rc=$?`), /^bash: set: bogus: invalid option name\n[\s\S]*rc=1\n$/);
+  assert.equal(await run(`mkdir -p /workspace/setclusters && printf 'set -euo pipefail\\necho file-ok\\n' > /workspace/setclusters/a.sh && bash /workspace/setclusters/a.sh && chmod +x /workspace/setclusters/a.sh && /workspace/setclusters/a.sh`), 'file-ok\nfile-ok\n');
+  assert.equal(await run(`set -euo pipefail; echo "set -euo pipefail"; set +euo pipefail`), 'set -euo pipefail\n');
+});
+
+test('trap runs an EXIT handler when the call, bash -c or script that set it ends, by its end, exit or set -e, with its functions, its last variables and $?', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run(`trap 'echo bye $?' EXIT; echo t1`), 't1\nbye 0\n');
+  assert.equal(await run('echo next'), 'next\n');
+  assert.equal(await run(`bash -c 'tmp=/a; trap "echo cleaning \\$tmp" EXIT; tmp=/b; exit 3'; echo rc=$?`), 'cleaning /b\nrc=3\n');
+  await run(`mkdir -p /workspace/traps && printf 'set -euo pipefail\\ncleanup() {\\n  echo "cleanup $1 rc=$?"\\n  rm -rf "$tmp"\\n}\\ntmp=$(mktemp -d)\\necho "$tmp" > /workspace/traps/made\\ntrap "cleanup now" EXIT\\necho work\\nfalse\\necho unreachable\\n' > /workspace/traps/a.sh`);
+  assert.equal(await run('bash /workspace/traps/a.sh; echo rc=$?'), 'work\ncleanup now rc=1\nrc=1\n');
+  assert.equal(await run('test -e "$(cat /workspace/traps/made)"; echo gone=$?'), 'gone=1\n');
+  assert.equal(await run(`cd /tmp && trap 'pwd' EXIT; cd /workspace`), '/workspace\n');
+  assert.equal(await run(`trap 'echo x' EXIT INT; trap -p; trap - EXIT; trap`), "trap -- 'echo x' EXIT\ntrap -- 'echo x' SIGINT\ntrap -- 'echo x' SIGINT\n");
+  assert.equal(await run(`trap 'y' BOGUS 2>&1; echo rc=$?`), 'bash: trap: BOGUS: invalid signal specification\nrc=1\n');
+  assert.equal(await run(`trap 'echo e' ERR 2>&1; echo rc=$?`), 'bash: trap: the in-page shell does not run ERR traps\nrc=0\n');
+  assert.equal(await run('trap -l | head -1'), ' 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n');
+});
+
+test('bash and sh take options before a script file, -c or -s, as bash does: -x, -e, -euo pipefail, -n, -O, --, and -l, -i and --norc, which change nothing in the page, and leave a script\'s own --help to the script', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/bashopts && ${command}`)).output;
+  await shell.run(`mkdir -p /workspace/bashopts && cd /workspace/bashopts && printf '#!/bin/bash\\necho "0=$0 1=$1 n=$#"\\nfalse\\necho after\\n' > s.sh && printf 'if then\\n' > bad.sh`);
+  assert.equal(await run('bash -x s.sh a 2>/dev/null'), '0=s.sh 1=a n=1\nafter\n');
+  assert.equal(await run('bash -x s.sh a 2>trace.txt >/dev/null; cat trace.txt'), "+ echo '0=s.sh 1=a n=1'\n+ false\n+ echo after\n");
+  assert.equal(await run('bash -e s.sh a; echo rc=$?'), '0=s.sh 1=a n=1\nrc=1\n');
+  assert.equal(await run('bash -euo pipefail s.sh a b; echo rc=$?'), '0=s.sh 1=a n=2\nrc=1\n');
+  assert.equal(await run('bash -- s.sh z; echo rc=$?'), '0=s.sh 1=z n=1\nafter\nrc=0\n');
+  assert.equal(await run('bash -n s.sh; echo rc=$?'), 'rc=0\n');
+  assert.match(await run('bash -n bad.sh 2>&1; echo rc=$?'), /^bash: syntax error: [^\n]*\nrc=2\n$/);
+  assert.equal(await run(`bash -lc 'echo hi $0'`), 'hi bash\n');
+  assert.equal(await run(`bash -ec 'false; echo no'; echo rc=$?`), 'rc=1\n');
+  assert.equal(await run(`sh -e -c 'false; echo no'; echo rc=$?`), 'rc=1\n');
+  assert.equal(await run(`echo 'echo from-stdin $# $1' | bash -s a b`), 'from-stdin 2 a\n');
+  assert.equal(await run(`bash -O nullglob -c 'echo /nonexistent*'`), '\n');
+  assert.equal(await run(`bash --norc --noprofile -i -c 'echo plain $0' nm`), 'plain nm\n');
+  assert.equal(await run('bash -e missing.sh 2>&1; echo rc=$?'), 'bash: missing.sh: No such file or directory\nrc=127\n');
+  assert.equal(await run('bash -c 2>&1; echo rc=$?'), 'bash: -c: option requires an argument\nrc=2\n');
+  assert.equal(await run('chmod +x s.sh && ./s.sh --help 2>&1; bash s.sh --help; bash -c \'echo "$0 $1"\' name --help'), '0=./s.sh 1=--help n=1\nafter\n0=s.sh 1=--help n=1\nafter\nname --help\n');
+});
+
+test('a command with no command word has status 0 or its last command substitution\'s, so set -e survives an assignment after a failed test, and cmd || rc=$? still reads the failure', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run(`bash -c 'set -e; if false; then :; else x=1; fi; echo done=$x'`), 'done=1\n');
+  assert.equal(await run(`bash -c 'set -e; [[ -n "" ]] && echo yes; y=2; echo y=$y'`), 'y=2\n');
+  assert.equal(await run(`bash -c 'set -e; f() { if false; then :; else v=(a b); fi; }; f; echo ok=\${#v[@]}'`), 'ok=2\n');
+  assert.equal(await run(`bash -c 'false || rc=$?; echo rc=$rc'`), 'rc=1\n');
+  assert.equal(await run(`bash -c 'false; x=1; echo st=$?'`), 'st=0\n');
+  assert.equal(await run(`bash -c 'x=$(exit 3); echo st=$?'`), 'st=3\n');
+  assert.equal(await run(`bash -c 'false; y=$(( $? + 1 )) m=(a $? b); echo "$y \${m[*]}"'`), '2 a 1 b\n');
+  assert.equal(await run(`mkdir -p /workspace/barestatus && cd /workspace/barestatus && false; > made; echo st=$?; ls made`), 'st=0\nmade\n');
+  assert.equal(await run('set -x; false || z=1; set +x'), '+ false\n+ z=1\n+ set +x\n');
+});
+
+test('cmp compares two files byte by byte as GNU cmp does: silent when equal, the first difference, -s, -l, EOF on the shorter file, stdin, and status 2 for a missing file', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/cmpcase && ${command}`)).output;
+  await shell.run(`mkdir -p /workspace/cmpcase && cd /workspace/cmpcase && printf 'a\\nb\\n' > a && printf 'a\\nb\\n' > same && printf 'a\\nc\\n' > c && printf 'a\\n' > short && : > empty`);
+  assert.equal(await run('cmp a same; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run('cmp a c; echo rc=$?'), 'a c differ: byte 3, line 2\nrc=1\n');
+  assert.equal(await run('cmp -s a c; echo rc=$?'), 'rc=1\n');
+  assert.equal(await run('cmp -l a c; echo rc=$?'), '3 142 143\nrc=1\n');
+  assert.equal(await run('cmp short a 2>&1; echo rc=$?'), 'cmp: EOF on short after byte 2, line 1\nrc=1\n');
+  assert.equal(await run('cmp empty a 2>&1; echo rc=$?'), 'cmp: EOF on empty which is empty\nrc=1\n');
+  assert.equal(await run(`printf 'a\\nb\\n' | cmp a - ; echo rc=$?`), 'rc=0\n');
+  assert.equal(await run('cmp a nope 2>&1; echo rc=$?'), 'cmp: nope: No such file or directory\nrc=2\n');
+});
+
+test('a script started by env, exec, command, timeout, xargs or find -exec runs by its #! line as when it is run by its path, and env exports its variables to the script', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/launchers && ${command}`)).output;
+  await shell.run(`mkdir -p /workspace/launchers && cd /workspace/launchers && printf '#!/usr/bin/env bash\\nset -euo pipefail\\nif false; then :; else got=1; fi\\necho "0=$0 1=\${1:-} FOO=\${FOO:-} got=$got"\\n' > s.sh && chmod +x s.sh`);
+  assert.equal(await run('env FOO=3 ./s.sh a'), '0=./s.sh 1=a FOO=3 got=1\n');
+  assert.equal(await run('env FOO=3 bash s.sh a'), '0=s.sh 1=a FOO=3 got=1\n');
+  assert.equal(await run('export FOO=9; env -u FOO ./s.sh a; env -i FOO=5 ./s.sh b'), '0=./s.sh 1=a FOO= got=1\n0=./s.sh 1=b FOO=5 got=1\n');
+  assert.equal(await run(`bash -c 'exec ./s.sh a'`), '0=./s.sh 1=a FOO= got=1\n');
+  assert.equal(await run('command ./s.sh a; command -v ./s.sh'), '0=./s.sh 1=a FOO= got=1\n./s.sh\n');
+  assert.equal(await run('timeout 5 ./s.sh a'), '0=./s.sh 1=a FOO= got=1\n');
+  assert.equal(await run('echo x | xargs ./s.sh; find . -name s.sh -exec ./s.sh {} \\;'), '0=./s.sh 1=x FOO= got=1\n0=./s.sh 1=./s.sh FOO= got=1\n');
+  const traced = await run('set -x; env FOO=2 ./s.sh q >/dev/null; set +x');
+  assert.match(traced, /^\+ env FOO=2 \.\/s\.sh q$/m);
+  assert.doesNotMatch(traced, /__thebird/);
 });
 
 test('a failing git command exits non-zero with the error on stderr, so set -e stops the script', async () => {
@@ -185,6 +279,17 @@ test('sleep takes bash durations, rejects bad ones, and ends the moment its call
   assert.ok(Date.now() - started < 1500);
 });
 
+test('ls -la dates the . and .. rows from the directories themselves, not from the epoch', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/lsdates/inner');
+  const listing = (await shell.run('ls -la /workspace/lsdates/inner')).output;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const now = new Date();
+  const today = `${months[now.getMonth()]} ${String(now.getDate()).padStart(2, ' ')}`;
+  assert.match(listing, new RegExp(`^drwxr-xr-x 1 user user +0 ${today} \\d\\d:\\d\\d \\.\\n`, 'm'));
+  assert.match(listing, new RegExp(`^drwxr-xr-x 1 user user +0 ${today} \\d\\d:\\d\\d \\.\\.\\n`, 'm'));
+});
+
 test('ls -l shows the modes the file system holds, so it agrees with test -x for command stubs and for chmod', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(command)).output;
@@ -223,27 +328,199 @@ test('kill %N stops a background job started with & and an unknown job is a clea
   assert.match(missing.output, /kill: %9: no such job/);
 });
 
+test('node -e gives its arguments to process.argv after the node path, as node does, and a script keeps its own path first', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('node -e "console.log(JSON.stringify(process.argv))" foo bar')).output, '["/usr/bin/node","foo","bar"]\n');
+  assert.equal((await shell.run('node -p "[process.argv0, process.execPath].join()"; command -v node')).output, 'node,/usr/bin/node\n/usr/bin/node\n');
+  assert.equal((await shell.run('node -p "process.argv.slice(1).join()" x y')).output, 'x,y\n');
+  await shell.run("printf 'console.log(JSON.stringify(process.argv.slice(1)))\\n' > /workspace/argv.js");
+  assert.equal((await shell.run('node /workspace/argv.js a b')).output, '["/workspace/argv.js","a","b"]\n');
+});
+
+test('an uncaught error names the throw\'s own line and column on the first line too, and no frame of the module wrapper follows the script\'s frames', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'function boom() { throw new Error(\"first line\"); }\\nboom();\\n' > /workspace/first-line.js");
+  const result = await shell.run('node /workspace/first-line.js');
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /^Error: first line\n    at boom \(\/workspace\/first-line\.js:1:25\)\n    at Object\.eval \(\/workspace\/first-line\.js:2:1\)\n/);
+  assert.equal(result.output.match(/first-line\.js/g).length, 2);
+});
+
+test('a script that throws at once does not take the shell\'s timers with it: sleep and the next command still run', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'throw new Error(\"at once\")\\n' > /workspace/throws.js");
+  const started = Date.now();
+  const watchdog = new Promise((resolve) => {
+    const poll = () => (Date.now() - started > 5000 ? resolve({ output: 'still running after 5 s' }) : setImmediate(poll));
+    poll();
+  });
+  const result = await Promise.race([shell.run('node /workspace/throws.js 2>/dev/null; sleep 0.1; echo next'), watchdog]);
+  assert.equal(result.output, 'next\n');
+  assert.equal(await new Promise((resolve) => setTimeout(() => resolve('fired'), 10)), 'fired');
+});
+
+test('npm test and npm run run their scripts in the shell\'s own environment: builtins, node and the caller\'s variables are all there', async () => {
+  const shell = await createShell();
+  mkdirSync('/workspace/scripts-env', { recursive: true });
+  writeFileSync('/workspace/scripts-env/package.json', JSON.stringify({ name: 'scripts-env', version: '1.0.0', scripts: { test: 'echo testing && node -e "console.log(6*7)"', env: "printenv HOME; echo $npm_lifecycle_event; printf 'a\\nb\\n' | wc -l" } }));
+  const tested = await shell.run('cd /workspace/scripts-env && npm test');
+  assert.equal(tested.exitCode, 0, tested.output);
+  assert.equal(tested.output, '\n> scripts-env@1.0.0 test\n> echo testing && node -e "console.log(6*7)"\n\ntesting\n42\n');
+  const env = await shell.run('cd /workspace/scripts-env && npm run env');
+  assert.equal(env.exitCode, 0, env.output);
+  assert.match(env.output, /\n\n\/workspace\nenv\n2\n$/);
+});
+
+test('running a script with node leaves the script file as it was: its modification time does not move', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'console.log(\"ran\")\\n' > /workspace/untouched.js");
+  const before = statSync('/workspace/untouched.js').mtimeMs;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await shell.run('node /workspace/untouched.js')).output, 'ran\n');
+  assert.equal(statSync('/workspace/untouched.js').mtimeMs, before);
+});
+
+test('a script with a #! line keeps its line numbers: the throw is reported on the line it is on', async () => {
+  const shell = await createShell();
+  await shell.run("printf '#!/usr/bin/env node\\nfunction boom() { throw new Error(\"second line\"); }\\nboom();\\n' > /workspace/shebang.js");
+  const result = await shell.run('node /workspace/shebang.js');
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /^Error: second line\n    at boom \(\/workspace\/shebang\.js:2:25\)\n    at Object\.eval \(\/workspace\/shebang\.js:3:1\)\n/);
+  await shell.run("printf '#!/usr/bin/env node' > /workspace/only-shebang.js");
+  assert.equal((await shell.run('node /workspace/only-shebang.js; echo $?')).output, '0\n');
+});
+
+test('uname -m and -a name the same architecture as node\'s process.arch', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('uname -m; uname -a; node -p "process.arch + \' \' + require(\'os\').arch()"')).output, 'x86_64\nLinux localhost in-page thebird x86_64 GNU/Linux\nx64 x64\n');
+  assert.equal((await shell.run('uname -p -i')).output, 'unknown unknown\n');
+});
+
+test('an uncaught error in a script prints stack frames with the script path and the line of the throw', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'function f() {\\n  throw new Error(\"boom\");\\n}\\nf();\\n' > /workspace/throws.js");
+  const result = await shell.run('node /workspace/throws.js');
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /^Error: boom\n    at f \(\/workspace\/throws\.js:2:9\)\n    at .*\(\/workspace\/throws\.js:4:1\)/);
+});
+
+test('in-page git status, log and config read like git: a long status by default, log formats, per-repository user config as the author, and a loud refusal of the flags it does not take', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitread && ${command} 2>&1`)).output;
+  await shell.run('mkdir -p /workspace/gitread && cd /workspace/gitread && git init -q && echo a > a.txt && echo b > b.txt');
+  assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\ta.txt\n\tb.txt\n\nnothing added to commit but untracked files present (use "git add" to track)\n');
+  assert.equal(await run('git status -sb'), '## master\n?? a.txt\n?? b.txt\n');
+  assert.equal(await run('git status --porcelain'), '?? a.txt\n?? b.txt\n');
+  assert.equal(await run('git config user.name; echo "rc=$?"'), 'rc=1\n');
+  await run('git config user.name "Ada Lovelace" && git config user.email ada@example.com');
+  assert.equal(await run('git config user.email'), 'ada@example.com\n');
+  const listed = await run('git config --list');
+  assert.match(listed, /^user\.name=Ada Lovelace$/m);
+  assert.match(listed, /^user\.email=ada@example\.com$/m);
+  assert.match(await run('git config --global user.name x'), /--global is not supported/);
+  assert.match(await run('git config --list --show-origin'), /git config --list --show-origin is not supported in the in-page shell/);
+  await run('git add a.txt && echo c >> b.txt');
+  assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nChanges to be committed:\n  (use "git rm --cached <file>..." to unstage)\n\tnew file:   a.txt\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tb.txt\n');
+  await shell.run('cd /workspace/gitread && printf "# r\\n" > README.md && cp README.md AGENTS.md && cp README.md ARCHITECTURE.md && cp README.md DESIGN.md && git add -A && git commit -q -m first -m "the body"');
+  assert.equal(await run('git status'), 'On branch master\nnothing to commit, working tree clean\n');
+  assert.match(await run('git log'), /^commit [0-9a-f]{40}\nAuthor: Ada Lovelace <ada@example\.com>\nDate:   \w{3} \w{3} \d+ \d\d:\d\d:\d\d \d{4} [+-]\d{4}\n\n    first\n\n    the body\n$/);
+  assert.match(await run("git log --format='%h|%an|%ae|%s|%b'"), /^[0-9a-f]{7}\|Ada Lovelace\|ada@example\.com\|first\|the body\n$/);
+  assert.match(await run('git log --oneline -n 1'), /^[0-9a-f]{7} first\n$/);
+  assert.equal(await run('git log -0'), '');
+  await run('echo changed > a.txt');
+  assert.equal(await run('git status'), 'On branch master\n\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use "git add" and/or "git commit -a")\n');
+  assert.match(await run('git diff'), /^diff --git a\/a\.txt b\/a\.txt\n(index [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n)?--- a\/a\.txt\n\+\+\+ b\/a\.txt\n(@@ -1 \+1 @@\n)?-a\n\+changed\n$/);
+  for (const [command, refusal] of [['git log --reverse', /git log --reverse is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
+    const refused = await run(`${command}; echo rc=$?`);
+    assert.match(refused, refusal, command);
+    assert.match(refused, /^rc=1$/m, command);
+  }
+});
+
+test('in-page git status lists untracked paths after the tracked changes and shows an untracked directory as dir/, as git does, unless -uall or -uno', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitstatusu && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitstatusu/src && cd /workspace/gitstatusu && git init -q && echo a > a.txt && echo z > src/z.txt && git add -A');
+  await run('mkdir -p fresh/deep src/new && echo 1 > fresh/deep/1.txt && echo 2 > fresh/2.txt && echo n > src/new/n.txt && echo m > src/m.txt && echo b > b.txt');
+  assert.equal(await run('git status --short'), 'A  a.txt\nA  src/z.txt\n?? b.txt\n?? fresh/\n?? src/m.txt\n?? src/new/\n');
+  assert.equal(await run('git status -s -uall'), 'A  a.txt\nA  src/z.txt\n?? b.txt\n?? fresh/2.txt\n?? fresh/deep/1.txt\n?? src/m.txt\n?? src/new/n.txt\n');
+  assert.equal(await run('git status -s --untracked-files=no'), 'A  a.txt\nA  src/z.txt\n');
+  assert.match(await run('git status'), /Untracked files:\n  \(use "git add <file>\.\.\." to include in what will be committed\)\n\tb\.txt\n\tfresh\/\n\tsrc\/m\.txt\n\tsrc\/new\/\n/);
+});
+
 test('in-page git stages with -A, -u, a directory and a file, unstages with reset and restore --staged, and rejects a pathspec that matches nothing', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;
   await shell.run('mkdir -p /workspace/gitcase && cd /workspace/gitcase && git init');
   await shell.run('cd /workspace/gitcase && mkdir -p src && echo a > top.txt && echo b > src/a.txt && echo c > src/b.txt');
-  assert.match(await run('git add -A'), /staged 3 paths/);
-  assert.match(await run('git status'), /A  top\.txt[\s\S]*A  src\/a\.txt|A  src\/a\.txt[\s\S]*A  top\.txt/);
-  assert.match(await run('git reset top.txt'), /unstaged 1 path/);
-  assert.match(await run('git status'), /\?\? top\.txt/);
-  assert.match(await run('git restore --staged src/a.txt'), /unstaged 1 path/);
-  assert.match(await run('git add src'), /staged 1 path/);
+  assert.equal(await run('git add -A'), '');
+  assert.match(await run('git status -s'), /A  top\.txt[\s\S]*A  src\/a\.txt|A  src\/a\.txt[\s\S]*A  top\.txt/);
+  assert.equal(await run('git reset top.txt'), '');
+  assert.match(await run('git status --short'), /\?\? top\.txt/);
+  assert.equal(await run('git restore --staged src/a.txt'), '');
+  assert.equal(await run('git add src'), '');
+  assert.equal(await run('git rm --cached src/b.txt'), "rm 'src/b.txt'\n");
   assert.match(await run('git add nonexistent.txt'), /pathspec 'nonexistent\.txt' did not match any files/);
   assert.match(await run('git add --bogus'), /git add --bogus is not supported in the in-page shell/);
   assert.match(await run('git commit --amend'), /not supported/);
   assert.equal((await shell.run('cd /workspace/gitcase && git add nonexistent.txt')).exitCode, 1);
 });
 
+test('in-page git commit says what its gate requires, prints git\'s summary, and is authored by the repository\'s user.name and user.email', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitsummary && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitsummary && cd /workspace/gitsummary && git init -q && printf "a\\nb\\n" > code.txt');
+  await run('git add code.txt');
+  const refused = await shell.run('cd /workspace/gitsummary && git commit -m first');
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.output, /^git: commit refused by the in-page commit gate, which every commit made in this shell must pass\. Failed checks:\n  docs: README\.md, AGENTS\.md, ARCHITECTURE\.md, DESIGN\.md must be committed at the repository root, and every repository path they name in backticks must be in the commit\. not committed: README\.md, AGENTS\.md, ARCHITECTURE\.md, DESIGN\.md\nNothing was committed; fix these and run git commit again\.$/m);
+  await run('for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done; git add -A');
+  await run('git config user.name "Test User"');
+  const half = await shell.run('cd /workspace/gitsummary && git commit -m first');
+  assert.equal(half.exitCode, 1);
+  assert.match(half.output, /Author identity unknown: user\.email is not set/);
+  await run('git config user.email test@example.com');
+  assert.match(await run('git commit -m "first line" -m "body"'), /^\[[\w-]+ \(root-commit\) [0-9a-f]{7}\] first line\n 5 files changed, 6 insertions\(\+\)\n create mode 100644 AGENTS\.md\n create mode 100644 ARCHITECTURE\.md\n create mode 100644 DESIGN\.md\n create mode 100644 README\.md\n create mode 100644 code\.txt\n$/);
+  await run('printf "a\\nc\\nd\\n" > code.txt && echo x > new.txt && git add -A');
+  assert.match(await run('git commit -m second'), /^\[[\w-]+ [0-9a-f]{7}\] second\n 2 files changed, 3 insertions\(\+\), 1 deletion\(-\)\n create mode 100644 new\.txt\n$/);
+  await run('rm code.txt && git add -A');
+  assert.match(await run('git commit -m third'), /^\[[\w-]+ [0-9a-f]{7}\] third\n 1 file changed, 3 deletions\(-\)\n delete mode 100644 code\.txt\n$/);
+  assert.equal(await run('git log -1 --format="%an <%ae>"'), 'Test User <test@example.com>\n');
+});
+
+test('a node program prints its console arguments as Node formats them, and nothing reaches the page console', async () => {
+  const shell = await createShell();
+  const leaked = [];
+  const real = { log: console.log, error: console.error };
+  console.log = (...args) => leaked.push(args);
+  console.error = (...args) => leaked.push(args);
+  try {
+    const result = await shell.run(`node -e "console.log({ a: 1, b: [1, 2] }); console.log([1, 'x']); console.log('%s=%d', 'n', 5, 'rest', { r: true }); console.log(null, undefined, 3n); console.error('to', 'stderr')"`);
+    assert.equal(result.output, "{ a: 1, b: [ 1, 2 ] }\n[ 1, 'x' ]\nn=5 rest { r: true }\nnull undefined 3\nto stderr\n");
+  } finally {
+    Object.assign(console, real);
+  }
+  assert.deepEqual(leaked, []);
+});
+
+test('git init creates the repository in the directory it is given, quietly with -q, with -b as its first branch', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/initcase && cd /workspace/initcase');
+  assert.equal((await shell.run('cd /workspace/initcase && git init -q fresh/repo')).output, '');
+  assert.equal(existsSync('/workspace/initcase/fresh/repo/.git/HEAD'), true);
+  assert.equal(existsSync('/workspace/initcase/.git'), false);
+  assert.equal((await shell.run('cd /workspace/initcase && git init -b trunk ../initcase/other')).output, 'Initialized empty Git repository in /workspace/initcase/other/.git/\n');
+  assert.match((await shell.run('cat /workspace/initcase/other/.git/HEAD')).output, /refs\/heads\/trunk/);
+  assert.doesNotMatch((await shell.run('cd /workspace/initcase/fresh/repo && echo x > f && git add f && git commit -qam init')).output, /not supported/);
+  const bad = await shell.run('cd /workspace/initcase && git init --bare');
+  assert.equal(bad.exitCode, 1);
+  assert.match(bad.output, /git init --bare is not supported/);
+});
+
 test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a file or a directory that is really there', async () => {
   const shell = await createShell();
   assert.equal((await shell.run('uname')).output, 'Linux\n');
-  assert.match((await shell.run('uname -a')).output, /^Linux localhost .* wasm32 GNU\/Linux\n$/);
+  assert.match((await shell.run('uname -a')).output, /^Linux localhost .* x86_64 GNU\/Linux\n$/);
   assert.equal((await shell.run('id -un')).output, (await shell.run('whoami')).output);
   assert.match((await shell.run('id')).output, /^uid=1000\(user\) gid=1000\(user\)/);
   assert.match((await shell.run('nproc')).output, /^\d+\n$/);
@@ -253,4 +530,559 @@ test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a fi
   assert.equal(existsSync(file), true);
   assert.equal(existsSync(directory), true);
   assert.equal((await shell.run('mktemp nox')).exitCode, 1);
+});
+
+test('node exits with process.exitCode when a script ends on its own or calls process.exit(), emits exit, and runs nothing after process.exit() that a catch could print', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('node -e "process.exitCode = 3"; echo "rc=$?"')).output, 'rc=3\n');
+  assert.equal((await shell.run(`node -e "process.on('exit', (code) => console.log('exit', code)); process.exitCode = 2"; echo "rc=$?"`)).output, 'exit 2\nrc=2\n');
+  assert.equal((await shell.run('node -e "process.exitCode = 4; process.exit()"; echo "rc=$?"')).output, 'rc=4\n');
+  mkdirSync('/workspace/exit-caught', { recursive: true });
+  writeFileSync('/workspace/exit-caught/main.js', "process.on('exit', (code) => console.log('exit listener', code));\nasync function main() {\n  console.log('working');\n  process.exit(3);\n}\nmain().catch((error) => {\n  console.error('main failed:', error);\n  process.exit(1);\n});\ntry {\n  process.exit(0);\n} catch (error) {\n  console.log('caught', error.message);\n}\n");
+  assert.equal((await shell.run('cd /workspace/exit-caught && node main.js; echo "rc=$?"')).output, 'working\nexit listener 3\nrc=3\n');
+});
+
+test('require.main is the module node was asked to run, in that script and in what it requires', async () => {
+  mkdirSync('/workspace/main-module', { recursive: true });
+  writeFileSync('/workspace/main-module/lib.js', 'module.exports = { libIsMain: require.main === module, mainFile: require.main && require.main.filename };\n');
+  writeFileSync('/workspace/main-module/cli.js', "const lib = require('./lib.js');\nif (require.main === module) console.log('direct', JSON.stringify(lib));\n");
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/main-module && node cli.js')).output, 'direct {"libIsMain":false,"mainFile":"/workspace/main-module/cli.js"}\n');
+  assert.equal((await shell.run('cd /workspace/main-module && node -e "console.log(require.main)"')).output, 'undefined\n');
+});
+
+test('os.homedir() is $HOME and os.tmpdir() is $TMPDIR or /tmp, as in Node', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run(`node -e "const os = require('os'); console.log(os.homedir(), os.tmpdir(), os.homedir === require('node:os').homedir)"`)).output, '/workspace /tmp true\n');
+  assert.equal((await shell.run(`HOME=/home/ada TMPDIR=/var/tmp/ node --input-type=module -e "import { homedir, tmpdir } from 'node:os'; console.log(homedir(), tmpdir())"`)).output, '/home/ada /var/tmp\n');
+});
+
+test('assert has the loose equal, notEqual, deepEqual and notDeepEqual, and assert/strict maps them to the strict forms', async () => {
+  const shell = await createShell();
+  const script = [
+    "const assert = require('assert');",
+    "assert.equal(1, '1'); assert.notEqual(1, 2); assert.deepEqual({ a: [1] }, { a: ['1'] }); assert.notDeepEqual({ a: 1 }, { a: 2 });",
+    "for (const check of [() => require('assert/strict').equal(1, '1'), () => assert.strict.deepEqual({ a: 1 }, { a: '1' }), () => assert.strictEqual(1, 2), () => assert.equal(1, 2)]) {",
+    "  try { check(); console.log('passed'); } catch (error) { console.log(error.code, JSON.stringify(error.message)); }",
+    '}',
+  ].join('\n');
+  writeFileSync('/workspace/asserts.js', `${script}\n`);
+  assert.equal((await shell.run('node /workspace/asserts.js')).output, [
+    'ERR_ASSERTION "Expected values to be strictly equal:\\n\\n1 !== \'1\'\\n"',
+    'ERR_ASSERTION "Expected values to be strictly deep-equal:\\n\\n{\\"a\\":1}\\n\\nshould equal\\n\\n{\\"a\\":\\"1\\"}\\n"',
+    'ERR_ASSERTION "Expected values to be strictly equal:\\n\\n1 !== 2\\n"',
+    'ERR_ASSERTION "1 == 2"',
+    '',
+  ].join('\n'));
+});
+
+test('node:test runs a file\'s tests with the spec report, and node --test finds the test files and fails when one does', async () => {
+  mkdirSync('/workspace/node-test/test', { recursive: true });
+  mkdirSync('/workspace/node-test/node_modules/dep', { recursive: true });
+  writeFileSync('/workspace/node-test/sum.test.js', [
+    "const test = require('node:test');",
+    "const assert = require('node:assert');",
+    "test('adds', () => { assert.strictEqual(1 + 1, 2); });",
+    "test('waits', async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });",
+    "test('nests', async (t) => { await t.test('inner', () => {}); });",
+    "test.skip('later', () => { throw new Error('never runs'); });",
+    '',
+  ].join('\n'));
+  writeFileSync('/workspace/node-test/test/suite.mjs', [
+    "import { describe, it, beforeEach, mock } from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    'let runs = 0;',
+    "describe('suite', () => {",
+    '  beforeEach(() => { runs += 1; });',
+    "  it('first', () => assert.equal(runs, 1));",
+    "  it('mocks', () => { const twice = mock.fn((x) => x * 2); twice(3); assert.equal(twice.mock.calls[0].result, 6); });",
+    '});',
+    '',
+  ].join('\n'));
+  writeFileSync('/workspace/node-test/node_modules/dep/x.test.js', "throw new Error('node_modules is not searched');\n");
+  writeFileSync('/workspace/node-test/broken.js', "const test = require('node:test');\ntest('breaks', () => { require('node:assert').strictEqual(1, 2); });\n");
+  const shell = await createShell();
+  const plain = (output) => output.replace(/\(\d+(?:\.\d+)?ms\)/g, '(ms)').replace(/duration_ms [\d.]+/, 'duration_ms N');
+  const single = await shell.run('cd /workspace/node-test && node sum.test.js; echo "rc=$?"');
+  assert.equal(plain(single.output), '✔ adds (ms)\n✔ waits (ms)\n▶ nests\n  ✔ inner (ms)\n✔ nests (ms)\n﹣ later (ms) # SKIP\nℹ tests 5\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 1\nℹ todo 0\nℹ duration_ms N\nrc=0\n');
+  const found = await shell.run('cd /workspace/node-test && node --test; echo "rc=$?"');
+  assert.match(plain(found.output), /^✔ adds \(ms\)\n[^]*▶ suite\n  ✔ first \(ms\)\n  ✔ mocks \(ms\)\n✔ suite \(ms\)\nℹ tests 7\nℹ suites 1\nℹ pass 6\nℹ fail 0\n[^]*rc=0\n$/);
+  const failing = await shell.run('cd /workspace/node-test && node --test broken.js sum.test.js; echo "rc=$?"');
+  assert.match(failing.output, /^✖ breaks \(/);
+  assert.match(failing.output, /AssertionError \[ERR_ASSERTION\]: Expected values to be strictly equal:/);
+  assert.match(failing.output, /ℹ fail 1\n[^]*✖ failing tests:\n\n✖ breaks[^]*rc=1\n$/);
+  assert.equal((await shell.run('cd /workspace/node-test && node --test missing.test.js 2>&1; echo "rc=$?"')).output, "Could not find '/workspace/node-test/missing.test.js'\nrc=1\n");
+});
+
+test('in-page git diff prints hunks with context, compares the index, a commit or two commits, takes --stat, --name-only, --name-status, --check, --quiet and paths, and git branch takes -a, -r and -vv', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitdiff && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitdiff/sub && cd /workspace/gitdiff && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && seq 1 12 > code.txt && printf "a\\nb" > nn.txt && echo s > sub/s.txt && git add -A && git commit -q -m first');
+  await run('sed -i -e "1s/.*/one/" -e "10s/.*/ten/" code.txt && printf "a\\nc" > nn.txt && echo t > sub/s.txt');
+  assert.match(await run('git diff code.txt'), /^diff --git a\/code\.txt b\/code\.txt\nindex [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n--- a\/code\.txt\n\+\+\+ b\/code\.txt\n@@ -1,4 \+1,4 @@\n-1\n\+one\n 2\n 3\n 4\n@@ -7,6 \+7,6 @@\n 7\n 8\n 9\n-10\n\+ten\n 11\n 12\n$/);
+  assert.match(await run('git diff nn.txt'), /@@ -1,2 \+1,2 @@\n a\n-b\n\\ No newline at end of file\n\+c\n\\ No newline at end of file\n$/);
+  assert.equal(await run('git diff --stat'), ' code.txt  | 4 ++--\n nn.txt    | 2 +-\n sub/s.txt | 2 +-\n 3 files changed, 4 insertions(+), 4 deletions(-)\n');
+  assert.equal(await run('cd sub && git diff --name-only -- .'), 'sub/s.txt\n');
+  assert.equal(await run('git diff --quiet; echo rc=$?'), 'rc=1\n');
+  await run('git add code.txt');
+  assert.equal(await run('git diff --name-only'), 'nn.txt\nsub/s.txt\n');
+  assert.equal(await run('git diff --cached --name-status'), 'M\tcode.txt\n');
+  assert.equal(await run('git diff --staged --quiet; echo rc=$?'), 'rc=1\n');
+  assert.equal(await run('git diff HEAD --name-only'), 'code.txt\nnn.txt\nsub/s.txt\n');
+  await run('git add -A && git commit -q -m second');
+  assert.equal(await run('git diff; git diff --quiet; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run('git diff HEAD~1 HEAD --name-only'), 'code.txt\nnn.txt\nsub/s.txt\n');
+  assert.equal(await run('git diff HEAD~1..HEAD --stat -- sub'), ' sub/s.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n');
+  await run(`printf 'a \\nb\\n\\tc  \\n  \\tx\\n<<<<<<< HEAD\\n\\n' > code.txt`);
+  assert.equal(await run('git diff --check code.txt; echo rc=$?'), 'code.txt:1: trailing whitespace.\n+a \ncode.txt:3: trailing whitespace.\n+\tc  \ncode.txt:4: space before tab in indent.\n+  \tx\ncode.txt:5: leftover conflict marker\ncode.txt:6: new blank line at EOF.\nrc=2\n');
+  await run('git add code.txt');
+  assert.equal(await run('git diff --check; echo rc=$?'), 'rc=0\n');
+  assert.match(await run('git diff --cached --check; echo rc=$?'), /^code\.txt:1: trailing whitespace\.\n[^]*rc=2\n$/);
+  assert.equal(await run('git branch -avv'), (await run('git branch -v')));
+  assert.equal(await run('git branch -a -v'), (await run('git branch -v')));
+  assert.equal(await run('git branch -r'), '');
+  for (const [command, refusal] of [['git diff nope', /ambiguous argument 'nope': unknown revision or path not in the working tree/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
+    const refused = await run(`${command}; echo rc=$?`);
+    assert.match(refused, refusal, command);
+    assert.match(refused, /^rc=1$/m, command);
+  }
+});
+
+test('in-page git restores files from the index or a commit with restore and checkout -- paths, and moves the branch with reset --soft, --mixed and --hard', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitrestore && ${command} 2>&1`)).output;
+  await shell.run('mkdir -p /workspace/gitrestore/sub && cd /workspace/gitrestore && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && echo 1 > a.txt && echo s > sub/s.txt && git add -A && git commit -q -m first && echo 2 > a.txt && echo t > sub/s.txt && echo n > new.txt && git add -A && git commit -q -m second');
+  assert.equal(await run('echo dirty > a.txt && git restore a.txt; echo rc=$?; cat a.txt'), 'rc=0\n2\n');
+  assert.equal(await run('echo dirty > a.txt && git checkout -- a.txt; cat a.txt'), 'Updated 1 path from the index\n2\n');
+  assert.equal(await run('echo dirty > a.txt && git checkout -q a.txt; cat a.txt'), '2\n');
+  assert.match(await run('git checkout HEAD~1 -- a.txt; cat a.txt; git status --short'), /^Updated 1 path from [0-9a-f]{7}\n1\nM  a\.txt\n$/);
+  assert.equal(await run('git restore --staged --worktree a.txt; cat a.txt; git status --short'), '2\n');
+  assert.equal(await run('cd sub && git restore --source=HEAD~1 s.txt; cat s.txt; git status --short'), 's\n M sub/s.txt\n');
+  assert.equal(await run('git restore sub; cat sub/s.txt'), 't\n');
+  assert.equal(await run('git restore nope.txt 2>&1; echo rc=$?'), "git: pathspec 'nope.txt' did not match any file(s) known to git\nrc=1\n");
+  assert.equal(await run('git reset --soft HEAD~1; git status --short; git log --oneline | wc -l'), 'M  a.txt\nA  new.txt\nM  sub/s.txt\n1\n');
+  assert.equal(await run('git commit -q -m again && git reset HEAD~1'), 'Unstaged changes after reset:\nM\ta.txt\nM\tsub/s.txt\n');
+  assert.equal(await run('git status --short'), ' M a.txt\n M sub/s.txt\n?? new.txt\n');
+  assert.equal(await run('git add -A && git commit -q -m third && git reset HEAD~1 -- a.txt; git status --short'), 'Unstaged changes after reset:\nM\ta.txt\nMM a.txt\n');
+  assert.equal(await run('git reset --soft HEAD a.txt 2>&1; echo rc=$?'), 'git: Cannot do soft reset with paths.\nrc=1\n');
+  assert.equal(await run('git reset --hard origin/main 2>&1; echo rc=$?'), "git: ambiguous argument 'origin/main': unknown revision or path not in the working tree\nrc=1\n");
+  assert.match(await run('git reset --keep HEAD 2>&1; echo rc=$?'), /^git reset --keep is not supported in the in-page shell; [^\n]*\nrc=1\n$/);
+  assert.equal(await run('git restore 2>&1; echo rc=$?'), 'git: you must specify path(s) to restore\nrc=1\n');
+  assert.match(await run('echo dirty > sub/s.txt && echo u > untracked.txt && git reset --hard HEAD~1; ls; cat a.txt sub/s.txt; git status --short'), /^HEAD is now at [0-9a-f]{7} first\nAGENTS\.md\nARCHITECTURE\.md\nDESIGN\.md\nREADME\.md\na\.txt\nsub\nuntracked\.txt\n1\ns\n\?\? untracked\.txt\n$/);
+  assert.equal(await run('echo dirty > a.txt && git reset -q --hard; echo rc=$?; cat a.txt; git log --oneline | wc -l'), 'rc=0\n1\n1\n');
+});
+
+test('in-page git log --graph draws branches and merges in topological order, as git does', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitgraph && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitgraph && cd /workspace/gitgraph && git init -q -b main && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m base');
+  assert.equal(await run('git checkout -q -b f && echo 1 > f && git add f && git commit -q -m F1 && echo 2 >> f && git add f && git commit -q -m F2 && git checkout --quiet main && echo m > m && git add m && git commit -q -m M1 && git merge -q --no-ff f -m "Merge f" && git switch -q -c g && echo g > g && git add g && git commit -q -m G1 && git switch -q main && git merge --quiet --no-ff g -m "Merge g" && echo x > x && git add x && git commit -q -m after && git merge -q g && git checkout -q main; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run('git log --graph --format=%s'), '* after\n*   Merge g\n|\\  \n| * G1\n|/  \n*   Merge f\n|\\  \n| * F2\n| * F1\n* | M1\n|/  \n* base\n');
+  assert.match(await run('git log --graph'), /^\* commit [0-9a-f]{40}\n\| Author: T <t@example\.com>\n\| Date: [^\n]+\n\| \n\|     after\n\|   \n\*   commit [0-9a-f]{40}\n\|\\  Merge: [0-9a-f]{7} [0-9a-f]{7}\n\| \| Author: [^]*\n\| \* commit [0-9a-f]{40}\n\|\/  Author: T <t@example\.com>\n\|   Date: [^\n]+\n\|   \n\|       G1\n\|   \n\*   commit [^]*\n\* commit [0-9a-f]{40}\n  Author: T <t@example\.com>\n  Date: [^\n]+\n  \n      base\n$/);
+  assert.equal(await run('git log --graph --format=%s -3'), '* after\n*   Merge g\n|\\  \n| * G1\n|/  \n');
+  const [first, second] = (await run('git rev-parse --short HEAD~1^1 HEAD~1^2')).trim().split('\n');
+  assert.match(await run('git log -1 HEAD~1'), new RegExp(`^commit [0-9a-f]{40}\nMerge: ${first} ${second}\nAuthor: T <t@example\\.com>\n`));
+  assert.match(await run('git log -1 --format=short HEAD~1'), new RegExp(`^commit [0-9a-f]{40}\nMerge: ${first} ${second}\nAuthor: T`));
+});
+
+test('git takes -C <dir>, -c <key>=<value> for the author and the first branch, and --no-pager before the command', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace && ${command}`)).output;
+  assert.equal(await run('git -c init.defaultBranch=trunk init -q gitglobal && git -C gitglobal symbolic-ref --short HEAD'), 'trunk\n');
+  await run('cd gitglobal && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done');
+  assert.equal(await run('git -C gitglobal add -A && git -C /workspace/gitglobal -c user.name="Grace Hopper" -c user.email=grace@example.com commit -q -m first; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run("git --no-pager -C gitglobal log --format='%an <%ae> %s'"), 'Grace Hopper <grace@example.com> first\n');
+  assert.equal(await run('mkdir -p gitglobal/sub && git -C gitglobal/sub rev-parse --show-prefix'), 'sub/\n');
+  assert.match(await run('git -C nowhere status 2>&1; echo rc=$?'), /^git: cannot change to 'nowhere': No such file or directory\nrc=1\n$/);
+  assert.match(await run('git -c nokey status 2>&1; echo rc=$?'), /key does not contain a section: nokey\nrc=1\n$/);
+});
+
+test('in-page git show prints a commit, its patch or stat, or a committed file, log takes --stat and --name-status, and ls-files lists the tracked files', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitshow && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitshow && cd /workspace/gitshow && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && printf "a\\nb\\n" > code.txt && mkdir -p src && echo x > src/m.js && git add -A && git commit -q -m first');
+  await run('printf "a\\nc\\nd\\n" > code.txt && rm src/m.js && echo new > n.txt && git add -A && git commit -q -m second');
+  assert.match(await run('git show'), /^commit [0-9a-f]{40}\nAuthor: T <t@example\.com>\nDate: [^\n]+\n\n    second\n\ndiff --git a\/code\.txt b\/code\.txt\n(index [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n)?--- a\/code\.txt\n\+\+\+ b\/code\.txt\n(@@ -1,2 \+1,3 @@\n a\n)?-b\n\+c\n\+d\ndiff --git a\/n\.txt b\/n\.txt\nnew file mode 100644\n(index 0000000\.\.[0-9a-f]{7}\n)?--- \/dev\/null\n\+\+\+ b\/n\.txt\n(@@ -0,0 \+1 @@\n)?\+new\ndiff --git a\/src\/m\.js b\/src\/m\.js\ndeleted file mode 100644\n(index [0-9a-f]{7}\.\.0000000\n)?--- a\/src\/m\.js\n\+\+\+ \/dev\/null\n(@@ -1 \+0,0 @@\n)?-x\n$/);
+  assert.match(await run('git show --stat'), /\n\n    second\n\n code\.txt \| 3 \+\+-\n n\.txt    \| 1 \+\n src\/m\.js \| 1 -\n 3 files changed, 3 insertions\(\+\), 2 deletions\(-\)\n$/);
+  assert.match(await run('git log --oneline --name-status'), /^[0-9a-f]{7} second\nM\tcode\.txt\nA\tn\.txt\nD\tsrc\/m\.js\n[0-9a-f]{7} first\nA\tAGENTS\.md\n/);
+  assert.match(await run('git log --stat'), /\n 3 files changed, 3 insertions\(\+\), 2 deletions\(-\)\n\ncommit [0-9a-f]{40}\n[^]*\n 6 files changed, 7 insertions\(\+\)\n$/);
+  assert.equal(await run('git show HEAD~1:code.txt'), 'a\nb\n');
+  assert.match(await run('git show --oneline -s HEAD^'), /^[0-9a-f]{7} first\n$/);
+  assert.equal(await run('git ls-files'), 'AGENTS.md\nARCHITECTURE.md\nDESIGN.md\nREADME.md\ncode.txt\nn.txt\n');
+  for (const [command, refusal] of [['git show nope', /ambiguous argument 'nope': unknown revision/], ['git show HEAD:missing.txt', /path 'missing\.txt' does not exist in 'HEAD'/], ['git ls-files -o', /git ls-files -o is not supported/], ['git show --raw', /git show --raw is not supported/]]) {
+    const refused = await run(`${command}; echo rc=$?`);
+    assert.match(refused, refusal, command);
+    assert.match(refused, /^rc=1$/m, command);
+  }
+});
+
+test('a commit leaves no .thebird directory behind in the repository, and keeps one that was already there', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitclean && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitclean && cd /workspace/gitclean && git init -q && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first');
+  assert.equal(await run('ls -A'), '.git\nAGENTS.md\nARCHITECTURE.md\nDESIGN.md\nREADME.md\n');
+  await run('mkdir .thebird && echo keep > .thebird/own.txt && echo more >> README.md && git commit -q -a -m second');
+  assert.equal(await run('ls -A .thebird'), 'own.txt\n');
+});
+
+test('child_process runs commands in the shell itself, with arguments quoted, the program\'s cwd and env, /usr/bin/node and /bin paths, and promisify', async () => {
+  mkdirSync('/workspace/child-proc', { recursive: true });
+  writeFileSync('/workspace/child-proc/x.txt', 'x');
+  writeFileSync('/workspace/child-proc/run.js', [
+    "const cp = require('node:child_process');",
+    "const { promisify } = require('node:util');",
+    'const steps = [',
+    "  () => new Promise((done) => cp.execFile(process.execPath, ['-e', 'console.log(\"child\", JSON.stringify(process.argv.slice(1)))', 'a b'], (error, stdout) => done(`execFile ${error} ${stdout.trim()}`))),",
+    "  () => new Promise((done) => { const child = cp.spawn('/bin/echo', ['a  b', \"it's\"]); let out = ''; child.stdout.on('data', (chunk) => { out += chunk; }); child.on('close', (code) => done(`spawn ${code} ${out.trim()}`)); }),",
+    "  () => new Promise((done) => cp.exec('echo $FOO; pwd', { env: { ...process.env, FOO: 'bar' } }, (error, stdout) => done(`exec ${stdout.trim().replace('\\n', ' ')}`))),",
+    "  () => promisify(cp.exec)('ls').then(({ stdout, stderr }) => `promisified ${JSON.stringify(stdout)} ${JSON.stringify(stderr)}`),",
+    "  () => promisify(cp.execFile)('node', ['-e', 'process.exit(3)']).catch((error) => `rejected ${error.code}`),",
+    '];',
+    '(async () => { for (const step of steps) console.log(await step()); })();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/child-proc && node run.js')).output, [
+    'execFile null child ["a b"]',
+    "spawn 0 a  b it's",
+    'exec bar /workspace/child-proc',
+    'promisified "run.js\\nx.txt\\n" ""',
+    'rejected 3',
+    '',
+  ].join('\n'));
+  const sync = await shell.run(`cd /workspace/child-proc && node -e "for (const name of ['execSync', 'execFileSync', 'spawnSync']) { try { require('child_process')[name]('ls'); } catch (e) { console.log(e.message.split(':')[0]); } }"`);
+  assert.equal(sync.output, 'child_process.execSync is not available in the in-page node\nchild_process.execFileSync is not available in the in-page node\nchild_process.spawnSync is not available in the in-page node\n');
+});
+
+test('a child started by spawn or exec reads what the program writes to child.stdin before it ends it, and a child whose stdin is never written runs at once', async () => {
+  mkdirSync('/workspace/child-stdin', { recursive: true });
+  writeFileSync('/workspace/child-stdin/run.js', [
+    "const cp = require('node:child_process');",
+    "const collect = (child) => new Promise((done) => { let out = ''; child.stdout.on('data', (chunk) => { out += chunk; }); child.on('close', (code) => done(`${code} ${JSON.stringify(out)}`)); });",
+    '(async () => {',
+    "  const a = cp.spawn('cat'); a.stdin.end('hello'); console.log('end', await collect(a));",
+    "  const b = cp.spawn('wc', ['-l']); b.stdin.write('x\\n'); b.stdin.write(Buffer.from('y\\n')); b.stdin.end(); console.log('writes', await collect(b));",
+    "  const c = cp.spawn('ls'); console.log('untouched', await collect(c));",
+    "  const d = cp.spawn(process.execPath, ['-e', 'let s = \"\"; process.stdin.on(\"data\", (chunk) => { s += chunk; }); process.stdin.on(\"end\", () => console.log(JSON.parse(s).n))'], { stdio: ['pipe', 'pipe', 'pipe'] }); d.stdin.end(JSON.stringify({ n: 42 })); console.log('node', await collect(d));",
+    "  console.log('exec', await new Promise((done) => { const e = cp.exec('tr a-z A-Z', (error, stdout) => done(stdout.trim())); e.stdin.end('shout'); }));",
+    '})();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/child-stdin && node run.js 2>/dev/null')).output, 'end 0 "hello"\nwrites 0 "2\\n"\nuntouched 0 "run.js\\n"\nnode 0 "42\\n"\nexec SHOUT\n');
+});
+
+test('fs.rmSync and fs.promises.lstat work when taken off the module, as a named import is', async () => {
+  mkdirSync('/workspace/unbound', { recursive: true });
+  writeFileSync('/workspace/unbound/run.mjs', [
+    "import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';",
+    "import { lstat } from 'node:fs/promises';",
+    "mkdirSync('/workspace/unbound/tree/a', { recursive: true });",
+    "writeFileSync('/workspace/unbound/tree/a/f.txt', 'x');",
+    "(async () => {",
+    "  console.log((await lstat('/workspace/unbound/tree/a/f.txt')).isFile());",
+    "  rmSync('/workspace/unbound/tree', { recursive: true, force: true });",
+    "  console.log(existsSync('/workspace/unbound/tree'));",
+    '})();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/unbound/run.mjs 2>&1')).output, 'true\nfalse\n');
+});
+
+test('a node program reads /dev/null as empty, writes to it without effect, and stats it as a character device', async () => {
+  writeFileSync('/workspace/devnull.js', [
+    "const fs = require('fs');",
+    "const info = fs.statSync('/dev/null');",
+    "fs.writeFileSync('/dev/null', 'x');",
+    "fs.appendFileSync('/dev/null', 'y');",
+    "console.log(JSON.stringify(fs.readFileSync('/dev/null', 'utf8')), fs.readFileSync('/dev/null').length, fs.existsSync('/dev/null'), info.isFile(), info.isCharacterDevice(), info.size);",
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/devnull.js 2>&1; cat /dev/null | wc -c')).output, '"" 0 true false true 0\n0\n');
+});
+
+test('node:fs/promises has rm, mkdtemp and constants next to the functions it already had', async () => {
+  writeFileSync('/workspace/fsp.mjs', [
+    "import { mkdtemp, rm, writeFile, constants, access } from 'node:fs/promises';",
+    "import { existsSync } from 'node:fs';",
+    '(async () => {',
+    "  const dir = await mkdtemp('/tmp/fsp-');",
+    "  await writeFile(`${dir}/a.txt`, 'a');",
+    '  await access(`${dir}/a.txt`, constants.R_OK);',
+    '  await rm(dir, { recursive: true, force: true });',
+    "  console.log(dir.startsWith('/tmp/fsp-'), existsSync(dir), typeof constants.F_OK);",
+    '})();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/fsp.mjs 2>&1')).output, 'true false number\n');
+});
+
+test('assert.throws and assert.rejects take a validation function, a class, a RegExp or an object of expected properties', async () => {
+  writeFileSync('/workspace/expect.js', [
+    "const assert = require('assert');",
+    "const boom = () => { throw Object.assign(new TypeError('boom'), { code: 'E_BOOM' }); };",
+    "const checks = [",
+    "  () => assert.throws(boom, (error) => error.code === 'E_BOOM'),",
+    "  () => assert.throws(boom, TypeError),",
+    "  () => assert.throws(boom, /bo+m/),",
+    "  () => assert.throws(boom, { name: 'TypeError', message: /boom/, code: 'E_BOOM' }),",
+    "  () => assert.throws(boom, { name: 'RangeError' }),",
+    "  () => assert.throws(boom, () => false),",
+    "  () => assert.throws(boom, RangeError),",
+    "];",
+    "for (const check of checks) { try { check(); console.log('ok'); } catch (error) { console.log(error.code, error.message.split('\\n')[0]); } }",
+    "assert.rejects(Promise.reject(new Error('later')), (error) => error.message === 'later').then(() => console.log('rejects ok'));",
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/expect.js 2>&1')).output, [
+    'ok', 'ok', 'ok', 'ok',
+    'ERR_ASSERTION Expected values to be strictly deep-equal at "name":',
+    'ERR_ASSERTION The validation function is expected to return "true". Received false',
+    'ERR_ASSERTION The error is expected to be an instance of "RangeError". Received "TypeError"',
+    'rejects ok',
+    '',
+  ].join('\n'));
+});
+
+test('top-level await runs in a module, waits for an imported module that uses it, and a late throw or process.exit sets the exit code', async () => {
+  mkdirSync('/workspace/tla', { recursive: true });
+  writeFileSync('/workspace/tla/dep.mjs', "export const value = await Promise.resolve('from dep');\n");
+  writeFileSync('/workspace/tla/main.mjs', "import { value } from './dep.mjs';\nconst waited = await new Promise((resolve) => setTimeout(() => resolve(42), 20));\nconsole.log(waited, value);\n");
+  writeFileSync('/workspace/tla/bare.mjs', "const n = await Promise.resolve(7);\nconsole.log('bare', n);\n");
+  writeFileSync('/workspace/tla/late.mjs', "await null;\nthrow new Error('late failure');\n");
+  writeFileSync('/workspace/tla/exit.mjs', "await null;\nprocess.exit(5);\n");
+  writeFileSync('/workspace/tla/nested.mjs', 'function f() { await 1; }\n');
+  const shell = await createShell();
+  const run = async (file) => (await shell.run(`cd /workspace/tla && node ${file} 2>&1; echo "rc=$?"`)).output;
+  assert.equal(await run('main.mjs'), '42 from dep\nrc=0\n');
+  assert.equal(await run('bare.mjs'), 'bare 7\nrc=0\n');
+  assert.match(await run('late.mjs'), /^Error: late failure\n[^]*rc=1\n$/);
+  assert.equal(await run('exit.mjs'), 'rc=5\n');
+  assert.match(await run('nested.mjs'), /^\/workspace\/tla\/nested\.mjs:1\nfunction f\(\) \{ await 1; \}\n +\^\n\nSyntaxError: await is only valid in async functions[^]*rc=1\n$/);
+});
+
+test('require of a missing module or an unknown node: builtin fails with Node\'s code and message', async () => {
+  const shell = await createShell();
+  const probe = (id) => `node -e "try { require('${id}'); } catch (e) { console.log(e.code, e.message.split('\\n')[0]); }"`;
+  assert.equal((await shell.run(probe('no-such-package'))).output, "MODULE_NOT_FOUND Cannot find module 'no-such-package'\n");
+  assert.equal((await shell.run(probe('./missing.js'))).output.split(' ')[0], 'MODULE_NOT_FOUND');
+  assert.equal((await shell.run(probe('node:sqlite'))).output, 'ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:sqlite\n');
+  assert.equal((await shell.run(`node -e "console.log(typeof require('node:fs').readFileSync, typeof require('node:test'))"`)).output, 'function function\n');
+});
+
+test('a syntax error names the file and line and points at the column, as Node prints it, and node --check only checks', async () => {
+  mkdirSync('/workspace/syntax', { recursive: true });
+  writeFileSync('/workspace/syntax/bad.js', "const a = 1;\nconsole.log('ran');\nconst s = [1].join(');\n");
+  writeFileSync('/workspace/syntax/lib.js', 'module.exports = {\n  a: 1,\n  b: ,\n};\n');
+  writeFileSync('/workspace/syntax/bad.mjs', "import fs from 'fs';\nconst x = ;\n");
+  writeFileSync('/workspace/syntax/ok.js', "console.log('ran');\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/syntax && ${command} 2>&1; echo "rc=$?"`)).output;
+  assert.equal(await run('node bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^\n\nSyntaxError: Invalid or unexpected token\nrc=1\n");
+  assert.equal(await run(`node -e "require('./lib.js')"`), '/workspace/syntax/lib.js:3\n  b: ,\n     ^\n\nSyntaxError: Unexpected token \',\'\nrc=1\n');
+  assert.equal(await run('node bad.mjs'), "/workspace/syntax/bad.mjs:2\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\nrc=1\n");
+  assert.equal(await run('node --check ok.js'), 'rc=0\n');
+  assert.equal(await run('node -c bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^\n\nSyntaxError: Invalid or unexpected token\nrc=1\n");
+  assert.equal(await run('node -e "const x = ;"'), "[eval]:1\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\nrc=1\n");
+});
+
+test('an error in a module with import or export reports the line it is on in the file', async () => {
+  mkdirSync('/workspace/esm-lines', { recursive: true });
+  writeFileSync('/workspace/esm-lines/lib.mjs', "import path from 'node:path';\nexport const join = (a, b) => path.join(a, b);\n\nexport const explode = () => {\n  throw new Error('explode');\n};\n");
+  writeFileSync('/workspace/esm-lines/main.mjs', "import { explode } from './lib.mjs';\n\n\nexplode();\n");
+  const shell = await createShell();
+  const output = (await shell.run('cd /workspace/esm-lines && node main.mjs 2>&1')).output;
+  assert.match(output, /^Error: explode\n    at explode \(\/workspace\/esm-lines\/lib\.mjs:5:9\)\n    at \S+ \(\/workspace\/esm-lines\/main\.mjs:4:1\)\n/);
+});
+
+test('in-page git log and show take --decorate, and formats take %d and %D', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitdecorate && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitdecorate && cd /workspace/gitdecorate && git init -q && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first && git branch side && echo x >> README.md && git commit -q -a -m second');
+  assert.match(await run('git log --oneline --decorate'), /^[0-9a-f]{7} \(HEAD -> master\) second\n[0-9a-f]{7} \(side\) first\n$/);
+  assert.match(await run('git log --decorate -1'), /^commit [0-9a-f]{40} \(HEAD -> master\)\n/);
+  assert.match(await run('git log --format="%h|%d|%D"'), /^[0-9a-f]{7}\| \(HEAD -> master\)\|HEAD -> master\n[0-9a-f]{7}\| \(side\)\|side\n$/);
+  assert.match(await run('git show --oneline --decorate -s HEAD~1'), /^[0-9a-f]{7} \(side\) first\n$/);
+  assert.match(await run('git log --oneline -1'), /^[0-9a-f]{7} second\n$/);
+});
+
+test('in-page git branch is silent, checkout and switch print git\'s messages, and an unknown or existing branch is refused', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitbranch && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitbranch && cd /workspace/gitbranch && git init -q && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first');
+  assert.equal(await run('git branch side'), '');
+  assert.equal(await run('git checkout side'), "Switched to branch 'side'\n");
+  assert.equal(await run('git checkout side'), "Already on 'side'\n");
+  assert.equal(await run('git switch -c feature'), "Switched to a new branch 'feature'\n");
+  assert.equal(await run('git switch master'), "Switched to branch 'master'\n");
+  assert.equal(await run('git checkout nope; echo rc=$?'), "rc=1\ngit: pathspec 'nope' did not match any file(s) known to git\n");
+  assert.equal(await run('git checkout -b side 2>&1; echo rc=$?'), "git: a branch named 'side' already exists\nrc=1\n");
+  assert.equal(await run('git branch'), '  feature\n* master\n  side\n');
+});
+
+test('an executable file run by path starts the interpreter its #! line names, and a script that exits returns to the caller', async () => {
+  mkdirSync('/workspace/shebang', { recursive: true });
+  writeFileSync('/workspace/shebang/cli.js', '#!/usr/bin/env node\nconsole.log("argv", process.argv.slice(2).join(","));\nprocess.exitCode = 4;\n');
+  writeFileSync('/workspace/shebang/stdin.js', '#!/usr/bin/node\nconsole.log(require("fs").readFileSync(0, "utf8").trim());\n');
+  writeFileSync('/workspace/shebang/exits.sh', '#!/bin/bash\necho "sh $1 $FOO"; cat; exit 3\n');
+  writeFileSync('/workspace/shebang/plain.txt', 'echo x\n');
+  writeFileSync('/workspace/shebang/bare.sh', './cli.js "from $0"\n');
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/shebang && chmod +x cli.js stdin.js exits.sh bare.sh && ${command}`)).output;
+  assert.equal(await run('./cli.js a "b c"; echo rc=$?'), 'argv a,b c\nrc=4\n');
+  assert.equal(await run('d=$PWD; FOO=1 "$d"/cli.js x | tr a-z A-Z; echo "sub=$(./cli.js q)"'), 'ARGV X\nsub=argv q\n');
+  assert.equal(await run('echo piped | ./stdin.js'), 'piped\n');
+  assert.equal(await run('FOO=z ./exits.sh one <<< in; echo rc=$?'), 'sh one z\nin\nrc=3\n');
+  assert.equal(await run('./bare.sh'), 'argv from ./bare.sh\n');
+  assert.equal(await run('set -x; ./cli.js t; set +x'), 'argv t\n+ ./cli.js t\n+ set +x\n');
+  assert.equal(await run('./plain.txt 2>&1; echo rc=$?; ./missing 2>&1; echo rc=$?'), 'bash: ./plain.txt: Permission denied\nrc=126\nbash: ./missing: No such file or directory\nrc=127\n');
+});
+
+test('in-page git merges a branch, parses revisions, logs other branches and deletes, renames and moves branches', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitmerge && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitmerge && cd /workspace/gitmerge && git init -q -b main && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first && git switch -c side && echo x > x.txt && git add x.txt && git commit -q -m "add x" && git switch main');
+  assert.match(await run('git log --oneline side'), /^[0-9a-f]{7} add x\n[0-9a-f]{7} first\n$/);
+  assert.match(await run('git log --oneline --all'), /^[0-9a-f]{7} (add x|first)\n[0-9a-f]{7} (add x|first)\n$/);
+  assert.equal(await run('git rev-parse --abbrev-ref HEAD'), 'main\n');
+  assert.equal(await run('git symbolic-ref HEAD && git symbolic-ref --short HEAD'), 'refs/heads/main\nmain\n');
+  assert.equal(await run('git rev-parse --short side'), `${(await run('git rev-parse side')).slice(0, 7)}\n`);
+  assert.equal(await run('git rev-parse --show-toplevel --git-dir --is-inside-work-tree'), '/workspace/gitmerge\n.git\ntrue\n');
+  assert.match(await run('git branch -v'), /^\* main [0-9a-f]{7} first\n  side [0-9a-f]{7} add x\n$/);
+  assert.match(await run('git merge side'), /^Updating [0-9a-f]{7}\.\.[0-9a-f]{7}\nFast-forward\n x\.txt \| 1 \+\n 1 file changed, 1 insertion\(\+\)\n$/);
+  assert.equal(await run('cat x.txt && git merge side'), 'x\nAlready up to date.\n');
+  assert.match(await run('git branch -d side'), /^Deleted branch side \(was [0-9a-f]{7}\)\.\n$/);
+  await run('git switch -c a && echo a > a.txt && git add a.txt && git commit -q -m a && git switch main && echo b > b.txt && git add b.txt && git commit -q -m b');
+  assert.equal(await run('git merge a -m "merge a"'), "Merge made by the 'ort' strategy.\n a.txt | 1 +\n 1 file changed, 1 insertion(+)\n");
+  assert.match(await run('cat a.txt b.txt && git log -1 --format="%s %P"'), /^a\nb\nmerge a [0-9a-f]{40} [0-9a-f]{40}\n$/);
+  await run('git switch -c c && echo c >> README.md && git commit -q -a -m c && git switch main && echo d >> README.md && git commit -q -a -m d');
+  assert.equal(await run('git merge c 2>&1; echo rc=$?; git status --short'), "git: merging 'c' into 'main' conflicts in README.md, and the in-page shell cannot leave a conflicted merge to resolve; nothing was changed\nrc=1\n");
+  assert.equal(await run('git branch -d c 2>&1; echo rc=$?'), "git: the branch 'c' is not fully merged\nIf you are sure you want to delete it, run 'git branch -D c'\nrc=1\n");
+  assert.match(await run('git branch -D c'), /^Deleted branch c \(was [0-9a-f]{7}\)\.\n$/);
+  assert.equal(await run('git branch -m main trunk && git branch && git branch --show-current'), '  a\n* trunk\ntrunk\n');
+  assert.equal(await run('git branch -f a HEAD~1 && git rev-parse a HEAD~1 | uniq | wc -l'), '1\n');
+  assert.equal(await run('git branch a 2>&1; echo rc=$?'), "git: a branch named 'a' already exists\nrc=1\n");
+});
+
+test('an error thrown in a node timer or fs callback ends the program with exit 1 and its stack, unless process.on(uncaughtException) takes it', async () => {
+  mkdirSync('/workspace/uncaught', { recursive: true });
+  writeFileSync('/workspace/uncaught/timer.js', "setTimeout(() => { throw new Error('late'); }, 10);\nsetTimeout(() => console.log('not reached'), 200);\n");
+  writeFileSync('/workspace/uncaught/fs.js', "require('fs').readFile('/nope', () => { throw new TypeError('in callback'); });\nsetTimeout(() => console.log('not reached'), 200);\n");
+  writeFileSync('/workspace/uncaught/handled.js', "process.on('uncaughtException', (error) => console.log('handled', error.message));\nsetTimeout(() => { throw new Error('late'); }, 10);\nsetTimeout(() => console.log('still running'), 100);\n");
+  writeFileSync('/workspace/uncaught/exits.js', "setTimeout(() => process.exit(3), 10);\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/uncaught && ${command}`)).output;
+  assert.match(await run('node timer.js 2>&1; echo rc=$?'), /^Error: late\n    at [^\n]*timer\.js:1:\d+[^]*\nrc=1\n$/);
+  assert.match(await run('node fs.js 2>&1; echo rc=$?'), /^TypeError: in callback\n    at [^]*\nrc=1\n$/);
+  assert.equal(await run('node handled.js; echo rc=$?'), 'handled late\nstill running\nrc=0\n');
+  assert.equal(await run('node exits.js; echo rc=$?'), 'rc=3\n');
+});
+
+test('a quoted string that spans lines keeps the leading whitespace of each line', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('printf "%s|" "\nfor x in y:\n    print(x)\n"')).output, '\nfor x in y:\n    print(x)\n|');
+  assert.equal((await shell.run("echo 'a\n  b'; node -e \"\n  console.log(1)\n\"")).output, 'a\n  b\n1\n');
+  assert.equal((await shell.run('  if true; then\n    echo in\n  fi\ncat <<-EOF\n\tx\n\tEOF')).output, 'in\nx\n');
+});
+
+test('ls with several file operands lists them as one block, without a blank line between files', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/lsfiles/d && cd /workspace/lsfiles && echo a > a && echo b > b');
+  assert.equal((await shell.run('cd /workspace/lsfiles && ls a b && ls a b | wc -l')).output, 'a\nb\n2\n');
+  assert.match((await shell.run('cd /workspace/lsfiles && ls -l a b')).output, /^-rw-r--r-- [^\n]* a\n-rw-r--r-- [^\n]* b\n$/);
+  assert.equal((await shell.run('cd /workspace/lsfiles && ls a d')).output, 'a\n\nd:\n');
+});
+
+test('fs.readFile in a node program takes its encoding as a string and gives a Buffer without one', async () => {
+  mkdirSync('/workspace/readfile', { recursive: true });
+  writeFileSync('/workspace/readfile/a.txt', 'hi\n');
+  writeFileSync('/workspace/readfile/read.js', "const fs = require('fs');\nfs.readFile('a.txt', 'utf8', (error, text) => {\n  fs.readFile('a.txt', (error2, bytes) => {\n    fs.readFile('a.txt', 'base64', (error3, encoded) => console.log(JSON.stringify([typeof text, text, bytes.toString(), Buffer.isBuffer(bytes), encoded])));\n  });\n});\n");
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/readfile && node read.js')).output, '["string","hi\\n","hi\\n",true,"aGkK"]\n');
+});
+
+test('in-page git log on a branch with no commits prints git\'s fatal line and exits 128', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/gitunborn && cd /workspace/gitunborn && git init -q');
+  const result = await shell.run('cd /workspace/gitunborn && git log --oneline');
+  assert.equal(result.exitCode, 128);
+  assert.match(result.output, /^fatal: your current branch 'master' does not have any commits yet\n$/);
+  assert.match((await shell.run('cd /workspace/gitunborn && git log --oneline || echo "status $?"')).output, /status 128\n/);
+});
+
+test('od reads -tx1 and -An as -t x1 and -A n, keeps the octal default, and refuses a format it cannot print instead of printing octal', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/odcase && printf hello > /workspace/odcase/h');
+  const out = async (command) => (await shell.run(`cd /workspace/odcase && ${command}`)).output;
+  assert.equal(await out('od -An -tx1 h'), ' 68 65 6c 6c 6f\n');
+  assert.equal(await out('od -A n -t x1 h'), ' 68 65 6c 6c 6f\n');
+  assert.equal(await out('od -Ao -tx1 h'), '0000000  68 65 6c 6c 6f\n0000005\n');
+  assert.equal(await out('od -An h'), ' 150 145 154 154 157\n');
+  assert.equal(await out('od -An -c h'), '   h   e   l   l   o\n');
+  const refused = await shell.run('cd /workspace/odcase && od -An -tx2 h');
+  assert.equal(refused.exitCode, 1);
+  assert.equal(refused.output, 'od: -t x2 is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1 and addresses with -A n or -A o\n');
+  assert.match(await out('od -x h'), /^od: -x is not supported/);
+  assert.match(await out('od -Ad h'), /^od: -A d is not supported/);
+});
+
+test('xxd dumps, prints plain hex, reverses plain hex, and refuses what it cannot do', async () => {
+  const shell = await createShell();
+  await shell.run("mkdir -p /workspace/xxdcase && printf 'AB\\n' > /workspace/xxdcase/ab && printf '#include <stdio.h>' > /workspace/xxdcase/inc");
+  const out = async (command) => (await shell.run(`cd /workspace/xxdcase && ${command}`)).output;
+  assert.equal(await out('xxd ab'), `00000000: 4142 0a${' '.repeat(34)}AB.\n`);
+  assert.equal(await out('xxd inc'), '00000000: 2369 6e63 6c75 6465 203c 7374 6469 6f2e  #include <stdio.\n00000010: 683e                                     h>\n');
+  assert.equal(await out('printf hello | xxd -p'), '68656c6c6f\n');
+  assert.equal(await out('printf hello | xxd -u -c 4 -s 1 -l 3'), '00000001: 656C 6C    ell\n');
+  assert.equal(await out('printf 68656c6c6f | xxd -r -p'), 'hello');
+  assert.equal(await out('xxd -p ab | xxd -r -p > back && cmp ab back && echo same'), 'same\n');
+  assert.equal(await out('xxd -p ab hex.txt && cat hex.txt'), '41420a\n');
+  assert.match(await out('xxd -r ab'), /^xxd: -r without -p is not supported/);
+  assert.match(await out('xxd -b ab'), /^xxd: -b is not supported in the in-page shell/);
+  assert.equal((await shell.run('cd /workspace/xxdcase && xxd missing')).exitCode, 2);
+  assert.equal(await out('command -v xxd'), '/usr/bin/xxd\n');
+});
+
+test('binary bytes survive a redirect, an append and a hex round trip, and od, xxd and cmp read them as bytes', async () => {
+  mkdirSync('/workspace/bincase', { recursive: true });
+  writeFileSync('/workspace/bincase/bin', new Uint8Array([255, 128, 0, 65]));
+  writeFileSync('/workspace/bincase/utf', new TextEncoder().encode('é\n'));
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/bincase && ${command}`)).output;
+  const shimFs = await import('../web/shims/fs.js');
+  const hex = (name) => Buffer.from(shimFs.readFileSync(`/workspace/bincase/${name}`)).toString('hex');
+  await out('cat bin > c1 && cat bin >> c1 && cp bin c2 && cat utf > u2 && printf ff80 | xxd -r -p > x1');
+  assert.equal(hex('c1'), 'ff800041ff800041');
+  assert.equal(hex('c2'), 'ff800041');
+  assert.equal(hex('u2'), 'c3a90a');
+  assert.equal(hex('x1'), 'ff80');
+  assert.equal(await out('od -An -tx1 bin'), ' ff 80 00 41\n');
+  assert.equal(await out('od -An -tx1 utf bin'), ' c3 a9 0a ff 80 00 41\n');
+  assert.equal(await out('cat bin | od -An -tx1 -'), ' ff 80 00 41\n');
+  assert.equal(await out('xxd -p bin && cat bin | xxd -p'), 'ff800041\nff800041\n');
+  assert.equal(await out('printf ff80c3 | xxd -r -p | xxd -p'), 'ff80c3\n');
+  assert.equal(await out('cmp bin c2 && echo same'), 'same\n');
+  assert.match(await out('od nothere'), /^od: nothere: No such file or directory\n$/);
+});
+
+test('printf and echo -e write the bytes their high escapes name, keep literal text UTF-8, and xxd -g and od -v work', async () => {
+  mkdirSync('/workspace/esccase', { recursive: true });
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/esccase && ${command}`)).output;
+  const shimFs = await import('../web/shims/fs.js');
+  const hex = (name) => Buffer.from(shimFs.readFileSync(`/workspace/esccase/${name}`)).toString('hex');
+  await out("printf '\\xff\\x80\\x00\\x41' > p1 && printf '\\377\\200' > p2 && echo -ne '\\xfe' > e1 && printf 'é\\n' > t1 && printf '%s\\n' é > t2 && printf 'A\\x08' > l1");
+  assert.equal(hex('p1'), 'ff800041');
+  assert.equal(hex('p2'), 'ff80');
+  assert.equal(hex('e1'), 'fe');
+  assert.equal(hex('t1'), 'c3a90a');
+  assert.equal(hex('t2'), 'c3a90a');
+  assert.equal(hex('l1'), '4108');
+  assert.equal(await out('xxd -g 1 p1'), `00000000: ff 80 00 41${' '.repeat(38)}...A\n`);
+  assert.equal(await out('xxd -g4 p1'), `00000000: ff800041${' '.repeat(29)}...A\n`);
+  assert.equal(await out('od -An -tx1 -v p1'), ' ff 80 00 41\n');
 });

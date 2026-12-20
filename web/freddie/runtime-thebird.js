@@ -2,6 +2,7 @@ import { Buffer } from '../shims/buffer.js';
 import * as crypto from '../shims/crypto.js';
 import { posix } from 'gm-lib';
 import * as os from '../engine/shims/os.js';
+import { inspect, promisify } from '../engine/shims/util.js';
 import { fileURLToPath, pathToFileURL } from '../engine/shims/url.js';
 import { AsyncLocalStorage } from './async-local-storage.js';
 import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
@@ -124,12 +125,27 @@ const pageProcess = {
   },
 };
 
+const sameEntries = (left, right, equal) => left.length === right.length && left.every(([key, value], at) => key === right[at][0] && equal(value, right[at][1]));
+
+const isDeepStrictEqual = (left, right) => {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) return false;
+  if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
+  if (left instanceof Date) return Object.is(left.getTime(), right.getTime());
+  if (left instanceof Map) return sameEntries([...left], [...right], isDeepStrictEqual);
+  if (left instanceof Set) return left.size === right.size && [...left].every((value) => right.has(value));
+  const keys = Reflect.ownKeys(left).filter((key) => Object.prototype.propertyIsEnumerable.call(left, key));
+  const other = Reflect.ownKeys(right).filter((key) => Object.prototype.propertyIsEnumerable.call(right, key));
+  return keys.length === other.length && keys.every((key) => Object.prototype.hasOwnProperty.call(right, key) && isDeepStrictEqual(left[key], right[key]));
+};
+
 export const thebirdRuntime = {
   buffer: { Buffer, constants: { MAX_LENGTH: 2 ** 32, MAX_STRING_LENGTH: 2 ** 29 - 24 } },
   path: { ...posix, posix, win32: posix, toNamespacedPath: (path) => path },
   crypto,
   os: { ...os, homedir: () => WORKSPACE },
   url: { fileURLToPath, pathToFileURL },
+  util: unavailable('util', { TextDecoder, inspect, promisify, isDeepStrictEqual }),
   utilTypes: { isPromise: (value) => value instanceof Promise },
   asyncHooks: { AsyncLocalStorage },
   timersPromises: { scheduler: { yield: () => sleep(0), wait: sleep }, setTimeout: sleep },

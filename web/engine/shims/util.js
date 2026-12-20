@@ -1,9 +1,11 @@
-function format(fmt, ...args) {
+function format(...values) {
+  const show = (arg) => typeof arg === "string" ? arg : inspect(arg);
+  const [fmt, ...args] = values;
   if (typeof fmt !== "string") {
-    return args.map((arg) => inspect(arg)).join(" ");
+    return values.map(show).join(" ");
   }
   let i = 0;
-  return fmt.replace(/%[sdjifoO%]/g, (match) => {
+  const head = fmt.replace(/%[sdjifoO%]/g, (match) => {
     if (match === "%%") return "%";
     if (i >= args.length) return match;
     const arg = args[i++];
@@ -28,6 +30,7 @@ function format(fmt, ...args) {
         return match;
     }
   });
+  return [head, ...args.slice(i).map(show)].join(" ");
 }
 function inspect(obj, options) {
   const seen =  new WeakSet();
@@ -118,6 +121,9 @@ function deprecate(fn, msg, code) {
   return deprecated;
 }
 function promisify(fn) {
+  if (typeof fn?.[promisify.custom] === "function") {
+    return fn[promisify.custom];
+  }
   return (...args) => {
     return new Promise((resolve, reject) => {
       fn(...args, (err, result) => {
@@ -130,6 +136,7 @@ function promisify(fn) {
     });
   };
 }
+promisify.custom = Symbol.for("nodejs.util.promisify.custom");
 function callbackify(fn) {
   return (...args) => {
     const callback = args.pop();

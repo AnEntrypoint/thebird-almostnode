@@ -12,12 +12,14 @@ export const thebirdHub = ({ now = Date.now, staleMs = 5000 } = {}) => {
   const lines = (count) => (Number.isFinite(count) ? Math.min(MAX_LINES, Math.max(1, Math.trunc(count))) : DEFAULT_LINES);
   const tools = {
     thebird_pane: {
-      description: 'Read the last lines of the thebird terminal screen from the latest page snapshot (read-only).',
+      description: 'Read the last lines of the thebird terminal screen from the latest page snapshot (read-only). The blank rows below the cursor and the last written line are left out, so the last lines are the last ones with text.',
       input: { type: 'object', properties: { lines: { type: 'number', minimum: 1, maximum: MAX_LINES } }, additionalProperties: false },
       run(args) {
         if (latest === null) return { current: false, stale: true, ageMs: null, lines: [] };
         const pane = latest.pane ?? {};
-        const screen = Array.isArray(pane.lines) ? pane.lines.map(String) : [];
+        const rows = Array.isArray(pane.lines) ? pane.lines.map(String) : [];
+        const written = rows.findLastIndex((line) => line.trim() !== '');
+        const screen = rows.slice(0, Math.max(written, Number.isInteger(pane.cursor?.y) ? pane.cursor.y : -1) + 1);
         return { updatedAt: latest.updatedAt, ...fresh(), cols: pane.cols ?? null, rows: pane.rows ?? null, cursor: pane.cursor ?? null, lines: screen.slice(-lines(args.lines)) };
       },
     },

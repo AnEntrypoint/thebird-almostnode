@@ -55,7 +55,7 @@ test('a custom subagent profile is offered through the Agent tool description', 
 });
 
 test('run_code host verbs read, write, copy and remove through the host', async () => {
-  const body = "await fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await fs_read({ path: '/workspace/w.txt' }); await fs_remove({ path: '/workspace/v.txt' }); const gone = await fs_exists({ path: '/workspace/v.txt' }); const bad = await fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read), gone.exists, bad, typeof gm]);";
+  const body = "await fs_write({ path: '/workspace/v.txt', base64: btoa('verb') }); await fs_copy({ from: '/workspace/v.txt', to: '/workspace/w.txt' }); const read = await fs_read({ path: '/workspace/w.txt' }); await fs_remove({ path: '/workspace/v.txt' }); const gone = await fs_exists({ path: '/workspace/v.txt' }); const bad = await fs_rename({ from: 1, to: 'x' }); return JSON.stringify([atob(read.base64), gone.exists, bad, typeof gm]);";
   const respond = (_, index) => (index === 0 ? { tools: [{ name: 'run_code', args: { body } }] } : { text: 'ok' });
   await withGm(respond, {}, async ({ gm, stub }) => {
     await gm.run('go');

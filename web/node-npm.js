@@ -251,6 +251,8 @@ const binPath = (cwd) => {
   return dirs;
 };
 
+const envOf = (context) => (context?.env instanceof Map ? Object.fromEntries(context.env) : context?.env ?? {});
+
 const scriptEnv = (cwd, manifest, name, base = {}) => {
   const path = [...binPath(cwd), ...(base.PATH ? base.PATH.split(':') : [])].filter((entry, index, all) => entry && all.indexOf(entry) === index).join(':');
   const env = {
@@ -287,7 +289,7 @@ const runScript = async ({ cwd, args, context, command = 'run-script' }) => {
     const known = Object.keys(scripts);
     return fail(`Missing script: "${name}"${known.length ? `\nnpm ERR!\nnpm ERR! Available scripts: ${known.join(', ')}` : ''}`);
   }
-  const env = { ...scriptEnv(dir, manifest, name, context?.env ?? {}), npm_command: command };
+  const env = { ...scriptEnv(dir, manifest, name, envOf(context)), npm_command: command };
   let stdout = '';
   let stderr = '';
   for (const phase of [`pre${name}`, name, `post${name}`]) {
@@ -552,6 +554,6 @@ export const runNpx = async ({ vfs, argv, cwd, context, signal, onChunk }) => {
     target = packageDirOf(cacheRoot, commandName, primary);
   }
   if (!target) return { stdout: '', stderr: `${notices.join('')}npx: ${specs.join(', ')} has no executable ${commandName}\n`, exitCode: 1 };
-  const result = await runNodeProgram({ vfs, file: target, args, cwd, env: { ...context.env, PATH: [...binPath(cwd), context.env?.PATH].filter(Boolean).join(':') }, signal, onChunk });
+  const result = await runNodeProgram({ vfs, file: target, argv: [target, ...args], cwd, env: { ...envOf(context), PATH: [...binPath(cwd), envOf(context).PATH].filter(Boolean).join(':') }, signal, onChunk });
   return { ...result, stderr: `${notices.join('')}${result.stderr}` };
 };

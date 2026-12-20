@@ -34,6 +34,7 @@ class Dirent {
   }
 }
 function createBuffer(data) {
+  if (globalThis.Buffer?.from && data instanceof Uint8Array) return globalThis.Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   const buffer = data;
   Object.defineProperty(buffer, "toString", {
     value: function(encoding) {
@@ -152,7 +153,7 @@ function createFsShim(vfs, getCwd) {
       });
     },
     lstat(pathLike) {
-      return this.stat(resolvePath(pathLike));
+      return promises.stat(resolvePath(pathLike));
     },
     readdir(pathLike, options) {
       return new Promise((resolve, reject) => {
@@ -471,7 +472,7 @@ function createFsShim(vfs, getCwd) {
       vfs.mkdirSync(resolvedPath, { recursive: true });
       return resolvedPath;
     },
-    rmSync(pathLike, options) {
+    rmSync: function rmSync(pathLike, options) {
       const path = resolvePath(pathLike);
       if (!vfs.existsSync(path)) {
         if (options?.force) return;
@@ -483,7 +484,7 @@ function createFsShim(vfs, getCwd) {
           const entries = vfs.readdirSync(path);
           for (const entry of entries) {
             const entryPath = path.endsWith("/") ? path + entry : path + "/" + entry;
-            this.rmSync(entryPath, options);
+            rmSync(entryPath, options);
           }
           vfs.rmdirSync(path);
         } else {
@@ -530,7 +531,9 @@ function createFsShim(vfs, getCwd) {
     },
     readFile(pathLike, optionsOrCallback, callback) {
       const path = resolvePath(pathLike);
-      vfs.readFile(path, optionsOrCallback, callback);
+      const done = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
+      const encoding = typeof optionsOrCallback === "string" ? optionsOrCallback : typeof optionsOrCallback === "object" && optionsOrCallback ? optionsOrCallback.encoding : void 0;
+      vfs.readFile(path, encoding ? { encoding } : {}, (error, data) => done?.(error, error ? void 0 : typeof data === "string" ? data : createBuffer(data)));
     },
     stat(pathLike, callback) {
       vfs.stat(resolvePath(pathLike), callback);

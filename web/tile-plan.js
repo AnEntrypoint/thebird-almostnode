@@ -225,7 +225,9 @@ export const reduceLayout = (state, input = {}, tiles) => {
   } else if (action === 'activate') {
     const id = need(input.id);
     const group = next.tabs.find((g) => g.members.includes(id));
-    if (!group) throw new Error(id + ' is not in a tab group');
+    if (!group) throw new Error(`activate brings one tab of a tab group to the front, and ${id} is in no tab group: it already shows in its own tile (show {id} brings back a hidden tile, tabs {ids} makes a group)`);
+    const terminal = group.members.find((member) => kindOf(member) === 'term');
+    if (terminal && id !== terminal) throw new Error(`${id} shares a tab group with the terminal, and the terminal is always the active tab of its group`);
     group.active = id;
   } else if (action === 'grid') {
     const ids = input.order?.map(need) ?? orderTiles(tiles.map((t) => t.id).filter((id) => !state.hidden.includes(id)), state.order);

@@ -40,3 +40,38 @@ test('a Freddie turn reaches the very tool objects gm is given: the Birdman brow
     await stub.close();
   }
 });
+
+test('a Freddie turn in the page searches the workspace with gm\'s glob_files and grep_files, with the same text gm shows', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createNodeHost } = await import('../sdk/gm/index.js');
+  const { freddiePageTools } = await import('../web/freddie-page.js');
+  const root = mkdtempSync(join(tmpdir(), 'freddie-search-'));
+  mkdirSync(join(root, 'src', 'deep'), { recursive: true });
+  writeFileSync(join(root, 'src', 'a.txt'), 'one needle here\n');
+  writeFileSync(join(root, 'src', 'deep', 'b.txt'), 'none\nsecond needle\n');
+  const host = createNodeHost({ root });
+  const tools = freddiePageTools(host);
+  assert.equal(freddiePageTools(host), tools);
+  assert.deepEqual(tools.map((tool) => tool.name).filter((name) => !name.startsWith('thebird_')), ['glob_files', 'grep_files']);
+  const script = [['grep_files', { pattern: 'needle' }], ['glob_files', { pattern: '**/*.txt' }]];
+  const stub = await startProviderServer((_request, index) => (index < script.length ? { usage, tools: [{ name: script[index][0], args: script[index][1] }] } : { usage, text: 'done' }));
+  const freddie = await start({ host, tools, gm: () => ({ apiKey: 'stub-key', model: 'stub', provider: 'stub', baseUrl: stub.url }) });
+  try {
+    const turn = await freddie.prompt('find the needles');
+    assert.deepEqual(turn.reason, { kind: 'completed' });
+    assert.ok(requestView(stub.requests[0]).tools.includes('grep_files'));
+    const results = turn.events.filter((event) => event.type === 'tool/result').map((event) => event.data.message.content[0].content.map((block) => block.text).join(''));
+    const byName = (name) => tools.find((tool) => tool.name === name);
+    assert.equal(results[0], await byName('grep_files').execute(script[0][1]));
+    assert.match(results[0], /src\/a\.txt:1: one needle here/);
+    assert.match(results[0], /src\/deep\/b\.txt:2: second needle/);
+    assert.equal(results[1], await byName('glob_files').execute(script[1][1]));
+    assert.match(results[1], /src\/deep\/b\.txt/);
+  } finally {
+    await freddie.dispose();
+    await stub.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

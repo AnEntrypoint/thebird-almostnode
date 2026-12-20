@@ -11,6 +11,24 @@ let installed = false;
 const timers = new Map();
 const intervals = new Map();
 
+const fail = (scope, error) => {
+  if (!scope.onError) throw error;
+  scope.onError(error);
+};
+
+const guarded = (scope, callback, args) => {
+  try {
+    callback(...args);
+  } catch (error) {
+    fail(scope, error);
+  }
+};
+
+export const guard = (callback) => {
+  const scope = current;
+  return scope ? (...args) => guarded(scope, callback, args) : callback;
+};
+
 const enter = (scope) => {
   const previous = current;
   current = scope;
@@ -31,7 +49,7 @@ const install = () => {
       timers.delete(id);
       scope.pending -= 1;
       enter(scope);
-      callback(...args);
+      guarded(scope, callback, args);
     }, delay);
     timers.set(id, scope);
     return id;
@@ -42,7 +60,7 @@ const install = () => {
     if (scope.dead) return 0;
     const id = native.setInterval(() => {
       enter(scope);
-      callback(...args);
+      guarded(scope, callback, args);
     }, delay);
     intervals.set(id, scope);
     return id;
@@ -74,13 +92,14 @@ const install = () => {
   }
 };
 
-export const createScope = () => {
+export const createScope = (onError) => {
   install();
-  const scope = { pending: 0, dead: false };
+  const scope = { pending: 0, dead: false, outer: null, onError };
   return {
     dispose: () => {
       scope.dead = true;
       scope.pending = 0;
+      if (current === scope) current = scope.outer?.dead === false ? scope.outer : null;
       for (const [id, owner] of timers) {
         if (owner !== scope) continue;
         timers.delete(id);
@@ -93,6 +112,7 @@ export const createScope = () => {
       }
     },
     run: (work) => {
+      scope.outer = current;
       enter(scope);
       return work();
     },

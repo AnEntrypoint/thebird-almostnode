@@ -1,5 +1,6 @@
 import { nativeFs } from './git-native.js';
-import { existsSync } from './shims/fs.js';
+import { existsSync, statSync } from './shims/fs.js';
+import { posix } from 'gm-lib';
 
 const PROGRAM = new URL('./git-program.js', import.meta.url).href;
 const ISOMORPHIC = new URL('./vendor/isomorphic-git.mjs', import.meta.url).href;
@@ -39,7 +40,7 @@ const namespaceFactory = (text) => {
   return `(function () {\n${text.slice(0, match.index)}\nreturn { ${exported.join(', ')} };\n})()`;
 };
 
-const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir) => [
+const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd = dir, config = {}) => [
   'const native = globalThis.__thebirdFs;',
   'delete globalThis.__thebirdFs;',
   `globalThis.Buffer = (function () {\n${moduleBody(buffer)}\nreturn Buffer;\n})();`,
@@ -48,7 +49,7 @@ const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir) => 
   `const isomorphic = ${namespaceFactory(isomorphic)}.default;`,
   `const acornModule = ${namespaceFactory(acorn)};`,
   `const gate = (function (parse, fsp) {\n${moduleBody(gate)}\nreturn { runCommitGate, NOT_COVERED };\n})(acornModule.parse, fsp);`,
-  `try {\n  console.log(await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}));\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}`,
+  `let result;\ntry {\n  result = await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)}, ${JSON.stringify(config)});\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}\nconsole.log(typeof result === 'object' ? result.output : result);\nreturn typeof result === 'object' ? result.exitCode : 0;`,
 ].join('\n');
 
 const failureText = (output) => output.split('\n')
@@ -66,22 +67,51 @@ export function repositoryDirFor(verb, cwd, exists) {
   }
 }
 
-export async function gitBuiltin(argv, cwd = DIR) {
+const PASSIVE_OPTIONS = new Set(['--no-pager', '-P', '--no-optional-locks', '--no-replace-objects']);
+
+export function globalOptions(given, start) {
+  let cwd = start;
+  const config = {};
+  let at = 0;
+  for (; at < given.length; at++) {
+    const arg = given[at];
+    if (PASSIVE_OPTIONS.has(arg)) continue;
+    if (arg !== '-C' && arg !== '-c') break;
+    const value = given[++at];
+    if (value === undefined) throw new Error(`option requires an argument -- '${arg.slice(1)}'`);
+    if (arg === '-C') {
+      cwd = posix.resolve(cwd, value);
+      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`cannot change to '${value}': No such file or directory`);
+      continue;
+    }
+    const split = value.indexOf('=');
+    const key = (split < 0 ? value : value.slice(0, split)).toLowerCase();
+    if (!/^[a-z][\w-]*(\.[^=]+)?\.[a-z][\w-]*$/.test(key)) throw new Error(`key does not contain a section: ${value}`);
+    config[key] = split < 0 ? 'true' : value.slice(split + 1);
+  }
+  return { argv: given.slice(at), cwd, config };
+}
+
+export async function gitBuiltin(given, start = DIR) {
+  const { argv, cwd, config } = globalOptions(given, start);
   const [sub] = argv;
   if (REMOTE_VERBS.has(sub)) throw new Error(`git ${sub}: remote access is refused in the in-page shell before any request is made`);
   const dir = repositoryDirFor(sub, cwd, existsSync);
   const { program, isomorphic, acorn, gate, buffer } = await loadSources();
-  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
+  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd, config).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
   let out = '';
   const capture = console.log;
   console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };
+  let exitCode;
   try {
-    await runner(nativeFs, null);
+    exitCode = await runner(nativeFs, null);
   } catch (err) {
     const text = failureText(String(err?.message ?? err));
+    if (text.startsWith('fatal: ')) return { stdout: out, stderr: `${text}\n`, exitCode: 128 };
     throw new Error(text.startsWith('git') ? text : `git: ${text}`);
   } finally {
     console.log = capture;
   }
-  return out.trimEnd();
+  const text = out.replace(/\n+$/, '');
+  return exitCode === 0 ? text : { stdout: text ? `${text}\n` : '', stderr: '', exitCode };
 }

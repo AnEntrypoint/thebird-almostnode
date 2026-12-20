@@ -41,3 +41,17 @@ test('opendir on a missing directory fails with an ENOENT code so callers can tr
   bindRuntimeHost({ fsOp: async ({ path }) => { throw new Error(`ENOENT: no such file or directory: ${path}`); } });
   await assert.rejects(thebirdRuntime.fsPromises.opendir('/workspace/specs'), { code: 'ENOENT' });
 });
+
+test('the page util compares like isDeepStrictEqual, which agent-instructions and compaction-basic import, and names the provider for what it lacks', () => {
+  const { isDeepStrictEqual, inspect, promisify, parseEnv } = thebirdRuntime.util;
+  assert.equal(isDeepStrictEqual({ a: [1, { b: 'x' }], n: NaN }, { a: [1, { b: 'x' }], n: NaN }), true);
+  assert.equal(isDeepStrictEqual({ a: 1 }, { a: 1, b: undefined }), false);
+  assert.equal(isDeepStrictEqual([1, 2], { 0: 1, 1: 2, length: 2 }), false);
+  assert.equal(isDeepStrictEqual({ a: 1 }, { a: '1' }), false);
+  assert.equal(isDeepStrictEqual(new Map([['k', [1]]]), new Map([['k', [1]]])), true);
+  assert.equal(isDeepStrictEqual(new Set([1, 2]), new Set([2, 1])), true);
+  assert.equal(isDeepStrictEqual(new Date(5), new Date(6)), false);
+  assert.equal(typeof inspect, 'function');
+  assert.equal(typeof promisify, 'function');
+  assert.throws(() => parseEnv(''), /util\.parseEnv is not available in the page host/);
+});

@@ -131,5 +131,7 @@ export async function startWebHost({ host = DEFAULT_HOST, port = DEFAULT_PORT, r
   return { host, port: bound, root: siteRoot, isolated, url: 'http://' + host + ':' + bound + '/', close: async () => { await new Promise((ok) => { server.closeAllConnections(); server.close(ok); }); } };
 }
 
-process.on('uncaughtException', (error) => console.error('thebird web host uncaught', error));
-process.on('unhandledRejection', (error) => console.error('thebird web host rejection', error));
+export const keepServing = (name) => {
+  process.on('uncaughtException', (error) => console.error(`${name} uncaught`, error));
+  process.on('unhandledRejection', (error) => console.error(`${name} rejection`, error));
+};

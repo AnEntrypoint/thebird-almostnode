@@ -22,6 +22,14 @@ export class StoreConflictError extends Error {
   }
 }
 
+export class StoreClosedError extends Error {
+  name = 'StoreClosedError';
+
+  constructor(path) {
+    super(`${path} was not written: Freddie moved to another tab, which now keeps this sandbox's sessions`);
+  }
+}
+
 const decoder = new TextDecoder();
 
 const parts = (path) => path.split('/').filter(Boolean);
@@ -52,7 +60,9 @@ export const createStore = (root) => {
     return file && { file, revision: revisionOf(file) };
   };
   const queues = new Map();
+  let closed = false;
   const exclusive = (path, work) => {
+    if (closed) return Promise.reject(new StoreClosedError(path));
     const guarded = () => (globalThis.navigator?.locks ? globalThis.navigator.locks.request(`freddie-store:${path}`, work) : work());
     const run = (queues.get(path) ?? Promise.resolve()).then(guarded);
     const tail = run.catch(() => {});
@@ -72,6 +82,10 @@ export const createStore = (root) => {
     return revisionOf(await handle.getFile());
   });
   const store = {
+    async close() {
+      closed = true;
+      await Promise.all(queues.values());
+    },
     async read(path, limit) {
       const found = await snapshot(path);
       return found && { bytes: new Uint8Array(await (limit === undefined ? found.file : found.file.slice(0, limit)).arrayBuffer()), revision: found.revision };
@@ -115,28 +129,71 @@ export const createStore = (root) => {
   return store;
 };
 
-const LOCK_WAIT_MS = 4000;
+export const LOCK_WAIT_MS = 4000;
+export const TAKEOVER_WAIT_MS = 15000;
+export const USE_HERE = 'Use Freddie here';
 
-const busyMessage = (sandbox) => {
-  const other = sandbox === DEFAULT_SANDBOX ? 'second' : `${sandbox}-2`;
-  return `Freddie is already open in another tab on the sandbox "${sandbox}", and two tabs would overwrite each other's sessions. Close that tab and this one connects on its next retry, or give this tab its own sandbox by adding ?sandbox=${other} to the address.`;
+const MESSAGES = {
+  busy: (sandbox) => {
+    const other = sandbox === DEFAULT_SANDBOX ? 'second' : `${sandbox}-2`;
+    return `Freddie is already open in another tab on the sandbox "${sandbox}", and two tabs would overwrite each other's sessions. Choose "${USE_HERE}" on this tab's Thebird terminal to move it here (the other tab finishes its writes and lets go first). Close that tab and this one connects on its next retry, or give this tab its own sandbox by adding ?sandbox=${other} to the address.`;
+  },
+  moved: (sandbox) => `Freddie moved to another tab on the sandbox "${sandbox}", which keeps its sessions now. Choose "${USE_HERE}" on this tab's Thebird terminal to take it back (the other tab finishes its writes and lets go first).`,
+  stuck: (sandbox) => `The tab that has Freddie open on the sandbox "${sandbox}" did not let go within ${TAKEOVER_WAIT_MS / 1000} s, so Freddie stays there. Close that tab and this one connects on its next retry.`,
 };
 
-export const claimFreddieStore = (mount, locks = globalThis.navigator?.locks, sandbox = sandboxId()) => {
-  if (!locks) return Promise.resolve();
+export class FreddieBusyError extends Error {
+  name = 'FreddieBusyError';
+
+  constructor(sandbox, reason = 'busy') {
+    super(MESSAGES[reason](sandbox));
+    this.sandbox = sandbox;
+    this.reason = reason;
+    this.stuck = reason === 'stuck';
+  }
+}
+
+const lockName = (mount) => `freddie-ui:${mount}`;
+
+const ASKS = ['takeover', 'yield'];
+
+export const askFreddieStore = (mount, kind, Channel = globalThis.BroadcastChannel) => {
+  if (!Channel) return;
+  const ask = new Channel(lockName(mount));
+  ask.postMessage({ kind });
+  ask.close();
+};
+
+export const claimFreddieStore = (mount, { locks = globalThis.navigator?.locks, sandbox = sandboxId(), takeover = false, moved = false, use = false, Channel = globalThis.BroadcastChannel } = {}) => {
+  const lease = { answer: () => {}, release: () => {} };
+  if (!locks) return Promise.resolve(lease);
+  const name = lockName(mount);
   return new Promise((resolve, reject) => {
-    locks.request(`freddie-ui:${mount}`, { signal: AbortSignal.timeout(LOCK_WAIT_MS) }, () => {
-      resolve();
-      return new Promise(() => {});
-    }).catch(() => reject(new Error(busyMessage(sandbox))));
+    locks.request(name, { signal: AbortSignal.timeout(takeover ? TAKEOVER_WAIT_MS : LOCK_WAIT_MS) }, () => new Promise((release) => {
+      const asked = [];
+      let answers;
+      const channel = Channel && new Channel(name);
+      channel?.unref?.();
+      if (channel) channel.onmessage = ({ data }) => ASKS.includes(data?.kind) && (answers ? answers[data.kind]?.() : asked.push(data.kind));
+      lease.answer = (given) => {
+        answers = given;
+        for (const kind of asked.splice(0)) answers[kind]?.();
+      };
+      lease.release = () => {
+        channel?.close();
+        release();
+      };
+      resolve(lease);
+    })).catch(() => reject(new FreddieBusyError(sandbox, takeover ? 'stuck' : moved ? 'moved' : 'busy')));
+    if (takeover || use) askFreddieStore(mount, takeover ? 'takeover' : 'yield', Channel);
   });
 };
 
-export const openFreddieStore = async (mount = freddieMount()) => {
-  await claimFreddieStore(mount);
+export const openFreddieStore = async (mount = freddieMount(), claim = {}) => {
+  const lease = await claimFreddieStore(mount, claim);
   const directory = await (async () => (await globalThis.navigator.storage.getDirectory()).getDirectoryHandle(mount, { create: true }))().catch((error) => {
     console.warn(`Freddie: the browser refused its file storage (${error?.message ?? error}); sessions and settings will not be kept after this page closes`);
     return memoryDirectory();
   });
-  return createStore(directory);
+  return Object.assign(createStore(directory), { lease });
 };

@@ -1,5 +1,7 @@
 import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
+import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
+import { guard } from './node-activity.js';
 import { posix } from 'gm-lib';
 
 const NO = () => false;
@@ -18,40 +20,50 @@ const statOf = (info) => (info === undefined ? undefined : {
 });
 
 const callback = (work, done) => {
+  const reply = guard(done);
   let result;
   try {
     result = work();
   } catch (error) {
-    queueMicrotask(() => done(error));
+    queueMicrotask(() => reply(error));
     return;
   }
-  queueMicrotask(() => done(null, result));
+  queueMicrotask(() => reply(null, result));
 };
 
 const toMs = (value) => (value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : Number(value) * 1000);
 
 const bytesOf = (data) => (typeof data === 'string' ? data : data instanceof Uint8Array ? data : new Uint8Array(data));
 
+const DEV_NULL = '/dev/null';
+const NO_TIME = new Date(0);
+const devNullStat = () => statOf({
+  dev: 0, ino: 0, mode: 0o20666, nlink: 1, uid: 0, gid: 0, size: 0, rdev: 259,
+  atime: NO_TIME, mtime: NO_TIME, ctime: NO_TIME, atimeMs: 0, mtimeMs: 0, ctimeMs: 0,
+  isFile: NO, isDirectory: NO, isSymbolicLink: NO, isCharacterDevice: () => true,
+});
+
 export class WorkspaceFS extends VirtualFS {
   existsSync(path) {
-    return fs.existsSync(path);
+    return path === DEV_NULL || fs.existsSync(path);
   }
 
   statSync(path) {
-    return statOf(fs.statSync(path));
+    return path === DEV_NULL ? devNullStat() : statOf(fs.statSync(path));
   }
 
   lstatSync(path) {
-    return statOf(fs.lstatSync(path));
+    return path === DEV_NULL ? devNullStat() : statOf(fs.lstatSync(path));
   }
 
   readFileSync(path, encoding) {
+    if (path === DEV_NULL) return encoding ? '' : new Uint8Array(0);
     const value = fs.readFileSync(path, encoding === 'utf-8' ? 'utf8' : encoding);
     return typeof value === 'string' ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   }
 
   writeFileSync(path, data) {
-    fs.writeFileSync(path, bytesOf(data));
+    if (path !== DEV_NULL) fs.writeFileSync(path, bytesOf(data));
   }
 
   mkdirSync(path, options) {
@@ -108,12 +120,12 @@ export class WorkspaceFS extends VirtualFS {
   }
 
   appendFileSync(path, data) {
-    fs.appendFileSync(path, bytesOf(data));
+    if (path !== DEV_NULL) fs.appendFileSync(path, bytesOf(data));
   }
 
   readFile(path, options, done) {
     const next = typeof options === 'function' ? options : done;
-    const encoding = typeof options === 'object' && options ? options.encoding : undefined;
+    const encoding = typeof options === 'string' ? options : typeof options === 'object' && options ? options.encoding : undefined;
     callback(() => this.readFileSync(path, encoding), next);
   }
 
@@ -229,8 +241,8 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
     }));
   }
 
-  async appendFile(path, content) {
-    if (path !== NULL) fs.appendFileSync(path, bytesOf(content));
+  async appendFile(path, content, options) {
+    if (path !== NULL) fs.appendFileSync(path, bytesOf(encodedContent(content, options)));
   }
 
   async chmod(path, mode) {
@@ -259,6 +271,8 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 }
 
+const FD_BASED = new Set(['exists', 'open', 'close', 'read', 'write', 'fstat', 'ftruncate', 'fsync', 'fdatasync']);
+
 export const extendFsShim = (shim, vfs, cwd) => {
   const where = (path) => posix.resolve(cwd(), String(path));
   const sync = {
@@ -281,7 +295,12 @@ export const extendFsShim = (shim, vfs, cwd) => {
         callback(() => shim[name](...args), done);
       };
     }
-    if (shim.promises && typeof shim.promises[base] !== 'function') shim.promises[base] = async (...args) => shim[name](...args);
   }
+  for (const name of Object.keys(shim)) {
+    const base = name.slice(0, -4);
+    if (!name.endsWith('Sync') || FD_BASED.has(base) || typeof shim[name] !== 'function' || !shim.promises || typeof shim.promises[base] === 'function') continue;
+    shim.promises[base] = async (...args) => shim[name](...args);
+  }
+  if (shim.promises && !shim.promises.constants) shim.promises.constants = shim.constants;
   return shim;
 };
