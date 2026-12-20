@@ -109,6 +109,37 @@ const ignoredPath = (path) => /^\.(thebird|freddie)(\/|$)|^\.gm\/(sessions|gate)
 const io = (dir) => ({ fs: { promises: fsp }, dir });
 const statusRows = (dir) => isomorphic.statusMatrix({ ...io(dir), filter: (path) => !ignoredPath(path) });
 
+function collapseUntracked(rows, mode) {
+    if (mode === 'no') return rows.filter(([, head, workdir, stage]) => !(head === 0 && stage === 0 && workdir === 2));
+    if (mode === 'all') return rows;
+    const trackedDirs = new Set();
+    for (const [path, head, , stage] of rows) {
+        if (head === 0 && stage === 0) continue;
+        for (let at = path.indexOf('/'); at > 0; at = path.indexOf('/', at + 1)) trackedDirs.add(path.slice(0, at));
+    }
+    const seen = new Set();
+    const out = [];
+    for (const row of rows) {
+        const [path, head, workdir, stage] = row;
+        if (!(head === 0 && stage === 0 && workdir === 2)) {
+            out.push(row);
+            continue;
+        }
+        let shown = path;
+        for (let at = path.indexOf('/'); at > 0; at = path.indexOf('/', at + 1)) {
+            if (!trackedDirs.has(path.slice(0, at))) {
+                shown = `${path.slice(0, at)}/`;
+                break;
+            }
+        }
+        if (!seen.has(shown)) out.push([shown, head, workdir, stage]);
+        seen.add(shown);
+    }
+    return out;
+}
+
+const untrackedLast = (lines) => [...lines.filter((line) => !line.startsWith('??')), ...lines.filter((line) => line.startsWith('??'))];
+
 function shortStatus([path, head, workdir, stage]) {
     if (head === 0 && stage === 0 && workdir === 2) return `?? ${path}`;
     const x = head === stage ? ' ' : stage === 0 ? 'D' : head === 0 ? 'A' : 'M';
@@ -118,6 +149,7 @@ function shortStatus([path, head, workdir, stage]) {
 }
 
 const STATUS_FLAGS = { '-s': 'short', '--short': 'short', '--porcelain': 'short', '--porcelain=v1': 'short', '-b': 'branch', '--branch': 'branch', '-sb': 'both', '-bs': 'both' };
+const UNTRACKED_FLAGS = { '-u': 'all', '-uall': 'all', '-unormal': 'normal', '-uno': 'no', '--untracked-files': 'all', '--untracked-files=all': 'all', '--untracked-files=normal': 'normal', '--untracked-files=no': 'no' };
 
 const STAGED_WORDS = { A: 'new file', M: 'modified', D: 'deleted' };
 const UNSTAGED_WORDS = { M: 'modified', D: 'deleted' };
@@ -152,19 +184,24 @@ function longStatus(branch, born, rows) {
 async function gitStatus(dir, args) {
     let short = false;
     let withBranch = false;
+    let untracked = 'normal';
     for (const arg of args) {
+        if (UNTRACKED_FLAGS[arg]) {
+            untracked = UNTRACKED_FLAGS[arg];
+            continue;
+        }
         const kind = STATUS_FLAGS[arg];
-        if (!kind) throw new Error(`git status ${arg} is not supported in the in-page shell; use git status, -s, --short, --porcelain and -b`);
+        if (!kind) throw new Error(`git status ${arg} is not supported in the in-page shell; use git status, -s, --short, --porcelain, -b and -u[no|normal|all]`);
         if (kind !== 'branch') short = true;
         if (kind !== 'short') withBranch = true;
     }
     const branch = await isomorphic.currentBranch(io(dir));
-    const rows = await statusRows(dir);
+    const rows = collapseUntracked(await statusRows(dir), untracked);
     if (!short) {
         const born = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).then(() => true, () => false);
         return longStatus(branch, born, rows);
     }
-    const lines = rows.map(shortStatus).filter(Boolean);
+    const lines = untrackedLast(rows.map(shortStatus).filter(Boolean));
     return [...(withBranch ? [`## ${branch ?? 'HEAD (no branch)'}`] : []), ...lines].join('\n');
 }
 

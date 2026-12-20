@@ -343,6 +343,17 @@ test('in-page git status, log and config read like git: a long status by default
   }
 });
 
+test('in-page git status lists untracked paths after the tracked changes and shows an untracked directory as dir/, as git does, unless -uall or -uno', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitstatusu && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitstatusu/src && cd /workspace/gitstatusu && git init -q && echo a > a.txt && echo z > src/z.txt && git add -A');
+  await run('mkdir -p fresh/deep src/new && echo 1 > fresh/deep/1.txt && echo 2 > fresh/2.txt && echo n > src/new/n.txt && echo m > src/m.txt && echo b > b.txt');
+  assert.equal(await run('git status --short'), 'A  a.txt\nA  src/z.txt\n?? b.txt\n?? fresh/\n?? src/m.txt\n?? src/new/\n');
+  assert.equal(await run('git status -s -uall'), 'A  a.txt\nA  src/z.txt\n?? b.txt\n?? fresh/2.txt\n?? fresh/deep/1.txt\n?? src/m.txt\n?? src/new/n.txt\n');
+  assert.equal(await run('git status -s --untracked-files=no'), 'A  a.txt\nA  src/z.txt\n');
+  assert.match(await run('git status'), /Untracked files:\n  \(use "git add <file>\.\.\." to include in what will be committed\)\n\tb\.txt\n\tfresh\/\n\tsrc\/m\.txt\n\tsrc\/new\/\n/);
+});
+
 test('in-page git stages with -A, -u, a directory and a file, unstages with reset and restore --staged, and rejects a pathspec that matches nothing', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;
