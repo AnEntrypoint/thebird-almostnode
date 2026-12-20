@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+const workers = [];
+
+class FakeWorker {
+  constructor(url) {
+    this.url = url;
+    this.terminated = false;
+    this.mode = FakeWorker.next.shift() ?? 'healthy';
+    workers.push(this);
+    queueMicrotask(() => this.send({ m: 'ready', a: [] }));
+  }
+
+  addEventListener() {}
+
+  removeEventListener() {}
+
+  send(data) {
+    if (!this.terminated) this.onmessage?.({ data, ports: [] });
+  }
+
+  postMessage({ i, m }) {
+    if (this.terminated || this.mode === 'wedged') return;
+    if (m === 'hasServer') return queueMicrotask(() => this.send({ i, ok: true, r: false }));
+    if (m === 'run') return queueMicrotask(() => this.send({ i, ok: true, r: { ok: true, exitCode: 0, signal: null, output: '' } }));
+    if (m === 'tool' && this.mode === 'healthy') return queueMicrotask(() => this.send({ i, ok: true, r: { ok: true, exitCode: 0, signal: null, output: 'done\n' } }));
+    if (m === 'tool' && this.mode === 'slow') setTimeout(() => this.send({ i, ok: true, r: { ok: false, exitCode: 124, signal: null, output: 'stopped late\n' } }), 2600);
+  }
+
+  terminate() {
+    this.terminated = true;
+  }
+}
+FakeWorker.next = [];
+
+globalThis.Worker = FakeWorker;
+globalThis.window = { addEventListener() {}, removeEventListener() {}, postMessage() {} };
+globalThis.location = { href: 'http://page/', search: '', origin: 'http://page' };
+
+const { shellClient } = await import('../web/shell-client.js');
+
+test('a tool command whose worker no longer answers is settled and the worker replaced once a cancel goes unheeded', { timeout: 10000 }, async () => {
+  const client = shellClient({ url: 'http://page/web/shell-worker.js' });
+  const first = workers.at(-1);
+  await client.ready;
+  first.mode = 'wedged';
+  const running = client.tool('node -e "while (true) {}"');
+  client.cancelTool();
+  const result = await running;
+  assert.equal(result.exitCode, 130);
+  assert.match(result.output, /the shell was restarted/);
+  assert.equal(first.terminated, true);
+  const second = workers.at(-1);
+  assert.notEqual(second, first);
+  assert.deepEqual(await client.tool('echo after'), { ok: true, exitCode: 0, signal: null, output: 'done\n' });
+  client.close();
+});
+
+test('a tool command that is still answering keeps its worker and returns its own late result', { timeout: 10000 }, async () => {
+  FakeWorker.next = ['slow'];
+  const client = shellClient({ url: 'http://page/web/shell-worker.js' });
+  const worker = workers.at(-1);
+  await client.ready;
+  const running = client.tool('sleep 30');
+  client.cancelTool();
+  assert.deepEqual(await running, { ok: false, exitCode: 124, signal: null, output: 'stopped late\n' });
+  assert.equal(worker.terminated, false);
+  assert.equal(workers.at(-1), worker);
+  client.close();
+});
