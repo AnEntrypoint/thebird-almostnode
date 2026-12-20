@@ -758,15 +758,17 @@ async function gitMerge(dir, args) {
     let message;
     let fastForward = true;
     let fastForwardOnly = false;
+    let quiet = false;
     const names = [];
     for (let at = 0; at < args.length; at++) {
         const arg = args[at];
         if (arg === '-m') message = args[++at];
+        else if (QUIET.has(arg)) quiet = true;
         else if (arg.startsWith('--message=')) message = arg.slice('--message='.length);
         else if (arg === '--no-ff') fastForward = false;
         else if (arg === '--ff-only') fastForwardOnly = true;
         else if (arg === '--ff' || arg === '--no-edit') continue;
-        else if (arg.startsWith('-')) throw new Error(`git merge ${arg} is not supported in the in-page shell; use git merge [--ff|--no-ff|--ff-only] [-m <message>] <branch>`);
+        else if (arg.startsWith('-')) throw new Error(`git merge ${arg} is not supported in the in-page shell; use git merge [--ff|--no-ff|--ff-only] [-q] [-m <message>] <branch>`);
         else names.push(arg);
     }
     if (names.length !== 1 || message === undefined && args.includes('-m')) throw new Error('git merge takes one branch or commit to merge');
@@ -785,8 +787,9 @@ async function gitMerge(dir, args) {
         if (err.code === 'MergeNotSupportedError') throw new Error(`merging '${names[0]}' into '${current}' needs a merge the in-page shell cannot make (${err.message}); nothing was changed`);
         throw err;
     }
-    if (result.alreadyMerged || result.oid === before) return 'Already up to date.';
+    if (result.alreadyMerged || result.oid === before) return quiet ? '' : 'Already up to date.';
     await isomorphic.checkout({ ...io(dir), ref: current });
+    if (quiet) return '';
     const changes = await treeChanges(dir, before, result.oid);
     const stat = changes.length > 0 ? `\n${statOf(changes)}` : '';
     return result.fastForward ? `Updating ${before.slice(0, 7)}..${result.oid.slice(0, 7)}\nFast-forward${stat}` : `Merge made by the 'ort' strategy.${stat}`;
@@ -823,16 +826,21 @@ async function gitRevParse(dir, args, cwd) {
     return out.join('\n');
 }
 
-async function gitCheckout(dir, args, verb = 'checkout', createFlag = '-b') {
+const QUIET = new Set(['-q', '--quiet']);
+
+async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b') {
+    const args = given.filter((arg) => !QUIET.has(arg));
+    const quiet = args.length < given.length;
     const create = args[0] === createFlag;
     const name = create ? args[1] : args[0];
-    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>; paths and other flags are not supported in the in-page shell`);
+    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>, and -q; paths and other flags are not supported in the in-page shell`);
     const branches = await isomorphic.listBranches(io(dir));
     if (!create && !branches.includes(name)) throw new Error(verb === 'switch' ? `invalid reference: ${name}` : `pathspec '${name}' did not match any file(s) known to git`);
     if (create && branches.includes(name)) throw new Error(`a branch named '${name}' already exists`);
-    if (!create && (await isomorphic.currentBranch(io(dir))) === name) return `Already on '${name}'`;
+    if (!create && (await isomorphic.currentBranch(io(dir))) === name) return quiet ? '' : `Already on '${name}'`;
     if (create) await isomorphic.branch({ ...io(dir), ref: name });
     await isomorphic.checkout({ ...io(dir), ref: name });
+    if (quiet) return '';
     return create ? `Switched to a new branch '${name}'` : `Switched to branch '${name}'`;
 }
 
