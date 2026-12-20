@@ -231,6 +231,14 @@ test('node -e gives its arguments to process.argv after the node path, as node d
   assert.equal((await shell.run('node /workspace/argv.js a b')).output, '["/workspace/argv.js","a","b"]\n');
 });
 
+test('an uncaught error in a script prints stack frames with the script path and the line of the throw', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'function f() {\\n  throw new Error(\"boom\");\\n}\\nf();\\n' > /workspace/throws.js");
+  const result = await shell.run('node /workspace/throws.js');
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /^Error: boom\n    at f \(\/workspace\/throws\.js:2:9\)\n    at .*\(\/workspace\/throws\.js:4:1\)/);
+});
+
 test('in-page git stages with -A, -u, a directory and a file, unstages with reset and restore --staged, and rejects a pathspec that matches nothing', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;

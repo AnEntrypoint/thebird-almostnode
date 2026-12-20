@@ -562,24 +562,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
     const consoleWrapper = createConsoleWrapper(options.onConsole);
     try {
       const importMetaUrl = "file://" + resolvedPath;
-      const wrappedCode = `(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {
-var exports = $exports;
-var require = $require;
-var module = $module;
-var __filename = $filename;
-var __dirname = $dirname;
-var process = $process;
-var console = $console;
-var import_meta = $importMeta;
-var __dynamicImport = $dynamicImport;
-// Set up global.process and globalThis.process for code that accesses them directly
-var global = globalThis;
-globalThis.process = $process;
-global.process = $process;
-return (function() {
-${code}
-}).call($exports);
-})`;
+      const wrappedCode = wrapModuleCode(code, resolvedPath);
       let fn;
       try {
         fn = eval(wrappedCode);
@@ -951,25 +934,7 @@ class Runtime {
     }
     try {
       const importMetaUrl = "file://" + filename;
-      const wrappedCode = `(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {
-var exports = $exports;
-var require = $require;
-var module = $module;
-var __filename = $filename;
-var __dirname = $dirname;
-var process = $process;
-var console = $console;
-var import_meta = $importMeta;
-var __dynamicImport = $dynamicImport;
-// Set up global.process and globalThis.process for code that accesses them directly
-var global = globalThis;
-globalThis.process = $process;
-global.process = $process;
-
-return (function() {
-${code}
-}).call($exports);
-})`;
+      const wrappedCode = wrapModuleCode(code, filename);
       const dynamicImport = createDynamicImport(require);
       const fn = eval(wrappedCode);
       fn(
@@ -1073,6 +1038,12 @@ while (true) {
       }
     };
   }
+}
+function wrapModuleCode(code, filename) {
+  return `(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {var exports = $exports; var require = $require; var module = $module; var __filename = $filename; var __dirname = $dirname; var process = $process; var console = $console; var import_meta = $importMeta; var __dynamicImport = $dynamicImport; var global = globalThis; globalThis.process = $process; global.process = $process; return (function() {${code}
+}).call($exports);
+})
+//# sourceURL=${filename}`;
 }
 function execute(code2, vfs2, options2) {
   const runtime = new Runtime(vfs2, options2);
