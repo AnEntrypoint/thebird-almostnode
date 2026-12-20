@@ -114,7 +114,7 @@ function finish({ output, error }) {
 
 const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | file]\n-c cmd : run the program text cmd\nfile   : run the program in a file under /workspace\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -m, -i, arguments after the file\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise';
 
-export async function pythonBuiltin(argv, signal, stdin = '') {
+export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE) {
   const [first, ...rest] = argv;
   let source;
   let filename;
@@ -132,12 +132,12 @@ export async function pythonBuiltin(argv, signal, stdin = '') {
     filename = '<stdin>';
     stdin = '';
   } else if (first) {
-    filename = posix.resolve(WORKSPACE, first);
+    filename = posix.resolve(cwd, first);
     source = fs.readFileSync(filename, 'utf8');
   } else {
     throw new UsageError(PYTHON_USAGE);
   }
-  return finish(await runPython({ source, filename, stdin }, signal));
+  return finish(await runPython({ source, filename, stdin, cwd }, signal));
 }
 
 export async function pipBuiltin(argv, signal) {

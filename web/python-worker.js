@@ -203,11 +203,14 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, keep, source, filename, stdin = '' }) {
+  async run({ put, drops, keep, source, filename, stdin = '', cwd = WORKSPACE }) {
     const py = await pythonRuntime();
     py.FS.mkdirTree(WORKSPACE);
     py.FS.chdir(WORKSPACE);
     reconcile(py, put, drops, keep);
+    const home = cwd === WORKSPACE || cwd.startsWith(`${WORKSPACE}/`) ? cwd : WORKSPACE;
+    py.FS.mkdirTree(home);
+    py.FS.chdir(home);
     drainJournal(py);
     feedStdin(py, stdin);
     const result = await capture(async () => {
