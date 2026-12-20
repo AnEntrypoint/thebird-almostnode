@@ -19,7 +19,7 @@ const splitArgs = (args, options, callback) => {
 const failure = (line, { stdout, stderr, exitCode }) => Object.assign(new Error(`Command failed: ${line}\n${stderr}`), { code: exitCode, killed: false, signal: null, cmd: line, stdout, stderr });
 
 const blocking = (name, instead) => () => {
-  throw new Error(`child_process.${name} is not available in the in-page node: a page program cannot wait for a command synchronously, so use ${instead}${instead === 'spawn' ? '' : ` or util.promisify(${instead})`}, which run the command in the calling shell`);
+  throw new Error(`child_process.${name} is not available in the in-page node: a page program cannot wait for a command synchronously, so use ${instead === 'spawn' ? 'spawn, which runs' : `${instead} or util.promisify(${instead}), which run`} the command in the calling shell`);
 };
 
 export const createChildProcess = ({ run, cwd, env }) => {
