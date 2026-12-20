@@ -8,7 +8,7 @@ globalThis.fetch = async (url) => (String(url).startsWith('file:') ? { ok: true,
 
 const { createShell } = await import('../web/bash-shell.js');
 const { JUST_BASH_VERSION } = await import('../web/shell-wrap.js');
-const { existsSync, mkdirSync } = await import('../web/shims/fs.js');
+const { existsSync, mkdirSync, statSync } = await import('../web/shims/fs.js');
 
 mkdirSync('/workspace', { recursive: true });
 
@@ -250,6 +250,15 @@ test('an uncaught error names the throw\'s own line and column on the first line
   assert.equal(result.exitCode, 1);
   assert.match(result.output, /^Error: first line\n    at boom \(\/workspace\/first-line\.js:1:25\)\n    at Object\.eval \(\/workspace\/first-line\.js:2:1\)\n/);
   assert.equal(result.output.match(/first-line\.js/g).length, 2);
+});
+
+test('running a script with node leaves the script file as it was: its modification time does not move', async () => {
+  const shell = await createShell();
+  await shell.run("printf 'console.log(\"ran\")\\n' > /workspace/untouched.js");
+  const before = statSync('/workspace/untouched.js').mtimeMs;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((await shell.run('node /workspace/untouched.js')).output, 'ran\n');
+  assert.equal(statSync('/workspace/untouched.js').mtimeMs, before);
 });
 
 test('uname -m and -a name the same architecture as node\'s process.arch', async () => {

@@ -905,8 +905,12 @@ class Runtime {
   }
 
   execute(code, filename = "/index.js") {
-    const dirname = pathShim.dirname(filename);
     this.vfs.writeFileSync(filename, code);
+    return this.evaluate(code, filename);
+  }
+
+  evaluate(code, filename) {
+    const dirname = pathShim.dirname(filename);
     const require = createRequire(
       this.vfs,
       this.fsShim,
@@ -963,8 +967,7 @@ class Runtime {
   }
 
   runFile(filename2) {
-    const code2 = this.vfs.readFileSync(filename2, "utf8");
-    return this.execute(code2, filename2);
+    return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2);
   }
 
   runFileSync = this.runFile;
