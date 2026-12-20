@@ -260,7 +260,10 @@ async function gitConfig(dir, args) {
 
 async function authorOf(dir) {
     const [name, email] = await Promise.all(['user.name', 'user.email'].map((path) => isomorphic.getConfig({ ...io(dir), path })));
-    return name && email ? { name, email } : GIT_AUTHOR;
+    if (name && email) return { name, email };
+    if (!name && !email) return GIT_AUTHOR;
+    const missing = name ? 'user.email' : 'user.name';
+    throw new Error(`Author identity unknown: ${missing} is not set. Run git config ${missing} <value> in this repository; with neither user.name nor user.email set, the in-page default author is used`);
 }
 
 function changedLines(before, after) {
@@ -351,8 +354,8 @@ async function gitAdd(dir, args) {
     if (!everything || specs.length > 0) checkMatched(specs, rows);
     const trackedOnly = [...flags].some((flag) => FLAGS_TRACKED.has(flag)) && !flags.has('-A') && !flags.has('--all');
     const wanted = specs.length === 0 ? () => true : matcherOf(specs);
-    const count = await stageRows(dir, rows, wanted, trackedOnly);
-    return `staged ${count} path${count === 1 ? '' : 's'}`;
+    await stageRows(dir, rows, wanted, trackedOnly);
+    return '';
 }
 
 async function untrack(dir, args) {
@@ -361,28 +364,28 @@ async function untrack(dir, args) {
     const rows = await statusRows(dir);
     checkMatched(specs, rows);
     const wanted = matcherOf(specs);
-    let count = 0;
+    const removed = [];
     for (const [path, , , stage] of rows) {
         if (!wanted(path) || stage === 0) continue;
         await isomorphic.remove({ ...io(dir), filepath: path });
-        count++;
+        removed.push(`rm '${path}'`);
     }
-    return `removed ${count} path${count === 1 ? '' : 's'} from the index`;
+    return removed.join('\n');
 }
 
-async function unstage(dir, args, label) {
+async function unstage(dir, args, report) {
     const { specs } = specOf(args.filter((arg) => arg !== '--staged' && arg !== '--cached'));
     const rows = await statusRows(dir);
     if (specs.length) checkMatched(specs, rows);
     const wanted = specs.length === 0 ? () => true : matcherOf(specs);
-    let count = 0;
     for (const [path, head, , stage] of rows) {
         if (!wanted(path)) continue;
         if (head === 0 ? stage === 0 : stage === 1) continue;
         await isomorphic.resetIndex({ ...io(dir), filepath: path });
-        count++;
     }
-    return `${label} ${count} path${count === 1 ? '' : 's'}`;
+    if (!report) return '';
+    const unstaged = (await statusRows(dir)).filter(([, head, workdir, stage]) => head === 1 && workdir !== stage).map(([path, , workdir]) => `${workdir === 0 ? 'D' : 'M'}\t${path}`);
+    return unstaged.length ? ['Unstaged changes after reset:', ...unstaged].join('\n') : '';
 }
 
 function resolveIn(dir, path) {
@@ -451,21 +454,58 @@ const commitArgs = (args) => {
     return { message: messages.filter((part) => part !== undefined).join('\n\n'), all, quiet };
 };
 
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+const lineCount = (text) => text.split('\n').length - (text.endsWith('\n') || text === '' ? 1 : 0);
+
+const isBinary = (bytes) => bytes.subarray(0, 8000).includes(0);
+
+async function commitStats(dir, rows) {
+    const headOid = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    const stats = { files: 0, insertions: 0, deletions: 0, modes: [] };
+    for (const [path, head, , stage] of rows) {
+        if (head === 1 ? stage === 1 : stage === 0) continue;
+        stats.files++;
+        const before = head === 1 ? (await isomorphic.readBlob({ ...io(dir), oid: headOid, filepath: path })).blob : null;
+        const after = stage === 0 ? null : await fsp.readFile(`${dir}/${path}`);
+        if (before === null) stats.modes.push({ path, line: ` create mode ${(await fsp.stat(`${dir}/${path}`)).mode & 0o111 ? '100755' : '100644'} ${path}` });
+        if (after === null) stats.modes.push({ path, line: ` delete mode 100644 ${path}` });
+        if ((before && isBinary(before)) || (after && isBinary(after))) continue;
+        const [was, now] = [before, after].map((bytes) => (bytes === null ? '' : new TextDecoder().decode(bytes)));
+        if (before === null || after === null) {
+            stats.insertions += lineCount(now);
+            stats.deletions += lineCount(was);
+            continue;
+        }
+        for (const line of changedLines(was, now)) stats[line[0] === '+' ? 'insertions' : 'deletions']++;
+    }
+    return stats;
+}
+
+const commitSummary = (branch, root, oid, message, { files, insertions, deletions, modes }) => {
+    const counts = [`${plural(files, 'file')} changed`];
+    if (insertions || !deletions) counts.push(`${plural(insertions, 'insertion')}(+)`);
+    if (deletions || !insertions) counts.push(`${plural(deletions, 'deletion')}(-)`);
+    const head = `[${branch ?? 'detached HEAD'}${root ? ' (root-commit)' : ''} ${oid.slice(0, 7)}] ${message.split('\n')[0]}`;
+    return [head, ` ${counts.join(', ')}`, ...modes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)).map(({ line }) => line)].join('\n');
+};
+
 async function gitCommit(dir, args) {
     const { message, all, quiet } = commitArgs(args);
     if (!message) throw new Error('commit needs -m <message>');
     if (all) await stageRows(dir, await statusRows(dir), () => true, true);
-    const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows: await statusRows(dir) });
+    const rows = await statusRows(dir);
+    const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows });
     if (!gateResult.ok) {
-        const failed = gateResult.checks.filter((item) => !item.ok).map((item) => `${item.name}: ${item.detail}`);
-        throw new Error(`commit refused by the in-page gate: ${failed.join('; ')}`);
+        const failed = gateResult.checks.filter((item) => !item.ok).map((item) => `  ${item.name}: ${item.rule}. ${item.detail}`);
+        throw new Error(['commit refused by the in-page commit gate, which every commit made in this shell must pass. Failed checks:', ...failed, 'Nothing was committed; fix these and run git commit again.'].join('\n'));
     }
-    const oid = await isomorphic.commit({ ...io(dir), message, author: await authorOf(dir) });
+    const author = await authorOf(dir);
+    const stats = quiet ? null : await commitStats(dir, rows);
+    const root = (await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null)) === null;
+    const oid = await isomorphic.commit({ ...io(dir), message, author });
     if (quiet) return '';
-    return [
-        ...gateResult.checks.map((item) => `gate ${item.name}: ${item.detail}`),
-        `committed ${oid.slice(0, 7)}`,
-    ].join('\n');
+    return commitSummary(await isomorphic.currentBranch(io(dir)), root, oid, message, stats);
 }
 
 async function gitMain(argv, dir) {
@@ -479,8 +519,8 @@ async function gitMain(argv, dir) {
         config: () => gitConfig(dir, rest),
         add: () => gitAdd(dir, rest),
         commit: () => gitCommit(dir, rest),
-        reset: () => unstage(dir, rest.filter((arg) => !['--mixed', '--soft'].includes(arg)), 'unstaged'),
-        restore: () => (rest.includes('--staged') ? unstage(dir, rest, 'unstaged') : Promise.reject(new Error('git restore only supports --staged in the in-page shell; edit or write the file to change the working tree'))),
+        reset: () => unstage(dir, rest.filter((arg) => !['--mixed', '--soft'].includes(arg)), true),
+        restore: () => (rest.includes('--staged') ? unstage(dir, rest, false) : Promise.reject(new Error('git restore only supports --staged in the in-page shell; edit or write the file to change the working tree'))),
         rm: () => (rest.includes('--cached') ? untrack(dir, rest.filter((arg) => arg !== '-r')) : Promise.reject(new Error('git rm only supports --cached in the in-page shell; delete the file, then git add it'))),
         branch: () => {
             if (rest.length === 0) return gitBranches(dir);

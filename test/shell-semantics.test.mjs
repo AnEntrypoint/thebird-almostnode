@@ -287,16 +287,39 @@ test('in-page git stages with -A, -u, a directory and a file, unstages with rese
   const run = async (command) => (await shell.run(`cd /workspace/gitcase && ${command}`)).output;
   await shell.run('mkdir -p /workspace/gitcase && cd /workspace/gitcase && git init');
   await shell.run('cd /workspace/gitcase && mkdir -p src && echo a > top.txt && echo b > src/a.txt && echo c > src/b.txt');
-  assert.match(await run('git add -A'), /staged 3 paths/);
+  assert.equal(await run('git add -A'), '');
   assert.match(await run('git status -s'), /A  top\.txt[\s\S]*A  src\/a\.txt|A  src\/a\.txt[\s\S]*A  top\.txt/);
-  assert.match(await run('git reset top.txt'), /unstaged 1 path/);
+  assert.equal(await run('git reset top.txt'), '');
   assert.match(await run('git status --short'), /\?\? top\.txt/);
-  assert.match(await run('git restore --staged src/a.txt'), /unstaged 1 path/);
-  assert.match(await run('git add src'), /staged 1 path/);
+  assert.equal(await run('git restore --staged src/a.txt'), '');
+  assert.equal(await run('git add src'), '');
+  assert.equal(await run('git rm --cached src/b.txt'), "rm 'src/b.txt'\n");
   assert.match(await run('git add nonexistent.txt'), /pathspec 'nonexistent\.txt' did not match any files/);
   assert.match(await run('git add --bogus'), /git add --bogus is not supported in the in-page shell/);
   assert.match(await run('git commit --amend'), /not supported/);
   assert.equal((await shell.run('cd /workspace/gitcase && git add nonexistent.txt')).exitCode, 1);
+});
+
+test('in-page git commit says what its gate requires, prints git\'s summary, and is authored by the repository\'s user.name and user.email', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitsummary && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitsummary && cd /workspace/gitsummary && git init -q && printf "a\\nb\\n" > code.txt');
+  await run('git add code.txt');
+  const refused = await shell.run('cd /workspace/gitsummary && git commit -m first');
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.output, /^git: commit refused by the in-page commit gate, which every commit made in this shell must pass\. Failed checks:\n  docs: README\.md, AGENTS\.md, ARCHITECTURE\.md, DESIGN\.md must be committed at the repository root, and every repository path they name in backticks must be in the commit\. not committed: README\.md, AGENTS\.md, ARCHITECTURE\.md, DESIGN\.md\nNothing was committed; fix these and run git commit again\.$/m);
+  await run('for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done; git add -A');
+  await run('git config user.name "Test User"');
+  const half = await shell.run('cd /workspace/gitsummary && git commit -m first');
+  assert.equal(half.exitCode, 1);
+  assert.match(half.output, /Author identity unknown: user\.email is not set/);
+  await run('git config user.email test@example.com');
+  assert.match(await run('git commit -m "first line" -m "body"'), /^\[[\w-]+ \(root-commit\) [0-9a-f]{7}\] first line\n 5 files changed, 6 insertions\(\+\)\n create mode 100644 AGENTS\.md\n create mode 100644 ARCHITECTURE\.md\n create mode 100644 DESIGN\.md\n create mode 100644 README\.md\n create mode 100644 code\.txt\n$/);
+  await run('printf "a\\nc\\nd\\n" > code.txt && echo x > new.txt && git add -A');
+  assert.match(await run('git commit -m second'), /^\[[\w-]+ [0-9a-f]{7}\] second\n 2 files changed, 3 insertions\(\+\), 1 deletion\(-\)\n create mode 100644 new\.txt\n$/);
+  await run('rm code.txt && git add -A');
+  assert.match(await run('git commit -m third'), /^\[[\w-]+ [0-9a-f]{7}\] third\n 1 file changed, 3 deletions\(-\)\n delete mode 100644 code\.txt\n$/);
+  assert.equal(await run('git log -1 --format="%an <%ae>"'), 'Test User <test@example.com>\n');
 });
 
 test('a node program prints its console arguments as Node formats them, and nothing reaches the page console', async () => {

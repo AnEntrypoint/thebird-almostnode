@@ -15,7 +15,16 @@ export const NOT_COVERED = [
   '.js files parse as ES modules; a CommonJS-only construct that is not valid in a module is refused, and node --check may differ',
 ];
 
-const check = (name, ok, detail) => ({ name, ok, detail });
+const RULES = {
+  index: 'every staged file must match its working-tree copy',
+  staged: 'at least one change must be staged',
+  syntax: 'every committed .js, .mjs and .cjs file must parse',
+  ascii: 'every committed text file must be ASCII',
+  docs: `${DOCS.join(', ')} must be committed at the repository root, and every repository path they name in backticks must be in the commit`,
+  smoke: 'a file write and git object round trip must work in this shell',
+};
+
+const check = (name, ok, detail) => ({ name, ok, rule: RULES[name], detail });
 
 const isRepoPath = (token, tops) => {
   if (token.includes('<') || token.includes('*') || token.includes('://') || token.includes('=') || token.startsWith('/')) return false;
@@ -82,12 +91,13 @@ export async function runCommitGate({ lib, fs, dir, rows }) {
 
   const committed = new Set(files.map(({ path }) => path));
   const tops = new Set([...committed].map((path) => path.split('/')[0]));
+  const absent = [];
   const missing = [];
   let paths = 0;
   for (const doc of DOCS) {
     const file = files.find(({ path }) => path === doc);
     if (!file) {
-      missing.push(`${doc} is not in the commit`);
+      absent.push(doc);
       continue;
     }
     for (const match of new TextDecoder().decode(file.bytes).matchAll(/`([^`\s]+)`/g)) {
@@ -95,10 +105,11 @@ export async function runCommitGate({ lib, fs, dir, rows }) {
       if (!isRepoPath(token, tops)) continue;
       paths += 1;
       const exists = token.endsWith('/') ? [...committed].some((path) => path.startsWith(token)) : committed.has(token);
-      if (!exists) missing.push(`${doc}: ${token}`);
+      if (!exists) missing.push(`${doc} names ${token}, which is not in the commit`);
     }
   }
-  checks.push(check('docs', missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : `${paths} repo paths in the docs exist`));
+  const problems = [...(absent.length ? [`not committed: ${absent.join(', ')}`] : []), ...missing];
+  checks.push(check('docs', problems.length === 0, problems.length ? problems.join('; ') : `${paths} repo paths in the docs exist`));
 
   checks.push(await smoke(lib, fs, dir));
 
