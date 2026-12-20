@@ -320,46 +320,185 @@ async function authorOf(dir) {
     throw new Error(`Author identity unknown: ${missing} is not set. Run git config ${missing} <value> in this repository; with neither user.name nor user.email set, the in-page default author is used`);
 }
 
-function changedLines(before, after) {
-    const a = before.split('\n');
-    const b = after.split('\n');
-    if (a.length * b.length > MAX_DIFF_CELLS) return [...a.map((line) => '-' + line), ...b.map((line) => '+' + line)];
+const CONTEXT_LINES = 3;
+const NO_NEWLINE = '\u0000';
+
+const linesOf = (text) => {
+    if (text === '') return [];
+    const lines = text.split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    else lines[lines.length - 1] += NO_NEWLINE;
+    return lines;
+};
+
+function commonOps(a, b) {
+    if (a.length * b.length > MAX_DIFF_CELLS) return [...a.map((line) => ['-', line]), ...b.map((line) => ['+', line])];
     const table = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
     for (let i = a.length - 1; i >= 0; i--) {
         for (let j = b.length - 1; j >= 0; j--) {
             table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
         }
     }
-    const out = [];
+    const ops = [];
     let i = 0;
     let j = 0;
     while (i < a.length && j < b.length) {
-        if (a[i] === b[j]) { i++; j++; }
-        else if (table[i + 1][j] >= table[i][j + 1]) out.push('-' + a[i++]);
-        else out.push('+' + b[j++]);
+        if (a[i] === b[j]) {
+            ops.push([' ', a[i++]]);
+            j++;
+        }
+        else if (table[i + 1][j] >= table[i][j + 1]) ops.push(['-', a[i++]]);
+        else ops.push(['+', b[j++]]);
     }
-    while (i < a.length) out.push('-' + a[i++]);
-    while (j < b.length) out.push('+' + b[j++]);
+    while (i < a.length) ops.push(['-', a[i++]]);
+    while (j < b.length) ops.push(['+', b[j++]]);
+    return ops;
+}
+
+function editScript(a, b) {
+    let head = 0;
+    while (head < a.length && head < b.length && a[head] === b[head]) head++;
+    let tail = 0;
+    while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+    const ops = [
+        ...a.slice(0, head).map((line) => [' ', line]),
+        ...commonOps(a.slice(head, a.length - tail), b.slice(head, b.length - tail)),
+        ...a.slice(a.length - tail).map((line) => [' ', line]),
+    ];
+    const grouped = [];
+    let run = [];
+    for (const op of [...ops, [' ']]) {
+        if (op[0] !== ' ') {
+            run.push(op);
+            continue;
+        }
+        grouped.push(...run.filter(([kind]) => kind === '-'), ...run.filter(([kind]) => kind === '+'));
+        run = [];
+        if (op.length > 1) grouped.push(op);
+    }
+    return grouped;
+}
+
+const shownLine = ([kind, line]) => (line.endsWith(NO_NEWLINE) ? `${kind}${line.slice(0, -1)}\n\\ No newline at end of file` : `${kind}${line}`);
+
+const changedLines = (before, after) => editScript(linesOf(before), linesOf(after)).filter(([kind]) => kind !== ' ').map(shownLine);
+
+const hunkRange = (start, count) => (count === 1 ? `${start}` : `${count === 0 ? start - 1 : start},${count}`);
+
+function hunksOf(before, after) {
+    const ops = editScript(linesOf(before), linesOf(after));
+    const oldAt = [];
+    const newAt = [];
+    let oldLine = 1;
+    let newLine = 1;
+    for (const [kind] of ops) {
+        oldAt.push(oldLine);
+        newAt.push(newLine);
+        if (kind !== '+') oldLine++;
+        if (kind !== '-') newLine++;
+    }
+    const changed = ops.flatMap(([kind], index) => (kind === ' ' ? [] : [index]));
+    const out = [];
+    for (let first = 0; first < changed.length;) {
+        let last = first;
+        while (last + 1 < changed.length && changed[last + 1] - changed[last] <= 2 * CONTEXT_LINES + 1) last++;
+        const from = Math.max(0, changed[first] - CONTEXT_LINES);
+        const slice = ops.slice(from, Math.min(ops.length, changed[last] + CONTEXT_LINES + 1));
+        const oldCount = slice.filter(([kind]) => kind !== '+').length;
+        const newCount = slice.filter(([kind]) => kind !== '-').length;
+        out.push(`@@ -${hunkRange(oldAt[from], oldCount)} +${hunkRange(newAt[from], newCount)} @@`, ...slice.map(shownLine));
+        first = last + 1;
+    }
     return out;
 }
 
-async function gitDiff(dir, args) {
+const DIFF_DETAILS = { '--stat': 'stat', '--name-only': 'names', '--name-status': 'status', '-p': 'patch', '--patch': 'patch', '-u': 'patch' };
+const DIFF_IGNORED = new Set(['--no-color', '--color=never', '--no-ext-diff', '--no-renames']);
+
+const normalPath = (path) => {
+    const parts = [];
+    for (const part of path.split('/')) {
+        if (part === '..') parts.pop();
+        else if (part !== '' && part !== '.') parts.push(part);
+    }
+    return `/${parts.join('/')}`;
+};
+
+const repoPath = (dir, cwd, spec) => {
+    const path = normalPath(spec.startsWith('/') ? spec : `${cwd}/${spec}`);
+    if (path === dir) return '';
+    if (!path.startsWith(`${dir}/`)) throw new Error(`${spec}: '${spec}' is outside repository at '${dir}'`);
+    return path.slice(dir.length + 1);
+};
+
+async function indexFiles(dir) {
+    const files = new Map();
+    await isomorphic.walk({
+        ...io(dir),
+        trees: [isomorphic.STAGE()],
+        map: async (path, [entry]) => {
+            if (path !== '.' && !ignoredPath(path) && (await entry.type()) === 'blob') files.set(path, { oid: await entry.oid(), mode: await entry.mode() });
+            return true;
+        },
+    });
+    return files;
+}
+
+async function worktreeFiles(dir, index) {
+    const files = new Map();
+    for (const [path, entry] of index) {
+        const bytes = await fsp.readFile(`${dir}/${path}`).catch(() => null);
+        if (bytes !== null) files.set(path, { ...entry, oid: (await isomorphic.hashBlob({ object: bytes })).oid, bytes });
+    }
+    return files;
+}
+
+async function diffRevisions(dir, arg) {
+    const range = arg.match(/^(.*?)(\.\.\.?)(.*)$/);
+    if (!range) return [arg];
+    const [, from, dots, to] = range;
+    if (dots === '..') return [from || 'HEAD', to || 'HEAD'];
+    const [base] = await isomorphic.findMergeBase({ ...io(dir), oids: [await revision(dir, from || 'HEAD'), await revision(dir, to || 'HEAD')] });
+    if (!base) throw new Error(`${arg}: no merge base`);
+    return [base, to || 'HEAD'];
+}
+
+async function gitDiff(dir, args, cwd) {
+    await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD', depth: 1 });
+    let detail = 'patch';
+    let cached = false;
+    let quiet = false;
+    let exitCode = false;
+    let literal = false;
+    const revisions = [];
+    const specs = [];
     for (const arg of args) {
-        if (arg === '--cached' || arg === '--staged') throw new Error(`git diff ${arg} is not supported in the in-page shell: git diff compares the working tree with HEAD, staged or not`);
-        if (arg !== 'HEAD') throw new Error(`git diff ${arg} is not supported in the in-page shell; git diff takes no arguments and compares the working tree with HEAD`);
+        if (literal) specs.push(arg);
+        else if (arg === '--') literal = true;
+        else if (DIFF_DETAILS[arg]) detail = DIFF_DETAILS[arg];
+        else if (arg === '--cached' || arg === '--staged') cached = true;
+        else if (arg === '--quiet') quiet = exitCode = true;
+        else if (arg === '--exit-code') exitCode = true;
+        else if (DIFF_IGNORED.has(arg)) continue;
+        else if (arg.startsWith('-')) throw new Error(`git diff ${arg} is not supported in the in-page shell; git diff takes --cached (--staged), --stat, --name-only, --name-status, -p, --quiet, --exit-code, up to two revisions (or <a>..<b>, <a>...<b>) and paths`);
+        else if (specs.length === 0 && (arg.includes('..') || (await revision(dir, arg).then(() => true, () => false)))) revisions.push(...(await diffRevisions(dir, arg)));
+        else if (await fsp.stat(normalPath(arg.startsWith('/') ? arg : `${cwd}/${arg}`)).then(() => true, () => false)) specs.push(arg);
+        else throw new Error(`ambiguous argument '${arg}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'`);
     }
-    const headOid = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' });
-    const sections = [];
-    for (const [path, head, workdir] of await statusRows(dir)) {
-        if (head === 0 || workdir === head) continue;
-        const { blob } = await isomorphic.readBlob({ ...io(dir), oid: headOid, filepath: path });
-        const before = new TextDecoder().decode(blob);
-        const after = workdir === 0 ? '' : await fsp.readFile(`${dir}/${path}`, 'utf8');
-        const lines = changedLines(before, after);
-        if (lines.length === 0) continue;
-        sections.push([`diff --git a/${path} b/${path}`, `--- a/${path}`, `+++ b/${path}`, ...lines].join('\n'));
+    if (revisions.length > 2 || (cached && revisions.length > 1)) throw new Error('git diff takes at most two revisions, or one with --cached');
+    const oids = await Promise.all(revisions.map((spec) => revision(dir, spec)));
+    const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    let before;
+    let after;
+    if (oids.length === 2) [before, after] = await Promise.all(oids.map((oid) => treeFiles(dir, oid)));
+    else if (cached) [before, after] = await Promise.all([treeFiles(dir, oids[0] ?? head), indexFiles(dir)]);
+    else {
+        const index = await indexFiles(dir);
+        [before, after] = [oids.length ? await treeFiles(dir, oids[0]) : index, await worktreeFiles(dir, index)];
     }
-    return sections.join('\n');
+    const changes = await changesBetween(dir, before, after, specs.length ? matcherOf(specs.map((spec) => repoPath(dir, cwd, spec))) : () => true);
+    const output = quiet || changes.length === 0 ? '' : detailOf(changes, detail);
+    return exitCode ? { output, exitCode: changes.length ? 1 : 0 } : output;
 }
 
 const FLAGS_ALL = new Set(['-A', '--all']);
@@ -746,18 +885,21 @@ async function commitChanges(dir, oid) {
 }
 
 async function treeChanges(dir, from, to) {
-    const [after, before] = await Promise.all([treeFiles(dir, to), treeFiles(dir, from)]);
-    const read = async (entry) => (entry ? (await isomorphic.readBlob({ ...io(dir), oid: entry.oid })).blob : null);
+    const [before, after] = await Promise.all([treeFiles(dir, from), treeFiles(dir, to)]);
+    return changesBetween(dir, before, after);
+}
+
+async function changesBetween(dir, before, after, matches = () => true) {
+    const read = async (entry) => (entry ? entry.bytes ?? (await isomorphic.readBlob({ ...io(dir), oid: entry.oid })).blob : null);
     const changes = [];
-    for (const path of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    for (const path of [...new Set([...before.keys(), ...after.keys()])].filter(matches).sort()) {
         const was = before.get(path);
         const now = after.get(path);
         if (was?.oid === now?.oid) continue;
         const [old, current] = await Promise.all([read(was), read(now)]);
-        const binary = (old && isBinary(old)) || (current && isBinary(current));
+        const binary = Boolean((old && isBinary(old)) || (current && isBinary(current)));
         const [a, b] = [old, current].map((bytes) => (bytes === null ? '' : new TextDecoder().decode(bytes)));
-        const lines = binary ? [] : !was ? b.split('\n').slice(0, lineCount(b)).map((text) => '+' + text) : !now ? a.split('\n').slice(0, lineCount(a)).map((text) => '-' + text) : changedLines(a, b);
-        changes.push({ path, was, now, binary, lines });
+        changes.push({ path, was, now, binary, lines: binary ? [] : hunksOf(a, b) });
     }
     return changes;
 }
@@ -766,7 +908,7 @@ const modeText = (mode) => (mode & 0o111 ? '100755' : '100644');
 
 const patchOf = (changes) => changes.map(({ path, was, now, binary, lines }) => [
     `diff --git a/${path} b/${path}`,
-    ...(!was ? [`new file mode ${modeText(now.mode)}`] : !now ? [`deleted file mode ${modeText(was.mode)}`] : []),
+    ...(!was ? [`new file mode ${modeText(now.mode)}`, `index 0000000..${now.oid.slice(0, 7)}`] : !now ? [`deleted file mode ${modeText(was.mode)}`, `index ${was.oid.slice(0, 7)}..0000000`] : [`index ${was.oid.slice(0, 7)}..${now.oid.slice(0, 7)} ${modeText(now.mode)}`]),
     ...(binary ? [`Binary files ${was ? `a/${path}` : '/dev/null'} and ${now ? `b/${path}` : '/dev/null'} differ`] : [`--- ${was ? `a/${path}` : '/dev/null'}`, `+++ ${now ? `b/${path}` : '/dev/null'}`, ...lines]),
 ].join('\n')).join('\n');
 
@@ -853,7 +995,7 @@ async function gitMain(argv, dir, cwd = dir) {
         init: () => gitInit(dir, rest),
         status: () => gitStatus(dir, rest),
         log: () => gitLog(dir, rest),
-        diff: () => gitDiff(dir, rest),
+        diff: () => gitDiff(dir, rest, cwd),
         show: () => gitShow(dir, rest),
         'ls-files': () => gitLsFiles(dir, rest),
         config: () => gitConfig(dir, rest),

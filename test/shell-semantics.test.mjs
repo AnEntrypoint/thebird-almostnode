@@ -335,8 +335,8 @@ test('in-page git status, log and config read like git: a long status by default
   assert.equal(await run('git log -0'), '');
   await run('echo changed > a.txt');
   assert.equal(await run('git status'), 'On branch master\n\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use "git add" and/or "git commit -a")\n');
-  assert.match(await run('git diff'), /^diff --git a\/a\.txt b\/a\.txt\n--- a\/a\.txt\n\+\+\+ b\/a\.txt\n-a\n\+changed\n$/);
-  for (const [command, refusal] of [['git log --graph', /git log --graph is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --cached', /--cached is not supported in the in-page shell: git diff compares the working tree with HEAD/], ['git diff --stat', /git diff --stat is not supported/]]) {
+  assert.match(await run('git diff'), /^diff --git a\/a\.txt b\/a\.txt\n(index [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n)?--- a\/a\.txt\n\+\+\+ b\/a\.txt\n(@@ -1 \+1 @@\n)?-a\n\+changed\n$/);
+  for (const [command, refusal] of [['git log --graph', /git log --graph is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
     const refused = await run(`${command}; echo rc=$?`);
     assert.match(refused, refusal, command);
     assert.match(refused, /^rc=1$/m, command);
@@ -500,12 +500,38 @@ test('node:test runs a file\'s tests with the spec report, and node --test finds
   assert.equal((await shell.run('cd /workspace/node-test && node --test missing.test.js 2>&1; echo "rc=$?"')).output, "Could not find '/workspace/node-test/missing.test.js'\nrc=1\n");
 });
 
+test('in-page git diff prints hunks with context, compares the index, a commit or two commits, takes --stat, --name-only, --name-status, --quiet and paths', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitdiff && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitdiff/sub && cd /workspace/gitdiff && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && seq 1 12 > code.txt && printf "a\\nb" > nn.txt && echo s > sub/s.txt && git add -A && git commit -q -m first');
+  await run('sed -i -e "1s/.*/one/" -e "10s/.*/ten/" code.txt && printf "a\\nc" > nn.txt && echo t > sub/s.txt');
+  assert.match(await run('git diff code.txt'), /^diff --git a\/code\.txt b\/code\.txt\nindex [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n--- a\/code\.txt\n\+\+\+ b\/code\.txt\n@@ -1,4 \+1,4 @@\n-1\n\+one\n 2\n 3\n 4\n@@ -7,6 \+7,6 @@\n 7\n 8\n 9\n-10\n\+ten\n 11\n 12\n$/);
+  assert.match(await run('git diff nn.txt'), /@@ -1,2 \+1,2 @@\n a\n-b\n\\ No newline at end of file\n\+c\n\\ No newline at end of file\n$/);
+  assert.equal(await run('git diff --stat'), ' code.txt  | 4 ++--\n nn.txt    | 2 +-\n sub/s.txt | 2 +-\n 3 files changed, 4 insertions(+), 4 deletions(-)\n');
+  assert.equal(await run('cd sub && git diff --name-only -- .'), 'sub/s.txt\n');
+  assert.equal(await run('git diff --quiet; echo rc=$?'), 'rc=1\n');
+  await run('git add code.txt');
+  assert.equal(await run('git diff --name-only'), 'nn.txt\nsub/s.txt\n');
+  assert.equal(await run('git diff --cached --name-status'), 'M\tcode.txt\n');
+  assert.equal(await run('git diff --staged --quiet; echo rc=$?'), 'rc=1\n');
+  assert.equal(await run('git diff HEAD --name-only'), 'code.txt\nnn.txt\nsub/s.txt\n');
+  await run('git add -A && git commit -q -m second');
+  assert.equal(await run('git diff; git diff --quiet; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run('git diff HEAD~1 HEAD --name-only'), 'code.txt\nnn.txt\nsub/s.txt\n');
+  assert.equal(await run('git diff HEAD~1..HEAD --stat -- sub'), ' sub/s.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n');
+  for (const [command, refusal] of [['git diff nope', /ambiguous argument 'nope': unknown revision or path not in the working tree/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
+    const refused = await run(`${command}; echo rc=$?`);
+    assert.match(refused, refusal, command);
+    assert.match(refused, /^rc=1$/m, command);
+  }
+});
+
 test('in-page git show prints a commit, its patch or stat, or a committed file, log takes --stat and --name-status, and ls-files lists the tracked files', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitshow && ${command}`)).output;
   await shell.run('mkdir -p /workspace/gitshow && cd /workspace/gitshow && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && printf "a\\nb\\n" > code.txt && mkdir -p src && echo x > src/m.js && git add -A && git commit -q -m first');
   await run('printf "a\\nc\\nd\\n" > code.txt && rm src/m.js && echo new > n.txt && git add -A && git commit -q -m second');
-  assert.match(await run('git show'), /^commit [0-9a-f]{40}\nAuthor: T <t@example\.com>\nDate: [^\n]+\n\n    second\n\ndiff --git a\/code\.txt b\/code\.txt\n--- a\/code\.txt\n\+\+\+ b\/code\.txt\n-b\n\+c\n\+d\ndiff --git a\/n\.txt b\/n\.txt\nnew file mode 100644\n--- \/dev\/null\n\+\+\+ b\/n\.txt\n\+new\ndiff --git a\/src\/m\.js b\/src\/m\.js\ndeleted file mode 100644\n--- a\/src\/m\.js\n\+\+\+ \/dev\/null\n-x\n$/);
+  assert.match(await run('git show'), /^commit [0-9a-f]{40}\nAuthor: T <t@example\.com>\nDate: [^\n]+\n\n    second\n\ndiff --git a\/code\.txt b\/code\.txt\n(index [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n)?--- a\/code\.txt\n\+\+\+ b\/code\.txt\n(@@ -1,2 \+1,3 @@\n a\n)?-b\n\+c\n\+d\ndiff --git a\/n\.txt b\/n\.txt\nnew file mode 100644\n(index 0000000\.\.[0-9a-f]{7}\n)?--- \/dev\/null\n\+\+\+ b\/n\.txt\n(@@ -0,0 \+1 @@\n)?\+new\ndiff --git a\/src\/m\.js b\/src\/m\.js\ndeleted file mode 100644\n(index [0-9a-f]{7}\.\.0000000\n)?--- a\/src\/m\.js\n\+\+\+ \/dev\/null\n(@@ -1 \+0,0 @@\n)?-x\n$/);
   assert.match(await run('git show --stat'), /\n\n    second\n\n code\.txt \| 3 \+\+-\n n\.txt    \| 1 \+\n src\/m\.js \| 1 -\n 3 files changed, 3 insertions\(\+\), 2 deletions\(-\)\n$/);
   assert.match(await run('git log --oneline --name-status'), /^[0-9a-f]{7} second\nM\tcode\.txt\nA\tn\.txt\nD\tsrc\/m\.js\n[0-9a-f]{7} first\nA\tAGENTS\.md\n/);
   assert.match(await run('git log --stat'), /\n 3 files changed, 3 insertions\(\+\), 2 deletions\(-\)\n\ncommit [0-9a-f]{40}\n[^]*\n 6 files changed, 7 insertions\(\+\)\n$/);

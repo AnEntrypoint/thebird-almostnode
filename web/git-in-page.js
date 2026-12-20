@@ -48,7 +48,7 @@ const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd
   `const isomorphic = ${namespaceFactory(isomorphic)}.default;`,
   `const acornModule = ${namespaceFactory(acorn)};`,
   `const gate = (function (parse, fsp) {\n${moduleBody(gate)}\nreturn { runCommitGate, NOT_COVERED };\n})(acornModule.parse, fsp);`,
-  `try {\n  console.log(await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)}));\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}`,
+  `let result;\ntry {\n  result = await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)});\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}\nconsole.log(typeof result === 'object' ? result.output : result);\nreturn typeof result === 'object' ? result.exitCode : 0;`,
 ].join('\n');
 
 const failureText = (output) => output.split('\n')
@@ -75,13 +75,15 @@ export async function gitBuiltin(argv, cwd = DIR) {
   let out = '';
   const capture = console.log;
   console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };
+  let exitCode;
   try {
-    await runner(nativeFs, null);
+    exitCode = await runner(nativeFs, null);
   } catch (err) {
     const text = failureText(String(err?.message ?? err));
     throw new Error(text.startsWith('git') ? text : `git: ${text}`);
   } finally {
     console.log = capture;
   }
-  return out.trimEnd();
+  const text = out.trimEnd();
+  return exitCode === 0 ? text : { stdout: text ? `${text}\n` : '', stderr: '', exitCode };
 }
