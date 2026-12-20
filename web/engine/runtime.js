@@ -97,7 +97,7 @@ function transformEsmToCjsAst(code2, filename2) {
   if (hasImportDecl || hasExportDecl) {
     transformed = transformEsm(transformed);
     if (hasExportDecl) {
-      transformed = 'Object.defineProperty(exports, "__esModule", { value: true });\n' + transformed;
+      transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
     }
   }
   return transformed;
@@ -114,7 +114,7 @@ function transformEsmToCjsRegexFallback(code2, filename2) {
   if (hasImport || hasExport) {
     transformed = transformEsm(transformed);
     if (hasExport) {
-      transformed = 'Object.defineProperty(exports, "__esModule", { value: true });\n' + transformed;
+      transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
     }
   }
   return transformed;

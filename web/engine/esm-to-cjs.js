@@ -19,6 +19,8 @@ const __thebird_exportStar = (target, m) => {
 };
 `;
 
+const PRELUDE = HELPERS.replace(/\n\s*/g, ' ');
+
 const boundNames = (pattern, out = []) => {
   switch (pattern.type) {
     case 'Identifier':
@@ -111,6 +113,6 @@ export const createEsmTransform = (parse) => (code) => {
   edits.sort((a, b) => b[0] - a[0] || b[1] - a[1]);
   let body = code;
   for (const [start, end, text] of edits) body = body.slice(0, start) + text + body.slice(end);
-  if (awaits) return `${HELPERS}const __thebird_run = (async function () {\n"use strict";\n${getters.join('\n')}\n${imports.join('\n')}\n${body}\n}).call(undefined);\n__thebird_O.defineProperty(exports, __thebird_pending, { value: __thebird_run });\nreturn __thebird_run;\n`;
-  return `${HELPERS}(function () {\n"use strict";\n${imports.join('\n')}\n${getters.join('\n')}\n${body}\n}).call(undefined);\n`;
+  if (awaits) return `${PRELUDE}const __thebird_run = (async function () { "use strict"; ${getters.join(' ')} ${imports.join(' ')} ${body}\n}).call(undefined);\n__thebird_O.defineProperty(exports, __thebird_pending, { value: __thebird_run });\nreturn __thebird_run;\n`;
+  return `${PRELUDE}(function () { "use strict"; ${imports.join(' ')} ${getters.join(' ')} ${body}\n}).call(undefined);\n`;
 };

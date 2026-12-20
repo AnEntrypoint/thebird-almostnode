@@ -647,3 +647,12 @@ test('top-level await runs in a module, waits for an imported module that uses i
   assert.equal(await run('exit.mjs'), 'rc=5\n');
   assert.match(await run('nested.mjs'), /^SyntaxError: await is only valid in async functions[^]*rc=1\n$/);
 });
+
+test('an error in a module with import or export reports the line it is on in the file', async () => {
+  mkdirSync('/workspace/esm-lines', { recursive: true });
+  writeFileSync('/workspace/esm-lines/lib.mjs', "import path from 'node:path';\nexport const join = (a, b) => path.join(a, b);\n\nexport const explode = () => {\n  throw new Error('explode');\n};\n");
+  writeFileSync('/workspace/esm-lines/main.mjs', "import { explode } from './lib.mjs';\n\n\nexplode();\n");
+  const shell = await createShell();
+  const output = (await shell.run('cd /workspace/esm-lines && node main.mjs 2>&1')).output;
+  assert.match(output, /^Error: explode\n    at explode \(\/workspace\/esm-lines\/lib\.mjs:5:9\)\n    at \S+ \(\/workspace\/esm-lines\/main\.mjs:4:1\)\n/);
+});
