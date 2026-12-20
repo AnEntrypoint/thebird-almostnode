@@ -176,6 +176,16 @@ export const catViews = (name, execute) => {
 const LS_LINE = /^[-d][rwx-]{9}( 1 user user +\d+ \w{3} +\d+ +[\d:]+ )(.*)$/;
 const LS_HEADING = /^(.+):$/;
 const CLASSIFIER = /[/@*=|]$/;
+const LS_DATE = / \w{3} +\d+ +[\d:]+ $/;
+const DOTS = new Set(['.', '..']);
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const RECENT_MS = 4320 * 60 * 60 * 1000;
+
+const lsDate = (date) => {
+  const day = `${MONTHS[date.getMonth()]} ${String(date.getDate()).padStart(2, ' ')}`;
+  if (date > new Date(Date.now() - RECENT_MS)) return `${day} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${day}  ${date.getFullYear()}`;
+};
 
 const permissions = (mode) => [...'rwxrwxrwx'].map((letter, at) => (mode & (0o400 >> at) ? letter : '-')).join('');
 
@@ -201,7 +211,7 @@ export const lsModes = (name, execute) => {
       for (const parent of bases) {
         for (const candidate of names) {
           const info = await ctx.fs.stat(ctx.fs.resolvePath(parent, candidate)).catch(() => null);
-          if (info?.mode !== undefined) return `${info.isDirectory ? 'd' : '-'}${permissions(info.mode)}${middle}${shown}`;
+          if (info?.mode !== undefined) return `${info.isDirectory ? 'd' : '-'}${permissions(info.mode)}${DOTS.has(shown) && info.mtime ? middle.replace(LS_DATE, ` ${lsDate(info.mtime)} `) : middle}${shown}`;
         }
       }
       return line;

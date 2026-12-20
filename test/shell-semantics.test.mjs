@@ -185,6 +185,17 @@ test('sleep takes bash durations, rejects bad ones, and ends the moment its call
   assert.ok(Date.now() - started < 1500);
 });
 
+test('ls -la dates the . and .. rows from the directories themselves, not from the epoch', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/lsdates/inner');
+  const listing = (await shell.run('ls -la /workspace/lsdates/inner')).output;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const now = new Date();
+  const today = `${months[now.getMonth()]} ${String(now.getDate()).padStart(2, ' ')}`;
+  assert.match(listing, new RegExp(`^drwxr-xr-x 1 user user +0 ${today} \\d\\d:\\d\\d \\.\\n`, 'm'));
+  assert.match(listing, new RegExp(`^drwxr-xr-x 1 user user +0 ${today} \\d\\d:\\d\\d \\.\\.\\n`, 'm'));
+});
+
 test('ls -l shows the modes the file system holds, so it agrees with test -x for command stubs and for chmod', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(command)).output;
