@@ -214,7 +214,11 @@ async function loadRefLabels(dir) {
 const DECORATE = new Set(['--decorate', '--decorate=short', '--decorate=full', '--decorate=auto']);
 
 const indented = (commit) => commit.message.replace(/\n+$/, '').split('\n').map((line) => (line ? `    ${line}` : '')).join('\n');
-const block = (head) => Object.assign((oid, commit) => `${placeholders(head, oid, commit)}${indented(commit)}\n`, { block: true });
+const mergeLine = (commit) => (commit.parent.length > 1 ? [`Merge: ${commit.parent.map((parent) => parent.slice(0, 7)).join(' ')}`] : []);
+const block = (head) => Object.assign((oid, commit) => {
+    const [first, ...rest] = placeholders(head, oid, commit).split('\n');
+    return `${[first, ...mergeLine(commit), ...rest].join('\n')}${indented(commit)}\n`;
+}, { block: true });
 const line = (format) => (oid, commit) => placeholders(format, oid, commit);
 const MEDIUM = block('commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n');
 const ONELINE = line('%h %s');

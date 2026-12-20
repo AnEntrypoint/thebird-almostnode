@@ -541,8 +541,11 @@ test('in-page git log --graph draws branches and merges in topological order, as
   await shell.run('mkdir -p /workspace/gitgraph && cd /workspace/gitgraph && git init -q -b main && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m base');
   await run('git checkout -b f && echo 1 > f && git add f && git commit -q -m F1 && echo 2 >> f && git add f && git commit -q -m F2 && git checkout main && echo m > m && git add m && git commit -q -m M1 && git merge --no-ff f -m "Merge f" && git checkout -b g && echo g > g && git add g && git commit -q -m G1 && git checkout main && git merge --no-ff g -m "Merge g" && echo x > x && git add x && git commit -q -m after');
   assert.equal(await run('git log --graph --format=%s'), '* after\n*   Merge g\n|\\  \n| * G1\n|/  \n*   Merge f\n|\\  \n| * F2\n| * F1\n* | M1\n|/  \n* base\n');
-  assert.match(await run('git log --graph'), /^\* commit [0-9a-f]{40}\n\| Author: T <t@example\.com>\n\| Date: [^\n]+\n\| \n\|     after\n\|   \n\*   commit [0-9a-f]{40}\n\|\\  (Merge: [0-9a-f]{7} [0-9a-f]{7}\n\| \| )?Author: [^]*\n\| \* commit [0-9a-f]{40}\n\|\/  Author: T <t@example\.com>\n\|   Date: [^\n]+\n\|   \n\|       G1\n\|   \n\*   commit [^]*\n\* commit [0-9a-f]{40}\n  Author: T <t@example\.com>\n  Date: [^\n]+\n  \n      base\n$/);
+  assert.match(await run('git log --graph'), /^\* commit [0-9a-f]{40}\n\| Author: T <t@example\.com>\n\| Date: [^\n]+\n\| \n\|     after\n\|   \n\*   commit [0-9a-f]{40}\n\|\\  Merge: [0-9a-f]{7} [0-9a-f]{7}\n\| \| Author: [^]*\n\| \* commit [0-9a-f]{40}\n\|\/  Author: T <t@example\.com>\n\|   Date: [^\n]+\n\|   \n\|       G1\n\|   \n\*   commit [^]*\n\* commit [0-9a-f]{40}\n  Author: T <t@example\.com>\n  Date: [^\n]+\n  \n      base\n$/);
   assert.equal(await run('git log --graph --format=%s -3'), '* after\n*   Merge g\n|\\  \n| * G1\n|/  \n');
+  const [first, second] = (await run('git rev-parse --short HEAD~1^1 HEAD~1^2')).trim().split('\n');
+  assert.match(await run('git log -1 HEAD~1'), new RegExp(`^commit [0-9a-f]{40}\nMerge: ${first} ${second}\nAuthor: T <t@example\\.com>\n`));
+  assert.match(await run('git log -1 --format=short HEAD~1'), new RegExp(`^commit [0-9a-f]{40}\nMerge: ${first} ${second}\nAuthor: T`));
 });
 
 test('in-page git show prints a commit, its patch or stat, or a committed file, log takes --stat and --name-status, and ls-files lists the tracked files', async () => {
