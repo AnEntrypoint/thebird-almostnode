@@ -630,6 +630,9 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         }
       };
     }
+    if (options.modules?.[id]) {
+      return options.modules[id];
+    }
     if (builtinModules[id]) {
       return builtinModules[id];
     }

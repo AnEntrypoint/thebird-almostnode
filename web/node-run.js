@@ -4,12 +4,14 @@ import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';
 import { installBuiltins, patchProcess } from './node-builtins.js';
 import { format } from './engine/shims/util.js';
+import { createTestModule, createTotals, findTestFiles, reportTests } from './node-test.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const NODE_PATH = '/usr/bin/node';
 const GRACE_MS = 30;
 const EXIT_PREFIX = 'Process exited with code';
 let evalCount = 0;
+const TEST_VALUE_FLAGS = new Set(['--test-reporter', '--test-reporter-destination', '--test-concurrency', '--test-timeout', '--test-skip-pattern', '--test-shard']);
 
 const tick = (ms) => new Promise((resolve) => nativeSetTimeout(resolve, ms));
 
@@ -22,10 +24,14 @@ const formatError = (error) => {
 const printExpression = (code) => `const __value = eval(${JSON.stringify(code)}); if (__value !== undefined) console.log(typeof __value === 'string' ? __value : require('util').inspect(__value));`;
 
 export const parseNodeArgs = (argv) => {
-  const flags = { eval: null, print: false, version: false, script: null, rest: [] };
+  const flags = { eval: null, print: false, version: false, script: null, rest: [], test: false, testFiles: [], testPatterns: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '-v' || arg === '--version') flags.version = true;
+    else if (arg === '--test') flags.test = true;
+    else if (arg.startsWith('--test-name-pattern')) flags.testPatterns.push(arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[++i]);
+    else if (TEST_VALUE_FLAGS.has(arg)) i += 1;
+    else if (flags.test && flags.eval === null && !arg.startsWith('-')) flags.testFiles.push(arg);
     else if ((arg === '-e' || arg === '--eval' || arg === '-p' || arg === '--print') && i + 1 < argv.length) {
       flags.eval = argv[++i];
       flags.print = arg === '-p' || arg === '--print';
@@ -96,7 +102,7 @@ const installStdin = (proc, fsShim, text) => {
   };
 };
 
-export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive }) => {
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun }) => {
   const scope = createScope();
   let stdout = '';
   let stderr = '';
@@ -109,9 +115,11 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     stderr += text;
     onChunk?.('stderr', text);
   };
+  const tests = createTestModule({ out, formatError, run: testRun });
   const runtime = new Runtime(vfs, {
     cwd,
     env,
+    modules: { test: tests.module },
     onConsole: (method, values) => {
       const line = `${format(...values)}\n`;
       if (method === 'error' || method === 'warn') err(line);
@@ -169,11 +177,12 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS)]);
       if (exitCode !== null) break;
-      if (scope.idle() && !keepAlive?.()) quiet += 1;
+      if (scope.idle() && !keepAlive?.() && !tests.busy()) quiet += 1;
       else quiet = 0;
       if (quiet >= 2) break;
     }
     if (exitCode === null && !signal?.aborted) {
+      if (tests.used() && tests.finish() && !Number(proc.exitCode)) proc.exitCode = 1;
       exitCode = Number(proc.exitCode) || 0;
       try {
         proc.emit('exit', exitCode);
@@ -193,6 +202,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
 export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive }) => {
   const flags = parseNodeArgs(argv);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
+  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, files: flags.testFiles, patterns: flags.testPatterns });
   if (flags.eval !== null) {
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
@@ -216,4 +226,40 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     }
   }
   return { stdout: '', stderr: 'node: the interactive REPL is not available; pass a script, -e <code> or -p <code>\n', exitCode: 1 };
+};
+
+const absolute = (cwd, path) => (path.startsWith('/') ? path : `${cwd}/${path}`).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
+
+const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, files, patterns }) => {
+  let stdout = '';
+  let stderr = '';
+  const out = (text) => {
+    stdout += text;
+    onChunk?.('stdout', text);
+  };
+  const targets = [];
+  for (const entry of files.length ? files : [cwd]) {
+    const path = absolute(cwd, entry);
+    if (!vfs.existsSync(path)) return { stdout, stderr: `Could not find '${path}'\n`, exitCode: 1 };
+    if (vfs.statSync(path).isDirectory()) targets.push(...findTestFiles(vfs, path));
+    else targets.push(path);
+  }
+  const totals = createTotals();
+  for (const file of targets) {
+    if (signal?.aborted) break;
+    const failedBefore = totals.fail;
+    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, testRun: { totals, patterns } });
+    stdout += result.stdout;
+    stderr += result.stderr;
+    if (result.exitCode !== 0 && totals.fail === failedBefore) {
+      const line = `✖ ${file.startsWith(`${cwd}/`) ? file.slice(cwd.length + 1) : file}\n  'test failed'\n`;
+      totals.tests += 1;
+      totals.fail += 1;
+      totals.failures.push(line);
+      out(line);
+    }
+  }
+  if (signal?.aborted) return { stdout, stderr: `${stderr}cancelled\n`, exitCode: 130 };
+  reportTests(totals, out);
+  return { stdout, stderr, exitCode: totals.fail > 0 ? 1 : 0 };
 };

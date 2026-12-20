@@ -461,3 +461,41 @@ test('assert has the loose equal, notEqual, deepEqual and notDeepEqual, and asse
     '',
   ].join('\n'));
 });
+
+test('node:test runs a file\'s tests with the spec report, and node --test finds the test files and fails when one does', async () => {
+  mkdirSync('/workspace/node-test/test', { recursive: true });
+  mkdirSync('/workspace/node-test/node_modules/dep', { recursive: true });
+  writeFileSync('/workspace/node-test/sum.test.js', [
+    "const test = require('node:test');",
+    "const assert = require('node:assert');",
+    "test('adds', () => { assert.strictEqual(1 + 1, 2); });",
+    "test('waits', async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });",
+    "test('nests', async (t) => { await t.test('inner', () => {}); });",
+    "test.skip('later', () => { throw new Error('never runs'); });",
+    '',
+  ].join('\n'));
+  writeFileSync('/workspace/node-test/test/suite.mjs', [
+    "import { describe, it, beforeEach, mock } from 'node:test';",
+    "import assert from 'node:assert/strict';",
+    'let runs = 0;',
+    "describe('suite', () => {",
+    '  beforeEach(() => { runs += 1; });',
+    "  it('first', () => assert.equal(runs, 1));",
+    "  it('mocks', () => { const twice = mock.fn((x) => x * 2); twice(3); assert.equal(twice.mock.calls[0].result, 6); });",
+    '});',
+    '',
+  ].join('\n'));
+  writeFileSync('/workspace/node-test/node_modules/dep/x.test.js', "throw new Error('node_modules is not searched');\n");
+  writeFileSync('/workspace/node-test/broken.js', "const test = require('node:test');\ntest('breaks', () => { require('node:assert').strictEqual(1, 2); });\n");
+  const shell = await createShell();
+  const plain = (output) => output.replace(/\(\d+(?:\.\d+)?ms\)/g, '(ms)').replace(/duration_ms [\d.]+/, 'duration_ms N');
+  const single = await shell.run('cd /workspace/node-test && node sum.test.js; echo "rc=$?"');
+  assert.equal(plain(single.output), '✔ adds (ms)\n✔ waits (ms)\n▶ nests\n  ✔ inner (ms)\n✔ nests (ms)\n﹣ later (ms) # SKIP\nℹ tests 5\nℹ suites 0\nℹ pass 4\nℹ fail 0\nℹ cancelled 0\nℹ skipped 1\nℹ todo 0\nℹ duration_ms N\nrc=0\n');
+  const found = await shell.run('cd /workspace/node-test && node --test; echo "rc=$?"');
+  assert.match(plain(found.output), /^✔ adds \(ms\)\n[^]*▶ suite\n  ✔ first \(ms\)\n  ✔ mocks \(ms\)\n✔ suite \(ms\)\nℹ tests 7\nℹ suites 1\nℹ pass 6\nℹ fail 0\n[^]*rc=0\n$/);
+  const failing = await shell.run('cd /workspace/node-test && node --test broken.js sum.test.js; echo "rc=$?"');
+  assert.match(failing.output, /^✖ breaks \(/);
+  assert.match(failing.output, /AssertionError \[ERR_ASSERTION\]: Expected values to be strictly equal:/);
+  assert.match(failing.output, /ℹ fail 1\n[^]*✖ failing tests:\n\n✖ breaks[^]*rc=1\n$/);
+  assert.equal((await shell.run('cd /workspace/node-test && node --test missing.test.js 2>&1; echo "rc=$?"')).output, "Could not find '/workspace/node-test/missing.test.js'\nrc=1\n");
+});
