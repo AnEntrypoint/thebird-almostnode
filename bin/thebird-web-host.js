@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_ROOT, startWebHost } from '../src/web-host.js';
+import { DEFAULT_HOST, DEFAULT_PORT, DEFAULT_ROOT, keepServing, startWebHost } from '../src/web-host.js';
 import { managedHostStatus, startManagedHost, stopManagedHost } from '../src/web-host-manager.js';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +23,7 @@ if (action === 'serve') {
   console.log(`site root: ${server.root}`);
   console.log(`isolation: ${server.isolated ? 'coop-coep' : 'plain'}`);
   console.log(`pid: ${process.pid}`);
+  keepServing('thebird web host');
   const shutdown = async () => {
     await server.close();
     process.exit(0);

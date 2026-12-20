@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { parse } from '../web/vendor/acorn.mjs';
 import { rewriteGmLibSpecifiers, startRelay } from '../src/relay.js';
 
@@ -41,6 +42,11 @@ test('every module the unbuilt page and its workers load through the relay resol
   } finally {
     await relay.close();
   }
+});
+
+test('importing the relay or the web host leaves the process handlers for uncaught errors alone', () => {
+  const probe = "const count = () => process.listenerCount('uncaughtException') + process.listenerCount('unhandledRejection'); const before = count(); await import('./src/relay.js'); await import('./src/web-host.js'); process.stdout.write(JSON.stringify([before, count()]));";
+  assert.equal(execFileSync(process.execPath, ['--input-type=module', '-e', probe], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }), '[0,0]');
 });
 
 test('the relay maps gm-lib subpaths through the package exports and leaves unknown ones bare', () => {
