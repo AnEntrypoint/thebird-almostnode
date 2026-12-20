@@ -754,6 +754,24 @@ test('child_process runs commands in the shell itself, with arguments quoted, th
   assert.equal(sync.output, 'child_process.execSync is not available in the in-page node\nchild_process.execFileSync is not available in the in-page node\nchild_process.spawnSync is not available in the in-page node\n');
 });
 
+test('a child started by spawn or exec reads what the program writes to child.stdin before it ends it, and a child whose stdin is never written runs at once', async () => {
+  mkdirSync('/workspace/child-stdin', { recursive: true });
+  writeFileSync('/workspace/child-stdin/run.js', [
+    "const cp = require('node:child_process');",
+    "const collect = (child) => new Promise((done) => { let out = ''; child.stdout.on('data', (chunk) => { out += chunk; }); child.on('close', (code) => done(`${code} ${JSON.stringify(out)}`)); });",
+    '(async () => {',
+    "  const a = cp.spawn('cat'); a.stdin.end('hello'); console.log('end', await collect(a));",
+    "  const b = cp.spawn('wc', ['-l']); b.stdin.write('x\\n'); b.stdin.write(Buffer.from('y\\n')); b.stdin.end(); console.log('writes', await collect(b));",
+    "  const c = cp.spawn('ls'); console.log('untouched', await collect(c));",
+    "  const d = cp.spawn(process.execPath, ['-e', 'let s = \"\"; process.stdin.on(\"data\", (chunk) => { s += chunk; }); process.stdin.on(\"end\", () => console.log(JSON.parse(s).n))'], { stdio: ['pipe', 'pipe', 'pipe'] }); d.stdin.end(JSON.stringify({ n: 42 })); console.log('node', await collect(d));",
+    "  console.log('exec', await new Promise((done) => { const e = cp.exec('tr a-z A-Z', (error, stdout) => done(stdout.trim())); e.stdin.end('shout'); }));",
+    '})();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/child-stdin && node run.js 2>/dev/null')).output, 'end 0 "hello"\nwrites 0 "2\\n"\nuntouched 0 "run.js\\n"\nnode 0 "42\\n"\nexec SHOUT\n');
+});
+
 test('fs.rmSync and fs.promises.lstat work when taken off the module, as a named import is', async () => {
   mkdirSync('/workspace/unbound', { recursive: true });
   writeFileSync('/workspace/unbound/run.mjs', [

@@ -29,14 +29,24 @@ export const createChildProcess = ({ run, cwd, env }) => {
     const child = new base.ChildProcess();
     child.stdout = new Readable({ read() {} });
     child.stderr = new Readable({ read() {} });
-    child.stdin = new Writable({ write: (chunk, encoding, next) => next() });
+    const input = [];
+    child.stdin = new Writable({
+      write: (chunk, encoding, next) => {
+        input.push(typeof chunk === 'string' ? globalThis.Buffer.from(chunk, encoding) : globalThis.Buffer.from(chunk));
+        next();
+      },
+    });
+    const ended = new Promise((resolve) => child.stdin.on('finish', resolve));
     child.spawnfile = file;
     child.spawnargs = argv;
     running += 1;
     (async () => {
       let result;
       try {
-        result = await run(line, { cwd: options.cwd ?? cwd(), env: options.env ?? env() });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (input.length > 0 && !child.stdin.writableFinished) await ended;
+        const stdin = globalThis.Buffer.concat(input).toString('utf8');
+        result = await run(line, { cwd: options.cwd ?? cwd(), env: options.env ?? env(), stdin });
       } catch (error) {
         child.emit('error', error);
         done?.(error, '', '');
