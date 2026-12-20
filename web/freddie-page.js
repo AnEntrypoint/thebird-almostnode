@@ -1,3 +1,4 @@
+import { createFileTools } from 'gm-lib';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
 import { freddieMount, sandboxId } from './shims/sandbox.js';
@@ -8,6 +9,14 @@ const TUNNEL = 'freddie-tunnel';
 const INTERNAL_BASE = 'http://freddie.internal';
 
 const RELEASE_WAIT_MS = 5000;
+
+const SEARCH_TOOLS = new Set(['glob_files', 'grep_files']);
+const pageTools = new WeakMap();
+
+export const freddiePageTools = (gmHost) => {
+  if (!pageTools.has(gmHost)) pageTools.set(gmHost, [...thebirdGmTools(gmHost), ...createFileTools(gmHost).filter((tool) => SEARCH_TOOLS.has(tool.name))]);
+  return pageTools.get(gmHost);
+};
 
 const started = new Map();
 const watchers = new Set();
@@ -70,7 +79,7 @@ const boot = (gmHost, ui, takeover, using) => {
   if (takeover) announce('asking');
   const opening = ui ? openFreddieStore(undefined, { takeover, use: using, moved: owner.state === 'moved' }) : Promise.resolve();
   const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
-    const freddie = await start({ host: gmHost, tools: thebirdGmTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
+    const freddie = await start({ host: gmHost, tools: freddiePageTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
     store?.lease.answer({ takeover: () => handOver(ui, booting, store, freddie, wanted() ? 'moved' : 'yielded'), yield: () => !wanted() && handOver(ui, booting, store, freddie, 'yielded') });
     return freddie;
   });
