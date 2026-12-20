@@ -930,9 +930,7 @@ class Runtime {
     };
     this.moduleCache[filename] = module;
     const consoleWrapper = createConsoleWrapper(this.options.onConsole);
-    if (code.startsWith("#!")) {
-      code = code.slice(code.indexOf("\n") + 1);
-    }
+    code = code.replace(/^#![^\n]*/, "");
     if (!filename.endsWith(".cjs")) {
       code = transformEsmToCjs(code, filename);
     }

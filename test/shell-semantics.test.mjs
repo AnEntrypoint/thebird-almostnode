@@ -274,6 +274,16 @@ test('running a script with node leaves the script file as it was: its modificat
   assert.equal(statSync('/workspace/untouched.js').mtimeMs, before);
 });
 
+test('a script with a #! line keeps its line numbers: the throw is reported on the line it is on', async () => {
+  const shell = await createShell();
+  await shell.run("printf '#!/usr/bin/env node\\nfunction boom() { throw new Error(\"second line\"); }\\nboom();\\n' > /workspace/shebang.js");
+  const result = await shell.run('node /workspace/shebang.js');
+  assert.equal(result.exitCode, 1);
+  assert.match(result.output, /^Error: second line\n    at boom \(\/workspace\/shebang\.js:2:25\)\n    at Object\.eval \(\/workspace\/shebang\.js:3:1\)\n/);
+  await shell.run("printf '#!/usr/bin/env node' > /workspace/only-shebang.js");
+  assert.equal((await shell.run('node /workspace/only-shebang.js; echo $?')).output, '0\n');
+});
+
 test('uname -m and -a name the same architecture as node\'s process.arch', async () => {
   const shell = await createShell();
   assert.equal((await shell.run('uname -m; uname -a; node -p "process.arch + \' \' + require(\'os\').arch()"')).output, 'x86_64\nLinux localhost in-page thebird x86_64 GNU/Linux\nx64 x64\n');
