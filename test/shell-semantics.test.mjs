@@ -667,3 +667,17 @@ test('in-page git log and show take --decorate, and formats take %d and %D', asy
   assert.match(await run('git show --oneline --decorate -s HEAD~1'), /^[0-9a-f]{7} \(side\) first\n$/);
   assert.match(await run('git log --oneline -1'), /^[0-9a-f]{7} second\n$/);
 });
+
+test('in-page git branch is silent, checkout and switch print git\'s messages, and an unknown or existing branch is refused', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitbranch && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitbranch && cd /workspace/gitbranch && git init -q && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first');
+  assert.equal(await run('git branch side'), '');
+  assert.equal(await run('git checkout side'), "Switched to branch 'side'\n");
+  assert.equal(await run('git checkout side'), "Already on 'side'\n");
+  assert.equal(await run('git switch -c feature'), "Switched to a new branch 'feature'\n");
+  assert.equal(await run('git switch master'), "Switched to branch 'master'\n");
+  assert.equal(await run('git checkout nope; echo rc=$?'), "rc=1\ngit: pathspec 'nope' did not match any file(s) known to git\n");
+  assert.equal(await run('git checkout -b side 2>&1; echo rc=$?'), "git: a branch named 'side' already exists\nrc=1\n");
+  assert.equal(await run('git branch'), '  feature\n* master\n  side\n');
+});

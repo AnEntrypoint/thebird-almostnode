@@ -463,16 +463,20 @@ async function gitBranches(dir) {
 
 async function gitCreateBranch(dir, name) {
     await isomorphic.branch({ ...io(dir), ref: name });
-    return `created branch ${name}`;
+    return '';
 }
 
-async function gitCheckout(dir, args) {
-    const create = args[0] === '-b';
+async function gitCheckout(dir, args, verb = 'checkout', createFlag = '-b') {
+    const create = args[0] === createFlag;
     const name = create ? args[1] : args[0];
-    if (!name || args.length !== (create ? 2 : 1)) throw new Error('checkout takes one branch name, or -b <name>; paths and other flags are not supported in the in-page shell');
+    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>; paths and other flags are not supported in the in-page shell`);
+    const branches = await isomorphic.listBranches(io(dir));
+    if (!create && !branches.includes(name)) throw new Error(verb === 'switch' ? `invalid reference: ${name}` : `pathspec '${name}' did not match any file(s) known to git`);
+    if (create && branches.includes(name)) throw new Error(`a branch named '${name}' already exists`);
+    if (!create && (await isomorphic.currentBranch(io(dir))) === name) return `Already on '${name}'`;
     if (create) await isomorphic.branch({ ...io(dir), ref: name });
     await isomorphic.checkout({ ...io(dir), ref: name });
-    return `switched to ${name}`;
+    return create ? `Switched to a new branch '${name}'` : `Switched to branch '${name}'`;
 }
 
 const commitArgs = (args) => {
@@ -707,8 +711,9 @@ async function gitMain(argv, dir) {
             return gitCreateBranch(dir, rest[0]);
         },
         checkout: () => gitCheckout(dir, rest),
+        switch: () => gitCheckout(dir, rest, 'switch', '-c'),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch and checkout; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout and switch; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }
