@@ -426,3 +426,10 @@ test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a fi
   assert.equal(existsSync(directory), true);
   assert.equal((await shell.run('mktemp nox')).exitCode, 1);
 });
+
+test('node exits with process.exitCode when a script ends on its own or calls process.exit(), and emits exit', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('node -e "process.exitCode = 3"; echo "rc=$?"')).output, 'rc=3\n');
+  assert.equal((await shell.run(`node -e "process.on('exit', (code) => console.log('exit', code)); process.exitCode = 2"; echo "rc=$?"`)).output, 'exit 2\nrc=2\n');
+  assert.equal((await shell.run('node -e "process.exitCode = 4; process.exit()"; echo "rc=$?"')).output, 'rc=4\n');
+});

@@ -128,9 +128,9 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   const finished = new Promise((resolve) => {
     finish = resolve;
   });
-  proc.exit = (code = 0) => {
+  proc.exit = (code) => {
     if (exitCode === null) {
-      exitCode = Number(code) || 0;
+      exitCode = Number(code ?? proc.exitCode) || 0;
       proc.emit('exit', exitCode);
       finish();
     }
@@ -172,6 +172,14 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
       if (scope.idle() && !keepAlive?.()) quiet += 1;
       else quiet = 0;
       if (quiet >= 2) break;
+    }
+    if (exitCode === null && !signal?.aborted) {
+      exitCode = Number(proc.exitCode) || 0;
+      try {
+        proc.emit('exit', exitCode);
+      } catch (error) {
+        if (!(error instanceof Error && error.message.startsWith(EXIT_PREFIX))) err(`${formatError(error)}\n`);
+      }
     }
   } finally {
     signal?.removeEventListener('abort', scope.dispose);
