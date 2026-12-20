@@ -32,26 +32,35 @@ const toMs = (value) => (value instanceof Date ? value.getTime() : typeof value 
 
 const bytesOf = (data) => (typeof data === 'string' ? data : data instanceof Uint8Array ? data : new Uint8Array(data));
 
+const DEV_NULL = '/dev/null';
+const NO_TIME = new Date(0);
+const devNullStat = () => statOf({
+  dev: 0, ino: 0, mode: 0o20666, nlink: 1, uid: 0, gid: 0, size: 0, rdev: 259,
+  atime: NO_TIME, mtime: NO_TIME, ctime: NO_TIME, atimeMs: 0, mtimeMs: 0, ctimeMs: 0,
+  isFile: NO, isDirectory: NO, isSymbolicLink: NO, isCharacterDevice: () => true,
+});
+
 export class WorkspaceFS extends VirtualFS {
   existsSync(path) {
-    return fs.existsSync(path);
+    return path === DEV_NULL || fs.existsSync(path);
   }
 
   statSync(path) {
-    return statOf(fs.statSync(path));
+    return path === DEV_NULL ? devNullStat() : statOf(fs.statSync(path));
   }
 
   lstatSync(path) {
-    return statOf(fs.lstatSync(path));
+    return path === DEV_NULL ? devNullStat() : statOf(fs.lstatSync(path));
   }
 
   readFileSync(path, encoding) {
+    if (path === DEV_NULL) return encoding ? '' : new Uint8Array(0);
     const value = fs.readFileSync(path, encoding === 'utf-8' ? 'utf8' : encoding);
     return typeof value === 'string' ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   }
 
   writeFileSync(path, data) {
-    fs.writeFileSync(path, bytesOf(data));
+    if (path !== DEV_NULL) fs.writeFileSync(path, bytesOf(data));
   }
 
   mkdirSync(path, options) {
@@ -108,7 +117,7 @@ export class WorkspaceFS extends VirtualFS {
   }
 
   appendFileSync(path, data) {
-    fs.appendFileSync(path, bytesOf(data));
+    if (path !== DEV_NULL) fs.appendFileSync(path, bytesOf(data));
   }
 
   readFile(path, options, done) {

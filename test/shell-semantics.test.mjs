@@ -572,3 +572,16 @@ test('fs.rmSync and fs.promises.lstat work when taken off the module, as a named
   const shell = await createShell();
   assert.equal((await shell.run('node /workspace/unbound/run.mjs 2>&1')).output, 'true\nfalse\n');
 });
+
+test('a node program reads /dev/null as empty, writes to it without effect, and stats it as a character device', async () => {
+  writeFileSync('/workspace/devnull.js', [
+    "const fs = require('fs');",
+    "const info = fs.statSync('/dev/null');",
+    "fs.writeFileSync('/dev/null', 'x');",
+    "fs.appendFileSync('/dev/null', 'y');",
+    "console.log(JSON.stringify(fs.readFileSync('/dev/null', 'utf8')), fs.readFileSync('/dev/null').length, fs.existsSync('/dev/null'), info.isFile(), info.isCharacterDevice(), info.size);",
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('node /workspace/devnull.js 2>&1; cat /dev/null | wc -c')).output, '"" 0 true false true 0\n0\n');
+});
