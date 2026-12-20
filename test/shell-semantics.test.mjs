@@ -8,7 +8,7 @@ globalThis.fetch = async (url) => (String(url).startsWith('file:') ? { ok: true,
 
 const { createShell } = await import('../web/bash-shell.js');
 const { JUST_BASH_VERSION } = await import('../web/shell-wrap.js');
-const { existsSync, mkdirSync, statSync } = await import('../web/shims/fs.js');
+const { existsSync, mkdirSync, statSync, writeFileSync } = await import('../web/shims/fs.js');
 
 mkdirSync('/workspace', { recursive: true });
 
@@ -263,6 +263,18 @@ test('a script that throws at once does not take the shell\'s timers with it: sl
   const result = await Promise.race([shell.run('node /workspace/throws.js 2>/dev/null; sleep 0.1; echo next'), watchdog]);
   assert.equal(result.output, 'next\n');
   assert.equal(await new Promise((resolve) => setTimeout(() => resolve('fired'), 10)), 'fired');
+});
+
+test('npm test and npm run run their scripts in the shell\'s own environment: builtins, node and the caller\'s variables are all there', async () => {
+  const shell = await createShell();
+  mkdirSync('/workspace/scripts-env', { recursive: true });
+  writeFileSync('/workspace/scripts-env/package.json', JSON.stringify({ name: 'scripts-env', version: '1.0.0', scripts: { test: 'echo testing && node -e "console.log(6*7)"', env: "printenv HOME; echo $npm_lifecycle_event; printf 'a\\nb\\n' | wc -l" } }));
+  const tested = await shell.run('cd /workspace/scripts-env && npm test');
+  assert.equal(tested.exitCode, 0, tested.output);
+  assert.equal(tested.output, '\n> scripts-env@1.0.0 test\n> echo testing && node -e "console.log(6*7)"\n\ntesting\n42\n');
+  const env = await shell.run('cd /workspace/scripts-env && npm run env');
+  assert.equal(env.exitCode, 0, env.output);
+  assert.match(env.output, /\n\n\/workspace\nenv\n2\n$/);
 });
 
 test('running a script with node leaves the script file as it was: its modification time does not move', async () => {
