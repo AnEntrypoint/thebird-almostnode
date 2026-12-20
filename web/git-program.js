@@ -588,6 +588,15 @@ async function gitMerge(dir, args) {
     return result.fastForward ? `Updating ${before.slice(0, 7)}..${result.oid.slice(0, 7)}\nFast-forward${stat}` : `Merge made by the 'ort' strategy.${stat}`;
 }
 
+async function gitSymbolicRef(dir, args) {
+    const short = args.includes('--short');
+    const rest = args.filter((arg) => !['--short', '-q', '--quiet'].includes(arg));
+    if (rest.length !== 1 || rest[0] !== 'HEAD') throw new Error('git symbolic-ref in the in-page shell only reads HEAD: git symbolic-ref [--short] HEAD');
+    const branch = await isomorphic.currentBranch(io(dir));
+    if (!branch) throw new Error('ref HEAD is not a symbolic ref');
+    return short ? branch : `refs/heads/${branch}`;
+}
+
 async function gitRevParse(dir, args, cwd) {
     let short = 0;
     let abbrev = false;
@@ -856,10 +865,11 @@ async function gitMain(argv, dir, cwd = dir) {
         branch: () => gitBranch(dir, rest),
         merge: () => gitMerge(dir, rest),
         'rev-parse': () => gitRevParse(dir, rest, cwd),
+        'symbolic-ref': () => gitSymbolicRef(dir, rest),
         checkout: () => gitCheckout(dir, rest),
         switch: () => gitCheckout(dir, rest, 'switch', '-c'),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }

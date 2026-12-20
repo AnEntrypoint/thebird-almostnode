@@ -707,6 +707,7 @@ test('in-page git merges a branch, parses revisions, logs other branches and del
   assert.match(await run('git log --oneline side'), /^[0-9a-f]{7} add x\n[0-9a-f]{7} first\n$/);
   assert.match(await run('git log --oneline --all'), /^[0-9a-f]{7} (add x|first)\n[0-9a-f]{7} (add x|first)\n$/);
   assert.equal(await run('git rev-parse --abbrev-ref HEAD'), 'main\n');
+  assert.equal(await run('git symbolic-ref HEAD && git symbolic-ref --short HEAD'), 'refs/heads/main\nmain\n');
   assert.equal(await run('git rev-parse --short side'), `${(await run('git rev-parse side')).slice(0, 7)}\n`);
   assert.equal(await run('git rev-parse --show-toplevel --git-dir --is-inside-work-tree'), '/workspace/gitmerge\n.git\ntrue\n');
   assert.match(await run('git branch -v'), /^\* main [0-9a-f]{7} first\n  side [0-9a-f]{7} add x\n$/);
