@@ -656,3 +656,14 @@ test('an error in a module with import or export reports the line it is on in th
   const output = (await shell.run('cd /workspace/esm-lines && node main.mjs 2>&1')).output;
   assert.match(output, /^Error: explode\n    at explode \(\/workspace\/esm-lines\/lib\.mjs:5:9\)\n    at \S+ \(\/workspace\/esm-lines\/main\.mjs:4:1\)\n/);
 });
+
+test('in-page git log and show take --decorate, and formats take %d and %D', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitdecorate && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitdecorate && cd /workspace/gitdecorate && git init -q && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && git add -A && git commit -q -m first && git branch side && echo x >> README.md && git commit -q -a -m second');
+  assert.match(await run('git log --oneline --decorate'), /^[0-9a-f]{7} \(HEAD -> master\) second\n[0-9a-f]{7} \(side\) first\n$/);
+  assert.match(await run('git log --decorate -1'), /^commit [0-9a-f]{40} \(HEAD -> master\)\n/);
+  assert.match(await run('git log --format="%h|%d|%D"'), /^[0-9a-f]{7}\| \(HEAD -> master\)\|HEAD -> master\n[0-9a-f]{7}\| \(side\)\|side\n$/);
+  assert.match(await run('git show --oneline --decorate -s HEAD~1'), /^[0-9a-f]{7} \(side\) first\n$/);
+  assert.match(await run('git log --oneline -1'), /^[0-9a-f]{7} second\n$/);
+});

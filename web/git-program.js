@@ -184,21 +184,48 @@ function placeholders(format, oid, commit) {
     const values = {
         H: oid, h: oid.slice(0, 7), T: commit.tree, t: commit.tree.slice(0, 7), P: commit.parent.join(' '), p: commit.parent.map((parent) => parent.slice(0, 7)).join(' '),
         s: subject, b: body.join('\n').replace(/^\n+/, ''), B: commit.message.replace(/\n+$/, ''), n: '\n', '%': '%',
+        d: refLabels.has(oid) ? ` (${refLabels.get(oid)})` : '', D: refLabels.get(oid) ?? '',
         an: commit.author.name, ae: commit.author.email, ad: gitDate(commit.author), at: String(commit.author.timestamp),
         cn: commit.committer.name, ce: commit.committer.email, cd: gitDate(commit.committer), ct: String(commit.committer.timestamp),
     };
-    return format.replace(/%(an|ae|ad|at|cn|ce|cd|ct|[HhTtPpsbBn%])/g, (whole, key) => values[key] ?? whole);
+    return format.replace(/%(an|ae|ad|at|cn|ce|cd|ct|[HhTtPpsbBnDd%])/g, (whole, key) => values[key] ?? whole);
 }
+
+let refLabels = new Map();
+
+async function loadRefLabels(dir) {
+    const names = new Map();
+    const add = (oid, name) => names.set(oid, [...(names.get(oid) ?? []), name]);
+    const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    const current = await isomorphic.currentBranch(io(dir)).catch(() => undefined);
+    if (head) add(head, current ? `HEAD -> ${current}` : 'HEAD');
+    for (const branch of await isomorphic.listBranches(io(dir))) {
+        if (branch === current) continue;
+        const oid = await isomorphic.resolveRef({ ...io(dir), ref: branch }).catch(() => null);
+        if (oid) add(oid, branch);
+    }
+    for (const tag of await isomorphic.listTags(io(dir))) {
+        const oid = await isomorphic.resolveRef({ ...io(dir), ref: tag }).catch(() => null);
+        if (oid) add(oid, `tag: ${tag}`);
+    }
+    refLabels = new Map([...names].map(([oid, list]) => [oid, list.join(', ')]));
+}
+
+const DECORATE = new Set(['--decorate', '--decorate=short', '--decorate=full', '--decorate=auto']);
 
 const indented = (commit) => commit.message.replace(/\n+$/, '').split('\n').map((line) => (line ? `    ${line}` : '')).join('\n');
 const block = (head) => Object.assign((oid, commit) => `${placeholders(head, oid, commit)}${indented(commit)}\n`, { block: true });
 const line = (format) => (oid, commit) => placeholders(format, oid, commit);
 const MEDIUM = block('commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n');
+const ONELINE = line('%h %s');
+const SHORT = block('commit %H%nAuthor: %an <%ae>%n%n');
+const DECORATED = { medium: block('commit %H%d%nAuthor: %an <%ae>%nDate:   %ad%n%n'), short: block('commit %H%d%nAuthor: %an <%ae>%n%n'), oneline: line('%h%d %s') };
+const decoratedOf = (format) => (format === MEDIUM ? DECORATED.medium : format === SHORT ? DECORATED.short : format === ONELINE ? DECORATED.oneline : format);
 
 const formatOf = (spec) => {
-    if (spec === 'oneline') return line('%h %s');
+    if (spec === 'oneline') return ONELINE;
     if (spec === 'medium') return MEDIUM;
-    if (spec === 'short') return block('commit %H%nAuthor: %an <%ae>%n%n');
+    if (spec === 'short') return SHORT;
     const custom = spec.match(/^t?format:([\s\S]*)$/);
     if (custom) return line(custom[1]);
     if (spec.includes('%')) return line(spec);
@@ -209,18 +236,23 @@ async function gitLog(dir, args) {
     let depth;
     let format = MEDIUM;
     let detail = 'none';
+    let decorate = false;
     for (let at = 0; at < args.length; at++) {
         const arg = args[at];
         const count = arg.match(/^(?:-n|--max-count=|-)(\d+)$/);
         if (count) depth = Number(count[1]);
         else if (arg === '-n' || arg === '--max-count') depth = Number(args[++at]);
-        else if (arg === '--oneline') format = line('%h %s');
+        else if (arg === '--oneline') format = ONELINE;
         else if (arg.startsWith('--format=') || arg.startsWith('--pretty=')) format = formatOf(arg.slice(arg.indexOf('=') + 1));
         else if (DETAILS[arg]) detail = DETAILS[arg];
-        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --stat, --name-only, --name-status and -p`);
+        else if (DECORATE.has(arg)) decorate = true;
+        else if (arg === '--no-decorate') decorate = false;
+        else throw new Error(`git log ${arg} is not supported in the in-page shell; use --oneline, -n <count>, -<count>, --max-count=<count>, --format=<format>, --decorate, --stat, --name-only, --name-status and -p`);
         if (depth !== undefined && !(Number.isInteger(depth) && depth >= 0)) throw new Error('git log -n needs a count');
     }
     if (depth === 0) return '';
+    await loadRefLabels(dir);
+    if (decorate) format = decoratedOf(format);
     let commits;
     try {
         commits = await isomorphic.log({ ...io(dir), ...(depth ? { depth } : {}) });
@@ -617,14 +649,19 @@ async function commitEntry(dir, oid, format, detail) {
 async function gitShow(dir, args) {
     let format = MEDIUM;
     let detail = 'patch';
+    let decorate = false;
     const specs = [];
     for (const arg of args) {
         if (DETAILS[arg]) detail = DETAILS[arg];
-        else if (arg === '--oneline') format = line('%h %s');
+        else if (DECORATE.has(arg)) decorate = true;
+        else if (arg === '--no-decorate') decorate = false;
+        else if (arg === '--oneline') format = ONELINE;
         else if (arg.startsWith('--format=') || arg.startsWith('--pretty=')) format = formatOf(arg.slice(arg.indexOf('=') + 1));
-        else if (arg.startsWith('-')) throw new Error(`git show ${arg} is not supported in the in-page shell; use --stat, --name-only, --name-status, -s, --oneline, --format=<format>, <revision> and <revision>:<path>`);
+        else if (arg.startsWith('-')) throw new Error(`git show ${arg} is not supported in the in-page shell; use --stat, --name-only, --name-status, -s, --oneline, --format=<format>, --decorate, <revision> and <revision>:<path>`);
         else specs.push(arg);
     }
+    await loadRefLabels(dir);
+    if (decorate) format = decoratedOf(format);
     const out = [];
     for (const spec of specs.length ? specs : ['HEAD']) {
         const colon = spec.indexOf(':');
