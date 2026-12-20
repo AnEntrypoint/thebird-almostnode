@@ -714,7 +714,10 @@ async function unstage(dir, args, report) {
         if (head === 0 ? stage === 0 : stage === 1) continue;
         await isomorphic.resetIndex({ ...io(dir), filepath: path });
     }
-    if (!report) return '';
+    return report ? unstagedReport(dir) : '';
+}
+
+async function unstagedReport(dir) {
     const unstaged = (await statusRows(dir)).filter(([, head, workdir, stage]) => head === 1 && workdir !== stage).map(([path, , workdir]) => `${workdir === 0 ? 'D' : 'M'}\t${path}`);
     return unstaged.length ? ['Unstaged changes after reset:', ...unstaged].join('\n') : '';
 }
@@ -912,12 +915,105 @@ async function gitRevParse(dir, args, cwd) {
 
 const QUIET = new Set(['-q', '--quiet']);
 
-async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b') {
+async function writeWorktree(dir, path, entry) {
+    const { blob } = await isomorphic.readBlob({ ...io(dir), oid: entry.oid });
+    const target = `${dir}/${path}`;
+    await fsp.mkdir(target.slice(0, target.lastIndexOf('/')), { recursive: true });
+    await fsp.writeFile(target, blob);
+}
+
+async function restorePaths(dir, cwd, specs, { source, staged, worktree }) {
+    if (specs.length === 0) throw new Error('you must specify path(s) to restore');
+    const from = source ? await treeFiles(dir, source) : await indexFiles(dir);
+    const wanted = specs.map((spec) => repoPath(dir, cwd, spec));
+    for (const [index, spec] of wanted.entries()) {
+        if (![...from.keys()].some(matcherOf([spec]))) throw new Error(`pathspec '${specs[index]}' did not match any file(s) known to git`);
+    }
+    const paths = [...from.keys()].filter(matcherOf(wanted));
+    for (const path of paths) {
+        if (worktree) await writeWorktree(dir, path, from.get(path));
+        if (staged) await isomorphic.resetIndex({ ...io(dir), filepath: path, ref: source });
+    }
+    return paths.length;
+}
+
+async function gitRestore(dir, given, cwd) {
+    let source;
+    let staged = false;
+    let worktree = false;
+    let literal = false;
+    const specs = [];
+    for (let at = 0; at < given.length; at++) {
+        const arg = given[at];
+        if (literal || !arg.startsWith('-')) specs.push(arg);
+        else if (arg === '--') literal = true;
+        else if (arg === '--staged' || arg === '-S') staged = true;
+        else if (arg === '--worktree' || arg === '-W') worktree = true;
+        else if (arg === '--source' || arg === '-s') source = given[++at];
+        else if (arg.startsWith('--source=')) source = arg.slice('--source='.length);
+        else if (QUIET.has(arg)) continue;
+        else throw new Error(`git restore ${arg} is not supported in the in-page shell; use git restore [--staged] [--worktree] [--source=<revision>] <path>...`);
+    }
+    if (staged && !worktree && source === undefined) return unstage(dir, specs, false);
+    const oid = source === undefined ? (staged ? await revision(dir, 'HEAD') : null) : await revision(dir, source);
+    await restorePaths(dir, cwd, specs, { source: oid, staged, worktree: worktree || !staged });
+    return '';
+}
+
+async function gitReset(dir, given, cwd) {
+    let mode = 'mixed';
+    let quiet = false;
+    const args = [];
+    for (const arg of given) {
+        if (arg === '--soft' || arg === '--mixed' || arg === '--hard') mode = arg.slice(2);
+        else if (QUIET.has(arg)) quiet = true;
+        else if (arg.startsWith('-') && arg !== '--') throw new Error(`git reset ${arg} is not supported in the in-page shell; use git reset [--soft|--mixed|--hard] [-q] [<revision>] [[--] <path>...]`);
+        else args.push(arg);
+    }
+    const dash = args.indexOf('--');
+    if (mode !== 'mixed' && args.length > 0 && dash !== 0) await revision(dir, args[0]);
+    const revisionFirst = args.length > 0 && dash !== 0 && (await revision(dir, args[0]).then(() => true, () => false)) && (dash > 0 || !(await fsp.stat(resolveIn(cwd, args[0])).then(() => true, () => false)));
+    const target = revisionFirst ? args[0] : null;
+    const paths = (revisionFirst ? args.slice(1) : args).filter((arg) => arg !== '--');
+    if (paths.length && mode !== 'mixed') throw new Error(`Cannot do ${mode} reset with paths.`);
+    const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    const oid = await revision(dir, target ?? 'HEAD').catch((error) => (target === null && mode === 'mixed' ? null : Promise.reject(error)));
+    if (paths.length || (target === null && mode === 'mixed') || oid === head && mode === 'mixed') {
+        if (oid === head) return unstage(dir, paths, !quiet);
+        const wanted = matcherOf(paths.map((spec) => repoPath(dir, cwd, spec)));
+        const changed = new Set([...(await indexFiles(dir)).keys(), ...(await treeFiles(dir, oid)).keys()]);
+        for (const path of changed) if (wanted(path)) await isomorphic.resetIndex({ ...io(dir), filepath: path, ref: oid });
+        return quiet ? '' : unstagedReport(dir);
+    }
+    const [before, index, after] = await Promise.all([treeFiles(dir, head), indexFiles(dir), treeFiles(dir, oid)]);
+    const branch = await isomorphic.currentBranch(io(dir));
+    await isomorphic.writeRef({ ...io(dir), ref: branch ? `refs/heads/${branch}` : 'HEAD', value: oid, force: true });
+    if (mode === 'soft') return '';
+    if (mode === 'hard') {
+        for (const path of new Set([...before.keys(), ...index.keys()])) if (!after.has(path)) await fsp.rm(`${dir}/${path}`, { force: true });
+        for (const [path, entry] of after) await writeWorktree(dir, path, entry);
+    }
+    for (const path of new Set([...index.keys(), ...after.keys()])) await isomorphic.resetIndex({ ...io(dir), filepath: path, ref: oid });
+    if (mode === 'hard') return quiet ? '' : `HEAD is now at ${oid.slice(0, 7)} ${(await isomorphic.readCommit({ ...io(dir), oid })).commit.message.split('\n')[0]}`;
+    return quiet ? '' : unstage(dir, [], true);
+}
+
+async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b', cwd = dir) {
     const args = given.filter((arg) => !QUIET.has(arg));
     const quiet = args.length < given.length;
+    if (verb === 'checkout' && args[0] !== createFlag && args.length > 0) {
+        const dash = args.indexOf('--');
+        const named = async () => (await isomorphic.listBranches(io(dir))).includes(args[0]);
+        if (dash > 1) throw new Error('git checkout takes one revision before -- and the paths after it');
+        if (dash >= 0 || (!(await named()) && (args.length > 1 || (await fsp.stat(resolveIn(cwd, args[0])).then(() => true, () => false))))) {
+            const source = dash === 1 ? await revision(dir, args[0]) : null;
+            const count = await restorePaths(dir, cwd, dash >= 0 ? args.slice(dash + 1) : args, { source, staged: source !== null, worktree: true });
+            return quiet ? '' : `Updated ${count} path${count === 1 ? '' : 's'} from ${source ? source.slice(0, 7) : 'the index'}`;
+        }
+    }
     const create = args[0] === createFlag;
     const name = create ? args[1] : args[0];
-    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>, and -q; paths and other flags are not supported in the in-page shell`);
+    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>, and -q${verb === 'checkout' ? ', or [<revision>] -- <path>...' : ''}; other flags are not supported in the in-page shell`);
     const branches = await isomorphic.listBranches(io(dir));
     if (!create && !branches.includes(name)) throw new Error(verb === 'switch' ? `invalid reference: ${name}` : `pathspec '${name}' did not match any file(s) known to git`);
     if (create && branches.includes(name)) throw new Error(`a branch named '${name}' already exists`);
@@ -1159,14 +1255,14 @@ async function gitMain(argv, dir, cwd = dir, config = {}) {
         config: () => gitConfig(dir, rest),
         add: () => gitAdd(dir, rest),
         commit: () => gitCommit(dir, rest),
-        reset: () => unstage(dir, rest.filter((arg) => !['--mixed', '--soft'].includes(arg)), true),
-        restore: () => (rest.includes('--staged') ? unstage(dir, rest, false) : Promise.reject(new Error('git restore only supports --staged in the in-page shell; edit or write the file to change the working tree'))),
+        reset: () => gitReset(dir, rest, cwd),
+        restore: () => gitRestore(dir, rest, cwd),
         rm: () => (rest.includes('--cached') ? untrack(dir, rest.filter((arg) => arg !== '-r')) : Promise.reject(new Error('git rm only supports --cached in the in-page shell; delete the file, then git add it'))),
         branch: () => gitBranch(dir, rest),
         merge: () => gitMerge(dir, rest),
         'rev-parse': () => gitRevParse(dir, rest, cwd),
         'symbolic-ref': () => gitSymbolicRef(dir, rest),
-        checkout: () => gitCheckout(dir, rest),
+        checkout: () => gitCheckout(dir, rest, 'checkout', '-b', cwd),
         switch: () => gitCheckout(dir, rest, 'switch', '-c'),
     };
     const task = tasks[sub];

@@ -554,6 +554,30 @@ test('in-page git diff prints hunks with context, compares the index, a commit o
   }
 });
 
+test('in-page git restores files from the index or a commit with restore and checkout -- paths, and moves the branch with reset --soft, --mixed and --hard', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitrestore && ${command} 2>&1`)).output;
+  await shell.run('mkdir -p /workspace/gitrestore/sub && cd /workspace/gitrestore && git init -q && git config user.name T && git config user.email t@example.com && for f in README.md AGENTS.md ARCHITECTURE.md DESIGN.md; do echo "# $f" > $f; done && echo 1 > a.txt && echo s > sub/s.txt && git add -A && git commit -q -m first && echo 2 > a.txt && echo t > sub/s.txt && echo n > new.txt && git add -A && git commit -q -m second');
+  assert.equal(await run('echo dirty > a.txt && git restore a.txt; echo rc=$?; cat a.txt'), 'rc=0\n2\n');
+  assert.equal(await run('echo dirty > a.txt && git checkout -- a.txt; cat a.txt'), 'Updated 1 path from the index\n2\n');
+  assert.equal(await run('echo dirty > a.txt && git checkout -q a.txt; cat a.txt'), '2\n');
+  assert.match(await run('git checkout HEAD~1 -- a.txt; cat a.txt; git status --short'), /^Updated 1 path from [0-9a-f]{7}\n1\nM  a\.txt\n$/);
+  assert.equal(await run('git restore --staged --worktree a.txt; cat a.txt; git status --short'), '2\n');
+  assert.equal(await run('cd sub && git restore --source=HEAD~1 s.txt; cat s.txt; git status --short'), 's\n M sub/s.txt\n');
+  assert.equal(await run('git restore sub; cat sub/s.txt'), 't\n');
+  assert.equal(await run('git restore nope.txt 2>&1; echo rc=$?'), "git: pathspec 'nope.txt' did not match any file(s) known to git\nrc=1\n");
+  assert.equal(await run('git reset --soft HEAD~1; git status --short; git log --oneline | wc -l'), 'M  a.txt\nA  new.txt\nM  sub/s.txt\n1\n');
+  assert.equal(await run('git commit -q -m again && git reset HEAD~1'), 'Unstaged changes after reset:\nM\ta.txt\nM\tsub/s.txt\n');
+  assert.equal(await run('git status --short'), ' M a.txt\n M sub/s.txt\n?? new.txt\n');
+  assert.equal(await run('git add -A && git commit -q -m third && git reset HEAD~1 -- a.txt; git status --short'), 'Unstaged changes after reset:\nM\ta.txt\nMM a.txt\n');
+  assert.equal(await run('git reset --soft HEAD a.txt 2>&1; echo rc=$?'), 'git: Cannot do soft reset with paths.\nrc=1\n');
+  assert.equal(await run('git reset --hard origin/main 2>&1; echo rc=$?'), "git: ambiguous argument 'origin/main': unknown revision or path not in the working tree\nrc=1\n");
+  assert.match(await run('git reset --keep HEAD 2>&1; echo rc=$?'), /^git reset --keep is not supported in the in-page shell; [^\n]*\nrc=1\n$/);
+  assert.equal(await run('git restore 2>&1; echo rc=$?'), 'git: you must specify path(s) to restore\nrc=1\n');
+  assert.match(await run('echo dirty > sub/s.txt && echo u > untracked.txt && git reset --hard HEAD~1; ls; cat a.txt sub/s.txt; git status --short'), /^HEAD is now at [0-9a-f]{7} first\nAGENTS\.md\nARCHITECTURE\.md\nDESIGN\.md\nREADME\.md\na\.txt\nsub\nuntracked\.txt\n1\ns\n\?\? untracked\.txt\n$/);
+  assert.equal(await run('echo dirty > a.txt && git reset -q --hard; echo rc=$?; cat a.txt; git log --oneline | wc -l'), 'rc=0\n1\n1\n');
+});
+
 test('in-page git log --graph draws branches and merges in topological order, as git does', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/gitgraph && ${command}`)).output;
