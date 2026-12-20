@@ -666,8 +666,10 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
     return resolveModule(id, currentDir);
   };
   require.cache = moduleCache;
+  Object.defineProperty(require, "main", { get: () => mainModules.get(moduleCache), enumerable: true });
   return require;
 }
+const mainModules = new WeakMap();
 function createConsoleWrapper(onConsole) {
   const emit = (method, args) => (onConsole ? onConsole(method, args) : console[method](...args));
   const wrapper = {
@@ -909,7 +911,7 @@ class Runtime {
     return this.evaluate(code, filename);
   }
 
-  evaluate(code, filename) {
+  evaluate(code, filename, main = false) {
     const dirname = pathShim.dirname(filename);
     const require = createRequire(
       this.vfs,
@@ -929,6 +931,10 @@ class Runtime {
       paths: []
     };
     this.moduleCache[filename] = module;
+    if (main) {
+      mainModules.set(this.moduleCache, module);
+      this.process.mainModule = module;
+    }
     const consoleWrapper = createConsoleWrapper(this.options.onConsole);
     code = code.replace(/^#![^\n]*/, "");
     if (!filename.endsWith(".cjs")) {
@@ -965,7 +971,7 @@ class Runtime {
   }
 
   runFile(filename2) {
-    return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2);
+    return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2, true);
   }
 
   runFileSync = this.runFile;

@@ -433,3 +433,12 @@ test('node exits with process.exitCode when a script ends on its own or calls pr
   assert.equal((await shell.run(`node -e "process.on('exit', (code) => console.log('exit', code)); process.exitCode = 2"; echo "rc=$?"`)).output, 'exit 2\nrc=2\n');
   assert.equal((await shell.run('node -e "process.exitCode = 4; process.exit()"; echo "rc=$?"')).output, 'rc=4\n');
 });
+
+test('require.main is the module node was asked to run, in that script and in what it requires', async () => {
+  mkdirSync('/workspace/main-module', { recursive: true });
+  writeFileSync('/workspace/main-module/lib.js', 'module.exports = { libIsMain: require.main === module, mainFile: require.main && require.main.filename };\n');
+  writeFileSync('/workspace/main-module/cli.js', "const lib = require('./lib.js');\nif (require.main === module) console.log('direct', JSON.stringify(lib));\n");
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/main-module && node cli.js')).output, 'direct {"libIsMain":false,"mainFile":"/workspace/main-module/cli.js"}\n');
+  assert.equal((await shell.run('cd /workspace/main-module && node -e "console.log(require.main)"')).output, 'undefined\n');
+});
