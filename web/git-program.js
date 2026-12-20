@@ -479,8 +479,37 @@ function hunksOf(before, after) {
     return out;
 }
 
-const DIFF_DETAILS = { '--stat': 'stat', '--name-only': 'names', '--name-status': 'status', '-p': 'patch', '--patch': 'patch', '-u': 'patch' };
+const DIFF_DETAILS = { '--stat': 'stat', '--name-only': 'names', '--name-status': 'status', '-p': 'patch', '--patch': 'patch', '-u': 'patch', '--check': 'check' };
 
+const CONFLICT_MARKER = /^(<{7}|={7}|>{7})( |$)/;
+
+function whitespaceProblems(changes) {
+    const out = [];
+    for (const { path, lines } of changes) {
+        let line = 0;
+        let blankRun = [];
+        for (const text of lines) {
+            const hunk = text.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+            if (hunk) {
+                line = Number(hunk[1]) - (hunk[1] === '0' ? 0 : 1);
+                continue;
+            }
+            if (text[0] === '-') continue;
+            const content = text.slice(1).split('\n')[0];
+            line++;
+            if (text[0] !== '+') {
+                blankRun = [];
+                continue;
+            }
+            const errors = [...(/[ \t]$/.test(content) ? ['trailing whitespace'] : []), ...(/^ +\t/.test(content) ? ['space before tab in indent'] : [])];
+            if (CONFLICT_MARKER.test(content)) out.push(`${path}:${line}: leftover conflict marker`);
+            else if (errors.length) out.push(`${path}:${line}: ${errors.join(', ')}.`, text.split('\n')[0]);
+            blankRun = content.trim() === '' ? [...blankRun, line] : [];
+        }
+        if (blankRun.length > 0 && lines.at(-1)?.[0] === '+') out.push(`${path}:${blankRun[0]}: new blank line at EOF.`);
+    }
+    return out;
+}
 const DIFF_IGNORED = new Set(['--no-color', '--color=never', '--no-ext-diff', '--no-renames']);
 
 const normalPath = (path) => {
@@ -548,7 +577,7 @@ async function gitDiff(dir, args, cwd) {
         else if (arg === '--quiet') quiet = exitCode = true;
         else if (arg === '--exit-code') exitCode = true;
         else if (DIFF_IGNORED.has(arg)) continue;
-        else if (arg.startsWith('-')) throw new Error(`git diff ${arg} is not supported in the in-page shell; git diff takes --cached (--staged), --stat, --name-only, --name-status, -p, --quiet, --exit-code, up to two revisions (or <a>..<b>, <a>...<b>) and paths`);
+        else if (arg.startsWith('-')) throw new Error(`git diff ${arg} is not supported in the in-page shell; git diff takes --cached (--staged), --stat, --name-only, --name-status, -p, --check, --quiet, --exit-code, up to two revisions (or <a>..<b>, <a>...<b>) and paths`);
         else if (specs.length === 0 && (arg.includes('..') || (await revision(dir, arg).then(() => true, () => false)))) revisions.push(...(await diffRevisions(dir, arg)));
         else if (await fsp.stat(normalPath(arg.startsWith('/') ? arg : `${cwd}/${arg}`)).then(() => true, () => false)) specs.push(arg);
         else throw new Error(`ambiguous argument '${arg}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'`);
@@ -565,6 +594,10 @@ async function gitDiff(dir, args, cwd) {
         [before, after] = [oids.length ? await treeFiles(dir, oids[0]) : index, await worktreeFiles(dir, index)];
     }
     const changes = await changesBetween(dir, before, after, specs.length ? matcherOf(specs.map((spec) => repoPath(dir, cwd, spec))) : () => true);
+    if (detail === 'check') {
+        const problems = whitespaceProblems(changes);
+        return { output: quiet ? '' : problems.join('\n'), exitCode: problems.length ? 2 : 0 };
+    }
     const output = quiet || changes.length === 0 ? '' : detailOf(changes, detail);
     return exitCode ? { output, exitCode: changes.length ? 1 : 0 } : output;
 }
