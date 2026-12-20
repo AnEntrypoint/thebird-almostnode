@@ -156,6 +156,20 @@ test('a command with no command word has status 0 or its last command substituti
   assert.equal(await run('set -x; false || z=1; set +x'), '+ false\n+ z=1\n+ set +x\n');
 });
 
+test('cmp compares two files byte by byte as GNU cmp does: silent when equal, the first difference, -s, -l, EOF on the shorter file, stdin, and status 2 for a missing file', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/cmpcase && ${command}`)).output;
+  await shell.run(`mkdir -p /workspace/cmpcase && cd /workspace/cmpcase && printf 'a\\nb\\n' > a && printf 'a\\nb\\n' > same && printf 'a\\nc\\n' > c && printf 'a\\n' > short && : > empty`);
+  assert.equal(await run('cmp a same; echo rc=$?'), 'rc=0\n');
+  assert.equal(await run('cmp a c; echo rc=$?'), 'a c differ: byte 3, line 2\nrc=1\n');
+  assert.equal(await run('cmp -s a c; echo rc=$?'), 'rc=1\n');
+  assert.equal(await run('cmp -l a c; echo rc=$?'), '3 142 143\nrc=1\n');
+  assert.equal(await run('cmp short a 2>&1; echo rc=$?'), 'cmp: EOF on short after byte 2, line 1\nrc=1\n');
+  assert.equal(await run('cmp empty a 2>&1; echo rc=$?'), 'cmp: EOF on empty which is empty\nrc=1\n');
+  assert.equal(await run(`printf 'a\\nb\\n' | cmp a - ; echo rc=$?`), 'rc=0\n');
+  assert.equal(await run('cmp a nope 2>&1; echo rc=$?'), 'cmp: nope: No such file or directory\nrc=2\n');
+});
+
 test('a failing git command exits non-zero with the error on stderr, so set -e stops the script', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/dead/.git');

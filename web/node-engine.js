@@ -8,6 +8,7 @@ import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, assignmentStatus, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
 import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
+import { cmpCommand } from './shell-cmp.js';
 import { abortGate, catViews, createRun, gateVfs, lsModes, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -59,6 +60,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx }))),
       defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: run.children }))),
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
+      defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
