@@ -235,6 +235,7 @@ async function gitConfig(dir, args) {
     const rest = args.filter((arg) => arg !== '--local' && arg !== '--get');
     if (rest[0] === '--global' || rest[0] === '--system') throw new Error(`git config ${rest[0]} is not supported in the in-page shell; set the value in each repository with git config <key> <value>`);
     if (rest[0] === '--list' || rest[0] === '-l') {
+        if (rest.length > 1) throw new Error(`git config --list ${rest.slice(1).join(' ')} is not supported in the in-page shell; git config --list prints the repository's own settings as key=value lines`);
         const text = await fsp.readFile(`${dir}/.git/config`, 'utf8');
         let section = '';
         const lines = [];

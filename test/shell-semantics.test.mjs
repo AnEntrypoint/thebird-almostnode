@@ -312,6 +312,7 @@ test('in-page git status, log and config read like git: a long status by default
   assert.match(listed, /^user\.name=Ada Lovelace$/m);
   assert.match(listed, /^user\.email=ada@example\.com$/m);
   assert.match(await run('git config --global user.name x'), /--global is not supported/);
+  assert.match(await run('git config --list --show-origin'), /git config --list --show-origin is not supported in the in-page shell/);
   await run('git add a.txt && echo c >> b.txt');
   assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nChanges to be committed:\n  (use "git rm --cached <file>..." to unstage)\n\tnew file:   a.txt\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tb.txt\n');
   await shell.run('cd /workspace/gitread && printf "# r\\n" > README.md && cp README.md AGENTS.md && cp README.md ARCHITECTURE.md && cp README.md DESIGN.md && git add -A && git commit -q -m first -m "the body"');
