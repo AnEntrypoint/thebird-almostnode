@@ -746,3 +746,11 @@ test('a quoted string that spans lines keeps the leading whitespace of each line
   assert.equal((await shell.run("echo 'a\n  b'; node -e \"\n  console.log(1)\n\"")).output, 'a\n  b\n1\n');
   assert.equal((await shell.run('  if true; then\n    echo in\n  fi\ncat <<-EOF\n\tx\n\tEOF')).output, 'in\nx\n');
 });
+
+test('ls with several file operands lists them as one block, without a blank line between files', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/lsfiles/d && cd /workspace/lsfiles && echo a > a && echo b > b');
+  assert.equal((await shell.run('cd /workspace/lsfiles && ls a b && ls a b | wc -l')).output, 'a\nb\n2\n');
+  assert.match((await shell.run('cd /workspace/lsfiles && ls -l a b')).output, /^-rw-r--r-- [^\n]* a\n-rw-r--r-- [^\n]* b\n$/);
+  assert.equal((await shell.run('cd /workspace/lsfiles && ls a d')).output, 'a\n\nd:\n');
+});

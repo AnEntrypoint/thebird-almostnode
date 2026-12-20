@@ -189,14 +189,23 @@ const lsDate = (date) => {
 
 const permissions = (mode) => [...'rwxrwxrwx'].map((letter, at) => (mode & (0o400 >> at) ? letter : '-')).join('');
 
+const allFiles = async (ctx, operands) => {
+  for (const operand of operands) {
+    const info = await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, operand)).catch(() => null);
+    if (!info || info.isDirectory) return false;
+  }
+  return true;
+};
+
 export const lsModes = (name, execute) => {
   if (name !== 'ls') return execute;
   return async (args, ctx) => {
-    const result = await execute(args, ctx);
+    const listed = await execute(args, ctx);
     const dashes = args.indexOf('--');
     const flags = dashes === -1 ? args : args.slice(0, dashes);
-    if (!flags.some((arg) => /^-[^-]*l/.test(arg))) return result;
     const operands = [...flags.filter((arg) => !arg.startsWith('-') || arg === '-'), ...(dashes === -1 ? [] : args.slice(dashes + 1))];
+    const result = operands.length > 1 && (await allFiles(ctx, operands)) ? { ...listed, stdout: listed.stdout.replace(/\n\n+/g, '\n') } : listed;
+    if (!flags.some((arg) => /^-[^-]*l/.test(arg))) return result;
     let base = null;
     const lines = await Promise.all(result.stdout.split('\n').map(async (line) => {
       const entry = LS_LINE.exec(line);
