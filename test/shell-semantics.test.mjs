@@ -527,3 +527,30 @@ test('a commit leaves no .thebird directory behind in the repository, and keeps 
   await run('mkdir .thebird && echo keep > .thebird/own.txt && echo more >> README.md && git commit -q -a -m second');
   assert.equal(await run('ls -A .thebird'), 'own.txt\n');
 });
+
+test('child_process runs commands in the shell itself, with arguments quoted, the program\'s cwd and env, /usr/bin/node and /bin paths, and promisify', async () => {
+  mkdirSync('/workspace/child-proc', { recursive: true });
+  writeFileSync('/workspace/child-proc/x.txt', 'x');
+  writeFileSync('/workspace/child-proc/run.js', [
+    "const cp = require('node:child_process');",
+    "const { promisify } = require('node:util');",
+    'const steps = [',
+    "  () => new Promise((done) => cp.execFile(process.execPath, ['-e', 'console.log(\"child\", JSON.stringify(process.argv.slice(1)))', 'a b'], (error, stdout) => done(`execFile ${error} ${stdout.trim()}`))),",
+    "  () => new Promise((done) => { const child = cp.spawn('/bin/echo', ['a  b', \"it's\"]); let out = ''; child.stdout.on('data', (chunk) => { out += chunk; }); child.on('close', (code) => done(`spawn ${code} ${out.trim()}`)); }),",
+    "  () => new Promise((done) => cp.exec('echo $FOO; pwd', { env: { ...process.env, FOO: 'bar' } }, (error, stdout) => done(`exec ${stdout.trim().replace('\\n', ' ')}`))),",
+    "  () => promisify(cp.exec)('ls').then(({ stdout, stderr }) => `promisified ${JSON.stringify(stdout)} ${JSON.stringify(stderr)}`),",
+    "  () => promisify(cp.execFile)('node', ['-e', 'process.exit(3)']).catch((error) => `rejected ${error.code}`),",
+    '];',
+    '(async () => { for (const step of steps) console.log(await step()); })();',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  assert.equal((await shell.run('cd /workspace/child-proc && node run.js')).output, [
+    'execFile null child ["a b"]',
+    "spawn 0 a  b it's",
+    'exec bar /workspace/child-proc',
+    'promisified "run.js\\nx.txt\\n" ""',
+    'rejected 3',
+    '',
+  ].join('\n'));
+});

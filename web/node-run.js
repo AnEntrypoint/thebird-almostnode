@@ -5,6 +5,7 @@ import { rmSync } from './shims/fs.js';
 import { installBuiltins, patchProcess } from './node-builtins.js';
 import { format } from './engine/shims/util.js';
 import { createTestModule, createTotals, findTestFiles, reportTests } from './node-test.js';
+import { createChildProcess } from './node-child.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const NODE_PATH = '/usr/bin/node';
@@ -102,7 +103,7 @@ const installStdin = (proc, fsShim, text) => {
   };
 };
 
-export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun }) => {
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun, exec }) => {
   const scope = createScope();
   let stdout = '';
   let stderr = '';
@@ -116,10 +117,11 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     onChunk?.('stderr', text);
   };
   const tests = createTestModule({ out, formatError, run: testRun });
+  const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env }) : null;
   const runtime = new Runtime(vfs, {
     cwd,
     env,
-    modules: { test: tests.module },
+    modules: { test: tests.module, ...(children ? { child_process: children.module } : {}) },
     onConsole: (method, values) => {
       const line = `${format(...values)}\n`;
       if (method === 'error' || method === 'warn') err(line);
@@ -177,7 +179,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS)]);
       if (exitCode !== null) break;
-      if (scope.idle() && !keepAlive?.() && !tests.busy()) quiet += 1;
+      if (scope.idle() && !keepAlive?.() && !tests.busy() && !children?.busy()) quiet += 1;
       else quiet = 0;
       if (quiet >= 2) break;
     }
@@ -199,15 +201,15 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   return { stdout, stderr, exitCode: exitCode ?? 0 };
 };
 
-export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive }) => {
+export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec }) => {
   const flags = parseNodeArgs(argv);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
-  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, files: flags.testFiles, patterns: flags.testPatterns });
+  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, files: flags.testFiles, patterns: flags.testPatterns });
   if (flags.eval !== null) {
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
     try {
-      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive });
+      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive, exec });
     } finally {
       rmSync(file, { force: true });
     }
@@ -215,12 +217,12 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
   if (flags.script !== null) {
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
-    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive });
+    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec });
   }
   if (stdin) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive });
+      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive, exec });
     } finally {
       rmSync(file, { force: true });
     }
@@ -230,7 +232,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
 
 const absolute = (cwd, path) => (path.startsWith('/') ? path : `${cwd}/${path}`).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
 
-const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, files, patterns }) => {
+const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, files, patterns }) => {
   let stdout = '';
   let stderr = '';
   const out = (text) => {
@@ -248,7 +250,7 @@ const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, files, patt
   for (const file of targets) {
     if (signal?.aborted) break;
     const failedBefore = totals.fail;
-    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, testRun: { totals, patterns } });
+    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, exec, testRun: { totals, patterns } });
     stdout += result.stdout;
     stderr += result.stderr;
     if (result.exitCode !== 0 && totals.fail === failedBefore) {

@@ -121,6 +121,9 @@ function deprecate(fn, msg, code) {
   return deprecated;
 }
 function promisify(fn) {
+  if (typeof fn?.[promisify.custom] === "function") {
+    return fn[promisify.custom];
+  }
   return (...args) => {
     return new Promise((resolve, reject) => {
       fn(...args, (err, result) => {
@@ -133,6 +136,7 @@ function promisify(fn) {
     });
   };
 }
+promisify.custom = Symbol.for("nodejs.util.promisify.custom");
 function callbackify(fn) {
   return (...args) => {
     const callback = args.pop();

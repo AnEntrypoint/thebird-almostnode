@@ -45,7 +45,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
 
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: run.children, keepAlive: () => false });
+    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: run.children, keepAlive: () => false, exec: ctx.exec });
     return [
       defineCommand('sleep', sleepCommand(run)),
       defineCommand('node', async (args, ctx) => result(await runNode({ ...nodeOptions(ctx), argv: args }))),
