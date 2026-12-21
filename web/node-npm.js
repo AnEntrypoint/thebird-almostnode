@@ -3,7 +3,7 @@ import { runNodeProgram } from './node-run.js';
 import { createRegistry, parseNpmrc, registryConfig } from './npm-registry.js';
 import { installProject, loadActual, summarize, uninstallProject } from './npm-install.js';
 import { edgesOf, lookup, pickManifest, reachable, walkNodes } from './npm-tree.js';
-import { parseRequest, splitSpec } from './npm-spec.js';
+import { classifySpec, parseRequest, splitSpec, tarballUrlFor } from './npm-spec.js';
 import { validRange } from './npm-semver.js';
 
 export const NPM_VERSION = '10.9.0';
@@ -121,26 +121,23 @@ const install = async ({ cwd, args, ci = false }) => {
   }
 };
 
+const tarballName = async (bytes) => {
+  const { readTarEntries } = await import('./npm-tar.js');
+  const manifest = (await readTarEntries(bytes)).find((file) => file.path === 'package.json');
+  return manifest ? JSON.parse(new TextDecoder().decode(manifest.data)).name : undefined;
+};
+
 const nameOfLocal = async (request, cwd, registry) => {
   const spec = request.spec;
-  const path = spec.replace(/^(file:|link:)/, '');
-  const absolute = path.startsWith('/') ? path : join(cwd, path);
-  if (existsSync(join(absolute, 'package.json'))) return { ...request, name: readJson(join(absolute, 'package.json')).name };
-  if (/^https?:/.test(spec) || /^(github:|[\w.-]+\/[\w.-]+)/.test(spec)) {
-    const { readTarEntries } = await import('./npm-tar.js');
-    const { classifySpec, tarballUrlFor } = await import('./npm-spec.js');
-    const kind = classifySpec(spec);
-    const bytes = await registry.tarball(kind.type === 'git' ? tarballUrlFor(kind) : kind.url, spec);
-    const files = await readTarEntries(bytes);
-    const manifest = files.find((file) => file.path === 'package.json');
-    if (manifest) return { ...request, name: JSON.parse(new TextDecoder().decode(manifest.data)).name };
-  }
-  if (existsSync(absolute)) {
-    const { readTarEntries } = await import('./npm-tar.js');
-    const files = await readTarEntries(new Uint8Array(readFileSync(absolute)));
-    const manifest = files.find((file) => file.path === 'package.json');
-    if (manifest) return { ...request, name: JSON.parse(new TextDecoder().decode(manifest.data)).name };
-  }
+  const kind = classifySpec(spec);
+  let name;
+  if (kind.type === 'file' || kind.type === 'link') {
+    const absolute = kind.path.startsWith('/') ? kind.path : join(cwd, kind.path);
+    if (existsSync(join(absolute, 'package.json'))) name = readJson(join(absolute, 'package.json')).name;
+    else if (existsSync(absolute)) name = await tarballName(new Uint8Array(readFileSync(absolute)));
+    else throw Object.assign(new Error(`could not read ${spec}: ${absolute} does not exist`), { code: 'ENOENT' });
+  } else if (kind.type === 'url' || kind.type === 'git') name = await tarballName(await registry.tarball(kind.type === 'git' ? tarballUrlFor(kind) : kind.url, spec));
+  if (name) return { ...request, name };
   throw Object.assign(new Error(`could not work out the package name of ${spec}`), { code: 'EINVALIDPACKAGENAME' });
 };
 
@@ -289,18 +286,76 @@ const runScript = async ({ cwd, args, context, command = 'run-script' }) => {
     const known = Object.keys(scripts);
     return fail(`Missing script: "${name}"${known.length ? `\nnpm ERR!\nnpm ERR! Available scripts: ${known.join(', ')}` : ''}`);
   }
-  const env = { ...scriptEnv(dir, manifest, name, envOf(context)), npm_command: command };
+  return runPhases({ dir, manifest, phases: [`pre${name}`, name, `post${name}`], context, command, extra: { [name]: extra } });
+};
+
+const runPhases = async ({ dir, manifest, phases, context, command, extra = {}, banner = 'stdout' }) => {
+  const scripts = manifest.scripts ?? {};
+  const env = { ...scriptEnv(dir, manifest, phases[0], envOf(context)), npm_command: command };
   let stdout = '';
   let stderr = '';
-  for (const phase of [`pre${name}`, name, `post${name}`]) {
+  for (const phase of phases) {
     if (!scripts[phase]) continue;
-    const line = [scripts[phase], ...(phase === name ? extra.map((part) => (/^[\w./:=@,+-]+$/.test(part) ? part : JSON.stringify(part))) : [])].join(' ');
-    stdout += `\n> ${manifest.name ?? ''}@${manifest.version ?? ''} ${phase}\n> ${scripts[phase]}\n\n`;
+    const line = [scripts[phase], ...(extra[phase] ?? []).map((part) => (/^[\w./:=@,+-]+$/.test(part) ? part : JSON.stringify(part)))].join(' ');
+    const heading = `\n> ${manifest.name ?? ''}@${manifest.version ?? ''} ${phase}\n> ${scripts[phase]}\n\n`;
+    if (banner === 'stdout') stdout += heading;
+    else stderr += heading;
     const result = await context.exec(line, { cwd: dir, env: { ...env, npm_lifecycle_event: phase } });
     stdout += result.stdout;
     stderr += result.stderr;
     if (result.exitCode !== 0) return { stdout, stderr: `${stderr}npm ERR! Lifecycle script \`${phase}\` failed with exit code ${result.exitCode}\n`, exitCode: result.exitCode };
   }
+  return { stdout, stderr, exitCode: 0 };
+};
+
+const PACK_VALUE_FLAGS = new Set(['--pack-destination']);
+
+const pack = async ({ cwd, args, context }) => {
+  const options = { json: false, dryRun: false, ignoreScripts: false, destination: cwd };
+  const targets = [];
+  for (let index = 0; index < args.length; index++) {
+    const [key, inline] = args[index].split(/=(.*)/s);
+    if (key === '--json') options.json = inline !== 'false';
+    else if (key === '--dry-run') options.dryRun = inline !== 'false';
+    else if (key === '--ignore-scripts') options.ignoreScripts = inline !== 'false';
+    else if (PACK_VALUE_FLAGS.has(key)) {
+      const value = inline ?? args[++index];
+      options.destination = value.startsWith('/') ? value : join(cwd, value);
+    } else if (!key.startsWith('-')) targets.push(key);
+  }
+  const { gitignoreFallback, packDirectory, packNotice } = await import('./npm-pack.js');
+  let stdout = '';
+  let stderr = '';
+  const summaries = [];
+  for (const target of targets.length ? targets : ['.']) {
+    const dir = (target.startsWith('/') ? target : join(cwd, target.replace(/^file:/, ''))).replace(/\/(\.\/?)?$/, '') || '/';
+    const manifest = readJsonOr(join(dir, 'package.json'));
+    if (!manifest) return { stdout, stderr: `${stderr}npm ERR! code ENOENT\nnpm ERR! ${target === '.' ? 'no package.json found' : `${target} is not a package directory; only local folders can be packed in the browser sandbox`}\n`, exitCode: 1 };
+    if (!manifest.name || !manifest.version) return { stdout, stderr: `${stderr}npm ERR! Invalid package, must have name and version\n`, exitCode: 1 };
+    const scripted = !options.ignoreScripts;
+    if (scripted) {
+      const before = await runPhases({ dir, manifest, phases: ['prepack', 'prepare'], context, command: 'pack', banner: options.json ? 'stderr' : 'stdout' });
+      stdout += before.stdout;
+      stderr += before.stderr;
+      if (before.exitCode !== 0) return { stdout, stderr, exitCode: before.exitCode };
+    }
+    const current = readJsonOr(join(dir, 'package.json'), manifest);
+    if (gitignoreFallback(dir, current)) stderr += 'npm warn gitignore-fallback No .npmignore file found, using .gitignore for file exclusion. Consider creating a .npmignore file to explicitly control published files.\n';
+    const { tarball, summary } = await packDirectory(dir, current);
+    if (!options.dryRun) {
+      mkdirSync(options.destination, { recursive: true });
+      writeFileSync(join(options.destination, summary.filename), tarball);
+    }
+    if (scripted) {
+      const after = await runPhases({ dir, manifest: current, phases: ['postpack'], context, command: 'pack', banner: options.json ? 'stderr' : 'stdout' });
+      stdout += after.stdout;
+      stderr += after.stderr;
+      if (after.exitCode !== 0) return { stdout, stderr, exitCode: after.exitCode };
+    }
+    if (!options.json) stderr += packNotice(summary);
+    summaries.push(summary);
+  }
+  stdout += options.json ? `${JSON.stringify(summaries, null, 2)}\n` : summaries.map((summary) => `${summary.filename}\n`).join('');
   return { stdout, stderr, exitCode: 0 };
 };
 
@@ -417,7 +472,7 @@ export const runNpm = async ({ vfs, argv, cwd, context }) => {
     case 'help':
     case '--help':
     case '-h':
-      return ok('Usage: npm <command>\n\nCommands: init, install [pkg...], ci, uninstall <pkg>, update, outdated, prune, ls, run <script>, start, test, view <pkg> [field], pkg get|set|delete, config, root, prefix, bin, exec, --version\n');
+      return ok('Usage: npm <command>\n\nCommands: init, install [pkg...], ci, uninstall <pkg>, update, outdated, prune, ls, run <script>, start, test, view <pkg> [field], pack, pkg get|set|delete, config, root, prefix, bin, exec, --version\n');
     case '-v':
     case '--version':
     case 'version':
@@ -472,6 +527,8 @@ export const runNpm = async ({ vfs, argv, cwd, context }) => {
     case 'config':
     case 'c':
       return config({ cwd, args });
+    case 'pack':
+      return pack({ cwd, args, context });
     case 'root':
       return ok(`${join(cwd, 'node_modules')}\n`);
     case 'prefix':
@@ -486,8 +543,12 @@ export const runNpm = async ({ vfs, argv, cwd, context }) => {
     case 'find-dupes':
       return ok(`npm ${command}: nothing to do in the browser sandbox\n`);
     case 'exec':
-    case 'x':
-      return runNpx({ vfs, argv: args, cwd, context });
+    case 'x': {
+      const dash = args.indexOf('--');
+      if (dash === -1) return runNpx({ vfs, argv: args, cwd, context });
+      const { options, command: positional } = npxOptions(args.slice(0, dash));
+      return runNpx({ vfs, argv: [...options, '--', ...positional, ...args.slice(dash + 1)], cwd, context });
+    }
     default:
       return fail(`Unknown command: "${command}"`);
   }
@@ -523,8 +584,21 @@ const hashOf = (text) => {
   return hash.toString(36);
 };
 
+const NPX_VALUE_FLAGS = new Set([...VALUE_FLAGS, '-p', '--package', '-c', '--call']);
+const npxOptions = (argv) => {
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    if (arg === '--') return { options: argv.slice(0, index), command: argv.slice(index + 1) };
+    if (!arg.startsWith('-') || arg === '-') return { options: argv.slice(0, index), command: argv.slice(index) };
+    if (NPX_VALUE_FLAGS.has(arg)) index += 1;
+  }
+  return { options: argv, command: [] };
+};
+
 export const runNpx = async ({ vfs, argv, cwd, context, signal, onChunk }) => {
-  const { flags, rest } = parseFlags(argv);
+  const { options, command: positional } = npxOptions(argv);
+  const { flags } = parseFlags(options);
+  const rest = positional;
   if (flags.version && !rest.length) return { stdout: `${NPM_VERSION}\n`, stderr: '', exitCode: 0 };
   const [command, ...args] = flags.call ? [flags.call] : rest;
   if (!command) return { stdout: '', stderr: 'npx: a command or package name is required\n', exitCode: 1 };

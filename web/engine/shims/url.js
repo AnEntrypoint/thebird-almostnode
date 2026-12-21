@@ -1,3 +1,4 @@
+import { resolve as resolvePath } from "./path.js";
 function parse(urlString, parseQueryString = false, slashesDenoteHost = false) {
   try {
     const url = new URL(urlString, "http://localhost");
@@ -105,8 +106,12 @@ function fileURLToPath(url) {
   return decodeURIComponent(urlObj.pathname);
 }
 function pathToFileURL(path) {
-  const encoded = encodeURIComponent(path).replace(/%2F/g, "/");
-  return new globalThis.URL("file://" + encoded);
+  const text = String(path);
+  let resolved = resolvePath(text);
+  if (text.endsWith("/") && !resolved.endsWith("/")) resolved += "/";
+  const url = new globalThis.URL("file:///");
+  url.pathname = resolved.replace(/%/g, "%25").replace(/\\/g, "%5C").replace(/\n/g, "%0A").replace(/\r/g, "%0D").replace(/\t/g, "%09");
+  return url;
 }
 var stdin_default = {
   parse,

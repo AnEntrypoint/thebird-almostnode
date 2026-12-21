@@ -1,6 +1,15 @@
 import { posix } from 'gm-lib';
 import { installFsStreams } from './node-fs-streams.js';
 
+export const pathString = (path) => {
+  if (typeof path === 'string') return path;
+  if (path instanceof URL || (path !== null && typeof path === 'object' && typeof path.href === 'string' && typeof path.protocol === 'string')) {
+    if (path.protocol !== 'file:') throw Object.assign(new TypeError('The URL must be of scheme file'), { code: 'ERR_INVALID_URL_SCHEME' });
+    return decodeURIComponent(path.pathname);
+  }
+  return ArrayBuffer.isView(path) ? new TextDecoder().decode(path) : String(path);
+};
+
 const nodeError = (code, errno, syscall, path, text) => Object.assign(new Error(`${code}: ${text}, ${syscall} '${path}'`), { errno, code, syscall, path });
 
 const expandBraces = (pattern) => {
@@ -187,7 +196,7 @@ export const installMoreFs = (shim, where) => {
       for (let entry = this.readSync(); entry !== null; entry = this.readSync()) yield entry;
     }
   }
-  const opendirSync = (path) => new Dir(String(path), shim.readdirSync(path, { withFileTypes: true }));
+  const opendirSync = (path) => new Dir(pathString(path), shim.readdirSync(path, { withFileTypes: true }));
   class FileHandle {
     #fd;
     constructor(fd, path) {

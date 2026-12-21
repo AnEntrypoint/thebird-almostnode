@@ -498,7 +498,7 @@ test('a node program prints its console arguments as Node formats them, and noth
   console.error = (...args) => leaked.push(args);
   try {
     const result = await shell.run(`node -e "console.log({ a: 1, b: [1, 2] }); console.log([1, 'x']); console.log('%s=%d', 'n', 5, 'rest', { r: true }); console.log(null, undefined, 3n); console.error('to', 'stderr')"`);
-    assert.equal(result.output, "{ a: 1, b: [ 1, 2 ] }\n[ 1, 'x' ]\nn=5 rest { r: true }\nnull undefined 3\nto stderr\n");
+    assert.equal(result.output, "{ a: 1, b: [ 1, 2 ] }\n[ 1, 'x' ]\nn=5 rest { r: true }\nnull undefined 3n\nto stderr\n");
   } finally {
     Object.assign(console, real);
   }
@@ -1315,7 +1315,7 @@ test('the page\'s Buffer, the one a node program gets in the browser, takes an e
   globalThis.Buffer = PageBuffer;
   try {
     assert.equal(inspect(PageBuffer.from('hi')), '<Buffer 68 69>');
-    assert.equal(inspect({ b: PageBuffer.alloc(52) }), `{ b: <Buffer ${Array(50).fill('00').join(' ')} ... 2 more bytes> }`);
+    assert.equal(inspect({ b: PageBuffer.alloc(52) }), `{\n  b: <Buffer ${Array(50).fill('00').join(' ')} ... 2 more bytes>\n}`);
     assert.equal(inspect(new Uint8Array([1, 2])), 'Uint8Array(2) [ 1, 2 ]');
   } finally {
     globalThis.Buffer = saved;
@@ -1446,4 +1446,49 @@ test('what a fifth real agent found in the built page: fs callbacks, globs, cp, 
   assert.equal(await run('node kill.mjs | sort'), 'exit 0 null\nexit2 null SIGTERM true SIGTERM\nkill true\nout: child-got-sigint\nout: child-ready\n');
   assert.equal(await run('node fetch.mjs'), '200 chunked true c0|c1|c2|end\naborted AbortError\ntimeout TimeoutError\n');
   assert.equal(await run('node imp.mjs'), '5 5\n');
+});
+
+test('what a sixth real agent found in the built page: top-level await ordering, writes to fd 1 and 2, UTF-8 and binary stdin, printf UTF-8 escapes, fs.cp with URLs, npx flags, folder and tarball installs, npm pack, Node\'s console and util.inspect, and process warnings', async () => {
+  mkdirSync('/workspace/sixthfound', { recursive: true });
+  const files = {
+    "tla.mjs": "console.log('tla start');\nexport const tlaValue = await new Promise((r) => setTimeout(() => r('ready'), 20));\nconsole.log('tla end');\n",
+    "mid.mjs": "import { tlaValue } from './tla.mjs';\nconsole.log('mid sees', tlaValue);\nexport const mid = tlaValue + '+mid';\n",
+    "main.mjs": "import { mid } from './mid.mjs';\nimport { tlaValue } from './tla.mjs';\nconsole.log('main sees', mid, tlaValue);\nconst dyn = await import('./late.mjs');\nconsole.log('dynamic', dyn.late);\ntry { await import('./bad.mjs'); } catch (e) { console.log('bad', e.message); }\n",
+    "late.mjs": "export const late = await Promise.resolve(42);\n",
+    "bad.mjs": "await new Promise((r) => setTimeout(r, 5));\nthrow new Error('tla failed');\n",
+    "out.js": "const fs = require('fs'); fs.writeSync(1, 'w1\\n'); fs.writeSync(2, 'e1\\n'); fs.writeFileSync(1, 'f1\\n'); fs.appendFileSync('/dev/stdout', 'a1\\n'); fs.writeFileSync('/dev/stderr', 'e2\\n'); console.log(fs.fstatSync(1).isFIFO(), process.stdout.fd, process.stderr.fd, process.stdin.fd);\n",
+    "cp.js": "const fs = require('fs'); const { pathToFileURL } = require('url'); fs.mkdirSync('cpsrc/d', { recursive: true }); fs.writeFileSync('cpsrc/d/x', '1'); fs.cpSync(pathToFileURL('cpsrc'), pathToFileURL('cpdst'), { recursive: true }); try { fs.cpSync(new URL('http://x/'), 'y'); } catch (e) { console.log(e.code); } fs.promises.cp(new URL('file://' + process.cwd() + '/cpsrc/'), 'cpdst2', { recursive: true }).then(() => console.log(fs.readFileSync('cpdst/d/x', 'utf8'), fs.existsSync('cpdst2/d/x')));\n",
+    "con.js": "console.count(); console.count('x'); console.count(); console.countReset(); console.count();\nconsole.group('G'); console.log('inside'); console.group(); console.info({ a: 1 }); console.groupEnd(); console.warn('w'); console.groupEnd(); console.log('out');\nconsole.assert(1 === 1, 'never'); console.assert(false, 'bad %s', 'thing'); console.assert(false);\nconsole.table([{ a: 1, b: 'x' }, { a: 2 }]); console.table(new Map([['k', 1]])); console.table('str');\nconsole.dir({ a: { b: { c: { d: 1 } } } }, { depth: 0 }); console.dirxml({ z: 1 });\nconsole.timeEnd('nope'); console.time('t'); console.time('t'); console.countReset('none');\nconsole.log(require('console') === console, typeof new (require('console').Console)(process.stdout).table);\n",
+    "insp.js": "class Foo { constructor() { this.x = 1; } }\nconst o = Object.create(null); o.k = 'v';\nconsole.log({ 'a-b': 1, s: \"it's\", n: { d: { e: { f: 1 } } } });\nconsole.log(new Array(30).fill(7));\nconsole.log({ alpha: 'aaaaaaaaaaaaaaaa', beta: 'bbbbbbbbbbbbbbbbbb', gamma: 'cccccccccccccccccc', delta: [1, 2, 3] });\nconsole.log(class A {}, function f() {}, () => {}, Symbol('s'), 10n, -0, [undefined, null], new Foo(), o);\nconsole.log(new Map([['k', { v: 1 }]]), new Set([1]), new Date(0), /x/g, [1, , 3], 'a\\nb', [ 'a\\nb' ], Buffer.from('hi'));\nconst e = new Error('boom'); e.code = 'E1'; console.log(require('util').inspect(e).split('\\n').filter((l) => !l.startsWith('    at ')).join('|'));\nconsole.log(require('util').format('%s:%d:%i:%j:%o', 'a', 42, 3.9, { j: 1 }, [1]));\n",
+    "warn.js": "process.emitWarning('careful'); process.emitWarning('old api', 'DeprecationWarning', 'DEP0001'); process.emitWarning('w', { code: 'C1', detail: 'more' }); process.on('warning', (w) => console.log('heard', w.name, w.code));\n",
+    "ea.js": "console.log(process.execArgv, process.argv.slice(2));\n",
+  };
+  for (const [name, text] of Object.entries(files)) writeFileSync(`/workspace/sixthfound/${name}`, text);
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/sixthfound\n${command}`)).output;
+  await run("mkdir -p lib/bin app app2 && printf '{\\n  \"name\": \"lib-tool\",\\n  \"version\": \"1.0.0\",\\n  \"bin\": {\"lib-tool\": \"bin/cli.js\"},\\n  \"files\": [\"bin\"],\\n  \"scripts\": {\"prepack\": \"echo prepacking\"}\\n}\\n' > lib/package.json && printf '#!/usr/bin/env node\\nconsole.log(JSON.stringify(process.argv.slice(2)));\\n' > lib/bin/cli.js && chmod +x lib/bin/cli.js && echo '# lib' > lib/README.md && echo notes > lib/notes.txt && echo '{\"name\":\"app\",\"version\":\"1.0.0\"}' > app/package.json && echo '{\"name\":\"app2\",\"version\":\"1.0.0\"}' > app2/package.json");
+  assert.equal(await run("node main.mjs"), "tla start\ntla end\nmid sees ready\nmain sees ready+mid ready\ndynamic 42\nbad tla failed\n");
+  assert.equal(await run("node out.js 2>/dev/null | cat"), "w1\nf1\na1\ntrue 1 2 0\n");
+  assert.equal(await run("node out.js 2>&1 >/dev/null"), "e1\ne2\n");
+  assert.equal(await run("printf 'h\\xc3\\xa9llo\\n' | node -e \"process.stdin.on('data', (d) => console.log(d.length, JSON.stringify(d.toString())))\""), "7 \"héllo\\n\"\n");
+  assert.equal(await run("printf '\\xff\\x00\\x01' | node -e \"console.log([...require('fs').readFileSync(0)])\""), "[ 255, 0, 1 ]\n");
+  assert.equal(await run("printf 'abc' | node -e \"const fs = require('fs'); const b = Buffer.alloc(8); const n = fs.readSync(0, b); console.log(n, b.toString('utf8', 0, n))\""), "3 abc\n");
+  assert.equal(await run("printf 'console.log(\"from stdin \\xc3\\xa9\")' | node"), "from stdin é\n");
+  assert.equal(await run("printf 'caf\\xc3\\xa9 \\xe2\\x9c\\x93 \\xff' | od -An -tx1; printf '%b|%s\\n' 'h\\xc3\\xa9' '\\xc3'"), " 63 61 66 c3 a9 20 e2 9c 93 20 ff\nhé|\\xc3\n");
+  assert.equal(await run("node cp.js"), "ERR_INVALID_URL_SCHEME\n1 true\n");
+  assert.equal(await run("node -p \"require('url').pathToFileURL('a b#c/').href === 'file://' + process.cwd() + '/a%20b%23c/'\""), "true\n");
+  assert.equal(await run("cd app && npm install ../lib >/dev/null 2>&1; readlink node_modules/lib-tool; node -p \"require('./package.json').dependencies\""), "../../lib\n{ 'lib-tool': 'file:../lib' }\n");
+  assert.equal(await run("cd app && npx lib-tool --version -V hash --help a=b; npm exec lib-tool -- --q; npm exec -- lib-tool --r"), "[\"--version\",\"-V\",\"hash\",\"--help\",\"a=b\"]\n[\"--q\"]\n[\"--r\"]\n");
+  assert.equal(await run("cd lib && npm pack --dry-run 2>&1 >/dev/null | grep -E 'notice ([0-9]|total|filename)'"), "npm notice 6B README.md\nnpm notice 72B bin/cli.js\nnpm notice 149B package.json\nnpm notice filename: lib-tool-1.0.0.tgz\nnpm notice total files: 3\n");
+  assert.equal(await run("cd lib && npm pack --ignore-scripts --json 2>/dev/null | node -e \"const [p] = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(p.filename, p.entryCount, p.files.map((f) => f.path + ':' + f.mode).join(' '))\""), "lib-tool-1.0.0.tgz 3 README.md:420 bin/cli.js:493 package.json:420\n");
+  assert.equal(await run("cd lib && npm pack 2>/dev/null; ls *.tgz"), "\n> lib-tool@1.0.0 prepack\n> echo prepacking\n\nprepacking\nlib-tool-1.0.0.tgz\nlib-tool-1.0.0.tgz\n");
+  assert.equal(await run("cd app2 && npm install ../lib/lib-tool-1.0.0.tgz >/dev/null 2>&1; node -p \"require('./package.json').dependencies\"; ls node_modules/lib-tool; npx lib-tool ok"), "{ 'lib-tool': 'file:../lib/lib-tool-1.0.0.tgz' }\nREADME.md\nbin\npackage.json\n[\"ok\"]\n");
+  assert.equal(await run("node con.js 2>/dev/null"), "default: 1\nx: 1\ndefault: 2\ndefault: 1\nG\n  inside\n    { a: 1 }\nout\n┌─────────┬───┬─────┐\n│ (index) │ a │ b   │\n├─────────┼───┼─────┤\n│ 0       │ 1 │ 'x' │\n│ 1       │ 2 │     │\n└─────────┴───┴─────┘\n┌───────────────────┬─────┬────────┐\n│ (iteration index) │ Key │ Values │\n├───────────────────┼─────┼────────┤\n│ 0                 │ 'k' │ 1      │\n└───────────────────┴─────┴────────┘\nstr\n{ a: [Object] }\n{ z: 1 }\ntrue function\n");
+  assert.equal(await run("node con.js 2>&1 >/dev/null | sed -E 's/node:[0-9]+/node:N/'"), "  w\nAssertion failed: bad thing\nAssertion failed\n(node:N) Warning: No such label 'nope' for console.timeEnd()\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:N) Warning: Label 't' already exists for console.time()\n(node:N) Warning: Count for 'none' does not exist\n");
+  assert.equal(await run("node insp.js"), "{ 'a-b': 1, s: \"it's\", n: { d: { e: [Object] } } }\n[\n  7, 7, 7, 7, 7, 7, 7, 7, 7,\n  7, 7, 7, 7, 7, 7, 7, 7, 7,\n  7, 7, 7, 7, 7, 7, 7, 7, 7,\n  7, 7, 7\n]\n{\n  alpha: 'aaaaaaaaaaaaaaaa',\n  beta: 'bbbbbbbbbbbbbbbbbb',\n  gamma: 'cccccccccccccccccc',\n  delta: [ 1, 2, 3 ]\n}\n[class A] [Function: f] [Function (anonymous)] Symbol(s) 10n -0 [ undefined, null ] Foo { x: 1 } [Object: null prototype] { k: 'v' }\nMap(1) { 'k' => { v: 1 } } Set(1) { 1 } 1970-01-01T00:00:00.000Z /x/g [ 1, <1 empty item>, 3 ] a\nb [ 'a\\nb' ] <Buffer 68 69>\nError: boom|  code: 'E1'|}\na:42:3:{\"j\":1}:[ 1, [length]: 1 ]\n");
+  assert.equal(await run("node warn.js 2>/dev/null"), "heard Warning undefined\nheard DeprecationWarning DEP0001\nheard Warning C1\n");
+  assert.equal(await run("node warn.js 2>&1 >/dev/null | sed -E 's/node:[0-9]+/node:N/'"), "(node:N) Warning: careful\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:N) [DEP0001] DeprecationWarning: old api\n(node:N) [C1] Warning: w\nmore\n");
+  assert.equal(await run("node --no-warnings warn.js 2>&1; NODE_NO_WARNINGS=1 node warn.js 2>&1 >/dev/null; echo quiet"), "heard Warning undefined\nheard DeprecationWarning DEP0001\nheard Warning C1\nquiet\n");
+  assert.equal(await run("node -e \"require('util').inspect.defaultOptions.depth = 0\" && node -p \"({ a: { b: { c: 1 } } })\""), "{ a: { b: { c: 1 } } }\n");
+  assert.equal(await run("node --trace-warnings --max-old-space-size=100 ea.js x"), "[ '--trace-warnings', '--max-old-space-size=100' ] [ 'x' ]\n");
 });

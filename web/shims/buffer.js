@@ -19,6 +19,12 @@ const charsOf = (bytes) => {
 };
 
 export class Buffer extends Uint8Array {
+  [Symbol.for('nodejs.util.inspect.custom')]() {
+    const remaining = this.length - 50;
+    const shown = [...this.subarray(0, 50)].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
+    return `<Buffer ${shown}${remaining > 0 ? ` ... ${remaining} more byte${remaining > 1 ? 's' : ''}` : ''}>`;
+  }
+
   static from(value, encodingOrOffset, length) {
     const bytes = bytesOf(value, typeof encodingOrOffset === 'string' ? encodingOrOffset : undefined);
     return new Buffer(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice();

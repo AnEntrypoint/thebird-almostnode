@@ -432,9 +432,25 @@ export const odFormats = (name, execute) => {
 const HIGH_ESCAPE = /\\(?:x[89a-fA-F][0-9a-fA-F]|0?[23][0-7]{2})/;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
 
+const HEX_ESCAPE = /\\(\\|x([0-9a-fA-F]{1,2}))/g;
+const CONVERSION = /%[-+ #0]*(\*|\d+)?(?:\.(\*|\d*))?([a-zA-Z%])/g;
+
+const octalEscapes = (text, prefix) => text.replace(HEX_ESCAPE, (whole, body, hex) => (hex && parseInt(hex, 16) >= 0x80 ? `\\${prefix}${parseInt(hex, 16).toString(8)}` : whole));
+
+const printfBytes = (args) => {
+  if (!args.length || args[0].startsWith('-v') || !args.every((arg) => ASCII_ONLY.test(arg))) return args;
+  const at = args[0] === '--' ? 1 : 0;
+  const format = args[at];
+  if (format === undefined) return args;
+  const conversions = [...format.matchAll(CONVERSION)].filter((match) => match[3] !== '%');
+  const starred = conversions.some((match) => match[1] === '*' || match[2] === '*');
+  return [...args.slice(0, at), octalEscapes(format, ''), ...args.slice(at + 1).map((arg, index) => (!starred && conversions[index % conversions.length]?.[3] === 'b' ? octalEscapes(arg, '0') : arg))];
+};
+
 export const highBytes = (name, execute) => {
   if (name !== 'printf' && name !== 'echo') return execute;
-  return async (args, ctx) => {
+  return async (given, ctx) => {
+    const args = name === 'printf' ? printfBytes(given) : given;
     const result = await execute(args, ctx);
     if (result.stdoutKind === 'bytes' || result.stdoutEncoding || !args.some((arg) => HIGH_ESCAPE.test(arg)) || !args.every((arg) => ASCII_ONLY.test(arg)) || binaryStringToUint8(result.stdout ?? '') === null) return result;
     return { ...result, stdoutKind: 'bytes' };

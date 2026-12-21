@@ -55,6 +55,7 @@ const KINDS = {
           absWorkingDir: work,
           entryPoints: [row.entry],
           minify: true,
+          keepNames: Boolean(row.keepNames),
           legalComments: 'none',
           sourcemap: false,
           alias: { 'node:zlib': join(work, 'zlib-shim.js') },
@@ -82,7 +83,7 @@ const KINDS = {
 export const ROWS = {
   birdman: { source: 'git', repo: 'AnEntrypoint/birdman', env: 'BIRDMAN_REPO', entry: 'client/birdman.js', file: 'client.js', key: 'client', verbatim: true },
   floosie: { source: 'git', repo: 'AnEntrypoint/floosie', env: 'FLOOSIE_REPO', entry: 'src/browser.ts', file: 'browser.js', key: 'browser' },
-  'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, resolve: true, packages: ['just-bash', 'readable-stream', 'pako', '@noble/hashes'] },
+  'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, resolve: true, keepNames: true, packages: ['just-bash', 'readable-stream', 'pako', '@noble/hashes', 'node-inspect-extracted'] },
   sqlite: {
     source: 'npm',
     entry: 'sqlite-entry.js',

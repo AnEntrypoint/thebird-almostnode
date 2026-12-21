@@ -1,4 +1,5 @@
 import * as fs from './shims/fs.js';
+import { posix } from 'gm-lib';
 import { buildIdealTree, createNode, locationOf, nodeSatisfies, normalizeOverrides, walkNodes } from './npm-tree.js';
 import { extractFiles, readTarEntries, verifyIntegrity } from './npm-tar.js';
 import { classifySpec, tarballUrlFor } from './npm-spec.js';
@@ -44,17 +45,6 @@ const binMap = (name, bin) => {
   if (!bin) return {};
   if (typeof bin === 'string') return { [name.split('/').pop()]: bin };
   return bin;
-};
-
-const copyTree = (from, to) => {
-  ensureDir(to);
-  for (const entry of fs.readdirSync(from)) {
-    if (entry === 'node_modules' || entry === '.git') continue;
-    const source = join(from, entry);
-    const target = join(to, entry);
-    if (isDirectory(source)) copyTree(source, target);
-    else fs.writeFileSync(target, fs.readFileSync(source));
-  }
 };
 
 const readPackages = (dir, parent, hidden) => {
@@ -135,7 +125,7 @@ const specialFor = ({ cwd, registry }) => async (kind, name, spec) => {
     if (isDirectory(path)) {
       const manifest = readJson(join(path, 'package.json'));
       if (!manifest) throw Object.assign(new Error(`${spec}: no package.json in ${path}`), { code: 'ENOENT' });
-      return { manifest, source: { kind: kind.type === 'link' ? 'link' : 'copy', dir: path }, specKey: spec };
+      return { manifest, source: { kind: 'link', dir: path }, specKey: spec };
     }
     if (!fs.existsSync(path)) throw Object.assign(new Error(`${spec}: ${path} does not exist`), { code: 'ENOENT' });
     const files = await readTarEntries(new Uint8Array(fs.readFileSync(path)));
@@ -215,11 +205,7 @@ const extractNode = async (cwd, node, registry) => {
   if (source.kind === 'link') {
     ensureDir(destination.slice(0, destination.lastIndexOf('/')));
     fs.rmSync(destination, { recursive: true, force: true });
-    fs.symlinkSync(source.dir, destination);
-    return;
-  }
-  if (source.kind === 'copy') {
-    copyTree(source.dir, destination);
+    fs.symlinkSync(posix.relative(posix.dirname(destination), source.dir) || '.', destination);
     return;
   }
   const files = source.kind === 'tarball' ? source.files : await downloaded(source, node, registry);
@@ -272,6 +258,7 @@ const saveSpec = (request, node, exact) => {
     if (range && validRange(range) !== null && range !== '*') return range;
     return pinned;
   }
+  if (kind.type === 'file' && !String(request.spec).startsWith('file:')) return `file:${request.spec}`;
   if (kind.type === 'alias') return `npm:${node.manifest.name}@${valid(kind.range) || validRange(kind.range) === null ? pinned : kind.range}`;
   return request.spec;
 };
@@ -370,7 +357,6 @@ export const installProject = async ({ cwd, requests = [], registry, flags = {},
     onProgress?.(`installed ${node.name}@${node.version} (${done}/${total})`);
   });
   for (const node of fresh) {
-    if (node.source.kind === 'link') continue;
     const onDisk = readJson(join(cwd, node.location, 'package.json')) ?? node.manifest;
     linkBins(cwd, node, onDisk);
   }

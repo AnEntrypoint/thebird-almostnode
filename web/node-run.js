@@ -3,11 +3,12 @@ import { extendFsShim } from './node-fs.js';
 import { createScope, nativeSetTimeout } from './node-activity.js';
 import { rmSync } from './shims/fs.js';
 import { installBuiltins, patchProcess } from './node-builtins.js';
-import { format } from './engine/shims/util.js';
+import { format, resetInspectDefaults } from './engine/shims/util.js';
 import * as osShim from './engine/shims/os.js';
 import { createTestModule, createTotals, findTestFiles, reportTests } from './node-test.js';
 import { createChildProcess } from './node-child.js';
 import { createWorkers } from './node-workers.js';
+import { stdinBytes } from './shell-bytes.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const NODE_PATH = '/usr/bin/node';
@@ -31,7 +32,7 @@ const formatError = (error) => {
 const printExpression = (code) => `const __value = eval(${JSON.stringify(code)}); if (__value !== undefined) console.log(typeof __value === 'string' ? __value : require('util').inspect(__value));`;
 
 export const parseNodeArgs = (argv) => {
-  const flags = { eval: null, print: false, version: false, check: false, script: null, rest: [], test: false, testFiles: [], testPatterns: [] };
+  const flags = { eval: null, print: false, version: false, check: false, script: null, rest: [], execArgv: argv, test: false, testFiles: [], testPatterns: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '-v' || arg === '--version') flags.version = true;
@@ -45,14 +46,17 @@ export const parseNodeArgs = (argv) => {
       flags.print = arg === '-p' || arg === '--print';
     } else if (arg === '--') {
       flags.rest = argv.slice(i + 1);
+      flags.execArgv = argv.slice(0, i);
       break;
     } else if (arg.startsWith('-') && flags.script === null) continue;
     else if (flags.eval !== null) {
       flags.rest = argv.slice(i);
+      flags.execArgv = argv.slice(0, i);
       break;
     } else {
       flags.script = arg;
       flags.rest = argv.slice(i + 1);
+      flags.execArgv = argv.slice(0, i);
       break;
     }
   }
@@ -61,13 +65,14 @@ export const parseNodeArgs = (argv) => {
 
 const encodingOf = (options) => (typeof options === 'string' ? options : options?.encoding) ?? null;
 
-const installStdin = (proc, fsShim, text) => {
+const installStdin = (proc, fsShim, raw) => {
   const stream = proc.stdin;
+  const bytes = globalThis.Buffer.from(stdinBytes(raw));
   let encoding = null;
   let scheduled = false;
-  const payload = () => (encoding ? text : globalThis.Buffer.from(text));
+  const payload = () => (encoding ? bytes.toString(encoding) : globalThis.Buffer.from(bytes));
   const deliver = () => {
-    if (text !== '') stream.emit('data', payload());
+    if (bytes.length > 0) stream.emit('data', payload());
     stream.emit('end');
     stream.emit('close');
   };
@@ -101,13 +106,61 @@ const installStdin = (proc, fsShim, text) => {
     return stream;
   };
   stream[Symbol.asyncIterator] = async function* () {
-    if (text !== '') yield payload();
+    if (bytes.length > 0) yield payload();
   };
   const read = fsShim.readFileSync.bind(fsShim);
   fsShim.readFileSync = (target, options) => {
     if (target !== 0 && target !== '/dev/stdin') return read(target, options);
-    return encodingOf(options) ? text : globalThis.Buffer.from(text);
+    const named = encodingOf(options);
+    return named ? bytes.toString(named) : globalThis.Buffer.from(bytes);
   };
+  let consumed = 0;
+  const readSync = fsShim.readSync.bind(fsShim);
+  fsShim.readSync = (fd, buffer, offset, length, position) => {
+    if (fd !== 0) return readSync(fd, buffer, offset, length, position);
+    if (offset !== null && typeof offset === 'object' && !ArrayBuffer.isView(offset)) ({ offset, length } = offset);
+    const start = offset ?? 0;
+    const count = Math.max(0, Math.min(length ?? buffer.byteLength - start, bytes.length - consumed));
+    buffer.set(bytes.subarray(consumed, consumed + count), start);
+    consumed += count;
+    return count;
+  };
+};
+
+const STD_PATHS = { '/dev/stdout': 1, '/dev/stderr': 2, '/dev/fd/1': 1, '/dev/fd/2': 2 };
+const STD_STAT = () => {
+  const now = new Date();
+  const no = () => false;
+  return { dev: 0, ino: 0, mode: 0o10600, nlink: 1, uid: 0, gid: 0, rdev: 0, size: 0, blksize: 4096, blocks: 0, atimeMs: now.getTime(), mtimeMs: now.getTime(), ctimeMs: now.getTime(), birthtimeMs: now.getTime(), atime: now, mtime: now, ctime: now, birthtime: now, isFile: no, isDirectory: no, isSymbolicLink: no, isBlockDevice: no, isCharacterDevice: no, isSocket: no, isFIFO: () => true };
+};
+
+const installStdout = (fsShim, streams) => {
+  const target = (where) => (where === 1 || where === 2 ? where : typeof where === 'string' ? STD_PATHS[where] ?? null : null);
+  const emit = (fd, data, encoding) => {
+    const view = typeof data === 'string' ? globalThis.Buffer.from(data, encoding ?? 'utf8') : globalThis.Buffer.from(data.buffer ?? data, data.byteOffset ?? 0, data.byteLength ?? data.length);
+    (fd === 1 ? streams.out : streams.err)(view.toString('utf8'));
+    return view.byteLength;
+  };
+  const writeSync = fsShim.writeSync.bind(fsShim);
+  fsShim.writeSync = (fd, data, offset, length, position) => {
+    if (fd !== 1 && fd !== 2) return writeSync(fd, data, offset, length, position);
+    if (typeof data === 'string') return emit(fd, data, typeof length === 'string' ? length : typeof position === 'string' ? position : undefined);
+    const from = offset ?? 0;
+    return emit(fd, globalThis.Buffer.from(data.buffer ?? data, (data.byteOffset ?? 0) + from, length ?? (data.byteLength ?? data.length) - from));
+  };
+  for (const name of ['writeFileSync', 'appendFileSync']) {
+    const write = fsShim[name].bind(fsShim);
+    fsShim[name] = (where, data, options) => {
+      const fd = target(where);
+      if (fd === null) return write(where, data, options);
+      emit(fd, data, encodingOf(options) ?? undefined);
+      return undefined;
+    };
+  }
+  const fstatSync = fsShim.fstatSync.bind(fsShim);
+  fsShim.fstatSync = (fd, options) => (fd === 0 || fd === 1 || fd === 2 ? STD_STAT() : fstatSync(fd, options));
+  const closeSync = fsShim.closeSync.bind(fsShim);
+  fsShim.closeSync = (fd) => (fd === 0 || fd === 1 || fd === 2 ? undefined : closeSync(fd));
 };
 
 const checkedChdir = (proc, fsShim) => {
@@ -139,7 +192,7 @@ const osFor = (env) => ({
 const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };
 const UNCATCHABLE = new Set(['SIGKILL', 'SIGSTOP']);
 
-export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal: outer, onChunk, keepAlive, testRun, exec, pid, control }) => {
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArgv = [], cwd, env, stdin = '', signal: outer, onChunk, keepAlive, testRun, exec, pid, control }) => {
   const killer = new AbortController();
   const signal = killer.signal;
   const forward = () => killer.abort();
@@ -187,6 +240,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   const proc = runtime.getProcess();
   patchProcess(proc);
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
+  installStdout(runtime.fsShim, { out, err });
   checkedChdir(proc, runtime.fsShim);
   let finish = () => {};
   let settling = false;
@@ -207,6 +261,8 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   };
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, ...argv];
+  proc.execArgv = [...execArgv];
+  resetInspectDefaults();
   proc.pid = pid ?? 1;
   proc.ppid = pid ? 1 : 0;
   installStdin(proc, runtime.fsShim, stdin);
@@ -336,6 +392,7 @@ const launchWorker = ({ vfs, exec, out, err, pid, cwd, file, source, argv, env, 
   const proc = runtime.getProcess();
   patchProcess(proc);
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
+  installStdout(runtime.fsShim, { out, err });
   checkedChdir(proc, runtime.fsShim);
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, file, ...argv];
@@ -411,7 +468,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
     try {
-      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
+      return await runNodeProgram({ vfs, file, source, argv: flags.rest, execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
     } finally {
       rmSync(file, { force: true });
     }
@@ -420,12 +477,12 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
     if (flags.check) return checkSyntax(vfs, path, cwd);
-    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
+    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
   }
   if (stdin) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive, exec, pid, control });
+      return await runNodeProgram({ vfs, file, source: new TextDecoder().decode(stdinBytes(stdin)), argv: [], execArgv: flags.execArgv, cwd, env, signal, onChunk, keepAlive, exec, pid, control });
     } finally {
       rmSync(file, { force: true });
     }

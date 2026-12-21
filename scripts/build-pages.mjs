@@ -37,6 +37,7 @@ export async function buildPages(out = join(root, '_site')) {
     target: 'es2022',
     outfile: join(out, 'web', 'terminal.bundle.js'),
     minify: true,
+    keepNames: true,
     legalComments: 'none',
     nodePaths: [join(root, 'node_modules')],
   });
@@ -48,6 +49,7 @@ export async function buildPages(out = join(root, '_site')) {
     target: 'es2022',
     write: false,
     minify: true,
+    keepNames: true,
     legalComments: 'none',
     nodePaths: [join(root, 'node_modules')],
   });

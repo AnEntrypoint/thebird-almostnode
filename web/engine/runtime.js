@@ -11,6 +11,7 @@ import streamShim from "./shims/stream.js";
 import * as urlShim from "./shims/url.js";
 import * as querystringShim from "./shims/querystring.js";
 import * as utilShim from "./shims/util.js";
+import { Console, createConsole } from "./shims/console.js";
 import * as ttyShim from "./shims/tty.js";
 import * as osShim from "./shims/os.js";
 import * as cryptoShim from "./shims/crypto.js";
@@ -79,8 +80,28 @@ function transformEsmToCjs(code2, filename2) {
     return transformEsmToCjsRegexFallback(code2, filename2);
   }
 }
+const STATIC_IMPORTS = new Map();
+const PENDING_MODULES = new WeakMap();
+const importsOf = (code) => STATIC_IMPORTS.get(code) ?? [];
+const pendingOf = (exports) => (exports !== null && (typeof exports === "object" || typeof exports === "function") ? PENDING_MODULES.get(exports) : void 0);
+function runAfterImports(require, imports, run) {
+  const pending = imports.map((specifier) => pendingOf(require(specifier))).filter(Boolean);
+  return pending.length > 0 ? Promise.all(pending).then(run) : run();
+}
+function settleModule(module, ran) {
+  if (!(ran instanceof Promise)) {
+    module.loaded = true;
+    return null;
+  }
+  const done = ran.then(() => {
+    module.loaded = true;
+  });
+  PENDING_MODULES.set(module.exports, done);
+  return done;
+}
 function transformEsmToCjsAst(code2, filename2) {
   const ast = acorn.parse(code2, { ecmaVersion: "latest", sourceType: "module" });
+  const imports = ast.body.filter((n) => (n.type === "ImportDeclaration" || n.type === "ExportAllDeclaration" || n.type === "ExportNamedDeclaration") && n.source).map((n) => n.source.value);
   const deepReplacements = [];
   walkAst(ast, (node) => {
     if (node.type === "MetaProperty" && node.meta?.name === "import" && node.property?.name === "meta") {
@@ -102,6 +123,10 @@ function transformEsmToCjsAst(code2, filename2) {
     if (hasExportDecl) {
       transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
     }
+  }
+  if (imports.length > 0) {
+    if (STATIC_IMPORTS.size >= 5e3) STATIC_IMPORTS.delete(STATIC_IMPORTS.keys().next().value);
+    STATIC_IMPORTS.set(transformed, [...new Set(imports)]);
   }
   return transformed;
 }
@@ -126,6 +151,7 @@ function createDynamicImport(moduleRequire2) {
   return async (specifier) => {
     try {
       const mod = moduleRequire2(specifier);
+      await pendingOf(mod);
       if (mod && typeof mod === "object" && ("default" in mod || "__esModule" in mod)) {
         return mod;
       }
@@ -262,78 +288,7 @@ const builtinModules = {
 
   prettier: prettierShim,
 
-  console: {
-    ...console,
-    Console: class Console {
-      _stdout;
-      _stderr;
-      constructor(options2) {
-        const opts = options2;
-        if (opts && typeof opts === "object" && "write" in opts) {
-          this._stdout = opts;
-          this._stderr = arguments[1] || this._stdout;
-        } else if (opts && typeof opts === "object" && "stdout" in opts) {
-          this._stdout = opts.stdout || null;
-          this._stderr = opts.stderr || this._stdout;
-        } else {
-          this._stdout = null;
-          this._stderr = null;
-        }
-      }
-      _write(stream, args) {
-        const msg = args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ") + "\n";
-        const target = stream === "err" ? this._stderr : this._stdout;
-        if (target) target.write(msg);
-        else if (stream === "err") console.error(...args);
-        else console.log(...args);
-      }
-      log(...args) {
-        this._write("out", args);
-      }
-      error(...args) {
-        this._write("err", args);
-      }
-      warn(...args) {
-        this._write("err", args);
-      }
-      info(...args) {
-        this._write("out", args);
-      }
-      debug(...args) {
-        this._write("out", args);
-      }
-      trace(...args) {
-        this._write("err", args);
-      }
-      dir(obj) {
-        this._write("out", [obj]);
-      }
-      time(_label) {
-      }
-      timeEnd(_label) {
-      }
-      timeLog(_label) {
-      }
-      assert(value, ...args) {
-        if (!value) this._write("err", ["Assertion failed:", ...args]);
-      }
-      clear() {
-      }
-      count(_label) {
-      }
-      countReset(_label) {
-      }
-      group(..._args) {
-      }
-      groupCollapsed(..._args) {
-      }
-      groupEnd() {
-      }
-      table(data) {
-        this._write("out", [data]);
-      }
-    }
-  },
+  console: { ...console, Console },
 
   "util/types": utilShim.types,
 
@@ -582,7 +537,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
       processedCodeCache
     );
     moduleRequire.cache = moduleCache;
-    const consoleWrapper = createConsoleWrapper(options.onConsole);
+    const consoleWrapper = createConsoleWrapper(options.onConsole, process);
     try {
       const importMetaUrl = "file://" + resolvedPath;
       let fn;
@@ -592,7 +547,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         throw locatedSyntaxError(evalError, rawCode, resolvedPath);
       }
       const dynamicImport = createDynamicImport(moduleRequire);
-      fn(
+      settleModule(module, runAfterImports(moduleRequire, importsOf(code), () => fn(
         module.exports,
         moduleRequire,
         module,
@@ -602,8 +557,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         consoleWrapper,
         { url: importMetaUrl, dirname, filename: resolvedPath },
         dynamicImport
-      ).call(module.exports);
-      module.loaded = true;
+      ).call(module.exports)));
     } catch (error) {
       delete moduleCache[resolvedPath];
       if (error instanceof Error && !error.message.includes("(in /")) {
@@ -653,6 +607,9 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
         }
       };
     }
+    if (id === "console") {
+      return createConsoleWrapper(options.onConsole, process);
+    }
     if (options.modules?.[id]) {
       return options.modules[id];
     }
@@ -699,29 +656,17 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
   return require;
 }
 const mainModules = new WeakMap();
-function createConsoleWrapper(onConsole) {
+const programConsoles = new WeakMap();
+const hostConsoleKey = {};
+function createConsoleWrapper(onConsole, process) {
+  const key = onConsole ?? hostConsoleKey;
+  const known = programConsoles.get(key);
+  if (known) return known;
   const emit = (method, args) => (onConsole ? onConsole(method, args) : console[method](...args));
-  const wrapper = {
-    log: (...args) => emit("log", args),
-    error: (...args) => emit("error", args),
-    warn: (...args) => emit("warn", args),
-    info: (...args) => emit("info", args),
-    debug: (...args) => emit("debug", args),
-    trace: (...args) => emit("trace", args),
-    dir: (obj) => emit("dir", [obj]),
-    time: console.time.bind(console),
-    timeEnd: console.timeEnd.bind(console),
-    timeLog: console.timeLog.bind(console),
-    assert: console.assert.bind(console),
-    clear: console.clear.bind(console),
-    count: console.count.bind(console),
-    countReset: console.countReset.bind(console),
-    group: console.group.bind(console),
-    groupCollapsed: console.groupCollapsed.bind(console),
-    groupEnd: console.groupEnd.bind(console),
-    table: console.table.bind(console)
-  };
-  return wrapper;
+  const made = createConsole({ write: (stream, text) => emit(stream === "err" ? "error" : "log", [text]), warn: (message) => process?.emitWarning?.(message) });
+  made.Console = Console;
+  programConsoles.set(key, made);
+  return made;
 }
 class Runtime {
   vfs;
@@ -965,7 +910,7 @@ class Runtime {
       mainModules.set(this.moduleCache, module);
       this.process.mainModule = module;
     }
-    const consoleWrapper = createConsoleWrapper(this.options.onConsole);
+    const consoleWrapper = createConsoleWrapper(this.options.onConsole, this.process);
     const source = code;
     code = code.replace(/^#![^\n]*/, "");
     if (!filename.endsWith(".cjs")) {
@@ -980,8 +925,8 @@ class Runtime {
       } catch (error) {
         throw locatedSyntaxError(error, source, filename);
       }
-      const { fn, async } = compiled;
-      const ran = fn(
+      const { fn } = compiled;
+      const done = settleModule(module, runAfterImports(require, importsOf(code), () => fn(
         module.exports,
         require,
         module,
@@ -991,13 +936,8 @@ class Runtime {
         consoleWrapper,
         { url: importMetaUrl, dirname, filename },
         dynamicImport
-      ).call(module.exports);
-      if (async || ran instanceof Promise) {
-        return { exports: module.exports, module, done: ran.then(() => {
-          module.loaded = true;
-        }) };
-      }
-      module.loaded = true;
+      ).call(module.exports)));
+      if (done) return { exports: module.exports, module, done };
     } catch (error) {
       delete this.moduleCache[filename];
       throw error;
@@ -1055,7 +995,7 @@ class Runtime {
       this.options,
       this.processedCodeCache
     );
-    const consoleWrapper2 = createConsoleWrapper(this.options.onConsole);
+    const consoleWrapper2 = createConsoleWrapper(this.options.onConsole, this.process);
     const process2 = this.process;
     const buffer = bufferShim.Buffer;
     const GeneratorFunction = Object.getPrototypeOf(function* () {

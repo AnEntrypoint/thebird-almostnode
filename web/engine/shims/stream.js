@@ -3,6 +3,12 @@ import { uint8ToBase64, uint8ToHex, uint8ToBinaryString } from "../utils/binary-
 const _encoder = new TextEncoder();
 const _decoder = new TextDecoder("utf-8");
 class BufferPolyfill extends Uint8Array {
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    const remaining = this.length - 50;
+    const shown = [...this.subarray(0, 50)].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+    return `<Buffer ${shown}${remaining > 0 ? ` ... ${remaining} more byte${remaining > 1 ? "s" : ""}` : ""}>`;
+  }
+
   static BYTES_PER_ELEMENT = 1;
   static from(value, encodingOrMapfn, thisArg) {
     if (typeof encodingOrMapfn === "function") {

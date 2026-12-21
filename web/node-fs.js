@@ -3,7 +3,7 @@ import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
 import { guard } from './node-activity.js';
 import { installWatch } from './node-watch.js';
-import { CALLBACK_SHAPES, installMoreFs } from './node-fs-more.js';
+import { CALLBACK_SHAPES, installMoreFs, pathString } from './node-fs-more.js';
 import { posix } from 'gm-lib';
 
 const NO = () => false;
@@ -286,7 +286,7 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
 const FD_BASED = new Set(['exists', 'open', 'close', 'read', 'write', 'fstat', 'ftruncate', 'fsync', 'fdatasync']);
 
 export const extendFsShim = (shim, vfs, cwd) => {
-  const where = (path) => posix.resolve(cwd(), String(path));
+  const where = (path) => posix.resolve(cwd(), pathString(path));
   const sync = {
     chmodSync: (path, mode) => vfs.chmodSync(where(path), typeof mode === 'string' ? parseInt(mode, 8) : mode),
     chownSync: () => undefined,
@@ -312,7 +312,7 @@ export const extendFsShim = (shim, vfs, cwd) => {
   for (const name of Object.keys(shim)) {
     const base = name.slice(0, -4);
     if (!name.endsWith('Sync') || typeof shim[name] !== 'function' || typeof shim[base] === 'function') continue;
-    shim[base] = CALLBACK_SHAPES[base]?.(shim[name]) ?? ((...args) => {
+    shim[base] = CALLBACK_SHAPES[base]?.((...args) => shim[name](...args)) ?? ((...args) => {
       const done = args.pop();
       if (typeof done !== 'function') throw Object.assign(new TypeError(`The "cb" argument must be of type function. Received ${done === undefined ? 'undefined' : typeof done}`), { code: 'ERR_INVALID_ARG_TYPE' });
       callback(() => shim[name](...args), done);
