@@ -6,10 +6,11 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
-import { PATH_COMMAND, assignmentStatus, pathCommand, scriptPaths, setClusters, untraced } from './shell-scripts.js';
-import { trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
+import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
+import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
+import { nohupCommand } from './shell-nohup.js';
 import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -34,7 +35,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     notifyLocalServers();
   });
 
-  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutEncoding ? { stdoutEncoding: value.stdoutEncoding } : {}) });
+  const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutKind ? { stdoutKind: value.stdoutKind } : {}) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
       const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children, exec: ctx.exec });
@@ -63,6 +64,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
+      defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
@@ -114,20 +116,19 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const build = (run) => {
     const frames = [];
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
-    wrapCommands(bash, [shellOptions, envExports, catViews, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
+    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
     bash.registerCommand(defineCommand('trap', trapCommand(frames)));
+    bash.registerCommand(defineCommand(EXIT_ENV_COMMAND, exitEnvCommand(frames)));
     bash.registerTransformPlugin(scriptPaths);
-    bash.registerTransformPlugin(setClusters);
-    bash.registerTransformPlugin(assignmentStatus);
     bash.registerTransformPlugin(trapFunctions(frames));
     return bash;
   };

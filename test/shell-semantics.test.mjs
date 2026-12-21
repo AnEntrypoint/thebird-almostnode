@@ -177,7 +177,7 @@ test('a script started by env, exec, command, timeout, xargs or find -exec runs 
   await shell.run(`mkdir -p /workspace/launchers && cd /workspace/launchers && printf '#!/usr/bin/env bash\\nset -euo pipefail\\nif false; then :; else got=1; fi\\necho "0=$0 1=\${1:-} FOO=\${FOO:-} got=$got"\\n' > s.sh && chmod +x s.sh`);
   assert.equal(await run('env FOO=3 ./s.sh a'), '0=./s.sh 1=a FOO=3 got=1\n');
   assert.equal(await run('env FOO=3 bash s.sh a'), '0=s.sh 1=a FOO=3 got=1\n');
-  assert.equal(await run('export FOO=9; env -u FOO ./s.sh a; env -i FOO=5 ./s.sh b'), '0=./s.sh 1=a FOO= got=1\n0=./s.sh 1=b FOO=5 got=1\n');
+  assert.equal(await run('export FOO=9; env -u FOO ./s.sh a; env -i FOO=5 ./s.sh b; unset FOO'), '0=./s.sh 1=a FOO= got=1\n0=./s.sh 1=b FOO=5 got=1\n');
   assert.equal(await run(`bash -c 'exec ./s.sh a'`), '0=./s.sh 1=a FOO= got=1\n');
   assert.equal(await run('command ./s.sh a; command -v ./s.sh'), '0=./s.sh 1=a FOO= got=1\n./s.sh\n');
   assert.equal(await run('timeout 5 ./s.sh a'), '0=./s.sh 1=a FOO= got=1\n');
@@ -312,7 +312,7 @@ test('ls -l shows the modes the file system holds, so it agrees with test -x for
   assert.match(await run('ls -ld /workspace/modes-dir'), /^drwxr-xr-x /);
   const inDir = await run('cd /workspace; ls -la | grep modes.txt');
   assert.match(inDir, /^-rw------- .* modes\.txt\n$/);
-  assert.match(await run('cd /workspace; ls -ldF modes.txt modes-dir'), /-rw------- .* modes\.txt\n[\s\S]*drwxr-xr-x .* modes-dir\//);
+  assert.match(await run('cd /workspace; ls -ldF modes.txt modes-dir'), /drwxr-xr-x .* modes-dir\/\n[\s\S]*-rw------- .* modes\.txt\n/);
   assert.equal(await run('ls /usr/bin/ls'), '/usr/bin/ls\n');
   assert.equal(await run('test -x /usr/bin/nosuchcmd; echo $?'), '1\n');
 });
@@ -1085,4 +1085,32 @@ test('printf and echo -e write the bytes their high escapes name, keep literal t
   assert.equal(await out('xxd -g 1 p1'), `00000000: ff 80 00 41${' '.repeat(38)}...A\n`);
   assert.equal(await out('xxd -g4 p1'), `00000000: ff800041${' '.repeat(29)}...A\n`);
   assert.equal(await out('od -An -tx1 -v p1'), ' ff 80 00 41\n');
+});
+
+test('nohup runs its command with the output and status unchanged, and refuses a missing operand or command as GNU nohup does', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/nohupcase');
+  const run = (command) => shell.run(`cd /workspace/nohupcase && ${command}`);
+  assert.equal((await run('nohup echo hi; echo rc=$?')).output, 'hi\nrc=0\n');
+  assert.equal((await run('nohup sh -c "echo out; exit 3" > log 2>&1; echo rc=$?; cat log')).output, 'rc=3\nout\n');
+  const missing = await run('nohup');
+  assert.equal(missing.exitCode, 125);
+  assert.match(missing.output, /^nohup: missing operand/);
+  const absent = await run('nohup not-a-command-here');
+  assert.equal(absent.exitCode, 127);
+  assert.match(absent.output, /^nohup: failed to run command 'not-a-command-here': No such file or directory/);
+  assert.equal((await run('command -v nohup')).output, '/usr/bin/nohup\n');
+});
+
+test('process substitution reads each command as a file, bytes keep their values through a pipe, and set -x shows set -euo pipefail as written', async () => {
+  mkdirSync('/workspace/pipecase', { recursive: true });
+  writeFileSync('/workspace/pipecase/bin', new Uint8Array([255, 128, 0, 65]));
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/pipecase && ${command}`)).output;
+  const shimFs = await import('../web/shims/fs.js');
+  assert.equal(await out('cat <(echo a) <(echo b)'), 'a\nb\n');
+  assert.equal(await out('diff <(printf "1\\n2\\n") <(printf "1\\n3\\n") | tail -2'), '---\n> 3\n');
+  await out('cat bin | cat > copy');
+  assert.equal(Buffer.from(shimFs.readFileSync('/workspace/pipecase/copy')).toString('hex'), 'ff800041');
+  assert.equal(await out('set -x; set -euo pipefail; echo t'), 't\n+ set -euo pipefail\n+ echo t\n');
 });

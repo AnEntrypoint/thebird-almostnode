@@ -5,14 +5,14 @@
   },
   "bundle": {
     "name": "deps.js",
-    "bytes": 1298506,
-    "sha256": "62e3b0dadbf03cc86ef08de5ce35d51ee9c4997499dcf488cab1f0892c33279d"
+    "bytes": 1491633,
+    "sha256": "d1abf3dd54f54d8a6a0bf4ae28c73d878758807aa27bb4ba50942084934523cb"
   },
   "packages": [
     {
       "name": "just-bash",
-      "version": "2.14.5",
-      "integrity": "sha512-MCBGnRlDeZ/MM7mcw+ZuSGFMBsggajrmKz6e/hrOAN7syvVZkjiY+Vh2wyCwN/CdcnAX5SxbiQB51n5nrQuX+g==",
+      "version": "3.6.5",
+      "integrity": "sha512-oR/6FaWAIj5ZjMK38NTwtxfJXeoYr/ItatVa6Wg8HZlZg9lYcGK/a9B8YzEmswIH82omEPvh7vz4vPvzUGNHPg==",
       "license": "Apache-2.0"
     },
     {
