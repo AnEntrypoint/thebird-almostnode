@@ -1133,9 +1133,10 @@ test('$! names the last background job, and wait, kill and jobs take its pid or 
   assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[5] started\ng-ran\nrc=0\n');
   assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), '[6] started\n[7] started\nloop-rc=0\n');
   assert.equal(await out("bash -c 'sleep 0.05 & wait $!; echo inner=$?'"), 'inner=0\n');
-  assert.equal(await out('echo a; sleep 0.05 &'), 'a\n[9] started\n');
+  assert.equal(await out('echo a; sleep 0.05 &'), '[9] started\na\n');
+  assert.equal(await out('{ sleep 0.05 & echo in-group; } > grouped.txt; x=$(sleep 0.05 & echo sub); cat grouped.txt; echo "$x"; wait'), '[10] started\n[11] started\nin-group\nsub\n');
   assert.equal(await out('wait; echo rc=$?'), 'rc=0\n');
-  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[10] started\njob-done\n');
+  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[12] started\njob-done\n');
 });
 
 test('umask prints and sets the mask in octal and symbolic form, and new files and directories take it, as node\'s process.umask does', async () => {

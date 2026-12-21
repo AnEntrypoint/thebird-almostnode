@@ -34,6 +34,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   let rows = 24;
   const jobs = new Map();
   const reaped = new Map();
+  let notices = [];
   let engine = null;
 
   const pageRunners = Object.fromEntries(BUILTIN_NAMES.filter((name) => !ENGINE_COMMANDS.has(name)).map((name) => [
@@ -65,10 +66,11 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
 
   const runForeground = async (command) => {
     const run = createRun(abort.signal);
+    notices = [];
     const result = await runLine(engine, command, status, abort, run);
     if (run.aborted) stops.push({ children: run.cancelled, settle: async () => run.settle() });
     status = result.exitCode;
-    return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: result.output };
+    return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: notices.join('') + result.output };
   };
 
   const noun = (count) => `${count} running ${count === 1 ? 'command' : 'commands'}`;
@@ -115,6 +117,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     const id = jobCount;
     const job = { id, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
     jobs.set(id, job);
+    if (scope === TOP_SCOPE) notices.push(`[${id}] started\n`);
     const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env });
     job.run = spawned.run;
     job.settle = spawned.settle;

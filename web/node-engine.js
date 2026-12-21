@@ -12,7 +12,7 @@ import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
 import { nohupCommand } from './shell-nohup.js';
 import { umaskCommand } from './shell-umask.js';
-import { BACKGROUND_COMMAND, JOB_COMMANDS, LAST_PID, TOP_SCOPE, jobControl, noJobs } from './shell-jobs.js';
+import { BACKGROUND_COMMAND, JOB_COMMANDS, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
 import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -73,7 +73,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
         const started = jobs.start({ scope, text, definitions, cwd: ctx.cwd, env: envObject(ctx), parent: run });
         if (started === null) return result(await ctx.exec([...definitions, text].join('\n'), { cwd: ctx.cwd, env: envObject(ctx) }));
         ctx.env.set(LAST_PID, String(started.pid));
-        return result({ stdout: scope === TOP_SCOPE ? `[${started.id}] started\n` : '' });
+        return result({});
       }),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
