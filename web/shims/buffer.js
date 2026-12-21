@@ -1,5 +1,5 @@
 const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder('utf-8');
+const utf8Decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 function bytesOf(value, encoding) {
   if (typeof value === 'string') {

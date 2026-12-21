@@ -1,6 +1,6 @@
 import { createNodeError } from "../virtual-fs.js";
 import { uint8ToBase64, uint8ToHex } from "../utils/binary-encoding.js";
-const _decoder = new TextDecoder();
+const _decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const _encoder = new TextEncoder();
 class Dirent {
   name;

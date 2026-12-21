@@ -167,17 +167,15 @@ function longStatus(branch, born, rows) {
         if (UNSTAGED_WORDS[line[1]]) unstaged.push(`\t${`${UNSTAGED_WORDS[line[1]]}:`.padEnd(12)}${path}`);
     }
     const out = [branch ? `On branch ${branch}` : 'HEAD detached'];
-    if (!born) out.push('', 'No commits yet');
+    if (!born) out.push('', 'No commits yet', '');
     const sections = [
         ['Changes to be committed:', born ? '(use "git restore --staged <file>..." to unstage)' : '(use "git rm --cached <file>..." to unstage)', staged],
-        ['Changes not staged for commit:', '(use "git add <file>..." to update what will be committed)', unstaged],
+        ['Changes not staged for commit:', `(use "git ${unstaged.some((line) => line.startsWith('\tdeleted:')) ? 'add/rm' : 'add'} <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)`, unstaged],
         ['Untracked files:', '(use "git add <file>..." to include in what will be committed)', untracked],
-    ];
-    for (const [title, hint, lines] of sections) {
-        if (lines.length) out.push('', title, `  ${hint}`, ...lines);
-    }
+    ].filter(([, , lines]) => lines.length);
+    for (const [title, hint, lines] of sections) out.push(title, `  ${hint}`, ...lines, '');
     if (!staged.length && !unstaged.length && !untracked.length) out.push(born ? 'nothing to commit, working tree clean' : 'nothing to commit (create/copy files and use "git add" to track)');
-    else if (!staged.length) out.push('', unstaged.length ? 'no changes added to commit (use "git add" and/or "git commit -a")' : 'nothing added to commit but untracked files present (use "git add" to track)');
+    else if (!staged.length) out.push(unstaged.length ? 'no changes added to commit (use "git add" and/or "git commit -a")' : 'nothing added to commit but untracked files present (use "git add" to track)');
     return out.join('\n');
 }
 
@@ -236,14 +234,14 @@ async function loadRefLabels(dir) {
     const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
     const current = await isomorphic.currentBranch(io(dir)).catch(() => undefined);
     if (head) add(head, current ? `HEAD -> ${current}` : 'HEAD');
-    for (const branch of await isomorphic.listBranches(io(dir))) {
-        if (branch === current) continue;
-        const oid = await isomorphic.resolveRef({ ...io(dir), ref: branch }).catch(() => null);
-        if (oid) add(oid, branch);
-    }
-    for (const tag of await isomorphic.listTags(io(dir))) {
-        const oid = await isomorphic.resolveRef({ ...io(dir), ref: tag }).catch(() => null);
-        if (oid) add(oid, `tag: ${tag}`);
+    const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    const refs = [
+        ...(await isomorphic.listBranches(io(dir))).sort(byName).filter((branch) => branch !== current).map((branch) => [`refs/heads/${branch}`, branch]),
+        ...(await isomorphic.listTags(io(dir))).sort(byName).map((tag) => [`refs/tags/${tag}`, `tag: ${tag}`]),
+    ].reverse();
+    for (const [ref, label] of refs) {
+        const oid = await isomorphic.resolveRef({ ...io(dir), ref }).then((found) => peeled(dir, found), () => null);
+        if (oid) add(oid, label);
     }
     refLabels = new Map([...names].map(([oid, list]) => [oid, list.join(', ')]));
 }
@@ -304,7 +302,8 @@ async function gitLog(dir, args) {
     try {
         commits = await logOf(dir, all ? await isomorphic.listBranches(io(dir)) : starts, graph ? undefined : depth);
     } catch (err) {
-        const unborn = err.code === 'NotFoundError' && !starts.length && !all ? await isomorphic.currentBranch(io(dir)).catch(() => undefined) : undefined;
+        if (err.code === 'NotFoundError' && all) return '';
+        const unborn = err.code === 'NotFoundError' && !starts.length ? await isomorphic.currentBranch(io(dir)).catch(() => undefined) : undefined;
         if (unborn) throw new Error(`fatal: your current branch '${unborn}' does not have any commits yet`);
         if (err.code === 'NotFoundError') throw new Error('no commits yet');
         throw err;
@@ -908,7 +907,7 @@ async function gitRevParse(dir, args, cwd) {
         else if (arg === '--show-prefix') out.push(cwd.startsWith(`${dir}/`) ? `${cwd.slice(dir.length + 1)}/` : '');
         else if (arg.startsWith('-')) throw new Error(`git rev-parse ${arg} is not supported in the in-page shell; use [--short[=<n>]|--abbrev-ref|--verify] <revision>, --show-toplevel, --show-prefix, --git-dir or --is-inside-work-tree`);
         else {
-            const oid = await revision(dir, arg);
+            const oid = await revision(dir, arg, false);
             out.push(abbrev ? (arg === 'HEAD' ? (await isomorphic.currentBranch(io(dir))) ?? 'HEAD' : arg) : short ? oid.slice(0, short) : oid);
         }
     }
@@ -1099,14 +1098,23 @@ async function gitCommit(dir, args) {
     return commitSummary(await isomorphic.currentBranch(io(dir)), root, oid, message, stats);
 }
 
-const unknownRevision = (spec) => new Error(`ambiguous argument '${spec}': unknown revision or path not in the working tree`);
+const unknownRevision = (spec) => new Error(`fatal: ambiguous argument '${spec}': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'`);
 
-async function revision(dir, spec) {
-    const [, base, steps] = spec.match(/^(.*?)((?:[~^]\d*)*)$/);
+async function peeled(dir, oid) {
+    for (;;) {
+        const { type, object } = await isomorphic.readObject({ ...io(dir), oid });
+        if (type !== 'tag') return oid;
+        oid = object.object;
+    }
+}
+
+async function revision(dir, spec, peel = true) {
+    const [, base, deref, steps] = spec.match(/^(.*?)(\^\{(?:commit)?\})?((?:[~^]\d*)*)$/);
     const name = base || 'HEAD';
     let oid = await isomorphic.resolveRef({ ...io(dir), ref: name }).catch(() => null);
     if (!oid && /^[0-9a-f]{4,40}$/.test(name)) oid = await isomorphic.expandOid({ ...io(dir), oid: name }).catch(() => null);
     if (!oid) throw unknownRevision(spec);
+    if (peel || deref || steps) oid = await peeled(dir, oid);
     for (const [, op, digits] of steps.matchAll(/([~^])(\d*)/g)) {
         const count = digits === '' ? 1 : Number(digits);
         if (op === '^') {
@@ -1243,13 +1251,187 @@ async function gitLsFiles(dir, args) {
     return (await isomorphic.listFiles(io(dir))).filter((path) => !ignoredPath(path) && matches(path)).join('\n');
 }
 
+const TAG_NAME = /^(?![-./])(?!.*(?:\.\.|@\{|\/\.|\/\/))[^\0- ~^:?*[\\\x7f]+(?<![./]|\.lock)$/;
+
+const globOf = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
+
+const cleanMessage = (parts) => `${parts.join('\n\n').split('\n').map((line) => line.trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '')}\n`;
+
+async function tagLine(dir, name, lines) {
+    const oid = await isomorphic.resolveRef({ ...io(dir), ref: `refs/tags/${name}` });
+    const { type, object } = await isomorphic.readObject({ ...io(dir), oid });
+    const text = type === 'tag' || type === 'commit' ? object.message.replace(/\n+$/, '').split('\n').slice(0, lines) : [];
+    return [`${name.padEnd(15)} ${text[0] ?? ''}`, ...text.slice(1).map((line) => `    ${line}`)].join('\n');
+}
+
+async function gitTag(dir, args) {
+    let list = false;
+    let lines = 0;
+    let annotate = false;
+    let force = false;
+    let remove = false;
+    let message;
+    const names = [];
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at];
+        if (arg === '-l' || arg === '--list') list = true;
+        else if (/^-n\d*$/.test(arg)) [list, lines] = [true, arg === '-n' ? 1 : Number(arg.slice(2))];
+        else if (arg === '-a' || arg === '--annotate') annotate = true;
+        else if (arg === '-f' || arg === '--force') force = true;
+        else if (arg === '-d' || arg === '--delete') remove = true;
+        else if (arg === '-m' || arg === '--message') {
+            if (at + 1 >= args.length) throw new Error(`error: switch \`m' requires a value`);
+            message = [...(message ?? []), args[++at]];
+        } else if (arg.startsWith('--message=')) message = [...(message ?? []), arg.slice('--message='.length)];
+        else if (/^-m./.test(arg)) message = [...(message ?? []), arg.slice(2)];
+        else if (arg.startsWith('-')) throw new Error(`git tag ${arg} is not supported in the in-page shell; use git tag [-l|--list] [-n<lines>] [<pattern>...], git tag [-f] [-a] [-m <message>] <name> [<commit>] or git tag -d <name>...`);
+        else names.push(arg);
+    }
+    if (remove) {
+        const out = [];
+        let exitCode = 0;
+        for (const name of names) {
+            const oid = await isomorphic.resolveRef({ ...io(dir), ref: `refs/tags/${name}` }).catch(() => null);
+            if (!oid) {
+                out.push(`error: tag '${name}' not found.`);
+                exitCode = 1;
+                continue;
+            }
+            await isomorphic.deleteRef({ ...io(dir), ref: `refs/tags/${name}` });
+            out.push(`Deleted tag '${name}' (was ${oid.slice(0, 7)})`);
+        }
+        return { output: out.join('\n'), exitCode };
+    }
+    if (list || names.length === 0) {
+        const patterns = names.map(globOf);
+        const tags = (await isomorphic.listTags(io(dir))).filter((name) => !patterns.length || patterns.some((pattern) => pattern.test(name))).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        if (!lines) return tags.join('\n');
+        const out = [];
+        for (const name of tags) out.push(await tagLine(dir, name, lines));
+        return out.join('\n');
+    }
+    if (names.length > 2) throw new Error('fatal: too many arguments');
+    const [name, target = 'HEAD'] = names;
+    if (!TAG_NAME.test(name)) throw new Error(`fatal: '${name}' is not a valid tag name.`);
+    if (annotate && message === undefined) throw new Error('fatal: no tag message given: the in-page shell has no editor, so pass -m <message>');
+    const ref = `refs/tags/${name}`;
+    const was = await isomorphic.resolveRef({ ...io(dir), ref }).catch(() => null);
+    if (was && !force) throw new Error(`fatal: tag '${name}' already exists`);
+    const object = await revision(dir, target, false).catch(() => {
+        throw new Error(`fatal: Failed to resolve '${target}' as a valid ref.`);
+    });
+    if (message === undefined) await isomorphic.tag({ ...io(dir), ref: name, object, force: true });
+    else await isomorphic.annotatedTag({ ...io(dir), ref: name, object, message: cleanMessage(message), tagger: await authorOf(dir), force: true });
+    const now = await isomorphic.resolveRef({ ...io(dir), ref });
+    return was && was !== now ? `Updated tag '${name}' (was ${was.slice(0, 7)})` : '';
+}
+
+const STASH_LOG = '.git/logs/refs/stash';
+
+const stashSlot = (given) => {
+    if (given === undefined) return { index: 0, label: 'refs/stash@{0}' };
+    const match = given.match(/^(?:stash@\{(\d+)\}|(\d+))$/);
+    if (!match) throw new Error(`fatal: '${given}' is not a stash-like commit`);
+    return match[1] === undefined ? { index: Number(match[2]), label: `refs/stash@{${match[2]}}` } : { index: Number(match[1]), label: given };
+};
+
+async function stashOids(dir) {
+    const text = await fsp.readFile(`${dir}/${STASH_LOG}`, 'utf8').catch(() => '');
+    return text.split('\n').filter((line) => /^[0-9a-f]{40} [0-9a-f]{40} /.test(line)).map((line) => line.split(' ')[1]).reverse();
+}
+
+async function withStashAuthor(dir, task) {
+    const author = await authorOf(dir);
+    const saved = {};
+    for (const [path, value] of [['user.name', author.name], ['user.email', author.email]]) {
+        saved[path] = await isomorphic.getConfig({ ...io(dir), path });
+        if (saved[path] !== value) await isomorphic.setConfig({ ...io(dir), path, value });
+    }
+    try {
+        return await task();
+    } finally {
+        for (const [path, value] of Object.entries(saved)) await isomorphic.setConfig({ ...io(dir), path, value });
+    }
+}
+
+async function stashPush(dir, message) {
+    const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    if (!head) throw new Error('fatal: you do not have the initial commit yet');
+    if ((await statusRows(dir)).every((row) => cleanRow(row) || row[1] === 0)) return 'No local changes to save';
+    const branch = (await isomorphic.currentBranch(io(dir))) ?? '(no branch)';
+    const subject = (await isomorphic.readCommit({ ...io(dir), oid: head })).commit.message.split('\n')[0];
+    const title = message === undefined ? `WIP on ${branch}: ${head.slice(0, 7)} ${subject}` : `On ${branch}: ${message}`;
+    const before = await fsp.readFile(`${dir}/${STASH_LOG}`, 'utf8').catch(() => '');
+    await withStashAuthor(dir, () => isomorphic.stash({ ...io(dir), op: 'push' }));
+    const added = (await fsp.readFile(`${dir}/${STASH_LOG}`, 'utf8')).slice(before.length);
+    await fsp.writeFile(`${dir}/${STASH_LOG}`, `${before}${added.slice(0, added.indexOf('\t') + 1)}${title}\n`);
+    return `Saved working directory and index state ${title}`;
+}
+
+async function stashApply(dir, slot, drop) {
+    const oids = await stashOids(dir);
+    if (!oids.length) return { output: 'No stash entries found.', exitCode: 1 };
+    if (slot.index >= oids.length) throw new Error(`fatal: log for '${slot.label.startsWith('refs/') ? 'refs/stash' : 'stash'}' only has ${oids.length} entries`);
+    const oid = oids[slot.index];
+    const { commit } = await isomorphic.readCommit({ ...io(dir), oid });
+    const touched = (await treeChanges(dir, commit.parent[0], oid)).map(({ path }) => path);
+    const dirty = new Set((await statusRows(dir)).filter((row) => !cleanRow(row)).map(([path]) => path));
+    const blocked = touched.filter((path) => dirty.has(path));
+    if (blocked.length) return { output: `error: Your local changes to the following files would be overwritten by merge:\n${blocked.map((path) => `\t${path}`).join('\n')}\nPlease commit your changes or stash them before you merge.\nAborting\n${await gitStatus(dir, [])}\nThe stash entry is kept in case you need it again.`, exitCode: 1 };
+    await isomorphic.stash({ ...io(dir), op: 'apply', refIdx: slot.index });
+    for (const [path, head, , stage] of await statusRows(dir)) if (head === 1 && stage !== 1) await isomorphic.resetIndex({ ...io(dir), filepath: path });
+    const status = await gitStatus(dir, []);
+    if (!drop) return status;
+    await isomorphic.stash({ ...io(dir), op: 'drop', refIdx: slot.index });
+    return `${status}\nDropped ${slot.label} (${oid})`;
+}
+
+async function gitStash(dir, args) {
+    const [verb = 'push', ...rest] = args;
+    const flags = rest.filter((arg) => arg.startsWith('-'));
+    const plain = rest.filter((arg) => !arg.startsWith('-'));
+    if (verb === 'push' || verb === 'save' || verb.startsWith('-')) {
+        const given = verb.startsWith('-') ? args : rest;
+        let message;
+        for (let at = 0; at < given.length; at++) {
+            const arg = given[at];
+            if ((arg === '-m' || arg === '--message') && verb !== 'save') message = given[++at];
+            else if (arg.startsWith('--message=')) message = arg.slice('--message='.length);
+            else if (QUIET.has(arg)) continue;
+            else if (verb === 'save' && !arg.startsWith('-')) message = given.slice(at).join(' ');
+            else throw new Error(`git stash ${arg} is not supported in the in-page shell; git stash [push] [-m <message>] stashes tracked changes (no -u, -k, -p or paths), and list, show [-p], pop, apply, drop and clear take [stash@{<n>}]`);
+            if (verb === 'save' && !arg.startsWith('-')) break;
+        }
+        return stashPush(dir, message);
+    }
+    if (verb === 'list') return (await isomorphic.stash({ ...io(dir), op: 'list' })).join('\n');
+    if (verb === 'clear') return (await isomorphic.stash({ ...io(dir), op: 'clear' })) ?? '';
+    const slot = stashSlot(plain[0]);
+    if (verb === 'pop' || verb === 'apply') return stashApply(dir, slot, verb === 'pop');
+    const oids = await stashOids(dir);
+    if (!oids.length) return { output: 'No stash entries found.', exitCode: 1 };
+    if (slot.index >= oids.length) throw new Error(`fatal: log for '${slot.label.startsWith('refs/') ? 'refs/stash' : 'stash'}' only has ${oids.length} entries`);
+    const oid = oids[slot.index];
+    if (verb === 'drop') {
+        await isomorphic.stash({ ...io(dir), op: 'drop', refIdx: slot.index });
+        return `Dropped ${slot.label} (${oid})`;
+    }
+    if (verb === 'show') {
+        const { commit } = await isomorphic.readCommit({ ...io(dir), oid });
+        return gitDiff(dir, [...(flags.includes('-p') || flags.includes('--patch') ? [] : ['--stat']), commit.parent[0], oid], dir);
+    }
+    throw new Error(`git stash ${verb} is not supported in the in-page shell; git stash [push] [-m <message>] stashes tracked changes (no -u, -k, -p or paths), and list, show [-p], pop, apply, drop and clear take [stash@{<n>}]`);
+}
+
+const blankAfter = (result) => (typeof result === 'string' && result.endsWith('\n') ? { output: result, exitCode: 0, blankAfter: true } : result);
+
 async function gitMain(argv, dir, cwd = dir, config = {}) {
     overrides = config;
     const [sub, ...rest] = argv;
     const tasks = {
         '--version': () => `git version ${isomorphic.version()} (in-page, isomorphic-git)`,
         init: () => gitInit(dir, rest),
-        status: () => gitStatus(dir, rest),
+        status: () => gitStatus(dir, rest).then(blankAfter),
         log: () => gitLog(dir, rest),
         diff: () => gitDiff(dir, rest, cwd),
         show: () => gitShow(dir, rest),
@@ -1266,8 +1448,10 @@ async function gitMain(argv, dir, cwd = dir, config = {}) {
         'symbolic-ref': () => gitSymbolicRef(dir, rest),
         checkout: () => gitCheckout(dir, rest, 'checkout', '-b', cwd),
         switch: () => gitCheckout(dir, rest, 'switch', '-c'),
+        tag: () => gitTag(dir, rest),
+        stash: () => gitStash(dir, rest).then(blankAfter),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, tag, stash, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }

@@ -122,6 +122,35 @@ function comparePrerelease(a, b) {
   }
 }
 
+const bumpPre = (current, identifier) => {
+  let prerelease = current.prerelease.length ? [...current.prerelease] : [0];
+  if (current.prerelease.length) {
+    const last = prerelease.findLastIndex((id) => typeof id === 'number');
+    if (last === -1) prerelease.push(0);
+    else prerelease[last] += 1;
+  }
+  if (identifier && (compareIdentifiers(prerelease[0], identifier) !== 0 || typeof prerelease[1] !== 'number')) prerelease = [identifier, 0];
+  return { ...current, prerelease };
+};
+
+const RELEASES = {
+  major: (v) => ({ ...v, major: v.minor || v.patch || !v.prerelease.length ? v.major + 1 : v.major, minor: 0, patch: 0, prerelease: [] }),
+  minor: (v) => ({ ...v, minor: v.patch || !v.prerelease.length ? v.minor + 1 : v.minor, patch: 0, prerelease: [] }),
+  patch: (v) => ({ ...v, patch: v.prerelease.length ? v.patch : v.patch + 1, prerelease: [] }),
+  premajor: (v, id) => bumpPre({ ...v, major: v.major + 1, minor: 0, patch: 0, prerelease: [] }, id),
+  preminor: (v, id) => bumpPre({ ...v, minor: v.minor + 1, patch: 0, prerelease: [] }, id),
+  prepatch: (v, id) => bumpPre({ ...v, patch: v.patch + 1, prerelease: [] }, id),
+  prerelease: (v, id) => bumpPre(v.prerelease.length ? v : { ...v, patch: v.patch + 1 }, id),
+};
+
+export function inc(version, release, identifier) {
+  const parsed = parse(version);
+  if (!parsed || !RELEASES[release]) return null;
+  const next = RELEASES[release](parsed, identifier);
+  const core = `${next.major}.${next.minor}.${next.patch}`;
+  return next.prerelease.length ? `${core}-${next.prerelease.join('.')}` : core;
+}
+
 export function compare(a, b) {
   const left = requireVersion(a);
   const right = requireVersion(b);

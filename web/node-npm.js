@@ -1,19 +1,19 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from './shims/fs.js';
-import { runNodeProgram } from './node-run.js';
 import { createRegistry, parseNpmrc, registryConfig } from './npm-registry.js';
 import { installProject, loadActual, summarize, uninstallProject } from './npm-install.js';
 import { edgesOf, lookup, pickManifest, reachable, walkNodes } from './npm-tree.js';
 import { classifySpec, parseRequest, splitSpec, tarballUrlFor } from './npm-spec.js';
-import { validRange } from './npm-semver.js';
+import { inc, valid, validRange } from './npm-semver.js';
+import { NODE_VERSION, runNodeProgram } from './node-run.js';
 
 export const NPM_VERSION = '10.9.0';
 const NPX_ROOT = '/workspace/.thebird/npx';
-const USER_AGENT = `npm/${NPM_VERSION} node/v20.0.0 linux wasm32 workspaces/false`;
+const USER_AGENT = `npm/${NPM_VERSION} node/${NODE_VERSION} linux wasm32 workspaces/false`;
 
 const ok = (stdout = '', stderr = '') => ({ stdout, stderr, exitCode: 0 });
 const fail = (message, exitCode = 1) => ({ stdout: '', stderr: `npm ERR! ${message}\n`, exitCode });
 
-const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 const readJsonOr = (path, fallback = null) => {
   try {
     return readJson(path);
@@ -23,6 +23,7 @@ const readJsonOr = (path, fallback = null) => {
 };
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 const join = (...parts) => parts.join('/').replace(/\/+/g, '/');
+const dirname = (path) => path.slice(0, path.lastIndexOf('/')) || '/';
 
 const VALUE_FLAGS = new Set(['--registry', '--prefix', '--depth', '--workspace', '-w', '--loglevel', '--cache', '--tag', '--userconfig', '--omit', '--include', '--only']);
 const IGNORED = new Set(['--force', '-f', '--ignore-scripts', '--no-audit', '--no-fund', '--silent', '-s', '--quiet', '-q', '--no-progress', '--prefer-offline', '--prefer-online', '--offline', '--foreground-scripts', '--no-optional']);
@@ -289,7 +290,7 @@ const runScript = async ({ cwd, args, context, command = 'run-script' }) => {
   return runPhases({ dir, manifest, phases: [`pre${name}`, name, `post${name}`], context, command, extra: { [name]: extra } });
 };
 
-const runPhases = async ({ dir, manifest, phases, context, command, extra = {}, banner = 'stdout' }) => {
+const runPhases = async ({ dir, manifest, phases, context, command, extra = {}, banner = 'stdout', pkgid = true }) => {
   const scripts = manifest.scripts ?? {};
   const env = { ...scriptEnv(dir, manifest, phases[0], envOf(context)), npm_command: command };
   let stdout = '';
@@ -297,7 +298,7 @@ const runPhases = async ({ dir, manifest, phases, context, command, extra = {}, 
   for (const phase of phases) {
     if (!scripts[phase]) continue;
     const line = [scripts[phase], ...(extra[phase] ?? []).map((part) => (/^[\w./:=@,+-]+$/.test(part) ? part : JSON.stringify(part)))].join(' ');
-    const heading = `\n> ${manifest.name ?? ''}@${manifest.version ?? ''} ${phase}\n> ${scripts[phase]}\n\n`;
+    const heading = `\n> ${pkgid ? `${manifest.name ?? ''}@${manifest.version ?? ''} ` : ''}${phase}\n> ${scripts[phase]}\n\n`;
     if (banner === 'stdout') stdout += heading;
     else stderr += heading;
     const result = await context.exec(line, { cwd: dir, env: { ...env, npm_lifecycle_event: phase } });
@@ -306,6 +307,99 @@ const runPhases = async ({ dir, manifest, phases, context, command, extra = {}, 
     if (result.exitCode !== 0) return { stdout, stderr: `${stderr}npm ERR! Lifecycle script \`${phase}\` failed with exit code ${result.exitCode}\n`, exitCode: result.exitCode };
   }
   return { stdout, stderr, exitCode: 0 };
+};
+
+const VERSION_RELEASES = new Set(['major', 'minor', 'patch', 'premajor', 'preminor', 'prepatch', 'prerelease']);
+
+const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+
+const versionsReport = (cwd, json) => {
+  const manifest = readJsonOr(join(cwd, 'package.json'));
+  const report = { ...(manifest?.name && manifest.version ? { [manifest.name]: manifest.version } : {}), npm: NPM_VERSION, node: NODE_VERSION.slice(1) };
+  if (json) return ok(`${JSON.stringify(report, null, 2)}\n`);
+  const rows = Object.entries(report).map(([key, value]) => `  ${/^[A-Za-z_$][\w$]*$/.test(key) ? key : `'${key}'`}: '${value}'`);
+  return ok(`{\n${rows.join(',\n')}\n}\n`);
+};
+
+const gitRootOf = (start) => {
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) return dir;
+    if (dir === '/') return null;
+  }
+};
+
+const rewriteVersion = (path, next) => {
+  if (!existsSync(path)) return false;
+  const text = readFileSync(path, 'utf8').replace(/^\uFEFF/, '');
+  const data = JSON.parse(text);
+  data.version = next;
+  if (data.packages?.['']) data.packages[''].version = next;
+  const indent = text.match(/^\{\r?\n([ \t]+)"/)?.[1] ?? 2;
+  writeFileSync(path, `${JSON.stringify(data, null, indent)}\n`);
+  return true;
+};
+
+const version = async ({ cwd, args, context }) => {
+  const options = { gitTagVersion: true, allowSame: false, force: false, ignoreScripts: false, json: false, message: '%s', preid: undefined, prefix: 'v' };
+  const targets = [];
+  for (let index = 0; index < args.length; index++) {
+    const [key, inline] = args[index].split(/=(.*)/s);
+    const value = () => inline ?? args[++index];
+    if (key === '--no-git-tag-version') options.gitTagVersion = false;
+    else if (key === '--git-tag-version') options.gitTagVersion = inline !== 'false';
+    else if (key === '--allow-same-version') options.allowSame = inline !== 'false';
+    else if (key === '--ignore-scripts') options.ignoreScripts = inline !== 'false';
+    else if (key === '--force' || key === '-f') options.force = true;
+    else if (key === '--json') options.json = inline !== 'false';
+    else if (key === '-m' || key === '--message') options.message = value();
+    else if (key === '--preid') options.preid = value();
+    else if (key === '--tag-version-prefix') options.prefix = value();
+    else if (key === '--no-commit-hooks' || key === '--commit-hooks' || key === '--no-sign-git-tag') continue;
+    else if (key.startsWith('-')) return fail(`npm version ${key} is not supported in the browser sandbox; npm version [<newversion> | major | minor | patch | premajor | preminor | prepatch | prerelease [--preid <id>]] takes -m, --no-git-tag-version, --allow-same-version, --ignore-scripts, --force and --json`);
+    else targets.push(key);
+  }
+  if (!targets.length) return versionsReport(cwd, options.json);
+  if (targets.length > 1) return fail(`npm version takes one version or release, not ${targets.join(' ')}`);
+  const path = join(cwd, 'package.json');
+  if (!existsSync(path)) return fail(`code ENOENT\nnpm ERR! enoent Could not read package.json: no such file or directory, open '${path}'`);
+  const manifest = readJson(path);
+  const [target] = targets;
+  const next = VERSION_RELEASES.has(target) ? inc(manifest.version, target, options.preid) : valid(target);
+  if (!next) return fail(`Invalid version: ${target}`);
+  if (next === manifest.version && !options.allowSame) return fail('Version not changed');
+  const repo = options.gitTagVersion ? gitRootOf(cwd) : null;
+  const git = (line) => context.exec(`git ${line}`, { cwd });
+  if (repo && !options.force) {
+    const status = await git('status --porcelain');
+    if (status.exitCode !== 0) return { stdout: '', stderr: `${status.stderr}npm ERR! git status failed\n`, exitCode: status.exitCode };
+    if (status.stdout.split('\n').some((line) => line && !line.startsWith('??'))) return fail('Git working directory not clean.');
+  }
+  let stdout = '';
+  let stderr = '';
+  const phase = async (name, current) => {
+    if (options.ignoreScripts) return true;
+    const result = await runPhases({ dir: cwd, manifest: current, phases: [name], context, command: 'version', pkgid: false });
+    stdout += result.stdout;
+    stderr += result.stderr;
+    return result.exitCode === 0 ? true : result.exitCode;
+  };
+  const failed = (exitCode) => ({ stdout, stderr, exitCode });
+  let step = await phase('preversion', manifest);
+  if (step !== true) return failed(step);
+  const changed = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json'].filter((name) => rewriteVersion(join(cwd, name), next));
+  step = await phase('version', readJson(path));
+  if (step !== true) return failed(step);
+  if (repo) {
+    const message = options.message.replace(/%s/g, next);
+    for (const line of [`add ${changed.map(shellQuote).join(' ')}`, `commit -q -m ${shellQuote(message)}`, `tag ${shellQuote(`${options.prefix}${next}`)} -m ${shellQuote(message)}`]) {
+      const result = await git(line);
+      stdout += result.stdout;
+      if (result.exitCode !== 0) return { stdout, stderr: `${stderr}${result.stderr}npm ERR! git ${line.split(' ')[0]} failed with exit code ${result.exitCode}\n`, exitCode: result.exitCode };
+    }
+  }
+  step = await phase('postversion', readJson(path));
+  if (step !== true) return failed(step);
+  return { stdout: `${stdout}${options.prefix}${next}\n`, stderr, exitCode: 0 };
 };
 
 const PACK_VALUE_FLAGS = new Set(['--pack-destination']);
@@ -472,11 +566,13 @@ export const runNpm = async ({ vfs, argv, cwd, context }) => {
     case 'help':
     case '--help':
     case '-h':
-      return ok('Usage: npm <command>\n\nCommands: init, install [pkg...], ci, uninstall <pkg>, update, outdated, prune, ls, run <script>, start, test, view <pkg> [field], pack, pkg get|set|delete, config, root, prefix, bin, exec, --version\n');
+      return ok('Usage: npm <command>\n\nCommands: init, install [pkg...], ci, uninstall <pkg>, update, outdated, prune, ls, run <script>, start, test, view <pkg> [field], pack, version [<newversion> | major | minor | patch | pre*], pkg get|set|delete, config, root, prefix, bin, exec, --version\n');
     case '-v':
     case '--version':
-    case 'version':
       return ok(`${NPM_VERSION}\n`);
+    case 'version':
+    case 'verison':
+      return version({ cwd, args, context });
     case 'install':
     case 'i':
     case 'add':

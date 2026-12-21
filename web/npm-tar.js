@@ -76,9 +76,10 @@ export function* tarEntries(data) {
     const baseName = field(header, 0, 100);
     const path = pax.path ?? longName ?? (prefix ? `${prefix}/${baseName}` : baseName);
     const linkpath = pax.linkpath ?? field(header, 157, 100);
+    const mtime = Math.floor(Number(pax.mtime ?? octal(header, 136, 12)));
     longName = null;
     pax = {};
-    yield { path, kind: KINDS[flag] ?? 'other', mode: octal(header, 100, 8), data: body, linkpath };
+    yield { path, kind: KINDS[flag] ?? 'other', mode: octal(header, 100, 8), data: body, linkpath, mtime, uid: octal(header, 108, 8), gid: octal(header, 116, 8), uname: field(header, 265, 32), gname: field(header, 297, 32) };
   }
 }
 

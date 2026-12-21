@@ -177,7 +177,7 @@ function createStringDecoderModule() {
         error.code = "ERR_UNKNOWN_ENCODING";
         throw error;
       }
-      this.#decoder = this.encoding === "utf8" || this.encoding === "utf16le" ? new TextDecoder(this.encoding === "utf8" ? "utf-8" : "utf-16le") : null;
+      this.#decoder = this.encoding === "utf8" || this.encoding === "utf16le" ? new TextDecoder(this.encoding === "utf8" ? "utf-8" : "utf-16le", { ignoreBOM: true }) : null;
     }
     write(buffer) {
       if (typeof buffer === "string") return buffer;
@@ -305,7 +305,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
       return packageJsonCache.get(pkgPath);
     }
     try {
-      const content = vfs.readFileSync(pkgPath, "utf8");
+      const content = stripBOM(vfs.readFileSync(pkgPath, "utf8"));
       const parsed = JSON.parse(content);
       packageJsonCache.set(pkgPath, parsed);
       return parsed;
@@ -445,7 +445,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
                 if (resolvedFile) {
                   if (resolvedFile.endsWith(".cjs")) {
                     try {
-                      const content = vfs.readFileSync(resolvedFile, "utf8");
+                      const content = stripBOM(vfs.readFileSync(resolvedFile, "utf8"));
                       if (content.trimStart().startsWith("throw ")) {
                         continue;
                       }
@@ -508,12 +508,12 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
       delete moduleCache[cacheKeys[0]];
     }
     if (resolvedPath.endsWith(".json")) {
-      const content = vfs.readFileSync(resolvedPath, "utf8");
+      const content = stripBOM(vfs.readFileSync(resolvedPath, "utf8"));
       module.exports = JSON.parse(content);
       module.loaded = true;
       return module;
     }
-    const rawCode = vfs.readFileSync(resolvedPath, "utf8");
+    const rawCode = stripBOM(vfs.readFileSync(resolvedPath, "utf8"));
     const dirname = pathShim.dirname(resolvedPath);
     const codeCacheKey = `${resolvedPath}|${simpleHash(rawCode)}`;
     let code = processedCodeCache?.get(codeCacheKey);
@@ -656,6 +656,7 @@ function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, p
   return require;
 }
 const mainModules = new WeakMap();
+const stripBOM = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 const programConsoles = new WeakMap();
 const hostConsoleKey = {};
 function createConsoleWrapper(onConsole, process) {
@@ -952,11 +953,11 @@ class Runtime {
   }
 
   runFile(filename2) {
-    return this.evaluate(this.vfs.readFileSync(filename2, "utf8"), filename2, true);
+    return this.evaluate(stripBOM(this.vfs.readFileSync(filename2, "utf8")), filename2, true);
   }
 
   check(filename2) {
-    const source = this.vfs.readFileSync(filename2, "utf8");
+    const source = stripBOM(this.vfs.readFileSync(filename2, "utf8"));
     const code = source.replace(/^#![^\n]*/, "");
     try {
       compileModule(filename2.endsWith(".cjs") ? code : transformEsmToCjs(code, filename2), filename2);

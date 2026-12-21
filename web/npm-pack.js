@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from './sh
 
 const BLOCK = 512;
 const MTIME = 499162500;
+const PORTABLE = { uid: 0, gid: 0, uname: '', gname: '' };
 const encoder = new TextEncoder();
 const NEVER_DIRS = new Set(['.git', '.svn', '.hg', 'CVS', 'node_modules']);
 const NEVER_ROOT = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', '.lock-wscript']);
@@ -114,17 +115,19 @@ const paxRecord = (key, value) => {
   return encoder.encode(`${length}${body}`);
 };
 
-const header = ({ name, prefix = '', size, mode, type = '0' }) => {
+const header = ({ name, prefix = '', size, mode, type = '0', mtime = MTIME, owner = PORTABLE }) => {
   const block = new Uint8Array(BLOCK);
   writeField(block, 0, 100, name);
   writeField(block, 100, 8, octal(mode, 8));
-  writeField(block, 108, 8, octal(0, 8));
-  writeField(block, 116, 8, octal(0, 8));
+  writeField(block, 108, 8, octal(owner.uid, 8));
+  writeField(block, 116, 8, octal(owner.gid, 8));
   writeField(block, 124, 12, octal(size, 12));
-  writeField(block, 136, 12, octal(MTIME, 12));
+  writeField(block, 136, 12, octal(mtime, 12));
   block.fill(32, 148, 156);
   writeField(block, 156, 1, type);
   writeField(block, 257, 8, 'ustar\x0000');
+  writeField(block, 265, 32, owner.uname);
+  writeField(block, 297, 32, owner.gname);
   writeField(block, 345, 155, prefix);
   const sum = block.reduce((total, byte) => total + byte, 0);
   writeField(block, 148, 8, `${sum.toString(8).padStart(6, '0')}\0 `);
@@ -137,15 +140,15 @@ const padded = (bytes) => {
   return block;
 };
 
-export const tarOf = (entries) => {
+export const tarOf = (entries, owner = PORTABLE) => {
   const chunks = [];
-  for (const { path, data, mode } of entries) {
+  for (const { path, data, mode, type, mtime } of entries) {
     const split = splitName(path);
     if (!split) {
       const pax = paxRecord('path', path);
       chunks.push(header({ name: 'PaxHeader', size: pax.length, mode: 0o644, type: 'x' }), padded(pax));
     }
-    chunks.push(header({ ...(split ?? { name: path.slice(-100) }), size: data.length, mode }), padded(data));
+    chunks.push(header({ ...(split ?? { name: path.slice(-100) }), size: data.length, mode, type, mtime, owner }), padded(data));
   }
   chunks.push(new Uint8Array(BLOCK * 2));
   const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));

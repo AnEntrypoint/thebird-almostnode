@@ -1,7 +1,7 @@
 import { readableStream } from "../../vendor/engine-deps/deps.js";
 import { uint8ToBase64, uint8ToHex, uint8ToBinaryString } from "../utils/binary-encoding.js";
 const _encoder = new TextEncoder();
-const _decoder = new TextDecoder("utf-8");
+const _decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 class BufferPolyfill extends Uint8Array {
   [Symbol.for("nodejs.util.inspect.custom")]() {
     const remaining = this.length - 50;

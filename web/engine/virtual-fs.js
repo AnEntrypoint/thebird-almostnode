@@ -26,7 +26,7 @@ function createNodeError(code, syscall, path, message) {
 class VirtualFS {
   root;
   encoder = new TextEncoder();
-  decoder = new TextDecoder();
+  decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   watchers =  new Map();
   eventListeners =  new Map();
   constructor() {

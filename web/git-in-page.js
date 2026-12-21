@@ -49,7 +49,7 @@ const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd
   `const isomorphic = ${namespaceFactory(isomorphic)}.default;`,
   `const acornModule = ${namespaceFactory(acorn)};`,
   `const gate = (function (parse, fsp) {\n${moduleBody(gate)}\nreturn { runCommitGate, NOT_COVERED };\n})(acornModule.parse, fsp);`,
-  `let result;\ntry {\n  result = await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)}, ${JSON.stringify(config)});\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}\nconsole.log(typeof result === 'object' ? result.output : result);\nreturn typeof result === 'object' ? result.exitCode : 0;`,
+  `let result;\ntry {\n  result = await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)}, ${JSON.stringify(config)});\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}\nconsole.log(typeof result === 'object' ? result.output : result);\nreturn typeof result === 'object' ? { exitCode: result.exitCode, blankAfter: Boolean(result.blankAfter) } : { exitCode: 0, blankAfter: false };`,
 ].join('\n');
 
 const failureText = (output) => output.split('\n')
@@ -103,8 +103,9 @@ export async function gitBuiltin(given, start = DIR) {
   const capture = console.log;
   console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };
   let exitCode;
+  let blankAfter;
   try {
-    exitCode = await runner(nativeFs, null);
+    ({ exitCode, blankAfter } = await runner(nativeFs, null));
   } catch (err) {
     const text = failureText(String(err?.message ?? err));
     if (text.startsWith('fatal: ')) return { stdout: out, stderr: `${text}\n`, exitCode: 128 };
@@ -113,5 +114,6 @@ export async function gitBuiltin(given, start = DIR) {
     console.log = capture;
   }
   const text = out.replace(/\n+$/, '');
-  return exitCode === 0 ? text : { stdout: text ? `${text}\n` : '', stderr: '', exitCode };
+  const stdout = text ? `${text}\n${blankAfter ? '\n' : ''}` : '';
+  return exitCode === 0 ? stdout : { stdout, stderr: '', exitCode };
 }

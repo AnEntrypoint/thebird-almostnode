@@ -389,13 +389,26 @@ export const lsModes = (name, execute) => {
 
 const OD_TYPES = new Set(['x1', 'c', 'o', 'o1']);
 const OD_RADIXES = new Set(['n', 'o']);
-const odRefusal = (arg) => ({ stdout: '', stderr: `od: ${arg} is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1 and addresses with -A n or -A o\n`, exitCode: 1 });
+const odRefusal = (arg) => ({ stdout: '', stderr: `od: ${arg} is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1, addresses with -A n or -A o, and takes -j and -N\n`, exitCode: 1 });
+
+const OD_SIZE = /^(0x[0-9a-f]+|0[0-7]*|[1-9]\d*)(b|k|K|kB|KB|m|M|MB)?$/i;
+const OD_UNITS = { b: 512, k: 1024, K: 1024, kB: 1000, KB: 1000, m: 1048576, M: 1048576, MB: 1000000 };
+const odSize = (text) => {
+  const match = OD_SIZE.exec(text ?? '');
+  if (!match) return null;
+  const digits = match[1];
+  const value = /^0x/i.test(digits) ? parseInt(digits, 16) : digits.length > 1 && digits.startsWith('0') ? parseInt(digits, 8) : Number(digits);
+  return value * (OD_UNITS[match[2]] ?? 1);
+};
 
 export const odFormats = (name, execute) => {
   if (name !== 'od') return execute;
   return async (args, ctx) => {
     const kept = [];
     const names = [];
+    let skip = 0;
+    let count = null;
+    let addressed = true;
     for (let at = 0; at < args.length; at++) {
       const arg = args[at];
       const option = /^-([tA])(.*)$/.exec(arg);
@@ -404,7 +417,20 @@ export const odFormats = (name, execute) => {
         if (option[1] === 't' && !OD_TYPES.has(value)) return odRefusal(`-t ${value ?? ''}`.trim());
         if (option[1] === 'A' && !OD_RADIXES.has(value)) return odRefusal(`-A ${value ?? ''}`.trim());
         if (option[1] === 't') kept.push('-t', value);
-        else if (value === 'n') kept.push('-An');
+        else if (value === 'n') {
+          kept.push('-An');
+          addressed = false;
+        }
+        continue;
+      }
+      const range = /^(?:-([jN])(.*)|--(skip-bytes|read-bytes)(?:=(.*))?)$/.exec(arg);
+      if (range) {
+        const flag = range[1] ?? (range[3] === 'skip-bytes' ? 'j' : 'N');
+        const text = range[2] || range[4] || args[++at];
+        const value = odSize(text);
+        if (value === null) return { stdout: '', stderr: `od: invalid -${flag} argument '${text ?? ''}'\n`, exitCode: 1 };
+        if (flag === 'j') skip = value;
+        else count = value;
         continue;
       }
       if (arg === '-v') continue;
@@ -412,9 +438,10 @@ export const odFormats = (name, execute) => {
       if (arg === '-c') kept.push(arg);
       else names.push(arg);
     }
-    if (!names.length) return execute(kept, ctx);
+    const addresses = (result) => (addressed && typeof result.stdout === 'string' ? { ...result, stdout: result.stdout.replace(/^([0-7]{7,}) (?= )/gm, '$1').replace(/^[0-7]{7,}/gm, (address) => (parseInt(address, 8) + skip).toString(8).padStart(7, '0')) } : result);
+    if (!names.length && skip === 0 && count === null) return addresses(await execute(kept, ctx));
     const parts = [];
-    for (const name of names) {
+    for (const name of names.length ? names : ['-']) {
       if (name === '-') {
         parts.push(stdinBytes(ctx.stdin));
         continue;
@@ -425,7 +452,8 @@ export const odFormats = (name, execute) => {
     }
     const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
     parts.reduce((at, part) => (joined.set(part, at), at + part.length), 0);
-    return execute(kept, { ...ctx, stdin: asStdin(joined) });
+    if (skip > joined.length) return { stdout: '', stderr: 'od: cannot skip past end of combined input\n', exitCode: 1 };
+    return addresses(await execute(kept, { ...ctx, stdin: asStdin(joined.subarray(skip, count === null ? undefined : skip + count)) }));
   };
 };
 

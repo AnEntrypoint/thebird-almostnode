@@ -422,7 +422,7 @@ test('in-page git status, log and config read like git: a long status by default
   assert.match(await run('git config --global user.name x'), /--global is not supported/);
   assert.match(await run('git config --list --show-origin'), /git config --list --show-origin is not supported in the in-page shell/);
   await run('git add a.txt && echo c >> b.txt');
-  assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nChanges to be committed:\n  (use "git rm --cached <file>..." to unstage)\n\tnew file:   a.txt\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tb.txt\n');
+  assert.equal(await run('git status'), 'On branch master\n\nNo commits yet\n\nChanges to be committed:\n  (use "git rm --cached <file>..." to unstage)\n\tnew file:   a.txt\n\nUntracked files:\n  (use "git add <file>..." to include in what will be committed)\n\tb.txt\n\n');
   await shell.run('cd /workspace/gitread && printf "# r\\n" > README.md && cp README.md AGENTS.md && cp README.md ARCHITECTURE.md && cp README.md DESIGN.md && git add -A && git commit -q -m first -m "the body"');
   assert.equal(await run('git status'), 'On branch master\nnothing to commit, working tree clean\n');
   assert.match(await run('git log'), /^commit [0-9a-f]{40}\nAuthor: Ada Lovelace <ada@example\.com>\nDate:   \w{3} \w{3} \d+ \d\d:\d\d:\d\d \d{4} [+-]\d{4}\n\n    first\n\n    the body\n$/);
@@ -430,7 +430,7 @@ test('in-page git status, log and config read like git: a long status by default
   assert.match(await run('git log --oneline -n 1'), /^[0-9a-f]{7} first\n$/);
   assert.equal(await run('git log -0'), '');
   await run('echo changed > a.txt');
-  assert.equal(await run('git status'), 'On branch master\n\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n\tmodified:   a.txt\n\nno changes added to commit (use "git add" and/or "git commit -a")\n');
+  assert.equal(await run('git status'), 'On branch master\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)\n\tmodified:   a.txt\n\nno changes added to commit (use "git add" and/or "git commit -a")\n');
   assert.match(await run('git diff'), /^diff --git a\/a\.txt b\/a\.txt\n(index [0-9a-f]{7}\.\.[0-9a-f]{7} 100644\n)?--- a\/a\.txt\n\+\+\+ b\/a\.txt\n(@@ -1 \+1 @@\n)?-a\n\+changed\n$/);
   for (const [command, refusal] of [['git log --reverse', /git log --reverse is not supported/], ['git log --format=fuller', /--format=fuller is not supported/], ['git status --ignored', /git status --ignored is not supported/], ['git diff --word-diff', /git diff --word-diff is not supported/]]) {
     const refused = await run(`${command}; echo rc=$?`);
@@ -667,7 +667,7 @@ test('in-page git restores files from the index or a commit with restore and che
   assert.equal(await run('git status --short'), ' M a.txt\n M sub/s.txt\n?? new.txt\n');
   assert.equal(await run('git add -A && git commit -q -m third && git reset HEAD~1 -- a.txt; git status --short'), 'Unstaged changes after reset:\nM\ta.txt\nMM a.txt\n');
   assert.equal(await run('git reset --soft HEAD a.txt 2>&1; echo rc=$?'), 'git: Cannot do soft reset with paths.\nrc=1\n');
-  assert.equal(await run('git reset --hard origin/main 2>&1; echo rc=$?'), "git: ambiguous argument 'origin/main': unknown revision or path not in the working tree\nrc=1\n");
+  assert.equal(await run('git reset --hard origin/main 2>&1; echo rc=$?'), "fatal: ambiguous argument 'origin/main': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nrc=128\n");
   assert.match(await run('git reset --keep HEAD 2>&1; echo rc=$?'), /^git reset --keep is not supported in the in-page shell; [^\n]*\nrc=1\n$/);
   assert.equal(await run('git restore 2>&1; echo rc=$?'), 'git: you must specify path(s) to restore\nrc=1\n');
   assert.match(await run('echo dirty > sub/s.txt && echo u > untracked.txt && git reset --hard HEAD~1; ls; cat a.txt sub/s.txt; git status --short'), /^HEAD is now at [0-9a-f]{7} first\nAGENTS\.md\nARCHITECTURE\.md\nDESIGN\.md\nREADME\.md\na\.txt\nsub\nuntracked\.txt\n1\ns\n\?\? untracked\.txt\n$/);
@@ -711,10 +711,10 @@ test('in-page git show prints a commit, its patch or stat, or a committed file, 
   assert.equal(await run('git show HEAD~1:code.txt'), 'a\nb\n');
   assert.match(await run('git show --oneline -s HEAD^'), /^[0-9a-f]{7} first\n$/);
   assert.equal(await run('git ls-files'), 'AGENTS.md\nARCHITECTURE.md\nDESIGN.md\nREADME.md\ncode.txt\nn.txt\n');
-  for (const [command, refusal] of [['git show nope', /ambiguous argument 'nope': unknown revision/], ['git show HEAD:missing.txt', /path 'missing\.txt' does not exist in 'HEAD'/], ['git ls-files -o', /git ls-files -o is not supported/], ['git show --raw', /git show --raw is not supported/]]) {
+  for (const [command, refusal, code] of [['git show nope', /^fatal: ambiguous argument 'nope': unknown revision or path not in the working tree\.\nUse '--' to separate paths from revisions/, 128], ['git show HEAD:missing.txt', /path 'missing\.txt' does not exist in 'HEAD'/, 1], ['git ls-files -o', /git ls-files -o is not supported/, 1], ['git show --raw', /git show --raw is not supported/, 1]]) {
     const refused = await run(`${command}; echo rc=$?`);
     assert.match(refused, refusal, command);
-    assert.match(refused, /^rc=1$/m, command);
+    assert.match(refused, new RegExp(`^rc=${code}$`, 'm'), command);
   }
 });
 
@@ -1022,12 +1022,12 @@ test('od reads -tx1 and -An as -t x1 and -A n, keeps the octal default, and refu
   const out = async (command) => (await shell.run(`cd /workspace/odcase && ${command}`)).output;
   assert.equal(await out('od -An -tx1 h'), ' 68 65 6c 6c 6f\n');
   assert.equal(await out('od -A n -t x1 h'), ' 68 65 6c 6c 6f\n');
-  assert.equal(await out('od -Ao -tx1 h'), '0000000  68 65 6c 6c 6f\n0000005\n');
+  assert.equal(await out('od -Ao -tx1 h'), '0000000 68 65 6c 6c 6f\n0000005\n');
   assert.equal(await out('od -An h'), ' 150 145 154 154 157\n');
   assert.equal(await out('od -An -c h'), '   h   e   l   l   o\n');
   const refused = await shell.run('cd /workspace/odcase && od -An -tx2 h');
   assert.equal(refused.exitCode, 1);
-  assert.equal(refused.output, 'od: -t x2 is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1 and addresses with -A n or -A o\n');
+  assert.equal(refused.output, 'od: -t x2 is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1, addresses with -A n or -A o, and takes -j and -N\n');
   assert.match(await out('od -x h'), /^od: -x is not supported/);
   assert.match(await out('od -Ad h'), /^od: -A d is not supported/);
 });
@@ -1491,4 +1491,44 @@ test('what a sixth real agent found in the built page: top-level await ordering,
   assert.equal(await run("node --no-warnings warn.js 2>&1; NODE_NO_WARNINGS=1 node warn.js 2>&1 >/dev/null; echo quiet"), "heard Warning undefined\nheard DeprecationWarning DEP0001\nheard Warning C1\nquiet\n");
   assert.equal(await run("node -e \"require('util').inspect.defaultOptions.depth = 0\" && node -p \"({ a: { b: { c: 1 } } })\""), "{ a: { b: { c: 1 } } }\n");
   assert.equal(await run("node --trace-warnings --max-old-space-size=100 ea.js x"), "[ '--trace-warnings', '--max-old-space-size=100' ] [ 'x' ]\n");
+});
+
+test('what a seventh real agent found in the built page: a BOM kept by decoding and stripped by require, od -j and -N, npm version, git tag and stash, git\'s long status, and tar, each as Node, npm, git and GNU print it', async () => {
+  mkdirSync('/workspace/seventhfound', { recursive: true });
+  const shell = await createShell();
+  const hashless = (text) => text.replace(/\b[0-9a-f]{7,40}\b/g, 'H');
+  const cases = [
+    ["node -e 'const b=Buffer.from([0xef,0xbb,0xbf,0x78]); const s=b.toString(\"utf8\"); console.log(s.length, s.charCodeAt(0), new TextDecoder().decode(b).length)'", "2 65279 1\n"],
+    ["printf '\\357\\273\\277{\"a\":1}' > bom.json && printf '\\357\\273\\277module.exports = 7;\\n' > bom.js", ""],
+    ["node -e 'const fs=require(\"fs\"); console.log(require(\"./bom.json\").a, require(\"./bom.js\"), fs.readFileSync(\"bom.json\",\"utf8\").charCodeAt(0), new (require(\"string_decoder\").StringDecoder)(\"utf8\").write(fs.readFileSync(\"bom.json\")).length)'", "1 7 65279 8\n"],
+    ["printf 'hello world' | od -An -tx1 -j 6 -N 3", " 77 6f 72\n"],
+    ["printf 'hello world' > hw.txt && od -c -j2 -N4 hw.txt", "H   l   l   o    \nH\n"],
+    ["od -N x hw.txt; echo rc=$?", "od: invalid -N argument 'x'\nrc=1\n"],
+    ["mkdir -p rp && cd rp && printf '# r\\n' > README.md && cp README.md AGENTS.md && cp README.md ARCHITECTURE.md && cp README.md DESIGN.md && printf '{\\n  \"name\": \"rp\",\\n  \"version\": \"1.0.0\",\\n  \"scripts\": {\\n    \"version\": \"echo now $npm_package_version\"\\n  }\\n}\\n' > package.json && git init -q && git add -A && git commit -qm init", ""],
+    ["cd rp && npm version minor -m 'Release %s'; echo rc=$?", "\n> version\n> echo now $npm_package_version\n\nnow 1.1.0\nv1.1.0\nrc=0\n"],
+    ["cd rp && git log --format=%s && git tag -n", "Release 1.1.0\ninit\nv1.1.0          Release 1.1.0\n"],
+    ["cd rp && npm version 1.1.0; echo rc=$?", "npm ERR! Version not changed\nrc=1\n"],
+    ["cd rp && npm version prerelease --preid beta --no-git-tag-version --ignore-scripts && git status --short && git checkout -q -- package.json", "v1.1.1-beta.0\n M package.json\n"],
+    ["cd rp && npm version oops; echo rc=$?", "npm ERR! Invalid version: oops\nrc=1\n"],
+    ["cd rp && git tag v0 HEAD~1 && git tag -a v1 -m 'one' -m 'two' && git tag && git tag -n2 && git tag -l 'v1*'", "v0\nv1\nv1.1.0\nv0              init\nv1              one\n    \nv1.1.0          Release 1.1.0\nv1\nv1.1.0\n"],
+    ["cd rp && git tag v1; echo rc=$?", "fatal: tag 'v1' already exists\nrc=128\n"],
+    ["cd rp && git tag -d v0; echo rc=$?", "Deleted tag 'v0' (was H)\nrc=0\n"],
+    ["cd rp && git tag -d nope; echo rc=$?", "error: tag 'nope' not found.\nrc=1\n"],
+    ["cd rp && git log --oneline --decorate -1", "H (HEAD -> master, tag: v1.1.0, tag: v1) Release 1.1.0\n"],
+    ["cd rp && git rev-parse v1^{} v1.1.0 HEAD", "H\nH\nH\n"],
+    ["cd rp && git stash; echo rc=$?", "No local changes to save\nrc=0\n"],
+    ["cd rp && echo extra >> README.md && git add README.md && echo more >> AGENTS.md && git stash push -m wip-docs && git stash list && git status --short && git stash show", "Saved working directory and index state On master: wip-docs\nstash@{0}: On master: wip-docs\n AGENTS.md | 1 +\n README.md | 1 +\n 2 files changed, 2 insertions(+)\n"],
+    ["cd rp && echo local >> AGENTS.md && git stash pop; echo rc=$?", "error: Your local changes to the following files would be overwritten by merge:\n\tAGENTS.md\nPlease commit your changes or stash them before you merge.\nAborting\nOn branch master\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tmodified:   AGENTS.md\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\nThe stash entry is kept in case you need it again.\nrc=1\n"],
+    ["cd rp && git checkout -q -- AGENTS.md && git stash pop", "On branch master\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tmodified:   AGENTS.md\n\tmodified:   README.md\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\nDropped refs/stash@{0} (H)\n"],
+    ["cd rp && git stash drop; echo rc=$?", "No stash entries found.\nrc=1\n"],
+    ["cd rp && git status", "On branch master\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tmodified:   AGENTS.md\n\tmodified:   README.md\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n"],
+    ["cd rp && git add -A && git status", "On branch master\nChanges to be committed:\n  (use \"git restore --staged <file>...\" to unstage)\n\tmodified:   AGENTS.md\n\tmodified:   README.md\n\n"],
+    ["cd rp && git log nope; echo rc=$?", "fatal: ambiguous argument 'nope': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\nrc=128\n"],
+    ["mkdir -p tz/src/lib && cd tz && echo hi > src/a.txt && echo js > src/lib/m.js && tar -czf out.tgz src && tar -tzf out.tgz | sort", "src/\nsrc/a.txt\nsrc/lib/\nsrc/lib/m.js\n"],
+    ["cd tz && tar -tvzf out.tgz src/a.txt | awk '{print $1, $3, $6, length($0) - length($2)}'", "-rw-r--r-- 3 src/a.txt 48\n"],
+    ["cd tz && mkdir x && tar -xzf out.tgz -C x --strip-components=1 && cat x/a.txt x/lib/m.js && tar -xzOf out.tgz src/lib/m.js", "hi\njs\njs\n"],
+    ["cd tz && tar -tf out.tgz nope; echo rc=$?", "tar: nope: Not found in archive\ntar: Exiting with failure status due to previous errors\nrc=2\n"],
+    ["cd tz && tar -xf missing.tar; echo rc=$?", "tar: missing.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\nrc=2\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal(hashless((await shell.run(`cd /workspace/seventhfound && ${command} 2>&1`)).output), expected, command);
 });

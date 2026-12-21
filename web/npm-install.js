@@ -13,7 +13,7 @@ const join = (...parts) => parts.join('/').replace(/\/+/g, '/');
 
 const readJson = (path) => {
   try {
-    return JSON.parse(fs.readFileSync(path, 'utf8'));
+    return JSON.parse(fs.readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
   } catch {
     return null;
   }

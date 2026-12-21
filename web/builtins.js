@@ -4,9 +4,10 @@ import { curlBuiltin } from './curl-in-page.js';
 import { gmBuiltin } from './gm-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
+import { tarCommand } from './tar-command.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
 
-export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
+export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'playwriter', 'uname', 'id', 'mktemp', 'nproc', 'tar'];
 
 const RUNNERS = {
   git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
@@ -22,6 +23,7 @@ const RUNNERS = {
   id: ({ argv }) => idCommand(argv),
   mktemp: ({ argv, cwd }) => mktempCommand(argv, cwd),
   nproc: () => nprocCommand(),
+  tar: ({ argv, cwd }) => tarCommand(argv, cwd),
 };
 
 export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin, exec, env } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin, exec, env });
