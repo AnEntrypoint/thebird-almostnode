@@ -1127,15 +1127,15 @@ test('$! names the last background job, and wait, kill and jobs take its pid or 
   const out = async (command) => (await shell.run(`cd /workspace/jobcase\n${command}`)).output;
   assert.equal(await out('(sleep 0.1; exit 3) &\np=$!\nwait "$p"\nprintf "rc=%s\\n" "$?"\nif [ "$p" -gt 0 ]; then echo has-pid; else echo no-pid; fi\nwait "$p"; echo again=$?'), '[1] started\nrc=3\nhas-pid\nagain=3\n');
   assert.equal(await out('sleep 0.1 & jobs -p; wait %2; echo rc=$?'), '[2] started\n1002\nrc=0\n');
-  assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[3\] started\n[^]*rc=130\n$/);
-  assert.equal(await out('wait 4242; echo rc=$?; wait %77; echo rc=$?'), 'bash: wait: pid 4242 is not a child of this shell\nrc=127\nbash: wait: %77: no such job\nrc=127\n');
-  assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), 'f=0\n');
-  assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[4] started\ng-ran\nrc=0\n');
-  assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), 'loop-rc=0\n');
+  assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[3\] started\n[^]*rc=143\n$/);
+  assert.equal(await out('wait 4242 2>&1; echo rc=$?; wait %77 2>&1; echo rc=$?'), 'bash: wait: pid 4242 is not a child of this shell\nrc=127\nbash: wait: %77: no such job\nrc=127\n');
+  assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), '[4] started\nf=0\n');
+  assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[5] started\ng-ran\nrc=0\n');
+  assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), '[6] started\n[7] started\nloop-rc=0\n');
   assert.equal(await out("bash -c 'sleep 0.05 & wait $!; echo inner=$?'"), 'inner=0\n');
-  assert.equal(await out('echo a; sleep 0.05 &'), 'a\n[5] started\n');
+  assert.equal(await out('echo a; sleep 0.05 &'), 'a\n[9] started\n');
   assert.equal(await out('wait; echo rc=$?'), 'rc=0\n');
-  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[6] started\njob-done\n');
+  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[10] started\njob-done\n');
 });
 
 test('umask prints and sets the mask in octal and symbolic form, and new files and directories take it, as node\'s process.umask does', async () => {
@@ -1161,4 +1161,27 @@ test('a multi-line call that only just-bash parses runs as one script, and cd ta
   const result = await shell.run("cd '/workspace/wholecase'\ndiff <(printf 'alpha\\nbeta\\n') <(printf 'alpha\\ndelta\\n') > d.out\nprintf 'rc=%s\\n' \"$?\"\npwd");
   assert.equal(result.output, 'rc=1\n/workspace/wholecase\n');
   assert.equal((await shell.run("cd '/workspace'; pwd")).output, '/workspace\n');
+});
+
+test('a script file runs its & jobs in the background with their own pids and statuses, in functions, loops and if, and kill, wait -n and jobs answer as bash does', async () => {
+  mkdirSync('/workspace/jobscript', { recursive: true });
+  writeFileSync('/workspace/jobscript/run.sh', [
+    'start() { ( sleep 0.05; exit "$1" ) & local pid=$!; wait "$pid"; echo "function rc=$? pid>0=$([ "$pid" -gt 0 ] && echo yes)"; }',
+    'start 6',
+    'pids=""',
+    'for n in 1 2 3; do ( sleep 0.05; exit "$n" ) & pids="$pids $!"; done',
+    'for pid in $pids; do wait "$pid"; echo "loop rc=$?"; done',
+    '( sleep 0.05; exit 5 ) &',
+    'if wait $!; then echo ok; else echo "failed rc=$?"; fi',
+    'echo done',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/jobscript\n${command}`)).output;
+  assert.equal(await run('bash run.sh'), 'function rc=6 pid>0=yes\nloop rc=1\nloop rc=2\nloop rc=3\nfailed rc=5\ndone\n');
+  assert.equal(await run('( sleep 0.2; exit 4 ) & ( sleep 0.05; exit 9 ) & wait -n; echo n=$?; wait -n; echo n=$?; wait -n; echo none=$?'), '[6] started\n[7] started\nn=9\nn=4\nnone=127\n');
+  assert.match(await run('sleep 5 & kill -9 %%; wait $!; echo rc=$?'), /^\[8\] started\n[^]*rc=137\n$/);
+  assert.equal(await run('sleep 0.2 & jobs; jobs -l; jobs -p; wait'), '[9] started\n[9]+  Running                 sleep 0.2 &\n[9]+ 1009 Running                 sleep 0.2 &\n1009\n');
+  assert.equal(await run('(exit 3) & sleep 0.05; jobs'), '[10] started\n[10]+  Exit 3                  (exit 3)\n');
+  assert.equal(await run('sleep 0.05 & env | grep -c __thebird; wait'), '[11] started\n0\n');
 });

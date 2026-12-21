@@ -9,6 +9,16 @@ const signalName = (spec) => {
   return SIGNALS.includes(name) || PSEUDO.includes(name) ? name : null;
 };
 
+export const signalNumber = (spec) => {
+  if (/^\d+$/.test(spec)) return Number(spec) <= SIGNALS.length ? Number(spec) : null;
+  const at = SIGNALS.indexOf(spec.toUpperCase().replace(/^SIG/, ''));
+  return at === -1 ? null : at + 1;
+};
+
+const LABELS = { 1: 'Hangup', 2: 'Interrupt', 3: 'Quit', 6: 'Aborted', 9: 'Killed', 13: 'Broken pipe', 14: 'Alarm clock', 15: 'Terminated' };
+
+export const signalLabel = (number) => LABELS[number] ?? `Signal ${number}`;
+
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 const shownName = (name) => (PSEUDO.includes(name) ? name : `SIG${name}`);
 

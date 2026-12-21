@@ -3,7 +3,7 @@ import { shellQuote } from './node-child.js';
 
 export const PATH_COMMAND = '__thebird_path';
 
-export const untraced = (text) => text.replace(/^\++ __thebird_(?:state|exit_env) \S*\n/gm, '').replace(/^\++ .*$/gm, (line) => line.replaceAll('__thebird_path ', '').replace(/__thebird_(wait|kill|jobs)\b/g, '$1'));
+export const untraced = (text) => text.replace(/^\++ __thebird_(?:state|exit_env) \S*\n/gm, '').replace(/^\++ __thebird_bg .*\n/gm, '').replace(/^\++ .*$/gm, (line) => line.replaceAll('__thebird_path ', '').replace(/__thebird_(wait|kill|jobs) \S+/g, '$1'));
 
 const literalSlash = (word) => word?.type === 'Word' && word.parts.some((part) => part.type === 'Literal' && part.value.includes('/'));
 

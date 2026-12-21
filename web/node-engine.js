@@ -12,7 +12,7 @@ import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
 import { nohupCommand } from './shell-nohup.js';
 import { umaskCommand } from './shell-umask.js';
-import { JOB_COMMANDS, jobControl, noJobs } from './shell-jobs.js';
+import { BACKGROUND_COMMAND, JOB_COMMANDS, LAST_PID, TOP_SCOPE, jobControl, noJobs } from './shell-jobs.js';
 import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -24,7 +24,7 @@ const envObject = (ctx) => Object.fromEntries(ctx.env);
 
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
 
-export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, jobs = noJobs } = {}) => {
+export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, jobs = noJobs, interactive = true } = {}) => {
   const state = { cwd, env: { ...env }, status: 0 };
   const servers = new Set();
 
@@ -68,7 +68,13 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
       defineCommand('umask', async (args) => result(await umaskCommand(args))),
-      ...Object.entries(JOB_COMMANDS).map(([name, internal]) => defineCommand(internal, async (args) => result(await jobs.control(name, args)))),
+      ...Object.entries(JOB_COMMANDS).map(([name, internal]) => defineCommand(internal, async ([scope, ...args]) => result(await jobs.control(name, scope, args)))),
+      defineCommand(BACKGROUND_COMMAND, async ([scope, text, ...definitions], ctx) => {
+        const started = jobs.start({ scope, text, definitions, cwd: ctx.cwd, env: envObject(ctx), parent: run });
+        if (started === null) return result(await ctx.exec([...definitions, text].join('\n'), { cwd: ctx.cwd, env: envObject(ctx) }));
+        ctx.env.set(LAST_PID, String(started.pid));
+        return result({ stdout: scope === TOP_SCOPE ? `[${started.id}] started\n` : '' });
+      }),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
@@ -120,7 +126,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const build = (run) => {
     const frames = [];
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
       customCommands: commandsFor(run),
@@ -134,7 +140,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     bash.registerCommand(defineCommand(EXIT_ENV_COMMAND, exitEnvCommand(frames)));
     bash.registerTransformPlugin(scriptPaths);
     bash.registerTransformPlugin(trapFunctions(frames));
-    bash.registerTransformPlugin(jobControl(jobs.lastPid));
+    bash.registerTransformPlugin(jobControl(interactive));
     return bash;
   };
 
@@ -176,7 +182,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }
     },
     cwd: () => state.cwd,
-    fork: () => createEngine({ cwd: state.cwd, builtins, extraNames, vfs, env: state.env }),
+    fork: (at = {}) => createEngine({ cwd: at.cwd ?? state.cwd, builtins, extraNames, vfs, env: at.env ?? state.env, jobs, interactive: false }),
     setCwd(next) {
       state.cwd = next;
     },

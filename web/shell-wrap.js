@@ -213,8 +213,17 @@ const commandWord = (text) => (BARE_WORD.test(text) ? text : shellWord(text));
 
 const READONLY_ENV = new Set(['SHELLOPTS', 'BASHOPTS']);
 
+const OWN_VARIABLE = /^__thebird_[^=\n]*=.*\n/gm;
+
+const withoutOwnVariables = (execute) => async (args, ctx) => {
+  const result = await execute(args, ctx);
+  return typeof result?.stdout === 'string' ? { ...result, stdout: result.stdout.replace(OWN_VARIABLE, '') } : result;
+};
+
 export const envExports = (name, execute) => {
+  if (name === 'printenv') return withoutOwnVariables(execute);
   if (name !== 'env') return execute;
+  const listing = withoutOwnVariables(execute);
   return async (args, ctx) => {
     const assigned = {};
     const unset = new Set();
@@ -230,11 +239,11 @@ export const envExports = (name, execute) => {
         at++;
         break;
       } else if (pair) assigned[pair[1]] = pair[2];
-      else if (arg.startsWith('-')) return execute(args, ctx);
+      else if (arg.startsWith('-')) return listing(args, ctx);
       else break;
     }
-    if (at >= args.length) return execute(args, ctx);
-    const vars = Object.entries({ ...(clear ? {} : ctx.exportedEnv ?? {}), ...assigned }).filter(([key]) => ENV_NAME.test(key) && !READONLY_ENV.has(key) && !unset.has(key));
+    if (at >= args.length) return listing(args, ctx);
+    const vars = Object.entries({ ...(clear ? {} : ctx.exportedEnv ?? {}), ...assigned }).filter(([key]) => ENV_NAME.test(key) && !READONLY_ENV.has(key) && !key.startsWith('__thebird_') && !unset.has(key));
     const line = [...vars.map(([key, value]) => `${key}=${shellWord(value)}`), ...args.slice(at).map(commandWord)].join(' ');
     return ctx.exec(line, { env: {}, replaceEnv: true, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
   };

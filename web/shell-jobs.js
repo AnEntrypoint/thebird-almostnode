@@ -1,39 +1,64 @@
 export const JOB_COMMANDS = { wait: '__thebird_wait', kill: '__thebird_kill', jobs: '__thebird_jobs' };
+export const BACKGROUND_COMMAND = '__thebird_bg';
+export const LAST_PID = '__thebird_last_pid';
+export const TOP_SCOPE = 'top';
 export const JOB_PID_BASE = 1000;
 
+const literal = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
+const quoted = (value) => ({ type: 'Word', parts: [{ type: 'SingleQuoted', value }] });
 const literalText = (word) => (word?.type === 'Word' && word.parts.length === 1 && word.parts[0].type === 'Literal' ? word.parts[0].value : null);
 const lastJobPid = (part) => part?.type === 'ParameterExpansion' && part.parameter === '!' && part.operation === null;
+const command = (name, args) => ({ type: 'Pipeline', commands: [{ type: 'SimpleCommand', name: literal(name), args, assignments: [], redirections: [] }], negated: false, timed: false, timePosix: false });
 
-const startsJobs = (node) => {
-  if (Array.isArray(node)) return node.some(startsJobs);
-  if (node === null || typeof node !== 'object') return false;
-  return (node.type === 'Statement' && node.background === true) || Object.values(node).some(startsJobs);
+const functionSources = (node, found) => {
+  if (Array.isArray(node)) {
+    for (const item of node) functionSources(item, found);
+    return found;
+  }
+  if (node === null || typeof node !== 'object') return found;
+  const only = node.type === 'Statement' && node.pipelines?.length === 1 && node.pipelines[0].commands?.length === 1 ? node.pipelines[0].commands[0] : null;
+  if (only?.type === 'FunctionDef' && typeof node.sourceText === 'string') found.push(node.sourceText);
+  for (const value of Object.values(node)) functionSources(value, found);
+  return found;
 };
 
-const rewrite = (node, pid) => {
+const rewrite = (node, scope, definitions) => {
   if (Array.isArray(node)) {
     node.forEach((item, at) => {
-      if (pid !== null && lastJobPid(item)) node[at] = { type: 'Literal', value: String(pid) };
-      else rewrite(item, pid);
+      if (lastJobPid(item)) node[at] = { type: 'ParameterExpansion', parameter: LAST_PID, operation: null };
+      else rewrite(item, scope, definitions);
     });
     return;
   }
   if (node === null || typeof node !== 'object') return;
-  for (const value of Object.values(node)) rewrite(value, pid);
+  if (node.type === 'Statement' && node.background === true && typeof node.sourceText === 'string') {
+    const text = node.sourceText.replace(/\s*&\s*$/, '');
+    node.pipelines = [command(BACKGROUND_COMMAND, [literal(scope), quoted(text), ...definitions.map(quoted)])];
+    node.operators = [];
+    node.background = false;
+    return;
+  }
+  for (const value of Object.values(node)) rewrite(value, scope, definitions);
   const name = node.type === 'SimpleCommand' ? literalText(node.name) : null;
-  if (Object.hasOwn(JOB_COMMANDS, name ?? '')) node.name = { type: 'Word', parts: [{ type: 'Literal', value: JOB_COMMANDS[name] }] };
+  if (name !== null && Object.hasOwn(JOB_COMMANDS, name)) {
+    node.name = literal(JOB_COMMANDS[name]);
+    node.args = [literal(scope), ...node.args];
+  }
 };
 
-export const jobControl = (lastPid) => {
-  let outer = true;
+let scopes = 0;
+
+export const jobControl = (interactive) => {
+  let execs = 0;
   return {
     name: 'thebird-job-control',
     transform({ ast }) {
-      if (outer) rewrite(ast, startsJobs(ast) ? null : lastPid());
-      outer = false;
+      execs += 1;
+      const scope = interactive && execs === 1 ? TOP_SCOPE : `exec-${++scopes}`;
+      rewrite(ast, scope, functionSources(ast, []));
       return { ast };
     },
   };
 };
 
-export const noJobs = { lastPid: () => null, control: async () => ({ stdout: '', stderr: '', exitCode: 0 }) };
+export const noJobs = { start: () => null, control: async () => ({ stdout: '', stderr: '', exitCode: 0 }) };
