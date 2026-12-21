@@ -42,7 +42,11 @@ const enter = (scope) => {
 const install = () => {
   if (installed) return;
   installed = true;
-  setServerOwnerCallback((server) => current?.servers.add(server));
+  setServerOwnerCallback((server) => {
+    if (!current) return;
+    current.servers.add(server);
+    server._held = current.holds === true;
+  });
   globalThis.setTimeout = (callback, delay, ...args) => {
     const scope = current;
     if (typeof callback !== 'function' || !scope) return native.setTimeout(callback, delay, ...args);
@@ -83,7 +87,7 @@ const install = () => {
   if (native.fetch) {
     globalThis.fetch = (...args) => {
       const scope = current;
-      const request = fetchLocalServer(...args).then((reply) => reply ?? native.fetch(...args));
+      const request = fetchLocalServer(args[0], args[1], { refuse: scope !== null }).then((reply) => reply ?? native.fetch(...args));
       if (!scope) return request;
       scope.pending += 1;
       const settled = () => {
@@ -95,9 +99,9 @@ const install = () => {
   }
 };
 
-export const createScope = (onError) => {
+export const createScope = (onError, { holds = false } = {}) => {
   install();
-  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set() };
+  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set(), holds };
   return {
     dispose: () => {
       scope.dead = true;

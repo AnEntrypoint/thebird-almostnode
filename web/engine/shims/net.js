@@ -44,7 +44,24 @@ class Socket extends Duplex {
     this.remotePort = port;
     this.remoteFamily = "IPv4";
     this.readyState = "opening";
+    const server = LOCAL_HOSTS.has(host) ? listening.get(Number(port)) : null;
+    if (!server) {
+      setTimeout(() => {
+        this._connecting = false;
+        this.connecting = false;
+        this.destroy(LOCAL_HOSTS.has(host) ? connectionRefused(host, port) : noRawTcp(host, port));
+      }, 0);
+      return this;
+    }
     queueMicrotask(() => {
+      const peer = new Socket();
+      peer.remoteAddress = this.localAddress;
+      peer.remotePort = this.localPort;
+      peer._connected = true;
+      peer.readyState = "open";
+      pair(this, peer);
+      pair(peer, this);
+      server._handleConnection(peer);
       this._connecting = false;
       this._connected = true;
       this.connecting = false;
@@ -107,6 +124,30 @@ class Socket extends Duplex {
     this.push(null);
   }
 }
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+const listening = new Map();
+function connectionRefused(host, port) {
+  const address = host === "localhost" ? "127.0.0.1" : host;
+  return Object.assign(new Error(`connect ECONNREFUSED ${address}:${port}`), { code: "ECONNREFUSED", errno: -111, syscall: "connect", address, port: Number(port) });
+}
+function addressInUse(host, port) {
+  const address = host === "0.0.0.0" || host === "::" ? "::" : host;
+  return Object.assign(new Error(`listen EADDRINUSE: address already in use ${address === "::" ? ":::" : `${address}:`}${port}`), { code: "EADDRINUSE", errno: -98, syscall: "listen", address, port: Number(port) });
+}
+function noRawTcp(host, port) {
+  return Object.assign(new Error(`connect EHOSTUNREACH ${host}:${port} - the in-page network has no raw TCP; reach HTTP servers with fetch or http.request`), { code: "EHOSTUNREACH", errno: -113, syscall: "connect", address: host, port: Number(port) });
+}
+function pair(from, to) {
+  from._write = (chunk, encoding, callback) => {
+    to._receiveData(typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk);
+    callback();
+  };
+  from._final = (callback) => {
+    to._receiveEnd();
+    callback();
+  };
+  from._read = () => {};
+}
 class Server extends EventEmitter {
   _listening = false;
   _address = null;
@@ -127,6 +168,7 @@ class Server extends EventEmitter {
     }
   }
   listen(portOrOptions, hostOrCallback, backlogOrCallback, callback) {
+    if (typeof portOrOptions === "string" && /^\d+$/.test(portOrOptions)) portOrOptions = Number(portOrOptions);
     let port = 0;
     let host = "0.0.0.0";
     let cb;
@@ -156,8 +198,15 @@ class Server extends EventEmitter {
       cb = typeof hostOrCallback === "function" ? hostOrCallback : callback;
     }
     if (port === 0) {
-      port = 3e3 + Math.floor(Math.random() * 1e3);
+      do port = 3e3 + Math.floor(Math.random() * 1e3); while (listening.has(port));
     }
+    port = Number(port);
+    const holder = listening.get(port);
+    if (holder && holder !== this && holder._held) {
+      setTimeout(() => this.emit("error", addressInUse(host, port)), 0);
+      return this;
+    }
+    if (holder && holder !== this) holder.close();
     this._address = {
       address: host,
       family: "IPv4",
@@ -165,9 +214,10 @@ class Server extends EventEmitter {
     };
     this._listening = true;
     this.listening = true;
+    listening.set(port, this);
     queueMicrotask(() => {
       this.emit("listening");
-      if (cb) cb();
+      if (cb) cb.call(this);
     });
     return this;
   }
@@ -175,6 +225,7 @@ class Server extends EventEmitter {
     return this._address;
   }
   close(callback) {
+    if (this._address && listening.get(this._address.port) === this) listening.delete(this._address.port);
     this._listening = false;
     this.listening = false;
     for (const socket of this._connections) {
@@ -243,6 +294,7 @@ var stdin_default = {
   isIPv6
 };
 export {
+  connectionRefused,
   Server,
   Socket,
   connect,

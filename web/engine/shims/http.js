@@ -1,6 +1,6 @@
 import { EventEmitter } from "./events.js";
 import { Readable, Writable, Buffer } from "./stream.js";
-import { Socket, Server as NetServer } from "./net.js";
+import { Socket, Server as NetServer, connectionRefused } from "./net.js";
 import { createHash } from "./crypto.js";
 const _isBrowser = typeof window !== "undefined" && typeof window.document !== "undefined";
 const _BrowserWebSocket = _isBrowser && typeof globalThis.WebSocket === "function" ? globalThis.WebSocket : null;
@@ -66,7 +66,7 @@ class IncomingMessage extends Readable {
 }
 class ServerResponse extends Writable {
   statusCode = 200;
-  statusMessage = "OK";
+  statusMessage;
   headersSent = false;
   finished = false;
   sendDate = true;
@@ -128,6 +128,7 @@ class ServerResponse extends Writable {
     return this;
   }
   write(chunk, encodingOrCallback, callback) {
+    if (!this.finished) this._streamed = true;
     this.headersSent = true;
     const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
     this._body.push(buffer);
@@ -141,7 +142,9 @@ class ServerResponse extends Writable {
     if (typeof chunkOrCallback === "function") {
       callback = chunkOrCallback;
     } else if (chunkOrCallback !== void 0) {
+      const streamed = this._streamed;
       this.write(chunkOrCallback);
+      this._streamed = streamed;
     }
     if (typeof encodingOrCallback === "function") {
       callback = encodingOrCallback;
@@ -153,11 +156,21 @@ class ServerResponse extends Writable {
       for (const [key, value] of this._headers) {
         headers[key] = Array.isArray(value) ? value.join(", ") : value;
       }
+      const body = Buffer.concat(this._body);
+      if (this.sendDate && !("date" in headers)) headers.date = new Date().toUTCString();
+      if (!("connection" in headers)) {
+        headers.connection = "keep-alive";
+        if (!("keep-alive" in headers)) headers["keep-alive"] = `timeout=${Math.floor((this._keepAliveTimeout ?? 5e3) / 1e3)}`;
+      }
+      if (!BODILESS_STATUSES.has(this.statusCode) && !("content-length" in headers) && !("transfer-encoding" in headers)) {
+        if (this._streamed) headers["transfer-encoding"] = "chunked";
+        else headers["content-length"] = String(body.length);
+      }
       this._resolve({
         statusCode: this.statusCode,
-        statusMessage: this.statusMessage,
+        statusMessage: this.statusMessage || STATUS_CODES[this.statusCode] || "unknown",
         headers,
-        body: Buffer.concat(this._body)
+        body
       });
     }
     queueMicrotask(() => {
@@ -232,6 +245,7 @@ class Server extends EventEmitter {
     });
   }
   listen(portOrOptions, hostOrCallback, callback) {
+    if (typeof portOrOptions === "string" && /^\d+$/.test(portOrOptions)) portOrOptions = Number(portOrOptions);
     let port;
     let host;
     let cb;
@@ -251,19 +265,20 @@ class Server extends EventEmitter {
     const originalCb = cb;
     const self = this;
     if (onServerOwnerCallback) onServerOwnerCallback(this);
+    this._netServer._held = this._held === true;
     cb = function() {
       const addr = self._netServer.address();
       if (addr) {
         _registerServer(addr.port, self);
       }
-      if (originalCb) originalCb();
+      if (originalCb) originalCb.call(self);
     };
     this._netServer.listen(port, host, cb);
     return this;
   }
   close(callback) {
     const addr = this._netServer.address();
-    if (addr) {
+    if (addr && serverRegistry.get(addr.port) === this) {
       _unregisterServer(addr.port);
     }
     this._netServer.close(callback);
@@ -292,6 +307,7 @@ class Server extends EventEmitter {
     return new Promise((resolve, reject) => {
       const req = IncomingMessage.fromRequest(method, url, headers, body);
       const res = new ServerResponse(req);
+      res._keepAliveTimeout = this.keepAliveTimeout;
       res._setResolver(resolve);
       const timeoutId = this.timeout ? setTimeout(() => {
         reject(new Error("Request timeout"));
@@ -317,23 +333,67 @@ function createServer(requestListener) {
 const STATUS_CODES = {
   100: "Continue",
   101: "Switching Protocols",
+  102: "Processing",
+  103: "Early Hints",
   200: "OK",
   201: "Created",
   202: "Accepted",
+  203: "Non-Authoritative Information",
   204: "No Content",
+  205: "Reset Content",
+  206: "Partial Content",
+  207: "Multi-Status",
+  208: "Already Reported",
+  226: "IM Used",
+  300: "Multiple Choices",
   301: "Moved Permanently",
   302: "Found",
+  303: "See Other",
   304: "Not Modified",
+  305: "Use Proxy",
+  307: "Temporary Redirect",
+  308: "Permanent Redirect",
   400: "Bad Request",
   401: "Unauthorized",
+  402: "Payment Required",
   403: "Forbidden",
   404: "Not Found",
   405: "Method Not Allowed",
+  406: "Not Acceptable",
+  407: "Proxy Authentication Required",
   408: "Request Timeout",
+  409: "Conflict",
+  410: "Gone",
+  411: "Length Required",
+  412: "Precondition Failed",
+  413: "Payload Too Large",
+  414: "URI Too Long",
+  415: "Unsupported Media Type",
+  416: "Range Not Satisfiable",
+  417: "Expectation Failed",
+  418: "I'm a Teapot",
+  421: "Misdirected Request",
+  422: "Unprocessable Entity",
+  423: "Locked",
+  424: "Failed Dependency",
+  425: "Too Early",
+  426: "Upgrade Required",
+  428: "Precondition Required",
+  429: "Too Many Requests",
+  431: "Request Header Fields Too Large",
+  451: "Unavailable For Legal Reasons",
   500: "Internal Server Error",
   501: "Not Implemented",
   502: "Bad Gateway",
-  503: "Service Unavailable"
+  503: "Service Unavailable",
+  504: "Gateway Timeout",
+  505: "HTTP Version Not Supported",
+  506: "Variant Also Negotiates",
+  507: "Insufficient Storage",
+  508: "Loop Detected",
+  509: "Bandwidth Limit Exceeded",
+  510: "Not Extended",
+  511: "Network Authentication Required"
 };
 const METHODS = [
   "GET",
@@ -347,6 +407,11 @@ const METHODS = [
   "TRACE"
 ];
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+function refusesLocally(hostname, port) {
+  if (!LOCAL_HOSTNAMES.has(hostname)) return false;
+  const page = typeof location === "undefined" ? null : location;
+  return !(page && LOCAL_HOSTNAMES.has(page.hostname) && String(page.port || (page.protocol === "https:" ? "443" : "80")) === String(port));
+}
 function localServerFor(hostname, port) {
   if (!LOCAL_HOSTNAMES.has(hostname)) return null;
   return serverRegistry.get(Number(port)) ?? null;
@@ -371,7 +436,7 @@ function replyToIncomingMessage(reply) {
   return msg;
 }
 const BODILESS_STATUSES = new Set([101, 204, 205, 304]);
-async function fetchLocalServer(input, init = {}) {
+async function fetchLocalServer(input, init = {}, { refuse = true } = {}) {
   const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
   let url;
   try {
@@ -380,7 +445,9 @@ async function fetchLocalServer(input, init = {}) {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  const server = localServerFor(url.hostname, url.port || (url.protocol === "https:" ? "443" : "80"));
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  const server = localServerFor(url.hostname, port);
+  if (!server && refuse && refusesLocally(url.hostname, port)) throw new TypeError("fetch failed", { cause: connectionRefused(url.hostname, port) });
   if (!server) return null;
   const method = (init.method ?? request?.method ?? "GET").toUpperCase();
   const headers = {};
@@ -499,6 +566,11 @@ class ClientRequest extends Writable {
         return;
       }
       const local = localServerFor(hostname, port.slice(1) || (protocol === "https:" ? "443" : "80"));
+      if (!local && refusesLocally(hostname, port.slice(1) || (protocol === "https:" ? "443" : "80"))) {
+        const refused = connectionRefused(hostname, port.slice(1) || (protocol === "https:" ? "443" : "80"));
+        setTimeout(() => this.emit("error", refused), 0);
+        return;
+      }
       if (local) {
         const body = this._bodyChunks.length > 0 ? Buffer.concat(this._bodyChunks) : null;
         const reply = await local.handleRequest(this.method, path, lowerCaseHeaders(this.headers), body);

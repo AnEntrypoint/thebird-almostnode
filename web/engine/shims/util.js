@@ -1,3 +1,4 @@
+import { Buffer } from "./stream.js";
 function format(...values) {
   const show = (arg) => typeof arg === "string" ? arg : inspect(arg);
   const [fmt, ...args] = values;
@@ -61,6 +62,14 @@ function inspect(obj, options) {
     seen.add(value);
     if (currentDepth > depth) {
       return Array.isArray(value) ? "[Array]" : "[Object]";
+    }
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+      if (value instanceof Buffer || (typeof globalThis.Buffer === "function" && value instanceof globalThis.Buffer)) {
+        const shown = [...value.subarray(0, 50)].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+        return `<Buffer${shown ? ` ${shown}` : ""}${value.length > 50 ? ` ... ${value.length - 50} more byte${value.length - 50 === 1 ? "" : "s"}` : ""}>`;
+      }
+      const items = [...value.subarray(0, 100)].map((item) => String(item));
+      return `${value.constructor?.name ?? "TypedArray"}(${value.length}) [${items.length ? ` ${items.join(", ")}${value.length > 100 ? `, ... ${value.length - 100} more items` : ""} ` : ""}]`;
     }
     if (Array.isArray(value)) {
       if (value.length === 0) return "[]";

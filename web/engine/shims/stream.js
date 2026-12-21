@@ -116,10 +116,56 @@ class BufferPolyfill extends Uint8Array {
   subarray(start, end) {
     return new BufferPolyfill(super.subarray(start, end));
   }
-  write(string, offset) {
-    const bytes = _encoder.encode(string);
-    this.set(bytes, offset || 0);
-    return bytes.length;
+  write(string, offset, length, encoding) {
+    if (typeof offset === "string") {
+      encoding = offset;
+      offset = 0;
+      length = void 0;
+    } else if (typeof length === "string") {
+      encoding = length;
+      length = void 0;
+    }
+    const start = offset === void 0 ? 0 : offset >>> 0;
+    const room = Math.max(0, this.length - start);
+    const bytes = BufferPolyfill.from(string, encoding || "utf8");
+    const count = Math.min(bytes.length, room, length === void 0 ? room : length >>> 0);
+    this.set(bytes.subarray(0, count), start);
+    return count;
+  }
+  indexOf(value, byteOffset = 0, encoding) {
+    if (typeof byteOffset === "string") {
+      encoding = byteOffset;
+      byteOffset = 0;
+    }
+    const from = byteOffset < 0 ? Math.max(0, this.length + byteOffset) : byteOffset;
+    if (typeof value === "number") return super.indexOf(value & 255, from);
+    const needle = typeof value === "string" ? BufferPolyfill.from(value, encoding || "utf8") : value;
+    if (needle.length === 0) return Math.min(from, this.length);
+    outer: for (let at = from; at <= this.length - needle.length; at++) {
+      for (let i = 0; i < needle.length; i++) if (this[at + i] !== needle[i]) continue outer;
+      return at;
+    }
+    return -1;
+  }
+  includes(value, byteOffset, encoding) {
+    return this.indexOf(value, byteOffset, encoding) !== -1;
+  }
+  fill(value, offset, end, encoding) {
+    if (typeof offset === "string") {
+      encoding = offset;
+      offset = 0;
+      end = this.length;
+    } else if (typeof end === "string") {
+      encoding = end;
+      end = this.length;
+    }
+    if (typeof value !== "string") return super.fill(typeof value === "number" ? value & 255 : value, offset, end);
+    const pattern = BufferPolyfill.from(value, encoding || "utf8");
+    const start = offset ?? 0;
+    const stop = end ?? this.length;
+    if (pattern.length === 0) return super.fill(0, start, stop);
+    for (let at = start; at < stop; at++) this[at] = pattern[(at - start) % pattern.length];
+    return this;
   }
   copy(target, targetStart, sourceStart, sourceEnd) {
     const src = this.subarray(sourceStart || 0, sourceEnd);

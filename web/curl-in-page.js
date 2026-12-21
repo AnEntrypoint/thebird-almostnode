@@ -20,7 +20,7 @@ const ADVICE = {
 
 const SPEC = {
   curl: {
-    usage: 'curl [-sSfLkiIO] [-X method] [-H header] [-d data] [-u user:password] [-w format] [-D file] [-m seconds] [-o file|-] <http(s) URL>',
+    usage: 'curl [-sSfLkiIOG] [-X method] [-H header] [-d data] [--json data] [-u user:password] [-A agent] [-e referer] [-b cookie] [-w format] [-D file] [-m seconds] [-o file|-] <http(s) URL>',
     shortFlags: { s: 'silent', S: 'showError', f: 'fail', L: 'location', k: 'insecure', O: 'remoteName', i: 'include', I: 'head', G: 'get' },
     shortValues: { o: 'output', m: 'maxTime', X: 'method', H: 'header', d: 'data', w: 'writeOut', D: 'dumpHeader', A: 'userAgent', e: 'referer', b: 'cookie', u: 'user' },
     longFlags: { '--silent': 'silent', '--show-error': 'showError', '--fail': 'fail', '--fail-with-body': 'failWithBody', '--location': 'location', '--insecure': 'insecure', '--compressed': 'compressed', '--remote-name': 'remoteName', '--include': 'include', '--head': 'head', '--get': 'get', '--no-progress-meter': 'silent' },
@@ -56,9 +56,11 @@ export function parseFetchArgs(name, argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (/^https?:\/\//.test(arg)) {
+    if (!arg.startsWith('-')) {
       if (opts.url) throw new Error('one URL per call');
-      opts.url = arg;
+      const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(arg)?.[1].toLowerCase();
+      if (scheme !== undefined && scheme !== 'http' && scheme !== 'https') throw Object.assign(new Error(`${name === 'curl' ? `curl: (1) Protocol "${scheme}" not supported` : `${arg}: Unsupported scheme.`}`), { exitCode: 1 });
+      opts.url = scheme === undefined ? `http://${arg}` : arg;
     } else if (arg.startsWith('--')) {
       const equals = arg.indexOf('=');
       const long = equals === -1 ? arg : arg.slice(0, equals);
@@ -79,7 +81,7 @@ export function parseFetchArgs(name, argv) {
           break;
         } else refuse(`-${letter}`);
       }
-    } else throw new Error(`${arg}: unexpected argument; usage: ${spec.usage}`);
+    }
   }
   if (!opts.url) throw new Error(`usage: ${spec.usage}`);
   const seconds = opts.maxTime === undefined ? undefined : Number(opts.maxTime);
@@ -108,15 +110,13 @@ export function parseFetchArgs(name, argv) {
   };
 }
 
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
-
 const failure = (message, exitCode = 1) => Object.assign(new Error(message), { exitCode, stdout: '', stderr: `${message}\n` });
 const curlFailure = (opts, message, exitCode) => Object.assign(new Error(message), { exitCode, stdout: '', stderr: opts.silent && !opts.showError ? '' : `${message}\n` });
 
 const formEncode = (text) => encodeURIComponent(text).replace(/%20/g, '+');
 
-const readData = (cwd, kind, value) => {
-  const file = (path) => fs.readFileSync(posix.resolve(cwd, path), 'utf8');
+const readData = (cwd, kind, value, stdin) => {
+  const file = (path) => (path === '-' ? String(stdin ?? '') : fs.readFileSync(posix.resolve(cwd, path), 'utf8'));
   if (kind === 'dataUrlencode') {
     const at = value.indexOf('=');
     if (at === -1) return formEncode(value.startsWith('@') ? file(value.slice(1)) : value);
@@ -127,7 +127,7 @@ const readData = (cwd, kind, value) => {
   return kind === 'dataBinary' || kind === 'json' ? text : text.replace(/[\r\n]/g, '');
 };
 
-const requestOf = (opts, cwd) => {
+const requestOf = (opts, cwd, stdin) => {
   const headers = new Headers();
   for (const line of opts.headers) {
     const at = line.indexOf(':');
@@ -141,7 +141,7 @@ const requestOf = (opts, cwd) => {
   }
   if (opts.user !== undefined) headers.set('authorization', `Basic ${btoa(opts.user)}`);
   const json = opts.data.some(([kind]) => kind === 'json');
-  const body = opts.data.length ? opts.data.map(([kind, value]) => readData(cwd, kind, value)).join(json ? '' : '&') : null;
+  const body = opts.data.length ? opts.data.map(([kind, value]) => readData(cwd, kind, value, stdin)).join(json ? '' : '&') : null;
   const query = body !== null && opts.get;
   const url = query ? `${opts.url}${opts.url.includes('?') ? '&' : '?'}${body}` : opts.url;
   const sent = query ? null : body;
@@ -187,22 +187,21 @@ const refused = (name, opts, target) => {
     : curlFailure(opts, `curl: (7) Failed to connect to ${target.hostname} port ${port}: Connection refused`, 7);
 };
 
-export async function curlBuiltin(name, argv, cwd, signal) {
+export async function curlBuiltin(name, argv, cwd, signal, stdin) {
   const opts = parseFetchArgs(name, argv);
-  const { url, init } = requestOf(opts, cwd);
+  const { url, init } = requestOf(opts, cwd, stdin);
   const target = new URL(url);
   const deadline = opts.timeoutMs === undefined ? null : AbortSignal.timeout(opts.timeoutMs);
   const stopped = deadline ? (signal ? AbortSignal.any([signal, deadline]) : deadline) : signal;
   let response;
   let bytes;
   try {
-    response = await raceDeadline(fetchLocalServer(url, init), deadline);
-    if (response === null && LOCAL_HOSTS.has(target.hostname)) throw refused(name, opts, target);
+    response = await raceDeadline(fetchLocalServer(url, init), stopped);
     response ??= await fetch(url, { ...init, signal: stopped, redirect: 'follow' });
-    bytes = new Uint8Array(await raceDeadline(response.arrayBuffer(), deadline));
+    bytes = new Uint8Array(await raceDeadline(response.arrayBuffer(), stopped));
   } catch (error) {
-    if (error?.exitCode !== undefined) throw error;
-    if (signal?.aborted) throw Object.assign(new Error('cancelled'), { exitCode: 130, stdout: 'cancelled\n' });
+    if (error?.cause?.code === 'ECONNREFUSED') throw refused(name, opts, target);
+    if (signal?.aborted) throw Object.assign(new Error('cancelled'), { exitCode: 143, stdout: '', stderr: '' });
     if (deadline?.aborted) throw name === 'wget' ? failure(`wget: timed out after ${opts.timeoutMs / 1000}s reading from ${target.host}`, 4) : curlFailure(opts, `curl: (28) Operation timed out after ${opts.timeoutMs} milliseconds`, 28);
     throw failure(`could not fetch from ${target.host}: ${CORS_NOTE} (${error.message})`, 6);
   }

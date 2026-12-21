@@ -3,6 +3,7 @@ export const BACKGROUND_COMMAND = '__thebird_bg';
 export const LAST_PID = '__thebird_last_pid';
 export const TOP_SCOPE = 'top';
 export const JOB_PID_BASE = 1000;
+export const JOB_PID_VARIABLE = '__thebird_job_pid';
 
 const literal = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
 const quoted = (value) => ({ type: 'Word', parts: [{ type: 'SingleQuoted', value }] });

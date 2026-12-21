@@ -13,8 +13,10 @@ import { xxdCommand } from './shell-xxd.js';
 import { nohupCommand } from './shell-nohup.js';
 import { UMASK_VARIABLE, umaskCommand, umaskScope } from './shell-umask.js';
 import { ulimitCommand, unlinkCommand } from './shell-limits.js';
-import { BACKGROUND_COMMAND, JOB_COMMANDS, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
+import { BACKGROUND_COMMAND, JOB_COMMANDS, JOB_PID_VARIABLE, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
 import { PROCESS_COMMANDS } from './shell-ps.js';
+import { liveWriter } from './shell-live.js';
+import { tailFollow } from './shell-tail.js';
 import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -57,10 +59,12 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
 
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? () => false : (program) => program.serving(), exec: ctx.exec });
+    const appendLive = (path, text) => scoped.appendFileSync(path, text);
+    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: liveWriter(appendLive, ctx)?.onChunk, pid: Number(ctx.env.get(JOB_PID_VARIABLE)) || undefined });
+    const settled = (ctx, outcome) => result(liveWriter(appendLive, ctx)?.settle(outcome) ?? outcome);
     return [
       defineCommand('sleep', sleepCommand(run)),
-      defineCommand('node', async (args, ctx) => result(await runNode({ ...nodeOptions(ctx), argv: args }))),
+      defineCommand('node', async (args, ctx) => settled(ctx, await runNode({ ...nodeOptions(ctx), argv: args }))),
       defineCommand('qjs', async (args, ctx) => {
         if (args.length !== 2 || args[0] !== '-e') return result({ stderr: 'usage: qjs -e <code>\n', exitCode: 1 });
         return result(await runNode({ ...nodeOptions(ctx), argv: ['-e', qjsSource(args[1])] }));
@@ -139,7 +143,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, abortGate(run)]);
+    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, tailFollow(run), abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

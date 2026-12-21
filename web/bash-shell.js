@@ -1,13 +1,14 @@
 import { BUILTIN_NAMES, runBuiltin } from './builtins.js';
-import { killallCommand, pgrepCommand, pkillCommand, psCommand } from './shell-ps.js';
+import { killallCommand, npmScriptOf, pgrepCommand, pkillCommand, psCommand } from './shell-ps.js';
 import { createEngine } from './node-engine.js';
 import { SETTLE_MS, createRun } from './shell-wrap.js';
 import { needsExpansion, splitSegments } from './shell-split.js';
 import { createHeredocCollector } from './shell-heredoc.js';
-import { JOB_PID_BASE, TOP_SCOPE } from './shell-jobs.js';
+import { JOB_PID_BASE, JOB_PID_VARIABLE, TOP_SCOPE } from './shell-jobs.js';
 import { SIGNAL_LISTING, signalLabel, signalNumber } from './shell-trap.js';
 import { parseScript, tokenize } from './shell-parse.js';
-import { statSync } from './shims/fs.js';
+import { readFileSync, statSync, writeFileSync } from './shims/fs.js';
+import { liveEnv, liveTargets } from './shell-live.js';
 import { posix } from 'gm-lib';
 
 const ENGINE_COMMANDS = new Set(['node', 'npm', 'npx', 'qjs']);
@@ -118,10 +119,10 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     const id = jobCount;
     const numbers = [...jobs.values()].filter((other) => other.scope === scope).map((other) => other.number);
     const number = numbers.length ? Math.max(...numbers) + 1 : 1;
-    const job = { id, number, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
+    const job = { id, number, pid: JOB_PID_BASE + id, scope, command: text, cwd: where ?? engine.cwd(), call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
     jobs.set(id, job);
     if (scope === TOP_SCOPE) notices.push(`[${number}] started\n`);
-    const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env });
+    const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env: { ...env, ...liveEnvFor(text, job.cwd, env), [JOB_PID_VARIABLE]: String(job.pid) } });
     job.run = spawned.run;
     job.settle = spawned.settle;
     job.kill = () => {
@@ -256,9 +257,28 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     },
   };
 
+  const liveEnvFor = (text, at, env) => {
+    const targets = liveTargets(text, at, env ?? {});
+    if (!targets) return {};
+    try {
+      for (const target of [targets.stdout, targets.stderr]) if (target && !target.append) writeFileSync(target.path, '');
+    } catch {
+      return {};
+    }
+    return liveEnv(targets);
+  };
+
+  const readPackage = (at) => {
+    try {
+      return JSON.parse(readFileSync(posix.join(at, 'package.json'), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+
   const processRows = () => {
     const running = [...jobs.values()].filter((job) => job.state === 'running');
-    return running.map((job) => ({ job, pid: job.pid, ppid: running.find((owner) => owner.children.includes(job))?.pid ?? 1, command: job.command }));
+    return running.map((job) => ({ job, pid: job.pid, ppid: running.find((owner) => owner.children.includes(job))?.pid ?? 1, command: job.command, runs: npmScriptOf(job.command, () => readPackage(job.cwd)) }));
   };
 
   const signalJob = ({ job }, signal) => {

@@ -80,11 +80,52 @@ export class Buffer extends Uint8Array {
     if (typeof offset === 'string') {
       encoding = offset;
       offset = 0;
+      length = undefined;
+    } else if (typeof length === 'string') {
+      encoding = length;
+      length = undefined;
     }
+    const room = Math.max(0, this.byteLength - offset);
     const bytes = bytesOf(string, encoding);
-    const count = Math.min(bytes.byteLength, length ?? this.byteLength - offset, this.byteLength - offset);
+    const count = Math.min(bytes.byteLength, room, length ?? room);
     this.set(bytes.subarray(0, count), offset);
     return count;
+  }
+
+  indexOf(value, byteOffset = 0, encoding = 'utf8') {
+    if (typeof byteOffset === 'string') {
+      encoding = byteOffset;
+      byteOffset = 0;
+    }
+    const from = byteOffset < 0 ? Math.max(0, this.length + byteOffset) : byteOffset;
+    if (typeof value === 'number') return super.indexOf(value & 0xff, from);
+    const needle = typeof value === 'string' ? bytesOf(value, encoding) : value;
+    if (needle.length === 0) return Math.min(from, this.length);
+    search: for (let at = from; at <= this.length - needle.length; at++) {
+      for (let i = 0; i < needle.length; i++) if (this[at + i] !== needle[i]) continue search;
+      return at;
+    }
+    return -1;
+  }
+
+  includes(value, byteOffset, encoding) {
+    return this.indexOf(value, byteOffset, encoding) !== -1;
+  }
+
+  fill(value, offset = 0, end = this.length, encoding = 'utf8') {
+    if (typeof offset === 'string') {
+      encoding = offset;
+      offset = 0;
+      end = this.length;
+    } else if (typeof end === 'string') {
+      encoding = end;
+      end = this.length;
+    }
+    if (typeof value !== 'string') return super.fill(typeof value === 'number' ? value & 0xff : value, offset, end);
+    const pattern = bytesOf(value, encoding);
+    if (pattern.length === 0) return super.fill(0, offset, end);
+    for (let at = offset; at < end; at++) this[at] = pattern[(at - offset) % pattern.length];
+    return this;
   }
 
   view() {

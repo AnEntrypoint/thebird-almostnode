@@ -115,8 +115,8 @@ const osFor = (env) => ({
   tmpdir: () => (env().TMPDIR || env().TMP || env().TEMP || osShim.tmpdir()).replace(/(.)\/$/, '$1'),
 });
 
-export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun, exec }) => {
-  const scope = createScope((error) => uncaught(error));
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun, exec, pid }) => {
+  const scope = createScope((error) => uncaught(error), { holds: Boolean(keepAlive) });
   let stdout = '';
   let stderr = '';
   let exitCode = null;
@@ -168,6 +168,8 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   };
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, ...argv];
+  proc.pid = pid ?? 1;
+  proc.ppid = pid ? 1 : 0;
   installStdin(proc, runtime.fsShim, stdin);
   const uncaught = (error) => {
     if (isExit(error)) return;
@@ -252,15 +254,15 @@ const checkSyntax = (vfs, path, cwd) => {
   }
 };
 
-export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec }) => {
+export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid }) => {
   const flags = parseNodeArgs(argv);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
-  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, files: flags.testFiles, patterns: flags.testPatterns });
+  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, files: flags.testFiles, patterns: flags.testPatterns });
   if (flags.eval !== null) {
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
     try {
-      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive, exec });
+      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid });
     } finally {
       rmSync(file, { force: true });
     }
@@ -269,12 +271,12 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
     if (flags.check) return checkSyntax(vfs, path, cwd);
-    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec });
+    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec, pid });
   }
   if (stdin) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive, exec });
+      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive, exec, pid });
     } finally {
       rmSync(file, { force: true });
     }
@@ -284,7 +286,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
 
 const absolute = (cwd, path) => (path.startsWith('/') ? path : `${cwd}/${path}`).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
 
-const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, files, patterns }) => {
+const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, files, patterns }) => {
   let stdout = '';
   let stderr = '';
   const out = (text) => {
@@ -302,7 +304,7 @@ const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, files
   for (const file of targets) {
     if (signal?.aborted) break;
     const failedBefore = totals.fail;
-    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, exec, testRun: { totals, patterns } });
+    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, exec, pid, testRun: { totals, patterns } });
     stdout += result.stdout;
     stderr += result.stderr;
     if (result.exitCode !== 0 && totals.fail === failedBefore) {

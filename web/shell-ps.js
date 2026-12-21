@@ -19,6 +19,22 @@ const programOf = (command) => {
 
 const programs = (command) => command.split(SEPARATORS).map((part) => part.trim().split(/\s+/).find((word) => word !== '' && !/^\w+=/.test(word))).filter(Boolean).map(basename);
 
+const NPM_SCRIPT = /^(?:npm|pnpm|yarn)\s+(?:(start|test|stop|restart|t)\b|(?:run|run-script)\s+([^\s;&|]+))/;
+const DEFAULT_SCRIPTS = { start: 'node server.js' };
+
+export const npmScriptOf = (command, readPackage) => {
+  for (const part of command.split(SEPARATORS)) {
+    const words = part.trim().split(/\s+/).filter((word) => word !== '' && !/^\w+=/.test(word));
+    const found = NPM_SCRIPT.exec(words.join(' '));
+    if (!found) continue;
+    const name = found[1] === 't' ? 'test' : found[1] ?? found[2];
+    return readPackage()?.scripts?.[name] ?? DEFAULT_SCRIPTS[name] ?? null;
+  }
+  return null;
+};
+
+const texts = (job) => (job.runs ? [job.command, job.runs] : [job.command]);
+
 const FIELDS = {
   pid: ['PID', 7, (row) => String(row.pid)],
   ppid: ['PPID', 7, (row) => String(row.ppid)],
@@ -127,7 +143,7 @@ const selectJobs = (name, args, jobs) => {
   } catch {
     return { error: done('', `${name}: invalid regular expression: ${pattern}\n`, 2) };
   }
-  let matched = jobs.filter((job) => (options.full ? regex.test(job.command) : programs(job.command).some((program) => regex.test(program))) !== options.invert);
+  let matched = jobs.filter((job) => (options.full ? texts(job).some((text) => regex.test(text)) : texts(job).flatMap(programs).some((program) => regex.test(program))) !== options.invert);
   if (options.newest) matched = matched.slice(-1);
   if (options.oldest) matched = matched.slice(0, 1);
   return { options, matched };
@@ -170,7 +186,7 @@ export const killallCommand = (args, jobs, kill) => {
   if (names.length === 0) return done('', 'Usage: killall [-SIGNAL] [-s SIGNAL] [-q] NAME...\n', 1);
   let stderr = '';
   for (const name of names) {
-    const matched = jobs.filter((job) => programs(job.command).includes(name));
+    const matched = jobs.filter((job) => texts(job).flatMap(programs).includes(name));
     if (matched.length === 0 && !quiet) stderr += `${name}: no process found\n`;
     for (const job of matched) kill(job, signal);
   }
