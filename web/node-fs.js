@@ -167,12 +167,27 @@ const fsStat = (info, path) => ({
   mode: info.isFile() && path.includes('/node_modules/.bin/') ? info.mode | 0o111 : info.mode & 0o7777,
   size: info.size,
   mtime: info.mtime,
+  dev: info.dev,
+  ino: info.ino,
+  nlink: info.nlink,
 });
 
-const NULL = '/dev/null';
-const NULL_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, mode: 0o666, size: 0, mtime: new Date(0) };
+const DEVICE_BYTES = 1 << 20;
+const randomBytes = (size) => {
+  const bytes = new Uint8Array(size);
+  for (let at = 0; at < size; at += 65536) crypto.getRandomValues(bytes.subarray(at, Math.min(size, at + 65536)));
+  return bytes;
+};
+const DEVICES = new Map([
+  ['/dev/null', () => new Uint8Array(0)],
+  ['/dev/zero', () => new Uint8Array(DEVICE_BYTES)],
+  ['/dev/urandom', () => randomBytes(DEVICE_BYTES)],
+  ['/dev/random', () => randomBytes(DEVICE_BYTES)],
+]);
+export const isDevice = (path) => DEVICES.has(path);
+const DEVICE_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, isCharacterDevice: true, mode: 0o666, size: 0, mtime: new Date(0) };
 const COMMAND_DIRS = new Set(['/usr/bin', '/bin']);
-const SYNTHETIC_DIRS = new Map([['/', ['usr', 'bin']], ['/usr', ['bin']]]);
+const SYNTHETIC_DIRS = new Map([['/', ['usr', 'bin', 'dev']], ['/usr', ['bin']], ['/dev', [...DEVICES.keys()].map((path) => posix.basename(path))]]);
 const stubOf = (name) => `#!/bin/bash\n# Built-in command: ${name}\n`;
 const directoryStat = { isFile: false, isDirectory: true, isSymbolicLink: false, mode: 0o755, size: 0, mtime: new Date(0) };
 const commandStat = (name) => ({ isFile: true, isDirectory: false, isSymbolicLink: false, mode: 0o755, size: stubOf(name).length, mtime: new Date(0) });
@@ -199,27 +214,27 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 
   async readFile(path, options) {
-    if (path === NULL) return '';
+    if (DEVICES.has(path)) return new TextDecoder().decode(DEVICES.get(path)());
     const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
     return entry && !entry.directory ? stubOf(entry.name) : super.readFile(path, options);
   }
 
   async readFileBuffer(path) {
-    if (path === NULL) return new Uint8Array(0);
+    if (DEVICES.has(path)) return DEVICES.get(path)();
     const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
     return entry && !entry.directory ? new TextEncoder().encode(stubOf(entry.name)) : super.readFileBuffer(path);
   }
 
   async writeFile(path, content, options) {
-    if (path !== NULL) await super.writeFile(path, content, options);
+    if (!DEVICES.has(path)) await super.writeFile(path, content, options);
   }
 
   async exists(path) {
-    return path === NULL || (await super.exists(path)) || this.synthetic(path) !== null;
+    return DEVICES.has(path) || (await super.exists(path)) || this.synthetic(path) !== null;
   }
 
   async stat(path) {
-    if (path === NULL) return NULL_STAT;
+    if (DEVICES.has(path)) return DEVICE_STAT;
     const real = fs.statSync(path, { throwIfNoEntry: false });
     if (real) return fsStat(real, path);
     const entry = this.synthetic(path);
@@ -254,7 +269,7 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 
   async appendFile(path, content, options) {
-    if (path !== NULL) fs.appendFileSync(path, bytesOf(encodedContent(content, options)));
+    if (!DEVICES.has(path)) fs.appendFileSync(path, bytesOf(encodedContent(content, options)));
   }
 
   async chmod(path, mode) {

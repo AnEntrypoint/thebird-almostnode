@@ -298,7 +298,7 @@ const runPhases = async ({ dir, manifest, phases, context, command, extra = {}, 
   for (const phase of phases) {
     if (!scripts[phase]) continue;
     const line = [scripts[phase], ...(extra[phase] ?? []).map((part) => (/^[\w./:=@,+-]+$/.test(part) ? part : JSON.stringify(part)))].join(' ');
-    const heading = `\n> ${pkgid ? `${manifest.name ?? ''}@${manifest.version ?? ''} ` : ''}${phase}\n> ${scripts[phase]}\n\n`;
+    const heading = `\n> ${pkgid && manifest.name && manifest.version ? `${manifest.name}@${manifest.version} ` : ''}${phase}\n> ${scripts[phase]}\n\n`;
     if (banner === 'stdout') stdout += heading;
     else stderr += heading;
     const result = await context.exec(line, { cwd: dir, env: { ...env, npm_lifecycle_event: phase } });

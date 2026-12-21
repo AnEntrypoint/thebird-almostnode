@@ -17,6 +17,8 @@ export const signalNumber = (spec) => {
 
 const LABELS = { 1: 'Hangup', 2: 'Interrupt', 3: 'Quit', 6: 'Aborted', 9: 'Killed', 13: 'Broken pipe', 14: 'Alarm clock', 15: 'Terminated' };
 
+export const signalTitle = (number) => `SIG${SIGNALS[number - 1] ?? 'TERM'}`;
+
 export const signalLabel = (number) => LABELS[number] ?? `Signal ${number}`;
 
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;

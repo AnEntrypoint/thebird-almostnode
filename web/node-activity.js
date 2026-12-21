@@ -32,11 +32,21 @@ export const guard = (callback) => {
   return scope ? (...args) => guarded(scope, callback, args) : callback;
 };
 
+const living = (scope) => {
+  const seen = new Set();
+  let at = scope;
+  while (at?.dead && !seen.has(at)) {
+    seen.add(at);
+    at = at.outer;
+  }
+  return at?.dead ? null : at ?? null;
+};
+
 const enter = (scope) => {
   const previous = current;
   current = scope;
   native.setTimeout(() => {
-    if (current === scope) current = previous;
+    if (current === scope) current = living(previous);
   }, 0);
 };
 
@@ -165,7 +175,7 @@ export const createScope = (onError, { holds = false } = {}) => {
     dispose: () => {
       scope.dead = true;
       scope.pending = 0;
-      if (current === scope) current = scope.outer?.dead === false ? scope.outer : null;
+      if (current === scope) current = living(scope.outer);
       for (const entry of [...handles.values()]) {
         if (entry.scope !== scope) continue;
         entry.live = false;
@@ -175,7 +185,7 @@ export const createScope = (onError, { holds = false } = {}) => {
       }
     },
     run: (work) => {
-      scope.outer = current;
+      if (current !== scope) scope.outer = current;
       enter(scope);
       return work();
     },

@@ -1,7 +1,9 @@
 import base from './engine/shims/child_process.js';
 import { builtinModules } from './engine/index.js';
 import { adopt, nativeSetTimeout } from './node-activity.js';
-import { openSink } from './shell-live.js';
+import { PARENT_PID, nextPid, openSink } from './shell-live.js';
+import { JOB_PID_VARIABLE } from './shell-jobs.js';
+import { MERGED_VARIABLE } from './shell-order.js';
 
 const PROMISIFY = Symbol.for('nodejs.util.promisify.custom');
 const SAFE = /^[\w./:=@%+,-]+$/;
@@ -27,11 +29,13 @@ const blocking = (name, instead) => () => {
   throw new Error(`child_process.${name} is not available in the in-page node: a page program cannot wait for a command synchronously, so use ${instead === 'spawn' ? 'spawn, which runs' : `${instead} or util.promisify(${instead}), which run`} the command in the calling shell`);
 };
 
-export const createChildProcess = ({ run, cwd, env }) => {
+export const createChildProcess = ({ run, cwd, env, pid }) => {
   const { Readable, Writable } = builtinModules.stream;
   let running = 0;
   const start = (line, file, argv, options, done, live = false) => {
     const child = new base.ChildProcess();
+    const childPid = nextPid();
+    child.pid = childPid;
     const inScope = adopt((work) => work());
     const later = () => new Promise((resolve) => nativeSetTimeout(resolve, 0));
     const streamed = { stdout: '', stderr: '' };
@@ -78,7 +82,7 @@ export const createChildProcess = ({ run, cwd, env }) => {
         await later();
         if (input.length > 0 && !child.stdin.writableFinished) await ended;
         const stdin = globalThis.Buffer.concat(input).toString('utf8');
-        result = await run(line, { cwd: options.cwd ?? cwd(), env: { ...(options.env ?? env()), ...sink.env }, stdin });
+        result = await run(line, { cwd: options.cwd ?? cwd(), env: { ...(options.env ?? env()), ...sink.env, [JOB_PID_VARIABLE]: String(childPid), [PARENT_PID]: String(pid()), [MERGED_VARIABLE]: '' }, stdin });
       } catch (error) {
         inScope(() => {
           child.emit('error', error);

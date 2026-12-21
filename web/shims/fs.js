@@ -179,6 +179,29 @@ function forgetAttrs(path) {
   if (removed) saveAttrs();
 }
 
+const inodes = new Map();
+let nextInode = 131073;
+
+function inodeOf(path) {
+  const id = attrs.get(path)?.hard;
+  const key = id === undefined ? path : `hard:${id}`;
+  if (!inodes.has(key)) inodes.set(key, nextInode++);
+  return inodes.get(key);
+}
+
+function moveInodes(source, target) {
+  if (source === target) return;
+  const prefix = source + '/';
+  for (const key of [...inodes.keys()]) {
+    if (key === target || key.startsWith(target + '/')) inodes.delete(key);
+  }
+  for (const [key, value] of [...inodes]) {
+    if (key !== source && !key.startsWith(prefix)) continue;
+    inodes.delete(key);
+    inodes.set(target + key.slice(source.length), value);
+  }
+}
+
 function hardMembers(path) {
   const id = attrs.get(path)?.hard;
   if (id === undefined) return [path];
@@ -196,6 +219,7 @@ function storeBytes(path, bytes) {
 }
 
 function replaceAttrs(source, target) {
+  moveInodes(source, target);
   if (source === target) return;
   forgetAttrs(target);
   const prefix = source + '/';
@@ -222,7 +246,7 @@ function statOf(path) {
     return {
       size: files.get(path).byteLength,
       mode: 0o100000 | (attr.mode ?? 0o644),
-      ino: 0,
+      ino: inodeOf(path),
       nlink: hardMembers(path).length,
       dev: 0,
       uid: attr.uid ?? 1000,
@@ -244,7 +268,7 @@ function statOf(path) {
     return {
       size: 0,
       mode: 0o40000 | (attr.mode ?? 0o755),
-      ino: 0,
+      ino: inodeOf(path),
       nlink: 1,
       dev: 0,
       uid: attr.uid ?? 1000,
@@ -269,7 +293,7 @@ function linkStat(path) {
   return {
     size: links.get(path).length,
     mode: 0o120000 | (attr.mode ?? 0o777),
-    ino: 0,
+    ino: inodeOf(path),
     nlink: 1,
     dev: 0,
     uid: attr.uid ?? 1000,

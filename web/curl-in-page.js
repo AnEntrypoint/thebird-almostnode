@@ -111,7 +111,7 @@ export function parseFetchArgs(name, argv) {
 }
 
 const failure = (message, exitCode = 1) => Object.assign(new Error(message), { exitCode, stdout: '', stderr: `${message}\n` });
-const curlFailure = (opts, message, exitCode) => Object.assign(new Error(message), { exitCode, stdout: '', stderr: opts.silent && !opts.showError ? '' : `${message}\n` });
+const curlFailure = (opts, message, exitCode, facts) => Object.assign(new Error(message), { exitCode, stdout: opts.writeOut === undefined ? '' : writeOut(opts.writeOut, facts), stderr: opts.silent && !opts.showError ? '' : `${message}\n` });
 
 const formEncode = (text) => encodeURIComponent(text).replace(/%20/g, '+');
 
@@ -158,11 +158,11 @@ const headerBlock = (response) => {
 };
 
 const WRITE_OUT = {
-  http_code: ({ response }) => String(response.status).padStart(3, '0'),
-  response_code: ({ response }) => String(response.status).padStart(3, '0'),
-  content_type: ({ response }) => response.headers.get('content-type') ?? '',
-  size_download: ({ bytes }) => String(bytes.length),
-  url_effective: ({ response, url }) => response.url || url,
+  http_code: ({ response }) => String(response?.status ?? 0).padStart(3, '0'),
+  response_code: ({ response }) => String(response?.status ?? 0).padStart(3, '0'),
+  content_type: ({ response }) => response?.headers.get('content-type') ?? '',
+  size_download: ({ bytes }) => String(bytes?.length ?? 0),
+  url_effective: ({ response, url }) => response?.url || url,
   method: ({ method }) => method,
   time_total: () => '0.000000',
   time_connect: () => '0.000000',
@@ -180,11 +180,11 @@ const raceDeadline = (work, deadline) => (deadline ? Promise.race([work, new Pro
   deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
 })]) : work);
 
-const refused = (name, opts, target) => {
+const refused = (name, opts, target, facts) => {
   const port = target.port || (target.protocol === 'https:' ? '443' : '80');
   return name === 'wget'
     ? failure(`Connecting to ${target.hostname}:${port}... failed: Connection refused.`, 4)
-    : curlFailure(opts, `curl: (7) Failed to connect to ${target.hostname} port ${port}: Connection refused`, 7);
+    : curlFailure(opts, `curl: (7) Failed to connect to ${target.hostname} port ${port} after 0 ms: Couldn't connect to server`, 7, facts);
 };
 
 export async function curlBuiltin(name, argv, cwd, signal, stdin) {
@@ -200,15 +200,15 @@ export async function curlBuiltin(name, argv, cwd, signal, stdin) {
     response ??= await fetch(url, { ...init, signal: stopped, redirect: 'follow' });
     bytes = new Uint8Array(await raceDeadline(response.arrayBuffer(), stopped));
   } catch (error) {
-    if (error?.cause?.code === 'ECONNREFUSED') throw refused(name, opts, target);
+    if (error?.cause?.code === 'ECONNREFUSED') throw refused(name, opts, target, { url, method: init.method });
     if (signal?.aborted) throw Object.assign(new Error('cancelled'), { exitCode: 143, stdout: '', stderr: '' });
-    if (deadline?.aborted) throw name === 'wget' ? failure(`wget: timed out after ${opts.timeoutMs / 1000}s reading from ${target.host}`, 4) : curlFailure(opts, `curl: (28) Operation timed out after ${opts.timeoutMs} milliseconds`, 28);
+    if (deadline?.aborted) throw name === 'wget' ? failure(`wget: timed out after ${opts.timeoutMs / 1000}s reading from ${target.host}`, 4) : curlFailure(opts, `curl: (28) Operation timed out after ${opts.timeoutMs} milliseconds`, 28, { url, method: init.method });
     throw failure(`could not fetch from ${target.host}: ${CORS_NOTE} (${error.message})`, 6);
   }
   const failed = opts.fail && response.status >= 400;
   if (failed && name === 'wget') throw failure(`ERROR ${response.status}: server returned an error response from ${target.host}`, 8);
   const failNote = `curl: (22) The requested URL returned error: ${response.status}`;
-  if (failed && !opts.failWithBody) throw curlFailure(opts, failNote, 22);
+  if (failed && !opts.failWithBody) throw curlFailure(opts, failNote, 22, { response, bytes, url, method: init.method });
   const headers = name === 'curl' ? headerBlock(response) : '';
   if (opts.dumpHeader !== undefined && opts.dumpHeader !== '-') fs.writeFileSync(posix.resolve(cwd, opts.dumpHeader), headers);
   const body = init.method === 'HEAD' ? new Uint8Array() : bytes;

@@ -9,6 +9,7 @@ import { createTestModule, createTotals, findTestFiles, reportTests } from './no
 import { createChildProcess } from './node-child.js';
 import { createWorkers } from './node-workers.js';
 import { stdinBytes } from './shell-bytes.js';
+import { hasProcess, signalProcess } from './shell-live.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const NODE_PATH = '/usr/bin/node';
@@ -189,10 +190,12 @@ const osFor = (env) => ({
   tmpdir: () => (env().TMPDIR || env().TMP || env().TEMP || osShim.tmpdir()).replace(/(.)\/$/, '$1'),
 });
 
-const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };
+const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGABRT: 6, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20, SIGTTIN: 21, SIGTTOU: 22, SIGURG: 23, SIGWINCH: 28 };
+const SIGNAL_NAMES = Object.fromEntries(Object.entries(SIGNAL_NUMBERS).map(([name, number]) => [number, name]));
 const UNCATCHABLE = new Set(['SIGKILL', 'SIGSTOP']);
+const IGNORED_BY_DEFAULT = new Set(['SIGCHLD', 'SIGCONT', 'SIGURG', 'SIGWINCH', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU']);
 
-export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArgv = [], cwd, env, stdin = '', signal: outer, onChunk, keepAlive, testRun, exec, pid, control }) => {
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArgv = [], cwd, env, stdin = '', signal: outer, onChunk, keepAlive, testRun, exec, pid, ppid, control }) => {
   const killer = new AbortController();
   const signal = killer.signal;
   const forward = () => killer.abort();
@@ -215,7 +218,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     onChunk?.('stderr', text);
   };
   const tests = createTestModule({ out, formatError, run: testRun });
-  const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env }) : null;
+  const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env, pid: () => proc.pid }) : null;
   const enterScope = (work) => {
     try {
       return scope.run(work);
@@ -223,7 +226,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
       uncaught(error);
     }
   };
-  const workers = createWorkers({ enter: enterScope, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, pid, cwd: proc.cwd(), ...spec }) });
+  const workers = createWorkers({ enter: enterScope, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, pid, ppid, cwd: proc.cwd(), ...spec }) });
   const runtime = new Runtime(vfs, {
     cwd,
     env,
@@ -264,7 +267,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   proc.execArgv = [...execArgv];
   resetInspectDefaults();
   proc.pid = pid ?? 1;
-  proc.ppid = pid ? 1 : 0;
+  proc.ppid = ppid ?? 1;
   installStdin(proc, runtime.fsShim, stdin);
   const uncaught = (error) => {
     if (isExit(error)) return;
@@ -290,18 +293,31 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   globalThis.addEventListener?.('unhandledrejection', rejected);
   signal.addEventListener('abort', scope.dispose, { once: true });
   if (signal.aborted) scope.dispose();
-  const detach = control?.({
-    kill: (name) => {
-      if (exitCode !== null || signal.aborted) return false;
-      if (!UNCATCHABLE.has(name) && proc.listenerCount(name) > 0) {
-        enterScope(() => proc.emit(name, name));
-        return 'handled';
-      }
-      killedBy = name;
-      killer.abort();
-      return 'terminated';
-    },
-  });
+  const deliver = (name) => {
+    if (exitCode !== null || signal.aborted) return false;
+    if (!UNCATCHABLE.has(name) && proc.listenerCount(name) > 0) {
+      enterScope(() => proc.emit(name, name));
+      return 'handled';
+    }
+    if (IGNORED_BY_DEFAULT.has(name)) return 'handled';
+    killedBy = name;
+    killer.abort();
+    return 'terminated';
+  };
+  proc.kill = (target, name = 'SIGTERM') => {
+    if (target != (target | 0)) throw Object.assign(new TypeError(`The "pid" argument must be of type number. Received ${typeof target === 'string' ? `type string ('${target}')` : String(target)}`), { code: 'ERR_INVALID_ARG_TYPE' });
+    const named = name === 0 ? 0 : typeof name === 'number' ? SIGNAL_NAMES[name] : name;
+    if (named === undefined || (named !== 0 && !Object.hasOwn(SIGNAL_NUMBERS, named))) throw Object.assign(new TypeError(`Unknown signal: ${name}`), { code: 'ERR_UNKNOWN_SIGNAL' });
+    const id = Number(target);
+    if (id === proc.pid) {
+      if (named !== 0) Promise.resolve().then(() => deliver(named));
+      return true;
+    }
+    if (!hasProcess(id)) throw Object.assign(new Error('kill ESRCH'), { errno: -3, code: 'ESRCH', syscall: 'kill' });
+    if (named !== 0) signalProcess(id, named);
+    return true;
+  };
+  const detach = control?.({ kill: deliver });
   try {
     scope.run(() => {
       try {
@@ -326,9 +342,10 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
       }
     });
     let quiet = 0;
+    const stopped = new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
     const idle = () => scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !workers.busy() && !settling;
     while (exitCode === null && !signal?.aborted) {
-      await Promise.race([finished, tick(GRACE_MS)]);
+      await Promise.race([finished, tick(GRACE_MS), stopped]);
       if (exitCode !== null) break;
       if (idle()) quiet += 1;
       else quiet = 0;
@@ -362,7 +379,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   return { stdout, stderr, exitCode: exitCode ?? 0 };
 };
 
-const launchWorker = ({ vfs, exec, out, err, pid, cwd, file, source, argv, env, context, online, error: failed, exit }) => {
+const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv, env, context, online, error: failed, exit }) => {
   let done = false;
   let settling = false;
   const scope = createScope((problem) => fail(problem));
@@ -374,8 +391,8 @@ const launchWorker = ({ vfs, exec, out, err, pid, cwd, file, source, argv, env, 
     }
   };
   context.parentPort.enterWith = enter;
-  const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env }) : null;
-  const nested = createWorkers({ enter, context, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, pid, cwd: proc.cwd(), ...spec }) });
+  const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env, pid: () => proc.pid }) : null;
+  const nested = createWorkers({ enter, context, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, pid, ppid, cwd: proc.cwd(), ...spec }) });
   const runtime = new Runtime(vfs, {
     cwd,
     env,
@@ -397,7 +414,7 @@ const launchWorker = ({ vfs, exec, out, err, pid, cwd, file, source, argv, env, 
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, file, ...argv];
   proc.pid = pid ?? 1;
-  proc.ppid = pid ? 1 : 0;
+  proc.ppid = ppid ?? 1;
   installStdin(proc, runtime.fsShim, '');
   const finish = (code) => {
     if (done) return;
@@ -460,15 +477,15 @@ const checkSyntax = (vfs, path, cwd) => {
   }
 };
 
-export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control }) => {
+export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, ppid, control }) => {
   const flags = parseNodeArgs(argv);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
-  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, files: flags.testFiles, patterns: flags.testPatterns });
+  if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, files: flags.testFiles, patterns: flags.testPatterns });
   if (flags.eval !== null) {
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
     try {
-      return await runNodeProgram({ vfs, file, source, argv: flags.rest, execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
+      return await runNodeProgram({ vfs, file, source, argv: flags.rest, execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, ppid, control });
     } finally {
       rmSync(file, { force: true });
     }
@@ -477,12 +494,12 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
     if (flags.check) return checkSyntax(vfs, path, cwd);
-    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
+    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, ppid, control });
   }
   if (stdin) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: new TextDecoder().decode(stdinBytes(stdin)), argv: [], execArgv: flags.execArgv, cwd, env, signal, onChunk, keepAlive, exec, pid, control });
+      return await runNodeProgram({ vfs, file, source: new TextDecoder().decode(stdinBytes(stdin)), argv: [], execArgv: flags.execArgv, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, control });
     } finally {
       rmSync(file, { force: true });
     }
@@ -492,7 +509,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
 
 const absolute = (cwd, path) => (path.startsWith('/') ? path : `${cwd}/${path}`).replace(/\/+/g, '/').replace(/(.)\/$/, '$1');
 
-const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, files, patterns }) => {
+const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, files, patterns }) => {
   let stdout = '';
   let stderr = '';
   const out = (text) => {
@@ -510,7 +527,7 @@ const runTests = async ({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, 
   for (const file of targets) {
     if (signal?.aborted) break;
     const failedBefore = totals.fail;
-    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, exec, pid, testRun: { totals, patterns } });
+    const result = await runNodeProgram({ vfs, file, argv: [file], cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, testRun: { totals, patterns } });
     stdout += result.stdout;
     stderr += result.stderr;
     if (result.exitCode !== 0 && totals.fail === failedBefore) {

@@ -1,8 +1,9 @@
+import { dynamicMerge, orderStreams } from './shell-order.js';
+
 export const JOB_COMMANDS = { wait: '__thebird_wait', kill: '__thebird_kill', jobs: '__thebird_jobs' };
 export const BACKGROUND_COMMAND = '__thebird_bg';
 export const LAST_PID = '__thebird_last_pid';
 export const TOP_SCOPE = 'top';
-export const JOB_PID_BASE = 1000;
 export const JOB_PID_VARIABLE = '__thebird_job_pid';
 
 const literal = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
@@ -71,8 +72,8 @@ export const jobControl = (interactive) => {
       execs += 1;
       const scope = interactive && execs === 1 ? TOP_SCOPE : `exec-${++scopes}`;
       rewrite(ast, scope, functionSources(ast, []));
-      if (execs === 1) ast.statements = ast.statements.map(interleaved);
-      return { ast };
+      ast.statements = ast.statements.map(execs === 1 ? interleaved : (statement) => (keepsOwnStreams(statement) || statement.background ? statement : dynamicMerge(statement)));
+      return { ast: orderStreams(ast) };
     },
   };
 };

@@ -273,8 +273,8 @@ test('sleep takes bash durations, rejects bad ones, and ends the moment its call
   const shell = await createShell();
   assert.equal((await shell.run('sleep 0.05 0.05; echo rc=$?')).output, 'rc=0\n');
   assert.equal((await shell.run('sleep 0.01s; echo rc=$?')).output, 'rc=0\n');
-  assert.equal((await shell.run('sleep 2>&1; echo rc=$?')).output, 'sleep: missing operand\nrc=1\n');
-  assert.equal((await shell.run('sleep abc 2>&1; echo rc=$?')).output, "sleep: invalid time interval 'abc'\nrc=1\n");
+  assert.equal((await shell.run('sleep 2>&1; echo rc=$?')).output, "sleep: missing operand\nTry 'sleep --help' for more information.\nrc=1\n");
+  assert.equal((await shell.run('sleep abc 2>&1; echo rc=$?')).output, "sleep: invalid time interval 'abc'\nTry 'sleep --help' for more information.\nrc=1\n");
   const started = Date.now();
   const result = await cancelAfter(shell, 100, 'sleep 30');
   assert.equal(result.exitCode, 130);
@@ -288,8 +288,7 @@ test('ls -la dates the . and .. rows from the directories themselves, not from t
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const now = new Date();
   const today = `${months[now.getMonth()]} ${String(now.getDate()).padStart(2, ' ')}`;
-  assert.match(listing, new RegExp(`^drwxr-xr-x 1 user user +0 ${today} \\d\\d:\\d\\d \\.\\n`, 'm'));
-  assert.match(listing, new RegExp(`^drwxr-xr-x 1 user user +0 ${today} \\d\\d:\\d\\d \\.\\.\\n`, 'm'));
+  assert.match(listing, new RegExp(`^total 8\\ndrwxr-xr-x 2 user user 4096 ${today} \\d\\d:\\d\\d \\.\\ndrwxr-xr-x 3 user user 4096 ${today} \\d\\d:\\d\\d \\.\\.\\n$`));
 });
 
 test('ls -l shows the modes the file system holds, so it agrees with test -x for command stubs and for chmod', async () => {
@@ -322,8 +321,7 @@ test('ls -l shows the modes the file system holds, so it agrees with test -x for
 test('kill %N stops a background job started with & and an unknown job is a clear failure', async () => {
   const shell = await createShell();
   const result = await shell.run('sleep 30 &\nsleep 0.2; kill %1; wait; echo end');
-  assert.match(result.output, /\[killed: stopped 1 running command/);
-  assert.match(result.output, /end\n$/);
+  assert.equal(result.output, '[1] started\nend\n');
   const missing = await shell.run('kill %9');
   assert.equal(missing.ok, false);
   assert.equal(missing.exitCode, 1);
@@ -1016,20 +1014,20 @@ test('in-page git log on a branch with no commits prints git\'s fatal line and e
   assert.match((await shell.run('cd /workspace/gitunborn && git log --oneline || echo "status $?"')).output, /status 128\n/);
 });
 
-test('od reads -tx1 and -An as -t x1 and -A n, keeps the octal default, and refuses a format it cannot print instead of printing octal', async () => {
+test('od takes GNU types, sizes and address radixes, and refuses a type string it cannot print as GNU od does', async () => {
   const shell = await createShell();
   await shell.run('mkdir -p /workspace/odcase && printf hello > /workspace/odcase/h');
-  const out = async (command) => (await shell.run(`cd /workspace/odcase && ${command}`)).output;
-  assert.equal(await out('od -An -tx1 h'), ' 68 65 6c 6c 6f\n');
-  assert.equal(await out('od -A n -t x1 h'), ' 68 65 6c 6c 6f\n');
-  assert.equal(await out('od -Ao -tx1 h'), '0000000 68 65 6c 6c 6f\n0000005\n');
-  assert.equal(await out('od -An h'), ' 150 145 154 154 157\n');
-  assert.equal(await out('od -An -c h'), '   h   e   l   l   o\n');
-  const refused = await shell.run('cd /workspace/odcase && od -An -tx2 h');
-  assert.equal(refused.exitCode, 1);
-  assert.equal(refused.output, 'od: -t x2 is not supported in the in-page shell; it prints bytes with -c, -t x1, -t c or -t o1, addresses with -A n or -A o, and takes -j and -N\n');
-  assert.match(await out('od -x h'), /^od: -x is not supported/);
-  assert.match(await out('od -Ad h'), /^od: -A d is not supported/);
+  const out = async (command) => (await shell.run(`cd /workspace/odcase && ${command} 2>&1; echo rc=$?`)).output;
+  assert.equal(await out("od -An -tx1 h"), " 68 65 6c 6c 6f\nrc=0\n");
+  assert.equal(await out("od -A n -t x1 h"), " 68 65 6c 6c 6f\nrc=0\n");
+  assert.equal(await out("od -Ao -tx1 h"), "0000000 68 65 6c 6c 6f\n0000005\nrc=0\n");
+  assert.equal(await out("od -An h"), " 062550 066154 000157\nrc=0\n");
+  assert.equal(await out("od -An -c h"), "   h   e   l   l   o\nrc=0\n");
+  assert.equal(await out("od -An -tx2 h"), " 6568 6c6c 006f\nrc=0\n");
+  assert.equal(await out("od -x h"), "0000000 6568 6c6c 006f\n0000005\nrc=0\n");
+  assert.equal(await out("od -Ad h"), "0000000 062550 066154 000157\n0000005\nrc=0\n");
+  assert.equal(await out("od -tx3 h"), "od: invalid type string 'x3';\nthis system doesn't provide a 3-byte integral type\nrc=1\n");
+  assert.equal(await out("od -tq h"), "od: invalid character 'q' in type string 'q'\nrc=1\n");
 });
 
 test('xxd dumps, prints plain hex, reverses plain hex, and refuses what it cannot do', async () => {
@@ -1120,7 +1118,7 @@ test('process substitution reads each command as a file, bytes keep their values
 test('an error message names the /workspace path it is about instead of <path>', async () => {
   const shell = await createShell();
   const result = await shell.run('ls /workspace/not-here; cat /workspace/not-here.txt; cd /workspace/not-a-dir');
-  assert.equal(result.output, 'ls: /workspace/not-here: No such file or directory\ncat: /workspace/not-here.txt: No such file or directory\nbash: cd: /workspace/not-a-dir: No such file or directory\n');
+  assert.equal(result.output, "ls: cannot access '/workspace/not-here': No such file or directory\ncat: /workspace/not-here.txt: No such file or directory\nbash: cd: /workspace/not-a-dir: No such file or directory\n");
 });
 
 test('$! names the last background job, and wait, kill and jobs take its pid or %N anywhere in a script', async () => {
@@ -1128,7 +1126,7 @@ test('$! names the last background job, and wait, kill and jobs take its pid or 
   const shell = await createShell();
   const out = async (command) => (await shell.run(`cd /workspace/jobcase\n${command}`)).output;
   assert.equal(await out('(sleep 0.1; exit 3) &\np=$!\nwait "$p"\nprintf "rc=%s\\n" "$?"\nif [ "$p" -gt 0 ]; then echo has-pid; else echo no-pid; fi\nwait "$p"; echo again=$?'), '[1] started\nrc=3\nhas-pid\nagain=3\n');
-  assert.equal(await out('sleep 0.1 & jobs -p; wait %1; echo rc=$?'), '[1] started\n1002\nrc=0\n');
+  assert.match(await out('sleep 0.1 & jobs -p; wait %1; echo rc=$?'), /^\[1\] started\n[1-9]\d*\nrc=0\n$/);
   assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[1\] started\n[^]*rc=143\n$/);
   assert.equal(await out('wait 4242 2>&1; echo rc=$?; wait %77 2>&1; echo rc=$?'), 'bash: wait: pid 4242 is not a child of this shell\nrc=127\nbash: wait: %77: no such job\nrc=127\n');
   assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), '[1] started\nf=0\n');
@@ -1188,7 +1186,7 @@ test('a script file runs its & jobs in the background with their own pids and st
   assert.equal(await run('bash run.sh'), 'function rc=6 pid>0=yes\nloop rc=1\nloop rc=2\nloop rc=3\nfailed rc=5\ndone\n');
   assert.equal(await run('( sleep 0.2; exit 4 ) & ( sleep 0.05; exit 9 ) & wait -n; echo n=$?; wait -n; echo n=$?; wait -n; echo none=$?'), '[1] started\n[2] started\nn=9\nn=4\nnone=127\n');
   assert.match(await run('sleep 5 & kill -9 %%; wait $!; echo rc=$?'), /^\[1\] started\n[^]*rc=137\n$/);
-  assert.equal(await run('sleep 0.2 & jobs; jobs -l; jobs -p; wait'), '[1] started\n[1]+  Running                 sleep 0.2 &\n[1]+ 1009 Running                 sleep 0.2 &\n1009\n');
+  assert.match(await run('sleep 0.2 & jobs; jobs -l; jobs -p; wait'), /^\[1\] started\n\[1\]\+  Running {17}sleep 0\.2 &\n\[1\]\+ (\d+) Running {17}sleep 0\.2 &\n\1\n$/);
   assert.equal(await run('(exit 3) & sleep 0.05; jobs'), '[1] started\n[1]+  Exit 3                  (exit 3)\n');
   assert.equal(await run('sleep 0.05 & env | grep -c __thebird; wait'), '[1] started\n0\n');
   assert.equal(await run('echo early & sleep 0.1; jobs; echo after'), '[1] started\nearly\n[1]+  Done                    echo early\nafter\n');
@@ -1213,11 +1211,14 @@ test('a background node server keeps its job running while it listens, and kill 
 test('ps, pgrep and pkill list and signal the shell\'s jobs as processes', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(command)).output;
-  assert.equal(await run('sleep 3 & ( sleep 3 ) & ps'), '[1] started\n[2] started\n    PID TTY          TIME CMD\n      1 pts/0    00:00:00 bash\n   1001 pts/0    00:00:00 sleep 3\n   1002 pts/0    00:00:00 ( sleep 3 )\n');
-  assert.equal(await run('ps -ef | grep -c sleep; ps aux | head -1; ps -o pid,comm --no-headers -p 1001'), '2\nUSER         PID %CPU %MEM TTY      STAT     TIME COMMAND\n   1001 sleep\n');
-  assert.equal(await run('pgrep sleep; pgrep -l -n sleep; pgrep -af "\\( sleep"; pgrep -c sleep; pgrep nothing; echo rc=$?'), '1001\n1002\n1002 sleep\n1002 ( sleep 3 )\n2\nrc=1\n');
-  assert.match(await run('pkill -9 -n sleep; echo rc=$?; wait %2; echo w=$?; pgrep sleep'), /^rc=0\ncancelled\n\[killed: stopped 1 running command; nothing this job started is still running\]\nw=137\n1001\n$/);
-  assert.match(await run('pkill -f "sleep 3"; wait %1; echo w=$?; pgrep sleep; echo rc=$?; pkill sleep; echo none=$?'), /^cancelled\n\[killed: stopped 1 running command; nothing this job started is still running\]\nw=143\nrc=1\nnone=1\n$/);
+  const listed = await run('sleep 3 & ( sleep 3 ) & ps');
+  const [first, second] = [...listed.matchAll(/^ +(\d+) pts\/0 +00:00:00 sleep 3$/gm)].map((match) => match[1]);
+  assert.equal(Number(second), Number(first) + 1);
+  assert.equal(listed, `[1] started\n[2] started\n    PID TTY          TIME CMD\n      1 pts/0    00:00:00 bash\n${first.padStart(7)} pts/0    00:00:00 sleep 3\n${second.padStart(7)} pts/0    00:00:00 sleep 3\n`);
+  assert.equal(await run(`ps -ef | grep -c sleep; ps aux | head -1; ps -o pid,comm --no-headers -p ${first}`), `2\nUSER         PID %CPU %MEM TTY      STAT     TIME COMMAND\n${first.padStart(7)} sleep\n`);
+  assert.equal(await run('pgrep sleep; pgrep -l -n sleep; pgrep -af "\\( sleep"; pgrep -c sleep; pgrep nothing; echo rc=$?'), `${first}\n${second}\n${second} sleep\n2\nrc=1\n`);
+  assert.equal(await run('pkill -9 -n sleep; echo rc=$?; wait %2; echo w=$?; pgrep sleep'), `rc=0\nw=137\n${first}\n`);
+  assert.equal(await run('pkill -f "sleep 3"; wait %1; echo w=$?; pgrep sleep; echo rc=$?; pkill sleep; echo none=$?'), 'w=143\nrc=1\nnone=1\n');
   assert.equal(await run('ps -Z; echo rc=$?; pgrep; echo rc=$?'), 'ps: -Z: not supported in the in-page shell; use ps, ps -ef, ps aux, ps -p <pid> or ps -o <fields>\nrc=1\npgrep: no matching criteria specified\nTry `pgrep --help\' for more information.\nrc=2\n');
 });
 
@@ -1227,13 +1228,13 @@ test('what a real agent found in the built page: timeout, job numbers in a neste
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/agentfound\n${command}`)).output;
   assert.equal(await run('echo before; timeout 0.2 sleep 3; echo rc=$?; echo after'), 'before\nrc=124\nafter\n');
-  assert.match(await run("bash -c 'sleep 3 & jobs; kill %1; wait %1; echo inner=$?' 2>&1"), /^\[1\]\+  Running {17}sleep 3 &\ncancelled\n\[killed: [^\]]*\]\ninner=143\n$/);
+  assert.match(await run("bash -c 'sleep 3 & jobs; kill %1; wait %1; echo inner=$?' 2>&1"), /^\[1\]\+  Running {17}sleep 3 &\ninner=143\n$/);
   assert.equal(await run('node s.js; echo up'), 'up\n');
   assert.equal(await run(`node -e "require('http').get('http://127.0.0.1:4795/a?b=1', (r) => { let d = ''; r.on('data', (c) => { d += c; }); r.on('end', () => console.log(r.statusCode, d)); })"`), '200 GET /a?b=1 []  \n');
   assert.equal(await run(`node -e "fetch('http://localhost:4795/p', { method: 'POST', body: 'hi', headers: { 'X-T': 'tt' } }).then(async (r) => console.log(r.status, await r.text()))"`), '200 POST /p [hi] text/plain;charset=UTF-8 tt\n');
   assert.equal(await run("curl -s -X PUT -d a=1 -d b=2 -H 'X-T: h' http://localhost:4795/u; curl -s --json '{}' http://localhost:4795/j"), 'PUT /u [a=1&b=2] application/x-www-form-urlencoded h\nPOST /j [{}] application/json \n');
   assert.match(await run("curl -s -o /dev/null -w '%{http_code}' http://localhost:4795/; curl -sI http://localhost:4795/ | tr -d '\\r'"), /^200\nHTTP\/1\.1 200 OK\nconnection: keep-alive\ncontent-length: \d+\ncontent-type: text\/plain\ndate: \w{3}, \d{2} \w{3} \d{4} [\d:]{8} GMT\nkeep-alive: timeout=5\n\n$/);
-  assert.equal(await run('curl -sf http://localhost:4795/missing; echo rc=$?; curl -sSf http://localhost:4795/missing; echo rc=$?; curl -s http://localhost:4796/; echo rc=$?; curl -sS http://localhost:4796/; echo rc=$?'), 'rc=22\ncurl: (22) The requested URL returned error: 404\nrc=22\nrc=7\ncurl: (7) Failed to connect to localhost port 4796: Connection refused\nrc=7\n');
+  assert.equal(await run('curl -sf http://localhost:4795/missing; echo rc=$?; curl -sSf http://localhost:4795/missing; echo rc=$?; curl -s http://localhost:4796/; echo rc=$?; curl -sS http://localhost:4796/; echo rc=$?'), "rc=22\ncurl: (22) The requested URL returned error: 404\nrc=22\nrc=7\ncurl: (7) Failed to connect to localhost port 4796 after 0 ms: Couldn't connect to server\nrc=7\n");
   assert.equal(await run('mkdir links && ln -s gone links/broken && ln -s s.js links/good && rm links/broken && ls links && rm -rf links; echo rc=$?; ls -d links'), "good\nrc=0\nls: cannot access 'links': No such file or directory\n");
   assert.equal(await run("ln -s s.js view && ls -l view | awk '{ print $1, $(NF - 2), $(NF - 1), $NF }'; unlink view; unlink view; echo rc=$?; ls -l /dev/null | cut -c1-10"), "lrwxrwxrwx view -> s.js\nunlink: cannot unlink 'view': No such file or directory\nrc=1\ncrw-rw-rw-\n");
   assert.equal(await run(`mkdir gone && ln -s nowhere gone/x && node -e "require('fs').rmSync('gone', { recursive: true }); console.log(require('fs').existsSync('gone'))"`), 'false\n');
@@ -1244,9 +1245,9 @@ test('what a real agent found in the built page: timeout, job numbers in a neste
 
 test('a call shows each top-level command\'s errors where it ran, not after all the output, and curl and wget take a timeout', async () => {
   const shell = await createShell();
-  assert.equal((await shell.run('ls nope; echo a; ls nope2 2>/dev/null; echo b')).output, 'ls: nope: No such file or directory\na\nb\n');
-  assert.equal((await shell.run('set -e; false && true; echo hi; f() { echo in; ls nf; }; f; echo after')).output, 'hi\nin\nls: nf: No such file or directory\n');
-  assert.equal((await shell.run('x=$(ls q 2>&1); echo "[$x]"; bash -c "ls q2 2>/dev/null; echo y"')).output, '[ls: q: No such file or directory]\ny\n');
+  assert.equal((await shell.run('ls nope; echo a; ls nope2 2>/dev/null; echo b')).output, "ls: cannot access 'nope': No such file or directory\na\nb\n");
+  assert.equal((await shell.run('set -e; false && true; echo hi; f() { echo in; ls nf; }; f; echo after')).output, "hi\nin\nls: cannot access 'nf': No such file or directory\n");
+  assert.equal((await shell.run('x=$(ls q 2>&1); echo "[$x]"; bash -c "ls q2 2>/dev/null; echo y"')).output, "[ls: cannot access 'q': No such file or directory]\ny\n");
   await shell.run("node -e \"require('http').createServer(() => {}).listen(4794)\"");
   assert.equal((await shell.run('curl -sS -m 0.2 http://localhost:4794/; echo rc=$?; curl -s -m 0.2 http://localhost:4794/; echo rc=$?')).output, 'curl: (28) Operation timed out after 200 milliseconds\nrc=28\nrc=28\n');
   assert.equal((await shell.run('wget -q -T 0.2 -O- http://localhost:4794/; echo rc=$?')).output, 'wget: timed out after 0.2s reading from localhost:4794\nrc=4\n');
@@ -1265,7 +1266,7 @@ test('what a real agent found building an HTTP API in the built page: status phr
   assert.equal(await run("curl -si http://127.0.0.1:4791/new | tr -d '\\r' | grep -v '^date'; curl -s -o /dev/null -w '%{http_code}\\n' localhost:4791/gone; curl -sI localhost:4791/nope | head -1"), 'HTTP/1.1 201 Created\nconnection: keep-alive\ncontent-length: 1\ncontent-type: text/plain\nkeep-alive: timeout=5\n\nx\n204\nHTTP/1.1 404 Not Found\r\n');
   assert.equal(await run("curl -si localhost:4791/chunks | tr -d '\\r' | grep -i 'transfer-encoding\\|^ab'"), 'transfer-encoding: chunked\nab\n');
   assert.equal(await run('cat server.log'), 'listening 4791\nreq /new\nreq /gone\nreq /nope\nreq /chunks\n');
-  assert.equal(await run('pgrep -f src/server.js; pgrep -x node; pgrep -f nothing-like-it; echo rc=$?'), '1001\n1001\nrc=1\n');
+  assert.match(await run('pgrep -f src/server.js; pgrep -x node; pgrep -f nothing-like-it; echo rc=$?'), /^(\d+)\n\1\nrc=1\n$/);
   assert.equal(await run('PORT=4791 node src/server.js; echo rc=$?'), 'error EADDRINUSE listen EADDRINUSE: address already in use :::4791\nrc=1\n');
   assert.equal(await run('timeout 0.3 curl -sS --max-time 5 http://127.0.0.1:4791/hang; echo rc=$?; curl -sS -m 0.2 localhost:4791/hang; echo rc=$?'), 'rc=124\ncurl: (28) Operation timed out after 200 milliseconds\nrc=28\n');
   assert.equal(await run(`node -e "const net = require('net'); for (const port of [4791, 4789]) net.connect(port, '127.0.0.1').on('connect', function () { console.log(port, 'connected'); this.end(); }).on('error', (e) => console.log(port, e.code, e.message))"`), '4791 connected\n4789 ECONNREFUSED connect ECONNREFUSED 127.0.0.1:4789\n');
@@ -1289,10 +1290,10 @@ test('what a second real agent found in the built page: Buffer encodings, $VAR j
   assert.equal(await run(`node -e 'const b = Buffer.alloc(12); console.log(b.write("DIRC", 0, "ascii"), b.write("ff", 4, "hex"), b.write("zz", "latin1"), b.write("abcdef", 6, 2), b.toString("hex")); console.log(b, Buffer.from("hi"), new Uint8Array([1, 2]), Buffer.from("hello world").indexOf("world"), Buffer.from("abc").includes("bc"), Buffer.alloc(5).fill("ab").toString())'`), '4 1 2 2 7a7a5243ff00616200000000\n<Buffer 7a 7a 52 43 ff 00 61 62 00 00 00 00> <Buffer 68 69> Uint8Array(2) [ 1, 2 ] 6 true ababa\n');
   assert.equal(await run('LOG=server.log; PORT=4781 node s.js > "$LOG" 2>&1 &'), '[1] started\n');
   await settle(300);
-  assert.equal(await run("printf '{\"b\":2}' | curl -s -X POST --data-binary @- localhost:4781/echo; curl -s -d @- localhost:4781/form <<'X'\nhi\nX\ncat server.log"), '{"b":2}\nhi\nup 1001 1\nreq /echo {"b":2}\nreq /form hi\n');
-  assert.equal(await run("node -e 'console.log(process.pid, process.ppid)'"), '1 0\n');
-  assert.equal(await run('tail -f t.log > follow.out & sleep 0.3; echo three >> t.log; sleep 0.4; kill %2; wait %2; cat follow.out; timeout 0.3 tail -f t.log; echo rc=$?'), '[2] started\ncancelled\n[killed: stopped 1 running command; nothing this job started is still running]\none\ntwo\nthree\nrc=124\n');
-  assert.equal(await run('kill %1; wait; tail -n 1 server.log'), 'cancelled\n[killed: stopped 1 running command; nothing this job started is still running]\nreq /form hi\n');
+  assert.match(await run("printf '{\"b\":2}' | curl -s -X POST --data-binary @- localhost:4781/echo; curl -s -d @- localhost:4781/form <<'X'\nhi\nX\ncat server.log"), /^\{"b":2\}\nhi\nup [1-9]\d* 1\nreq \/echo \{"b":2\}\nreq \/form hi\n$/);
+  assert.match(await run("node -e 'console.log(process.pid, process.ppid)'"), /^[1-9]\d* 1\n$/);
+  assert.equal(await run('tail -f t.log > follow.out & sleep 0.3; echo three >> t.log; sleep 0.4; kill %2; wait %2; cat follow.out; timeout 0.3 tail -f t.log; echo rc=$?'), '[2] started\none\ntwo\nthree\nrc=124\n');
+  assert.equal(await run('kill %1; wait; tail -n 1 server.log'), 'req /form hi\n');
   const { fetchLocalServer } = await import('../web/engine/shims/http.js');
   globalThis.location = { hostname: '127.0.0.1', port: '16612', protocol: 'http:' };
   try {
@@ -1335,7 +1336,7 @@ test('what a third real agent found in the built page: sqlite3 .import, jq group
   assert.equal(await run("sqlite3 d.db <<'SQL'\n.mode csv\n.import d.csv people\n.mode list\nselect count(*), group_concat(note, '/') from people;\n.import --csv --skip 1 d.csv people\nselect count(*) from people where note is null;\n.schema people\nSQL"), '3|a, b/say "hi"\n2\nCREATE TABLE people("id" TEXT, "name" TEXT, "note" TEXT);\n');
   assert.equal(await run('sqlite3 d.db "create table t(a integer, b text)" ".import p.txt t" "select a + 1, b from t"; sqlite3 d.db ".import nope.csv x"; echo rc=$?; sqlite3 d.db ".import d.csv"; echo rc=$?'), '8|x\n9|y\nError: cannot open "nope.csv"\nrc=1\nError: Usage: .import [--csv] [--skip N] FILE TABLE\nrc=1\n');
   assert.equal(await run("jq -c 'group_by(.d) | map({d: .[0].d, n: length})' j.json; echo '[3,1,1,\"b\",null,\"a\",false]' | jq -c 'unique'; echo '{\"unique\":1}' | jq -c '.unique, \"group_by(x) unique\"'; jq -c --arg x unique 'unique_by(.d) | map(.d), $x' j.json"), '[{"d":"D","n":1},{"d":"E","n":1},{"d":"S","n":2}]\n[null,false,1,3,"a","b"]\n1\n"group_by(x) unique"\n["D","E","S"]\n"unique"\n');
-  assert.equal(await run('node s.js > server.log 2>&1 & sleep 0.3; kill %1; wait; cat server.log'), '[1] started\ncancelled\n[killed: stopped 1 running command; nothing this job started is still running]\nlistening\n');
+  assert.equal(await run('node s.js > server.log 2>&1 & sleep 0.3; kill %1; wait; cat server.log'), '[1] started\nlistening\n');
   const { fetchForPython } = await import('../web/python-in-page.js');
   assert.equal(await run('node s.js &'), '[1] started\n');
   await settle(300);
@@ -1531,4 +1532,132 @@ test('what a seventh real agent found in the built page: a BOM kept by decoding 
     ["cd tz && tar -xf missing.tar; echo rc=$?", "tar: missing.tar: Cannot open: No such file or directory\ntar: Error is not recoverable: exiting now\nrc=2\n"],
   ];
   for (const [command, expected] of cases) assert.equal(hashless((await shell.run(`cd /workspace/seventhfound && ${command} 2>&1`)).output), expected, command);
+});
+
+test('what later real agents found in the built page: merged streams keep their order, GNU sed and tr forms, bracket patterns, BASH_SOURCE, timeout and kill reach signal handlers, process.kill and pids, curl -w on a refused connection, inodes for cp, mv, ls -i and stat, the npm banner, and make, each as bash, GNU, Node, curl and npm print it', async () => {
+  mkdirSync('/workspace/laterfound', { recursive: true });
+  const shell = await createShell();
+  const cases = [
+    ["node -e 'console.log(1); console.error(2); console.log(3); process.stderr.write(\"4\\n\")'", "1\n2\n3\n4\n"],
+    ["bash -c 'echo a; echo b >&2; echo c'", "a\nb\nc\n"],
+    ["printf 'one two\\nthree\\n' | sed -E 's/(\\w+)/\\u\\1/g; 2s/.*/\\U&/'", "One Two\nTHREE\n"],
+    ["printf 'a.b.c.d\\n' | sed 's/\\./-/2g'", "a.b-c-d\n"],
+    ["printf 'x\\ny\\n' > s.txt && sed -i.bak -e '1a\\added' --expression='$s/y/Y/' s.txt && cat s.txt s.txt.bak", "x\nadded\nY\nx\ny\n"],
+    ["printf 'a\\0b\\0' | sed -z 's/^/>/' | tr '\\0' '\\n'", ">a\n>b\n"],
+    ["echo hello | tr a-z A-Z && printf 'aabbccd\\n' | tr -s 'a-c' && echo abcd | tr -t abc xy && echo 'a1b2' | tr -d '[:digit:]' && printf 'a\\tb\\n' | tr '\\t' '\\101'", "HELLO\nabcd\nxycd\nab\naAb\n"],
+    ["echo a | tr 'z-a' x; echo rc=$?", "tr: range-endpoints of 'z-a' are in reverse collating sequence order\nrc=1\n"],
+    ["echo a | tr; echo rc=$?", "tr: missing operand\nTry 'tr --help' for more information.\nrc=1\n"],
+    ["for w in a 5 ']' '!'; do case $w in [!0-9]) echo \"$w not-digit\";; *) echo \"$w digit\";; esac; done", "a not-digit\n5 digit\n] not-digit\n! not-digit\n"],
+    ["[[ x == [[:alpha:]] ]] && echo alpha; case ']' in []]) echo bracket;; esac; case b in [=b=]) echo equiv;; esac", "alpha\nbracket\nequiv\n"],
+    ["printf 'f(){ echo \"in ${BASH_SOURCE[0]} from ${BASH_SOURCE[1]}\"; }\\n' > lib.sh && printf 'source ./lib.sh\\nf\\necho \"main ${BASH_SOURCE[0]}\"\\n' > main.sh && bash main.sh", "in ./lib.sh from main.sh\nmain main.sh\n"],
+    ["timeout 0.2 sleep 5; echo rc=$?; timeout --preserve-status 0.2 sleep 5; echo rc=$?", "rc=124\nrc=143\n"],
+    ["timeout -v 0.2 sleep 5; echo rc=$?", "timeout: sending signal TERM to command 'sleep'\nrc=124\n"],
+    ["timeout 0.1; echo rc=$?; timeout -s NOPE 1 true; echo rc=$?", "Try 'timeout --help' for more information.\nrc=125\ntimeout: 'NOPE': invalid signal\nTry 'timeout --help' for more information.\nrc=125\n"],
+    ["timeout -s TERM 1 node -e 'process.on(\"SIGTERM\", () => { console.log(\"term\"); process.exit(3); }); setInterval(() => {}, 1000)'; echo rc=$?", "term\nrc=124\n"],
+    ["timeout --preserve-status -s TERM 1 node -e 'process.on(\"SIGTERM\", () => { console.log(\"term\"); process.exit(3); }); setInterval(() => {}, 1000)'; echo rc=$?", "term\nrc=3\n"],
+    ["node -e 'process.on(\"SIGTERM\", () => { console.log(\"handled\"); process.exit(3); }); setInterval(() => {}, 1000)' & sleep 1; kill -TERM $!; wait $!; echo rc=$?", "[1] started\nhandled\nrc=3\n"],
+    ["node -e 'process.on(\"SIGUSR1\", () => { console.log(\"usr1\"); process.exit(0); }); process.kill(process.pid, \"SIGUSR1\"); setTimeout(() => {}, 1000)'", "usr1\n"],
+    ["node -e 'for (const [pid, sig] of [[999999, 0], [process.pid, \"SIGNOPE\"], [\"x\", 0]]) { try { process.kill(pid, sig); } catch (e) { console.log(e.code, e.syscall ?? \"-\"); } }'", "ESRCH kill\nERR_UNKNOWN_SIGNAL -\nERR_INVALID_ARG_TYPE -\n"],
+    ["node -e 'const c = require(\"child_process\").spawn(process.execPath, [\"-e\", \"console.log(process.pid)\"]); let out = \"\"; c.stdout.on(\"data\", (d) => out += d); c.on(\"close\", () => console.log(out.trim() === String(c.pid)))'", "true\n"],
+    ["curl -s -o /dev/null -w '%{http_code}\\n' http://localhost:4797/; echo rc=$?", "000\nrc=7\n"],
+    ["echo a > c1 && echo b > c2 && cp c1 c2 && cat c2 && ln c1 c3 && cp c1 c3; echo rc=$?", "a\ncp: 'c1' and 'c3' are the same file\nrc=1\n"],
+    ["echo z > i1 && ls -i i1 | cut -d' ' -f1 > n1 && mv i1 i2 && ls -i i2 | cut -d' ' -f1 | cmp - n1 && echo kept", "kept\n"],
+    ["mkdir -p np && cd np && echo '{\"scripts\":{\"t\":\"echo hi\"}}' > package.json && npm run t", "\n> t\n> echo hi\n\nhi\n"],
+    ["mkdir -p mk/src && cd mk && echo 'int x;' > src/a.c && printf 'vpath %%.c src\\n%%.o: %%.c\\n\\t@echo cc $< -o $@; touch $@\\nall: a.o\\n.PHONY: all\\n' > Makefile && make && make && make a.o", "cc src/a.c -o a.o\nmake: Nothing to be done for 'all'.\nmake: 'a.o' is up to date.\n"],
+    ["cd mk && make nope; echo rc=$?; printf 'x:\\n  echo bad\\n' > bad.mk && make -f bad.mk; echo rc=$?", "make: *** No rule to make target 'nope'.  Stop.\nrc=2\nbad.mk:2: *** missing separator.  Stop.\nrc=2\n"],
+    ["cd mk && printf 'v = $(shell echo out; echo err >&2)\\nall:\\n\\t@echo [$(v)] $(origin MAKECMDGOALS)\\n\\t-@false\\n\\t@$(MAKE) -s -C src -f ../sub.mk V=1\\n' > top.mk && printf 'all:\\n\\t@echo sub $(MAKELEVEL) $(V) [$(MAKEFLAGS)]\\n' > sub.mk && make -f top.mk; echo rc=$?", "err\n[out] undefined\nmake: [top.mk:4: all] Error 1 (ignored)\nsub 1 1 [s -- V=1]\nrc=0\n"],
+    ["echo s > sf && ln sf sg && stat -c '%h %s %%i' sf; stat --printf='%n|%h\\n' sf sg; ls -l sf | cut -c1-12; stat --format='[%n]' sf; ls -i sf sg | awk '{print $1 == p, $2; p = $1}'", "2 2 %i\nsf|2\nsg|2\n-rw-r--r-- 2\n[sf]\n0 sf\n1 sg\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal((await shell.run(`cd /workspace/laterfound && { ${command}\n} 2>&1`)).output, expected, command);
+});
+
+test('what a sweep against GNU tools found: od, dd and bc, the /dev devices, ls -l and stat, realpath and readlink, wc widths, the wording of missing-file errors and test integer errors, each as GNU coreutils, bc and bash print them', async () => {
+  const dir = '/workspace/gnufound';
+  mkdirSync(dir, { recursive: true });
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd ${dir} && { ${command}\n} 2>&1`)).output.replaceAll(dir, 'DIR');
+  const cases = [
+    ["printf 'hello world\\n' > in.txt && dd if=in.txt of=out.txt bs=4 count=2 status=none && cat out.txt; echo; dd if=in.txt bs=1 skip=6 count=5 conv=ucase 2>/dev/null; echo", "hello wo\nWORLD\n"],
+    ["printf 'abcdef' > a6 && dd if=a6 of=a6c bs=4 2>&1 | head -2; cat a6c; echo; dd if=a6 bs=4 conv=sync status=none | od -An -c", "1+1 records in\n1+1 records out\nabcdef\n   a   b   c   d   e   f  \\0  \\0\n"],
+    ["dd if=/dev/zero bs=1k count=3 status=none | wc -c; head -c 16 /dev/urandom | wc -c; cat /dev/null | wc -c; head -c 4 /dev/zero | od -An -tx1", "3072\n16\n0\n 00 00 00 00\n"],
+    ["dd if=nothere of=x 2>&1; echo rc=$?; dd bs=x 2>&1; echo rc=$?; dd foo=1 2>&1; echo rc=$?", "dd: failed to open 'nothere': No such file or directory\nrc=1\ndd: invalid number: 'x'\nrc=1\ndd: unrecognized operand 'foo=1'\nTry 'dd --help' for more information.\nrc=1\n"],
+    ["printf 'abc' > p3 && printf 'XY' | dd of=p3 bs=1 seek=1 conv=notrunc status=none && cat p3; echo", "aXY\n"],
+    ["echo '2^100; scale=5; 1/3; 7%3; sqrt(2); -2^2; obase=16; 255; ibase=2; 1010' | bc", "1267650600228229401496703205376\n.33333\n.00001\n1.41421\n4\nFF\nA\n"],
+    ["echo 'scale=10; 4*a(1)' | bc -l; echo 'e(1); l(10); s(1); c(1)' | bc -l", "3.1415926532\n2.71828182845904523536\n2.30258509299404568401\n.84147098480789650665\n.54030230586813971740\n"],
+    ["echo 'define f(n) { if (n < 2) return n; return f(n-1) + f(n-2); }; f(20); x = 3; x += 4; x; x++; x; i = 0; while (i < 3) { print i, \"\\n\"; i += 1 }' | bc", "6765\n7\n7\n8\n0\n1\n2\n"],
+    ["echo '2^300' | bc; echo 'obase=20; 12345' | bc; echo 'length(123.45); scale(1.250)' | bc", "20370359763344860862684456884093781610514683936659362506361404493543\\\n81299763336706183397376\n 01 10 17 05\n5\n3\n"],
+    ["mkdir -p lsl/sub && printf 'abc' > lsl/f && ln -s f lsl/link && ls -l lsl | sed 's/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]\\{5\\}/ DATE/'", "total 8\n-rw-r--r-- 1 user user    3 DATE f\nlrwxrwxrwx 1 user user    1 DATE link -> f\ndrwxr-xr-x 2 user user 4096 DATE sub\n"],
+    ["ls -l /dev/null /dev/zero | sed 's/ [A-Z][a-z][a-z] [ 0-9][0-9] [0-9:]\\{5\\}/ DATE/' | awk '{print $1, $5, $6, $NF}'", "crw-rw-rw- 1, 3 /dev/null\ncrw-rw-rw- 1, 5 /dev/zero\n"],
+    ["printf '12345' > st && stat --printf='%n %s\\t%F\\n' st; stat -c '%s %n' st; stat --format='%F' . ; echo", "st 5\tregular file\n5 st\ndirectory\n\n"],
+    ["od -tx1 -w4 -v /dev/null; printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' | od -c; printf 'ab' | od -tu1 -tx1", "0000000\n0000000   a   a   a   a   a   a   a   a   a   a   a   a   a   a   a   a\n*\n0000060   a   a   a   a\n0000064\n0000000  97  98\n         61  62\n0000002\n"],
+    ["printf '\\001\\002\\003\\004' | od -td4 --endian=big; printf 'abcd' | od -A x -j 1 -N 2 -c; printf 'hi' | od -tfF 2>&1; echo rc=$?", "0000000    16909060\n0000004\n000001   b   c\n000003\n0000000      3.7813e-41\n0000002\nrc=0\n"],
+    ["head nothere; echo rc=$?", "head: cannot open 'nothere' for reading: No such file or directory\nrc=1\n"],
+    ["tail nothere; echo rc=$?", "tail: cannot open 'nothere' for reading: No such file or directory\nrc=1\n"],
+    ["echo a > wa && wc -l wa nothere; echo rc=$?", "1 wa\nwc: nothere: No such file or directory\n1 total\nrc=1\n"],
+    ["sort nothere; echo rc=$?", "sort: cannot read: nothere: No such file or directory\nrc=2\n"],
+    ["find nothere; echo rc=$?", "find: 'nothere': No such file or directory\nrc=1\n"],
+    ["stat nothere; echo rc=$?", "stat: cannot statx 'nothere': No such file or directory\nrc=1\n"],
+    ["cat dd1; echo rc=$?", "cat: dd1: No such file or directory\nrc=1\n"],
+    ["readlink -f nothere/x; echo rc=$?", "rc=1\n"],
+    ["basename; echo rc=$?", "basename: missing operand\nTry 'basename --help' for more information.\nrc=1\n"],
+    ["dirname; echo rc=$?", "dirname: missing operand\nTry 'dirname --help' for more information.\nrc=1\n"],
+    ["seq; echo rc=$?", "seq: missing operand\nTry 'seq --help' for more information.\nrc=1\n"],
+    ["sed p nothere; echo rc=$?", "sed: can't read nothere: No such file or directory\nrc=2\n"],
+    ["awk 1 nothere; echo rc=$?", "awk: cannot open \"nothere\" (No such file or directory)\nrc=2\n"],
+    ["xargs -n; echo rc=$?", "xargs: option requires an argument -- 'n'\nTry 'xargs --help' for more information.\nrc=1\n"],
+    ["test 1 -eq x; echo rc=$?", "bash: test: x: integer expression expected\nrc=2\n"],
+    ["expr 1 +; echo rc=$?", "expr: syntax error: missing argument after '+'\nrc=2\n"],
+    ["tac nothere; echo rc=$?", "tac: failed to open 'nothere' for reading: No such file or directory\nrc=1\n"],
+    ["nl nothere; echo rc=$?", "nl: nothere: No such file or directory\nrc=1\n"],
+    ["join nothere wa; echo rc=$?", "join: nothere: No such file or directory\nrc=1\n"],
+    ["file nothere; echo rc=$?", "nothere: cannot open `nothere' (No such file or directory)\nrc=0\n"],
+    ["split nothere; echo rc=$?", "split: cannot open 'nothere' for reading: No such file or directory\nrc=1\n"],
+    ["rev nothere; echo rc=$?", "rev: cannot open nothere: No such file or directory\nrc=1\n"],
+    ["fold nothere; echo rc=$?", "fold: nothere: No such file or directory\nrc=1\n"],
+    ["expand nothere; echo rc=$?", "expand: nothere: No such file or directory\nrc=1\n"],
+    ["strings nothere; echo rc=$?", "strings: 'nothere': No such file\nrc=1\n"],
+    ["sleep x; echo rc=$?", "sleep: invalid time interval 'x'\nTry 'sleep --help' for more information.\nrc=1\n"],
+    ["jq . nothere; echo rc=$?", "jq: error: Could not open file nothere: No such file or directory\nrc=2\n"],
+    ["env -i nothere; echo rc=$?", "env: 'nothere': No such file or directory\nrc=127\n"],
+    ["mkdir -p rp/a/b && touch rp/a/f && ln -sf a/b rp/lb && ln -sf ../f rp/a/b/up && ln -sf /nonexist rp/dang && ln -sf loop1 rp/loop2 && ln -sf loop2 rp/loop1 && cd rp && realpath a/b lb lb/up . .. a/../a/./b; echo rc=$?", "DIR/rp/a/b\nDIR/rp/a/b\nDIR/rp/a/f\nDIR/rp\nDIR\nDIR/rp/a/b\nrc=0\n"],
+    ["cd rp && realpath nothere nothere/x a/f/x dang loop1; echo rc=$?", "DIR/rp/nothere\nrealpath: nothere/x: No such file or directory\nrealpath: a/f/x: Not a directory\n/nonexist\nrealpath: loop1: Too many levels of symbolic links\nrc=1\n"],
+    ["cd rp && realpath -e nothere a/f dang; echo rc=$?; realpath -m nothere/x/../y a/f/x; echo rc=$?", "realpath: nothere: No such file or directory\nDIR/rp/a/f\nrealpath: dang: No such file or directory\nrc=1\nDIR/rp/nothere/y\nDIR/rp/a/f/x\nrc=0\n"],
+    ["cd rp && realpath; echo rc=$?; realpath -x; echo rc=$?; realpath --bogus; echo rc=$?", "realpath: missing operand\nTry 'realpath --help' for more information.\nrc=1\nrealpath: invalid option -- 'x'\nTry 'realpath --help' for more information.\nrc=1\nrealpath: unrecognized option '--bogus'\nTry 'realpath --help' for more information.\nrc=1\n"],
+    ["cd rp && readlink lb; readlink a; echo rc=$?; readlink -f lb/up nothere nothere/x; echo rc=$?; readlink -e lb nothere; echo rc=$?; readlink -m nothere/x/..; readlink -v a nothere; echo rc=$?", "a/b\nrc=1\nDIR/rp/a/f\nDIR/rp/nothere\nrc=1\nDIR/rp/a/b\nrc=1\nDIR/rp/nothere\nreadlink: a: Invalid argument\nreadlink: nothere: No such file or directory\nrc=1\n"],
+    ["cd rp && readlink -n lb; echo; readlink -n lb dang; readlink; echo rc=$?; readlink -f loop1; echo rc=$?", "a/b\nreadlink: ignoring --no-newline with multiple arguments\na/b\n/nonexist\nreadlink: missing operand\nTry 'readlink --help' for more information.\nrc=1\nrc=1\n"],
+    ["echo a > wa; printf 'hello world\\nfoo\\n' > wb; mkdir -p wd; wc -l wa; wc -l wa wb; wc wa wb; wc -lw wa wb; wc -c wb; echo x | wc -l; echo x | wc; wc wa nothere wb; echo rc=$?", "1 wa\n 1 wa\n 2 wb\n 3 total\n 1  1  2 wa\n 2  3 16 wb\n 3  4 18 total\n 1  1 wa\n 2  3 wb\n 3  4 total\n16 wb\n1\n      1       1       2\n 1  1  2 wa\nwc: nothere: No such file or directory\n 2  3 16 wb\n 3  4 18 total\nrc=1\n"],
+    ["wc nothere wa; echo rc=$?; wc wd wa; echo rc=$?; cat wb | wc -l - wa; seq 1 2000 > big; wc -l big wa", "wc: nothere: No such file or directory\n1 1 2 wa\n1 1 2 total\nrc=1\nwc: wd: Is a directory\n      0       0       0 wd\n      1       1       2 wa\n      1       1       2 total\nrc=1\n      2 -\n      1 wa\n      3 total\n2000 big\n   1 wa\n2001 total\n"],
+    ["ls nothere; echo rc=$?; mkdir -p lsx; ls lsx/nope lsx; echo rc=$?; ls \"it's\"", "ls: cannot access 'nothere': No such file or directory\nrc=2\nls: cannot access 'lsx/nope': No such file or directory\nlsx:\nrc=2\nls: cannot access \"it's\": No such file or directory\n"],
+    ["{ echo a; ls nothere | cat; echo b; } 2>&1", "a\nls: cannot access 'nothere': No such file or directory\nb\n"],
+    ["dd if=/dev/zero bs=1k count=2 status=none | wc -c; dd if=/dev/zero bs=2x1k count=1 status=none | wc -c; dd if=/dev/zero bs=1KB count=1 status=none | wc -c; dd bs=1m 2>&1", "2048\n2048\n1000\ndd: invalid number: '1m'\n"],
+    ["node -e 'require(\"child_process\").exec(\"node -e \\\"console.log(1);console.error(2)\\\"\", (e,o,er)=>console.log(JSON.stringify([o,er])))'", "[\"1\\n\",\"2\\n\"]\n"],
+    ["node -e 'const r=require(\"child_process\").spawn(\"sh\",[\"-c\",\"echo out; echo err >&2\"]); let o=\"\",e=\"\"; r.stdout.on(\"data\",d=>o+=d); r.stderr.on(\"data\",d=>e+=d); r.on(\"close\",()=>console.log(JSON.stringify([o,e])))'", "[\"out\\n\",\"err\\n\"]\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal(await run(command), expected, command);
+  assert.match(await run("echo '1 +' | bc; echo rc=$?; echo '1/0' | bc; echo rc=$?; bc nothere; echo rc=$?"), /^\(standard_in\) 2: syntax error\nrc=0\nRuntime error \(func=\(main\), adr=\d+\): Divide by zero\nrc=0\nFile nothere is unavailable\.\nrc=1\n$/);
+});
+
+test('job pids are unique across shells, and a killed node child does not leave the shell\'s own timers behind, so timeout still fires', { timeout: 20000 }, async () => {
+  const [one, two] = [await createShell(), await createShell()];
+  const first = (await one.run('sleep 1 & echo $!; kill %1')).output.match(/^\d+$/m)?.[0];
+  const second = (await two.run('sleep 1 & echo $!; kill %1')).output.match(/^\d+$/m)?.[0];
+  assert.ok(first && second && first !== second, `${first} ${second}`);
+  mkdirSync('/workspace/killedchild', { recursive: true });
+  writeFileSync('/workspace/killedchild/k.mjs', 'import { spawn } from \'node:child_process\'; const child = spawn(process.execPath, [\'-e\', \'process.on("SIGINT", () => { console.log("child-got-sigint"); process.exit(0); }); console.log("child-ready"); setInterval(() => {}, 1000);\']); child.stdout.on(\'data\', (d) => { process.stdout.write(\'out: \' + d); if (String(d).includes(\'ready\')) setTimeout(() => console.log(\'kill\', child.kill(\'SIGINT\')), 50); }); child.on(\'exit\', (code, sig) => console.log(\'exit\', code, sig)); const c2 = spawn(process.execPath, [\'-e\', \'console.log("b"); setInterval(() => {}, 1000)\']); c2.stdout.once(\'data\', () => setTimeout(() => c2.kill(), 30)); c2.on(\'exit\', (code, sig) => console.log(\'exit2\', code, sig, c2.killed, c2.signalCode));\n');
+  assert.equal((await one.run('cd /workspace/killedchild && node k.mjs | sort')).output, 'exit 0 null\nexit2 null SIGTERM true SIGTERM\nkill true\nout: child-got-sigint\nout: child-ready\n');
+  const fresh = await createShell();
+  assert.equal((await fresh.run('timeout 0.2 sleep 5; echo rc=$?')).output, 'rc=124\n');
+});
+
+test('what an eleventh real agent found in the built page: ps and pgrep -f show a job\'s expanded arguments, so pkill -f "$marker" reaches it, and a job started through env or nohup env keeps its pid, its live log and its signal handlers', async () => {
+  const dir = '/workspace/eleventhfound';
+  mkdirSync(dir, { recursive: true });
+  const shell = await createShell();
+  const cases = [
+    ["printf '%s\\n' 'const s = require(\"http\").createServer((q, r) => r.end(\"ok\")).listen(Number(process.env.PORT || 4811), () => console.log(\"up\", process.pid, process.argv.slice(2).join(\" \")));' 'process.on(\"SIGTERM\", () => { console.log(\"term\"); process.exit(143); });' > srv.js; m=b11-marker; node srv.js --marker \"$m\" > log1 2>&1 & p=$!; sleep 0.4; ps -eo pid,args | tail -1 | sed \"s/^ *$p /PID /\"; pgrep -af \"$m\" | sed \"s/^$p /PID /\"; pkill -f \"$m\"; echo rc=$?; wait $p; echo w=$?; sed \"s/ $p / PID /\" log1", "[1] started\nPID node srv.js --marker b11-marker\nPID node srv.js --marker b11-marker\nrc=0\nw=143\nup PID --marker b11-marker\nterm\n"],
+    ["nohup env PORT=4812 node srv.js > log2 2>&1 & p=$!; sleep 0.4; ps -eo pid,args | tail -1 | sed \"s/^ *$p /PID /\"; sed \"s/ $p / PID /\" log2; kill -TERM $p; wait $p; echo w=$?; sed \"s/ $p / PID /\" log2", "[1] started\nPID node srv.js\nup PID \nw=143\nup PID \nterm\n"],
+    ["env PORT=4813 node srv.js > log3 2>&1 & p=$!; sleep 0.4; sed \"s/ $p / PID /\" log3; kill $p; wait $p; echo w=$?", "[1] started\nup PID \nw=143\n"],
+    ["printf '%s\\n' 'const s = require(\"http\").createServer((q, r) => r.end(\"ok\")).listen(Number(process.env.PORT || 4801), () => console.log(\"up\", process.pid, process.argv.slice(2).join(\" \")));' 'process.on(\"SIGTERM\", () => { console.log(\"term\"); process.exit(143); });' > srv.js; rm -f lg && nohup env PORT=4814 node srv.js > lg 2>&1 & p=$!; sleep 0.4; ps -eo pid,args | tail -1 | sed \"s/^ *$p /PID /\"; cat lg | sed \"s/ $p / PID /\"; kill $p; wait $p; echo w=$?", "[1] started\nPID node srv.js\nup PID \nw=143\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal((await shell.run(`cd ${dir} && { ${command}\n} 2>&1`)).output, expected, command);
 });

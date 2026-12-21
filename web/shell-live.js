@@ -21,13 +21,17 @@ const STDERR_TO_STDOUT = /\s+2>&1\s*$/;
 const SPECIAL = /[|;&<>()`]/;
 
 const CD_PREFIX = /^\s*cd\s+([^\s'"`$|;&<>()\\]+)\s*(?:&&|;)/;
+const QUIET_PREFIX = /^\s*(?:rm|mkdir|touch|true|sleep|export|unset|echo|printf|cp|mv|ln|chmod)(?:\s+[^|;&<>()`\\]*?)?\s*(?:&&|;)/;
 
 export const liveTargets = (text, cwd, env = {}) => {
   let rest = text;
   let at = cwd;
-  for (let prefix = CD_PREFIX.exec(rest); prefix; prefix = CD_PREFIX.exec(rest)) {
-    at = posix.resolve(at, prefix[1]);
-    rest = rest.slice(prefix[0].length);
+  for (;;) {
+    const prefix = CD_PREFIX.exec(rest);
+    if (prefix) at = posix.resolve(at, prefix[1]);
+    const quiet = prefix ? null : QUIET_PREFIX.exec(rest);
+    if (!prefix && !quiet) break;
+    rest = rest.slice((prefix ?? quiet)[0].length);
   }
   const redirections = [];
   for (;;) {
@@ -112,5 +116,64 @@ export const controlOf = (ctx) => {
   return (control) => {
     entry.controls.add(control);
     return () => entry.controls.delete(control);
+  };
+};
+
+export const PROCESS_GROUP = '__thebird_process_group';
+export const PARENT_PID = '__thebird_parent_pid';
+const processes = new Map();
+let lastPid = 20000;
+
+export const nextPid = () => ++lastPid;
+
+export const registerProcess = (pid, control, { fallback = false } = {}) => {
+  const key = String(pid);
+  const entry = processes.get(key) ?? { controls: new Set(), fallbacks: new Set() };
+  processes.set(key, entry);
+  const held = fallback ? entry.fallbacks : entry.controls;
+  held.add(control);
+  return () => {
+    held.delete(control);
+    if (entry.controls.size === 0 && entry.fallbacks.size === 0 && processes.get(key) === entry) processes.delete(key);
+  };
+};
+
+export const hasProcess = (pid) => processes.has(String(pid));
+
+const commandLines = new Map();
+const COMMAND_LINE_LIMIT = 16;
+
+export const recordCommandLine = (pid, words) => {
+  const key = String(pid);
+  const lines = commandLines.get(key) ?? [];
+  lines.push(words);
+  if (lines.length > COMMAND_LINE_LIMIT) lines.shift();
+  commandLines.set(key, lines);
+};
+
+export const commandLinesOf = (pid) => commandLines.get(String(pid)) ?? [];
+
+export const forgetCommandLines = (pid) => commandLines.delete(String(pid));
+
+export const signalProcess = (pid, name) => {
+  const entry = processes.get(String(pid));
+  if (!entry) return null;
+  let outcome = false;
+  for (const control of [...entry.controls]) {
+    const result = control.kill(name);
+    if (result === 'handled') outcome = 'handled';
+    else if (result && !outcome) outcome = result;
+  }
+  if (outcome === 'handled') return outcome;
+  for (const fallback of [...entry.fallbacks]) outcome = fallback.kill(name) || outcome;
+  return outcome;
+};
+
+export const processControl = (ctx, pid) => {
+  const sink = controlOf(ctx);
+  const group = ctx.env.get(PROCESS_GROUP);
+  return (control) => {
+    const detaches = [sink?.(control), registerProcess(pid, control), group ? registerProcess(`g${group}`, control) : null].filter(Boolean);
+    return () => detaches.forEach((detach) => detach());
   };
 };

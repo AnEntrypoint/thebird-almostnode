@@ -1,30 +1,111 @@
 import { signalNumber } from './shell-trap.js';
+import { commandLinesOf, recordCommandLine } from './shell-live.js';
+import { JOB_PID_VARIABLE } from './shell-jobs.js';
 
 export const PROCESS_COMMANDS = ['ps', 'pgrep', 'pkill', 'killall'];
 
 const SHELL_ROW = { pid: 1, ppid: 0, command: 'bash', shell: true };
-const SEPARATORS = /\s*(?:&&|\|\||[;|&()])\s*/;
 const SKIPPED = new Set(['cd', 'env', 'nohup', 'exec', 'time', 'command', 'builtin']);
+const WRAPPERS = new Set(['env', 'nohup', 'exec', 'time', 'command', 'builtin', 'timeout', 'nice', 'setsid', 'stdbuf', 'sudo']);
+const WRAPPER_ARGUMENT = /^(?:-.*|\w+=.*|\d+(?:\.\d+)?[smhd]?)$/;
+
+const segmentsOf = (command) => {
+  const segments = [];
+  let current = [];
+  let word = null;
+  let quote = null;
+  const endWord = () => {
+    if (word !== null) current.push(word);
+    word = null;
+  };
+  const endSegment = () => {
+    endWord();
+    if (current.length) segments.push(current);
+    current = [];
+  };
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at];
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (char === '\\' && quote === '"' && at + 1 < command.length) word += command[++at];
+      else word += char;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      word ??= '';
+    } else if (char === '\\' && at + 1 < command.length) word = (word ?? '') + command[++at];
+    else if (/\s/.test(char)) endWord();
+    else if (/[;|&()]/.test(char) && !(char === '&' && (command[at - 1] === '>' || command[at + 1] === '>'))) endSegment();
+    else word = (word ?? '') + char;
+  }
+  endSegment();
+  return segments;
+};
 
 const done = (stdout, stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode });
 const basename = (word) => word.replace(/^.*\//, '');
 
 const programOf = (command) => {
-  for (const part of command.split(SEPARATORS)) {
-    const words = part.trim().split(/\s+/).filter((word) => word !== '' && !/^\w+=/.test(word));
-    if (words.length && !SKIPPED.has(words[0])) return basename(words[0]);
+  for (const words of segmentsOf(command)) {
+    const chain = chainOf(words);
+    if (chain.length && !SKIPPED.has(chain.at(-1))) return chain.at(-1);
   }
-  return basename(command.trim().split(/\s+/)[0] ?? '');
+  return basename(segmentsOf(command)[0]?.[0] ?? '');
 };
 
-const programs = (command) => command.split(SEPARATORS).map((part) => part.trim().split(/\s+/).find((word) => word !== '' && !/^\w+=/.test(word))).filter(Boolean).map(basename);
+const chainOf = (words) => {
+  let at = words.findIndex((word) => !/^\w+=/.test(word));
+  const names = [];
+  while (at >= 0 && at < words.length) {
+    const name = basename(words[at++]);
+    names.push(name);
+    if (!WRAPPERS.has(name)) break;
+    while (at < words.length && WRAPPER_ARGUMENT.test(words[at])) at++;
+  }
+  return names;
+};
+
+const REDIRECTION = /^(?:\d*>>?|\d*<|&>>?|\d*>&\d*|\d*<&\d*)(.*)$/;
+
+const argsOf = (command) => {
+  for (const words of segmentsOf(command)) {
+    const chain = chainOf(words);
+    if (!chain.length || SKIPPED.has(chain.at(-1))) continue;
+    const start = words.findIndex((word, at) => basename(word) === chain.at(-1) && words.slice(0, at).filter((earlier) => !/^\w+=/.test(earlier)).length >= chain.length - 1);
+    const kept = [];
+    for (let at = start; at < words.length; at++) {
+      const redirection = REDIRECTION.exec(words[at]);
+      if (!redirection) kept.push(words[at]);
+      else if (redirection[1] === '' && !/&\d*$/.test(words[at])) at++;
+    }
+    return kept.join(' ');
+  }
+  return command;
+};
+
+const programs = (command) => segmentsOf(command).flatMap(chainOf);
+
+const jobArgs = (row) => {
+  const line = commandLinesOf(row.pid).findLast((words) => !WRAPPERS.has(basename(words[0])) && !SKIPPED.has(basename(words[0])));
+  return line ? line.join(' ') : argsOf(row.command);
+};
+
+const fullTexts = (job) => {
+  const recorded = commandLinesOf(job.pid).map((words) => words.join(' '));
+  return [jobArgs(job), ...(recorded.length ? recorded : [argsOf(job.command)]), ...(job.runs ? [argsOf(job.runs)] : [])];
+};
+
+export const commandLines = (name, execute) => async (args, ctx) => {
+  const pid = ctx.env.get(JOB_PID_VARIABLE);
+  if (pid) recordCommandLine(pid, [name, ...args]);
+  return execute(args, ctx);
+};
 
 const NPM_SCRIPT = /^(?:npm|pnpm|yarn)\s+(?:(start|test|stop|restart|t)\b|(?:run|run-script)\s+([^\s;&|]+))/;
 const DEFAULT_SCRIPTS = { start: 'node server.js' };
 
 export const npmScriptOf = (command, readPackage) => {
-  for (const part of command.split(SEPARATORS)) {
-    const words = part.trim().split(/\s+/).filter((word) => word !== '' && !/^\w+=/.test(word));
+  for (const segment of segmentsOf(command)) {
+    const words = segment.filter((word) => !/^\w+=/.test(word));
     const found = NPM_SCRIPT.exec(words.join(' '));
     if (!found) continue;
     const name = found[1] === 't' ? 'test' : found[1] ?? found[2];
@@ -47,9 +128,9 @@ const FIELDS = {
   etime: ['ELAPSED', 11, () => '00:00'],
   comm: ['COMMAND', -15, (row) => programOf(row.command)],
   ucomm: ['COMMAND', -15, (row) => programOf(row.command)],
-  cmd: ['CMD', 0, (row) => row.command],
-  args: ['COMMAND', 0, (row) => row.command],
-  command: ['COMMAND', 0, (row) => row.command],
+  cmd: ['CMD', 0, (row) => (row.shell ? row.command : jobArgs(row))],
+  args: ['COMMAND', 0, (row) => (row.shell ? row.command : jobArgs(row))],
+  command: ['COMMAND', 0, (row) => (row.shell ? row.command : jobArgs(row))],
   '%cpu': ['%CPU', 4, () => '0.0'],
   '%mem': ['%MEM', 4, () => '0.0'],
 };
@@ -82,10 +163,20 @@ export const psCommand = (args, jobs) => {
   let headers = true;
   let chosen = null;
   let pids = null;
+  let names = null;
+  args = [...args];
   for (let at = 0; at < args.length; at++) {
     const arg = args[at];
     if (arg === '--no-headers' || arg === '--no-heading') headers = false;
-    else if (arg === '-o' || arg === '--format' || arg.startsWith('-o') || arg.startsWith('--format=')) {
+    else if (/^-[eAfFlyHw]+[opC]/.test(arg)) {
+      const split = /^-([eAfFlyHw]+)([opC].*)$/.exec(arg);
+      args.splice(at, 1, `-${split[1]}`, `-${split[2]}`);
+      at--;
+    } else if (arg === '-C' || /^-C./.test(arg)) {
+      const list = arg === '-C' ? args[++at] : arg.slice(2);
+      if (list === undefined) return done('', 'ps: option requires an argument -- C\n', 1);
+      names = new Set([...(names ?? []), ...list.split(',')]);
+    } else if (arg === '-o' || arg === '--format' || arg.startsWith('-o') || arg.startsWith('--format=')) {
       const list = arg === '-o' || arg === '--format' ? args[++at] : arg.startsWith('-o') ? arg.slice(2) : arg.slice('--format='.length);
       if (list === undefined) return done('', 'ps: option requires an argument -- o\n', 1);
       const fields = list.split(/[,\s]+/).filter(Boolean).map(field);
@@ -103,7 +194,8 @@ export const psCommand = (args, jobs) => {
       if (arg.includes('h')) headers = false;
     } else return done('', `ps: ${arg}: not supported in the in-page shell; use ps, ps -ef, ps aux, ps -p <pid> or ps -o <fields>\n`, 1);
   }
-  const listed = pids ? rows.filter((row) => pids.has(row.pid)) : rows;
+  const listed = rows.filter((row) => (!pids || pids.has(row.pid)) && (!names || names.has(programOf(row.command))));
+  if (chosen && chosen.every(([title]) => title === '')) headers = false;
   const fields = chosen ?? (layout === 'bsdShort' ? [FIELDS.pid, FIELDS.tty, FIELDS.stat, FIELDS.time, FIELDS.command] : LAYOUTS[layout].map((name) => (Array.isArray(name) ? FIELDS[name[0]] : FIELDS[name])));
   return done(table(listed, fields, headers), '', listed.length === 0 ? 1 : 0);
 };
@@ -143,7 +235,7 @@ const selectJobs = (name, args, jobs) => {
   } catch {
     return { error: done('', `${name}: invalid regular expression: ${pattern}\n`, 2) };
   }
-  let matched = jobs.filter((job) => (options.full ? texts(job).some((text) => regex.test(text)) : texts(job).flatMap(programs).some((program) => regex.test(program))) !== options.invert);
+  let matched = jobs.filter((job) => (options.full ? fullTexts(job).some((text) => regex.test(text)) : texts(job).flatMap(programs).some((program) => regex.test(program))) !== options.invert);
   if (options.newest) matched = matched.slice(-1);
   if (options.oldest) matched = matched.slice(0, 1);
   return { options, matched };
@@ -151,7 +243,7 @@ const selectJobs = (name, args, jobs) => {
 
 const listing = (matched, options) => {
   if (options.count) return `${matched.length}\n`;
-  const lines = matched.map((job) => (options.listFull ? `${job.pid} ${job.command}` : options.list ? `${job.pid} ${programOf(job.command)}` : String(job.pid)));
+  const lines = matched.map((job) => (options.listFull ? `${job.pid} ${jobArgs(job)}` : options.list ? `${job.pid} ${programOf(job.command)}` : String(job.pid)));
   return lines.length === 0 ? '' : `${lines.join(options.delimiter)}\n`;
 };
 

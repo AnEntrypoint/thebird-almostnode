@@ -10,15 +10,24 @@ import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-script
 import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
+import { odFront } from './shell-od.js';
+import { ddCommand } from './shell-dd.js';
+import { bcCommand } from './shell-bc.js';
+import { readlinkCommand, realpathCommand } from './shell-realpath.js';
 import { nohupCommand } from './shell-nohup.js';
 import { UMASK_VARIABLE, umaskCommand, umaskScope } from './shell-umask.js';
 import { ulimitCommand, unlinkCommand } from './shell-limits.js';
 import { BACKGROUND_COMMAND, JOB_COMMANDS, JOB_PID_VARIABLE, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
-import { PROCESS_COMMANDS } from './shell-ps.js';
-import { controlOf, liveWriter, sinkOf } from './shell-live.js';
+import { PROCESS_COMMANDS, commandLines } from './shell-ps.js';
+import { PARENT_PID, liveWriter, nextPid, processControl, sinkOf } from './shell-live.js';
 import { tailFollow } from './shell-tail.js';
 import { jqOrdering } from './shell-jq.js';
-import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, sanitizedAccounting, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
+import { MERGED_VARIABLE, mergedRecorder } from './shell-order.js';
+import { sedFront } from './shell-sed.js';
+import { trFront } from './shell-tr.js';
+import { timeoutFront } from './shell-timeout.js';
+import { gnuMessages, wcLayout } from './shell-errors.js';
+import { abortGate, catViews, commandSignal, copyMessages, createRun, envExports, gateVfs, highBytes, lsModes, sanitizedAccounting, shellOptions, sleepCommand, statFormats, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -51,7 +60,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutKind ? { stdoutKind: value.stdoutKind } : {}) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
-      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: programEnv(ctx), signal: commandSignal(run, ctx), exec: ctx.exec });
+      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: programEnv(ctx), signal: commandSignal(run, ctx), exec: ctx.exec, merged: ctx.env.get(MERGED_VARIABLE) === '1' });
       if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {
@@ -65,11 +74,22 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
     const appendLive = (path, text) => scoped.appendFileSync(path, text);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(liveWriter(appendLive, ctx)?.onChunk, sinkOf(ctx)), control: controlOf(ctx), pid: Number(ctx.env.get(JOB_PID_VARIABLE)) || undefined });
-    const settled = (ctx, outcome) => result(liveWriter(appendLive, ctx)?.settle(outcome) ?? outcome);
+    const nodeOptions = (ctx, merged, live = liveWriter(appendLive, ctx)) => {
+      const pid = Number(ctx.env.get(JOB_PID_VARIABLE)) || nextPid();
+      return { vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID)) || 1 };
+    };
+    const settled = (live, outcome) => result(live?.settle(outcome) ?? outcome);
+    const ordered = async (ctx, live, start) => {
+      const merged = ctx.env.get(MERGED_VARIABLE) === '1' && !live ? mergedRecorder() : null;
+      const outcome = await start(merged);
+      return merged ? merged.settle(outcome) : outcome;
+    };
     return [
       defineCommand('sleep', sleepCommand(run)),
-      defineCommand('node', async (args, ctx) => settled(ctx, await runNode({ ...nodeOptions(ctx), argv: args }))),
+      defineCommand('node', async (args, ctx) => {
+        const live = liveWriter(appendLive, ctx);
+        return settled(live, await ordered(ctx, live, (merged) => runNode({ ...nodeOptions(ctx, merged, live), argv: args })));
+      }),
       defineCommand('qjs', async (args, ctx) => {
         if (args.length !== 2 || args[0] !== '-e') return result({ stderr: 'usage: qjs -e <code>\n', exitCode: 1 });
         return result(await runNode({ ...nodeOptions(ctx), argv: ['-e', qjsSource(args[1])] }));
@@ -79,6 +99,10 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
+      defineCommand('dd', async (args, ctx) => result(await ddCommand(args, ctx))),
+      defineCommand('bc', async (args, ctx) => result(await bcCommand(args, ctx))),
+      defineCommand('realpath', async (args, ctx) => result(await realpathCommand(args, ctx))),
+      defineCommand('readlink', async (args, ctx) => result(await readlinkCommand(args, ctx))),
       defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
       defineCommand('umask', async (args, ctx) => result(await umaskCommand(args, ctx))),
       defineCommand('ulimit', async (args, ctx) => result(await ulimitCommand(args, ctx))),
@@ -148,7 +172,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
+    wrapCommands(bash, [commandLines, sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, copyMessages, gnuMessages, wcLayout, lsModes, statFormats, xargsOptions, odFront, sedFront, trFront, timeoutFront, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
