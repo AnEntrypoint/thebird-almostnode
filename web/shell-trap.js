@@ -12,13 +12,13 @@ const signalName = (spec) => {
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 const shownName = (name) => (PSEUDO.includes(name) ? name : `SIG${name}`);
 
-const LISTING = `${SIGNALS.map((name, at) => `${String(at + 1).padStart(2)}) SIG${name}`).reduce((lines, entry, at) => `${lines}${entry}${at % 5 === 4 || at === SIGNALS.length - 1 ? '\n' : '\t'}`, '')}`;
+export const SIGNAL_LISTING = `${SIGNALS.map((name, at) => `${String(at + 1).padStart(2)}) SIG${name}`).reduce((lines, entry, at) => `${lines}${entry}${at % 5 === 4 || at === SIGNALS.length - 1 ? '\n' : '\t'}`, '')}`;
 
 const done = (stdout, stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode });
 
 export const trapCommand = (frames) => async (args, ctx) => {
   const frame = frames.at(-1);
-  if (args[0] === '-l') return done(LISTING);
+  if (args[0] === '-l') return done(SIGNAL_LISTING);
   let rest = args;
   const printing = rest[0] === '-p';
   if (printing) rest = rest.slice(1);

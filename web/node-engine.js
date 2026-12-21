@@ -11,6 +11,8 @@ import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitT
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
 import { nohupCommand } from './shell-nohup.js';
+import { umaskCommand } from './shell-umask.js';
+import { JOB_COMMANDS, jobControl, noJobs } from './shell-jobs.js';
 import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -22,7 +24,7 @@ const envObject = (ctx) => Object.fromEntries(ctx.env);
 
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
 
-export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {} } = {}) => {
+export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, jobs = noJobs } = {}) => {
   const state = { cwd, env: { ...env }, status: 0 };
   const servers = new Set();
 
@@ -65,6 +67,8 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
+      defineCommand('umask', async (args) => result(await umaskCommand(args))),
+      ...Object.entries(JOB_COMMANDS).map(([name, internal]) => defineCommand(internal, async (args) => result(await jobs.control(name, args)))),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
@@ -116,7 +120,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const build = (run) => {
     const frames = [];
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
       customCommands: commandsFor(run),
@@ -130,11 +134,13 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     bash.registerCommand(defineCommand(EXIT_ENV_COMMAND, exitEnvCommand(frames)));
     bash.registerTransformPlugin(scriptPaths);
     bash.registerTransformPlugin(trapFunctions(frames));
+    bash.registerTransformPlugin(jobControl(jobs.lastPid));
     return bash;
   };
 
   let names = [];
   let self = null;
+  let parser = null;
   const loadNames = async () => {
     const listed = await build(createRun(undefined)).exec(LIST_COMMAND);
     names = listed.stdout.split('\n').filter((name) => name && !name.startsWith('__thebird_'));
@@ -160,6 +166,14 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
         run.release();
       }
       return { exitCode: response.exitCode, stdout: untraced(response.stdout), stderr: untraced(response.stderr), cwd: state.cwd };
+    },
+    statements(text) {
+      parser ??= new Bash();
+      try {
+        return parser.transform(text).ast.statements;
+      } catch {
+        return null;
+      }
     },
     cwd: () => state.cwd,
     fork: () => createEngine({ cwd: state.cwd, builtins, extraNames, vfs, env: state.env }),

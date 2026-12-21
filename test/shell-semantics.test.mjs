@@ -1114,3 +1114,51 @@ test('process substitution reads each command as a file, bytes keep their values
   assert.equal(Buffer.from(shimFs.readFileSync('/workspace/pipecase/copy')).toString('hex'), 'ff800041');
   assert.equal(await out('set -x; set -euo pipefail; echo t'), 't\n+ set -euo pipefail\n+ echo t\n');
 });
+
+test('an error message names the /workspace path it is about instead of <path>', async () => {
+  const shell = await createShell();
+  const result = await shell.run('ls /workspace/not-here; cat /workspace/not-here.txt; cd /workspace/not-a-dir');
+  assert.equal(result.output, 'ls: /workspace/not-here: No such file or directory\ncat: /workspace/not-here.txt: No such file or directory\nbash: cd: /workspace/not-a-dir: No such file or directory\n');
+});
+
+test('$! names the last background job, and wait, kill and jobs take its pid or %N anywhere in a script', async () => {
+  mkdirSync('/workspace/jobcase', { recursive: true });
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/jobcase\n${command}`)).output;
+  assert.equal(await out('(sleep 0.1; exit 3) &\np=$!\nwait "$p"\nprintf "rc=%s\\n" "$?"\nif [ "$p" -gt 0 ]; then echo has-pid; else echo no-pid; fi\nwait "$p"; echo again=$?'), '[1] started\nrc=3\nhas-pid\nagain=3\n');
+  assert.equal(await out('sleep 0.1 & jobs -p; wait %2; echo rc=$?'), '[2] started\n1002\nrc=0\n');
+  assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[3\] started\n[^]*rc=130\n$/);
+  assert.equal(await out('wait 4242; echo rc=$?; wait %77; echo rc=$?'), 'bash: wait: pid 4242 is not a child of this shell\nrc=127\nbash: wait: %77: no such job\nrc=127\n');
+  assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), 'f=0\n');
+  assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[4] started\ng-ran\nrc=0\n');
+  assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), 'loop-rc=0\n');
+  assert.equal(await out("bash -c 'sleep 0.05 & wait $!; echo inner=$?'"), 'inner=0\n');
+  assert.equal(await out('echo a; sleep 0.05 &'), 'a\n[5] started\n');
+  assert.equal(await out('wait; echo rc=$?'), 'rc=0\n');
+  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[6] started\njob-done\n');
+});
+
+test('umask prints and sets the mask in octal and symbolic form, and new files and directories take it, as node\'s process.umask does', async () => {
+  mkdirSync('/workspace/umaskcase', { recursive: true });
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/umaskcase && ${command}`)).output;
+  try {
+    assert.equal(await out('umask; umask -S; umask -p'), '0022\nu=rwx,g=rx,o=rx\numask 0022\n');
+    assert.equal(await out('umask 077 && touch secret && mkdir private && ls -ld secret private | cut -c1-10'), 'drwx------\n-rw-------\n');
+    assert.equal(await out('umask u=rwx,g=rx,o= && umask'), '0027\n');
+    assert.equal(await out("node -e 'console.log(process.umask().toString(8))'"), '27\n');
+    const bad = await shell.run('umask 9; echo rc=$?');
+    assert.equal(bad.output, 'rc=1\nbash: umask: 9: octal number out of range\n');
+  } finally {
+    await shell.run('umask 022');
+  }
+  assert.equal(await out('touch open && ls -l open | cut -c1-10'), '-rw-r--r--\n');
+});
+
+test('a multi-line call that only just-bash parses runs as one script, and cd takes a quoted directory', async () => {
+  mkdirSync('/workspace/wholecase', { recursive: true });
+  const shell = await createShell();
+  const result = await shell.run("cd '/workspace/wholecase'\ndiff <(printf 'alpha\\nbeta\\n') <(printf 'alpha\\ndelta\\n') > d.out\nprintf 'rc=%s\\n' \"$?\"\npwd");
+  assert.equal(result.output, 'rc=1\n/workspace/wholecase\n');
+  assert.equal((await shell.run("cd '/workspace'; pwd")).output, '/workspace\n');
+});
