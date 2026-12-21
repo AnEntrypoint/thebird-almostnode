@@ -1,6 +1,7 @@
 export const MERGED_VARIABLE = '__thebird_merged';
 
-const ORDERED = new Set(['node', 'npm', 'npx', 'bash', 'sh', 'make', 'ls', 'wc', 'realpath', 'readlink']);
+const ORDERED = new Set(['node', 'npm', 'npx', 'bash', 'sh', 'make', 'ls', 'wc', 'realpath', 'readlink', 'timeout', 'source', '.', '__thebird_path']);
+const ordered = (name, functions) => name !== null && (ORDERED.has(name) || functions.has(name) || name.includes('/'));
 const LISTING_FLAGS = /^-[pxaAfFgilnrtu]+$/;
 const LISTINGS = {
   set: (args) => args.length === 0,
@@ -106,7 +107,7 @@ const order = (node, functions) => {
     node.ordered = true;
     node.body.redirections = [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2') }, ...(node.body.redirections ?? [])];
   }
-  if (node.type === 'SimpleCommand' && (ORDERED.has(literalText(node.name)) || functions.has(literalText(node.name)))) {
+  if (node.type === 'SimpleCommand' && ordered(literalText(node.name), functions)) {
     node.assignments = node.assignments.filter((assignment) => assignment.name !== MERGED_VARIABLE);
     node.assignments.push({ type: 'Assignment', name: MERGED_VARIABLE, value: mergedValue(node.redirections), append: false, array: null });
   }

@@ -5,8 +5,8 @@
   },
   "bundle": {
     "name": "deps.js",
-    "bytes": 1650397,
-    "sha256": "889626641d242893085ad18a298a9f5e60ac35d6386c6bf799f3ff1044ac4a1c"
+    "bytes": 1650621,
+    "sha256": "81c7ef86019eb3c4df62d103bda5b2b9cffee22e95549615340699b5193e026a"
   },
   "packages": [
     {

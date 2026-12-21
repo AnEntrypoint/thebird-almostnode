@@ -252,10 +252,10 @@ function statOf(path) {
       uid: attr.uid ?? 1000,
       gid: attr.gid ?? 1000,
       mtimeMs: info.mtimeMs,
-      ctimeMs: info.mtimeMs,
+      ctimeMs: Math.max(info.mtimeMs, attr.ctimeMs ?? 0),
       atimeMs: attr.atimeMs ?? info.mtimeMs,
       mtime: new Date(info.mtimeMs),
-      ctime: new Date(info.mtimeMs),
+      ctime: new Date(Math.max(info.mtimeMs, attr.ctimeMs ?? 0)),
       atime: new Date(attr.atimeMs ?? info.mtimeMs),
       isFile: () => true,
       isDirectory: () => false,
@@ -274,10 +274,10 @@ function statOf(path) {
       uid: attr.uid ?? 1000,
       gid: attr.gid ?? 1000,
       mtimeMs,
-      ctimeMs: mtimeMs,
+      ctimeMs: Math.max(mtimeMs, attr.ctimeMs ?? 0),
       atimeMs: attr.atimeMs ?? mtimeMs,
       mtime: new Date(mtimeMs),
-      ctime: new Date(mtimeMs),
+      ctime: new Date(Math.max(mtimeMs, attr.ctimeMs ?? 0)),
       atime: new Date(attr.atimeMs ?? mtimeMs),
       isFile: () => false,
       isDirectory: () => true,
@@ -430,6 +430,7 @@ export function setAttrSync(path, follow, attr, value) {
     if (attr === 'uid') next.uid = value;
     if (attr === 'gid') next.gid = value;
     if (attr === 'atime') next.atimeMs = value;
+    next.ctimeMs = Date.now();
     if (attr === 'mtime') {
       next.mtimeMs = value;
       meta.set(member, { mtimeMs: value });
@@ -547,9 +548,9 @@ export function renameSync(from, to) {
     replaceAttrs(source, target);
     const value = links.get(source);
     links.delete(source);
-    meta.delete(source);
+    meta.set(target, meta.get(source) ?? { mtimeMs: Date.now() });
+    if (target !== source) meta.delete(source);
     links.set(target, value);
-    touch(target);
     touchParent(source);
     touchParent(target);
     saveLinks();
@@ -562,10 +563,11 @@ export function renameSync(from, to) {
   touchParent(source);
   touchParent(target);
   if (files.has(source)) {
+    const kept = meta.get(source) ?? { mtimeMs: Date.now() };
     files.set(target, files.get(source));
-    touch(target);
     files.delete(source);
     meta.delete(source);
+    meta.set(target, kept);
     mark(source, 'delete');
     mark(target, 'write');
     return;
@@ -574,10 +576,11 @@ export function renameSync(from, to) {
   const moved = [...files.keys()].filter((file) => file.startsWith(prefix));
   for (const file of moved) {
     const next = target + file.slice(source.length);
+    const kept = meta.get(file) ?? { mtimeMs: Date.now() };
     files.set(next, files.get(file));
-    touch(next);
     files.delete(file);
     meta.delete(file);
+    meta.set(next, kept);
   }
   for (const dir of [...dirs]) if (dir === source || dir.startsWith(prefix)) {
     const renamed = target + dir.slice(source.length);

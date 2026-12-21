@@ -4,7 +4,6 @@ import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
 import { runNode } from './node-run.js';
 import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
-import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
 import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
@@ -14,6 +13,8 @@ import { odFront } from './shell-od.js';
 import { ddCommand } from './shell-dd.js';
 import { bcCommand } from './shell-bc.js';
 import { readlinkCommand, realpathCommand } from './shell-realpath.js';
+import { statCommand } from './shell-stat.js';
+import { copyAttributes, referenceDate, touchCommand } from './shell-times.js';
 import { nohupCommand } from './shell-nohup.js';
 import { UMASK_VARIABLE, umaskCommand, umaskScope } from './shell-umask.js';
 import { ulimitCommand, unlinkCommand } from './shell-limits.js';
@@ -25,9 +26,9 @@ import { jqOrdering } from './shell-jq.js';
 import { MERGED_VARIABLE, mergedRecorder } from './shell-order.js';
 import { sedFront } from './shell-sed.js';
 import { trFront } from './shell-tr.js';
-import { timeoutFront } from './shell-timeout.js';
+import { BOUNDED_VARIABLE, timeoutFront } from './shell-timeout.js';
 import { gnuMessages, wcLayout } from './shell-errors.js';
-import { abortGate, catViews, commandSignal, copyMessages, createRun, envExports, gateVfs, highBytes, lsModes, sanitizedAccounting, shellOptions, sleepCommand, statFormats, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
+import { abortGate, catViews, commandSignal, copyMessages, createRun, envExports, gateVfs, highBytes, lsModes, sanitizedAccounting, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -76,7 +77,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     const appendLive = (path, text) => scoped.appendFileSync(path, text);
     const nodeOptions = (ctx, merged, live = liveWriter(appendLive, ctx)) => {
       const pid = Number(ctx.env.get(JOB_PID_VARIABLE)) || nextPid();
-      return { vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID)) || 1 };
+      return { vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive && ctx.env.get(BOUNDED_VARIABLE) !== '1' ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID)) || 1 };
     };
     const settled = (live, outcome) => result(live?.settle(outcome) ?? outcome);
     const ordered = async (ctx, live, start) => {
@@ -96,13 +97,18 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }),
       defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx }))),
       defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: commandSignal(run, ctx) }))),
-      defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
+      defineCommand('date', async (args, ctx) => {
+        const dated = await referenceDate(args, ctx);
+        return result(dated.error ?? (await runDate(dated.args, envObject(ctx))));
+      }),
+      defineCommand('touch', async (args, ctx) => result(await touchCommand(args, ctx))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand('dd', async (args, ctx) => result(await ddCommand(args, ctx))),
       defineCommand('bc', async (args, ctx) => result(await bcCommand(args, ctx))),
       defineCommand('realpath', async (args, ctx) => result(await realpathCommand(args, ctx))),
       defineCommand('readlink', async (args, ctx) => result(await readlinkCommand(args, ctx))),
+      defineCommand('stat', async (args, ctx) => result(await statCommand(args, ctx))),
       defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
       defineCommand('umask', async (args, ctx) => result(await umaskCommand(args, ctx))),
       defineCommand('ulimit', async (args, ctx) => result(await ulimitCommand(args, ctx))),
@@ -126,38 +132,6 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
         const missing = found.some((entry) => entry === null);
         return result({ stdout: found.filter(Boolean).map((entry) => `${entry}\n`).join(''), exitCode: missing || found.length === 0 ? 1 : 0 });
       }),
-      defineCommand('touch', async (args, ctx) => {
-        let setAccess = true;
-        let setModify = true;
-        let create = true;
-        const files = [];
-        for (const arg of args) {
-          if (/^-[acm]+$/.test(arg)) {
-            if (arg.includes('a') && !arg.includes('m')) setModify = false;
-            if (arg.includes('m') && !arg.includes('a')) setAccess = false;
-            if (arg.includes('c')) create = false;
-          } else if (arg === '--') continue;
-          else files.push(arg);
-        }
-        if (files.length === 0) return result({ stderr: 'touch: missing file operand\n', exitCode: 1 });
-        const now = new Date();
-        let stderr = '';
-        for (const file of files) {
-          const path = posix.resolve(ctx.cwd, file);
-          if (!(await ctx.fs.exists(path))) {
-            if (!create) continue;
-            try {
-              await ctx.fs.writeFile(path, '');
-            } catch {
-              stderr += `touch: cannot touch '${file}': No such file or directory\n`;
-              continue;
-            }
-          }
-          const info = await ctx.fs.stat(path);
-          await ctx.fs.utimes(path, setAccess ? now : new Date(info.atime ?? info.mtime), setModify ? now : info.mtime);
-        }
-        return result({ stderr, exitCode: stderr ? 1 : 0 });
-      }),
       defineCommand(LIST_COMMAND, async (args, ctx) => result({ stdout: `${(ctx.getRegisteredCommands?.() ?? []).join('\n')}\n` })),
       ...Object.keys(builtins).map((name) => builtinCommand(name, run)),
     ];
@@ -172,7 +146,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [commandLines, sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, copyMessages, gnuMessages, wcLayout, lsModes, statFormats, xargsOptions, odFront, sedFront, trFront, timeoutFront, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
+    wrapCommands(bash, [commandLines, sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, copyMessages, copyAttributes(UMASK_VARIABLE), gnuMessages, wcLayout, lsModes, xargsOptions, odFront, sedFront, trFront, timeoutFront, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

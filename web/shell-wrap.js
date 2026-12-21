@@ -1,5 +1,6 @@
 import { binaryStringToUint8 } from './engine/utils/binary-encoding.js';
 import { MERGED_VARIABLE } from './shell-order.js';
+import { lsStamp, lsTimeStyle, timeStyleError } from './shell-times.js';
 import { gnuQuote } from './shell-errors.js';
 
 export const JUST_BASH_VERSION = '3.6.5';
@@ -320,15 +321,42 @@ const LS_LINE_ANY = /^[-dlcbps][rwxsStT-]{9}( \d+ \S+ \S+ +\S+ \w{3} +\d+ +[\d:]
 const LS_LONG = /^[-dlcbps][rwxsStT-]{9}\S* +\d+ +\S+ +\S+ +[\d,]+ +\w{3} +\d+ +[\d:]+ (.*)$/;
 const CLASSIFIER = /[/@*=|]$/;
 const LS_DATE = / \w{3} +\d+ +[\d:]+ $/;
-const DOTS = new Set(['.', '..']);
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const RECENT_MS = 4320 * 60 * 60 * 1000;
+const TIME_FIELDS = { ctime: 'ctime', status: 'ctime', atime: 'atime', access: 'atime', use: 'atime', mtime: 'mtime', modification: 'mtime' };
 
-const lsDate = (date) => {
-  const day = `${MONTHS[date.getMonth()]} ${String(date.getDate()).padStart(2, ' ')}`;
-  if (date > new Date(Date.now() - RECENT_MS)) return `${day} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-  return `${day}  ${date.getFullYear()}`;
+const lsTiming = (given, env) => {
+  const timing = { args: [], style: env.get('TIME_STYLE') || 'locale', field: 'mtime', owner: true, group: true, long: false };
+  let styled = null;
+  for (let at = 0; at < given.length; at++) {
+    const arg = given[at];
+    if (arg === '--') {
+      timing.args.push(...given.slice(at));
+      break;
+    }
+    if (arg === '--full-time') [styled, timing.long] = ['full-iso', true];
+    else if (arg === '--time-style') styled = given[++at] ?? '';
+    else if (arg.startsWith('--time-style=')) styled = arg.slice('--time-style='.length);
+    else if (arg.startsWith('--time=')) {
+      const field = TIME_FIELDS[arg.slice('--time='.length)];
+      if (!field) return { error: { stdout: '', stderr: `ls: invalid argument ${gnuQuote(arg.slice('--time='.length))} for '--time'\nTry 'ls --help' for more information.\n`, exitCode: 2 } };
+      timing.field = field;
+    } else if (/^-[^-]/.test(arg) && /[cugo]/.test(arg)) {
+      for (const letter of arg.slice(1).match(/[cugo]/g)) {
+        if (letter === 'c') timing.field = 'ctime';
+        if (letter === 'u') timing.field = 'atime';
+        if (letter === 'g') [timing.owner, timing.long] = [false, true];
+        if (letter === 'o') [timing.group, timing.long] = [false, true];
+      }
+      const rest = arg.replace(/[cugo]/g, '');
+      if (rest !== '-') timing.args.push(rest);
+    } else timing.args.push(arg);
+  }
+  const style = lsTimeStyle(styled ?? timing.style);
+  if (style === null) return styled === null ? { ...timing, style: 'locale' } : { error: timeStyleError(styled) };
+  if (timing.long && !timing.args.some((arg) => /^-[^-]*l/.test(arg))) timing.args.unshift('-l');
+  return { ...timing, style };
 };
+
+const timeOf = (info, field) => (info[field] ?? info.mtime)?.getTime?.() ?? 0;
 
 const permissions = (mode) => [...'rwxrwxrwx'].map((letter, at) => (mode & (0o400 >> at) ? letter : '-')).join('');
 
@@ -367,7 +395,10 @@ export const xargsOptions = (name, execute) => {
 
 export const lsModes = (name, execute) => {
   if (name !== 'ls') return execute;
-  return async (given, ctx) => {
+  return async (typed, ctx) => {
+    const timing = lsTiming(typed, ctx.env);
+    if (timing.error) return timing.error;
+    const given = timing.args;
     const cut = given.indexOf('--');
     const inodes = given.some((arg, at) => (cut === -1 || at < cut) && (arg === '--inode' || /^-[^-]*i/.test(arg)));
     const args = inodes ? given.flatMap((arg, at) => ((cut !== -1 && at >= cut) || !(arg === '--inode' || /^-[^-]/.test(arg)) ? [arg] : arg === '--inode' || arg === '-i' ? [] : [arg.replaceAll('i', '')])) : given;
@@ -376,7 +407,7 @@ export const lsModes = (name, execute) => {
     const flags = dashes === -1 ? args : args.slice(0, dashes);
     const operands = [...flags.filter((arg) => !arg.startsWith('-') || arg === '-'), ...(dashes === -1 ? [] : args.slice(dashes + 1))];
     const merged = operands.length > 1 && (await allFiles(ctx, operands)) ? { ...listed, stdout: listed.stdout.replace(/\n\n+/g, '\n') } : listed;
-    const result = flags.some((arg) => /^-[^-]*l/.test(arg)) ? await longModes(merged, ctx, operands, flags.some((arg) => arg === '--human-readable' || /^-[^-]*h/.test(arg))) : merged;
+    const result = flags.some((arg) => /^-[^-]*l/.test(arg)) ? await longModes(merged, ctx, operands, flags.some((arg) => arg === '--human-readable' || /^-[^-]*h/.test(arg)), timing, flags.some((arg) => /^-[^-]*t/.test(arg)), flags.some((arg) => /^-[^-]*r/.test(arg))) : merged;
     const shown = inodes && result.exitCode === 0 ? { ...result, stdout: await withInodes(result.stdout, ctx, operands) } : result;
     const stderr = shown.stderr.replace(/^ls: (?!cannot access )(.+): No such file or directory$/gm, (line, path) => `ls: cannot access ${gnuQuote(path)}: No such file or directory`);
     return ctx.env.get(MERGED_VARIABLE) === '1' && stderr ? { ...shown, stdout: `${stderr}${shown.stdout}`, stderr: '' } : { ...shown, stderr };
@@ -415,44 +446,6 @@ const withInodes = async (stdout, ctx, operands) => {
   return rows.map((row) => (row.ino ? `${row.ino.padStart(width)} ${row.line}` : row.line)).join('\n');
 };
 
-const PRINTF_ESCAPES = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', '\\': '\\', '"': '"' };
-const printfEscapes = (text) => text.replace(/\\([0-7]{1,3}|.)/g, (whole, code) => (/^[0-7]+$/.test(code) ? String.fromCharCode(parseInt(code, 8)) : PRINTF_ESCAPES[code] ?? whole));
-
-export const statFormats = (name, execute) => {
-  if (name !== 'stat') return execute;
-  return async (args, ctx) => {
-    let format = null;
-    let printf = false;
-    const flags = [];
-    const operands = [];
-    for (let at = 0; at < args.length; at++) {
-      const arg = args[at];
-      if (arg === '--') {
-        operands.push(...args.slice(at + 1));
-        break;
-      }
-      if (arg.startsWith('--format=') || arg.startsWith('--printf=')) [format, printf] = [arg.slice(9), arg.startsWith('--printf')];
-      else if (arg === '--format' || arg === '--printf' || arg === '-c') [format, printf] = [args[++at] ?? '', arg === '--printf'];
-      else if (/^-c./.test(arg)) format = arg.slice(2);
-      else if (arg.startsWith('-') && arg !== '-') flags.push(arg);
-      else operands.push(arg);
-    }
-    if (format === null || (!printf && !/%[ih]/.test(format) && !args.some((arg) => arg.startsWith('--format')))) return execute(args, ctx);
-    const shown = printf ? printfEscapes(format) : format;
-    if (!operands.length) return execute([...flags, '-c', shown], ctx);
-    const out = { stdout: '', stderr: '', exitCode: 0 };
-    for (const operand of operands) {
-      const info = await ctx.fs.lstat(ctx.fs.resolvePath(ctx.cwd, operand)).catch(() => null);
-      const own = shown.replace(/%(%|i|h)/g, (whole, code) => (code === '%' ? '%' : info ? String(code === 'i' ? info.ino ?? 0 : info.nlink ?? 1) : whole));
-      const one = await execute([...flags, '-c', own, '--', operand], ctx);
-      out.stdout += printf && one.exitCode === 0 ? one.stdout.replace(/\n$/, '') : one.stdout;
-      out.stderr += one.stderr;
-      out.exitCode = Math.max(out.exitCode, one.exitCode);
-    }
-    return out;
-  };
-};
-
 const LS_FIELDS = /^ (\d+) (\S+) (\S+) +(\S+) (\w{3} +\d+ +[\d:]+) $/;
 const DEVICE_NUMBERS = { '/dev/null': '1, 3', '/dev/zero': '1, 5', '/dev/random': '1, 8', '/dev/urandom': '1, 9' };
 const blocksOf = (info) => (info.isDirectory ? 4 : info.isFile ? Math.ceil((info.size ?? 0) / 4096) * 4 : 0);
@@ -470,7 +463,7 @@ const humanBlocks = (kilobytes) => {
 
 const subdirectories = async (ctx, path) => (await ctx.fs.readdirWithFileTypes(path).catch(() => [])).filter((entry) => entry.isDirectory).length;
 
-const longRow = async (ctx, bases, middle, shown, human) => {
+const longRow = async (ctx, bases, middle, shown, human, timing) => {
   const fields = LS_FIELDS.exec(middle);
   if (!fields) return null;
   const [, , user, group, size, date] = fields;
@@ -481,20 +474,20 @@ const longRow = async (ctx, bases, middle, shown, human) => {
       const link = await ctx.fs.lstat(path).catch(() => null);
       if (link?.isSymbolicLink) {
         const target = await ctx.fs.readlink(path);
-        return { mode: `l${permissions(0o777)}`, links: '1', user, group, size: String(new TextEncoder().encode(target).length), date, name: `${shown} -> ${target}`, blocks: 0 };
+        return { mode: `l${permissions(0o777)}`, links: '1', user, group, size: String(new TextEncoder().encode(target).length), date: lsStamp(timeOf(link, timing.field), timing.style), time: timeOf(link, timing.field), name: `${shown} -> ${target}`, blocks: 0 };
       }
       const info = await ctx.fs.stat(path).catch(() => null);
       if (info?.mode === undefined) continue;
       const kind = info.isDirectory ? 'd' : info.isCharacterDevice ? 'c' : '-';
       const links = info.isDirectory ? 2 + (await subdirectories(ctx, path)) : info.nlink ?? 1;
       const shownSize = info.isDirectory ? (human ? '4.0K' : '4096') : DEVICE_NUMBERS[path] ?? size;
-      return { mode: `${kind}${permissions(info.mode)}`, links: String(links), user, group, size: shownSize, date: DOTS.has(shown) && info.mtime ? lsDate(info.mtime) : date, name: shown, blocks: blocksOf(info) };
+      return { mode: `${kind}${permissions(info.mode)}`, links: String(links), user, group, size: shownSize, date: info.mtime ? lsStamp(timeOf(info, timing.field), timing.style) : date, time: timeOf(info, timing.field), name: shown, blocks: blocksOf(info) };
     }
   }
   return null;
 };
 
-const longModes = async (result, ctx, operands, human) => {
+const longModes = async (result, ctx, operands, human, timing, byTime, reversed) => {
   let base = null;
   const rows = [];
   for (const line of result.stdout.split('\n')) {
@@ -506,7 +499,7 @@ const longModes = async (result, ctx, operands, human) => {
       continue;
     }
     const bases = base !== null ? [base] : operands.length === 1 ? [ctx.fs.resolvePath(ctx.cwd, operands[0]), ctx.cwd] : [ctx.cwd];
-    rows.push((await longRow(ctx, bases, entry[1], entry[2], human)) ?? { line });
+    rows.push((await longRow(ctx, bases, entry[1], entry[2], human, timing)) ?? { line });
   }
   const out = [];
   for (let at = 0; at < rows.length;) {
@@ -517,6 +510,7 @@ const longModes = async (result, ctx, operands, human) => {
     }
     const group = [];
     while (at < rows.length && rows[at].line === undefined) group.push(rows[at++]);
+    if (byTime && timing.field !== 'mtime') group.sort((left, right) => (reversed ? left.time - right.time : right.time - left.time));
     const width = (key) => Math.max(...group.map((row) => row[key].length));
     const [links, user, owner, size] = [width('links'), width('user'), width('group'), width('size')];
     const total = out.length && /^total \S+$/.test(out.at(-1)) ? out.length - 1 : -1;
@@ -524,7 +518,7 @@ const longModes = async (result, ctx, operands, human) => {
       const blocks = group.reduce((sum, row) => sum + row.blocks, 0);
       out[total] = `total ${human ? humanBlocks(blocks) : blocks}`;
     }
-    for (const row of group) out.push(`${row.mode} ${row.links.padStart(links)} ${row.user.padEnd(user)} ${row.group.padEnd(owner)} ${row.size.padStart(size)} ${row.date} ${row.name}`);
+    for (const row of group) out.push([row.mode, row.links.padStart(links), ...(timing.owner ? [row.user.padEnd(user)] : []), ...(timing.group ? [row.group.padEnd(owner)] : []), row.size.padStart(size), row.date, row.name].join(' '));
   }
   return { ...result, stdout: out.join('\n') };
 };

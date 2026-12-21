@@ -54,7 +54,6 @@ const RULES = {
   cat: missingAs('cat', { missing: () => null }),
   sort: chain(missingAs('sort', { missing: (path) => `sort: cannot read: ${path}: ${MISSING}`, directory: (path) => `sort: read failed: ${path}: Is a directory` }), withStatus(2, (text) => /^sort: (cannot read|read failed): /m.test(text))),
   find: rewrite(new RegExp(`^find: ([^'].*): ${MISSING}$`), ([, path]) => `find: ${gnuQuote(path)}: ${MISSING}`),
-  stat: rewrite(/^stat: cannot stat '(.*)': (.*)$/, ([, path, reason]) => `stat: cannot statx '${path}': ${reason}`),
   sed: chain(rewrite(new RegExp(`^sed: (?!can't read |couldn't )(.+): ${MISSING}$`), ([, path]) => `sed: can't read ${path}: ${MISSING}`), withStatus(2, (text) => /^sed: can't read /m.test(text))),
   strings: rewrite(new RegExp(`^strings: (.+): ${MISSING}$`), ([, path]) => `strings: ${gnuQuote(path)}: No such file`),
   jq: rewrite(new RegExp(`^jq: (?!error)(.+): ${MISSING}$`), ([, path]) => `jq: error: Could not open file ${path}: ${MISSING}`),
