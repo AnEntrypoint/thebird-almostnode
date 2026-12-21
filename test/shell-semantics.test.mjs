@@ -177,7 +177,7 @@ test('a script started by env, exec, command, timeout, xargs or find -exec runs 
   await shell.run(`mkdir -p /workspace/launchers && cd /workspace/launchers && printf '#!/usr/bin/env bash\\nset -euo pipefail\\nif false; then :; else got=1; fi\\necho "0=$0 1=\${1:-} FOO=\${FOO:-} got=$got"\\n' > s.sh && chmod +x s.sh`);
   assert.equal(await run('env FOO=3 ./s.sh a'), '0=./s.sh 1=a FOO=3 got=1\n');
   assert.equal(await run('env FOO=3 bash s.sh a'), '0=s.sh 1=a FOO=3 got=1\n');
-  assert.equal(await run('export FOO=9; env -u FOO ./s.sh a; env -i FOO=5 ./s.sh b'), '0=./s.sh 1=a FOO= got=1\n0=./s.sh 1=b FOO=5 got=1\n');
+  assert.equal(await run('export FOO=9; env -u FOO ./s.sh a; env -i FOO=5 ./s.sh b; unset FOO'), '0=./s.sh 1=a FOO= got=1\n0=./s.sh 1=b FOO=5 got=1\n');
   assert.equal(await run(`bash -c 'exec ./s.sh a'`), '0=./s.sh 1=a FOO= got=1\n');
   assert.equal(await run('command ./s.sh a; command -v ./s.sh'), '0=./s.sh 1=a FOO= got=1\n./s.sh\n');
   assert.equal(await run('timeout 5 ./s.sh a'), '0=./s.sh 1=a FOO= got=1\n');
@@ -312,7 +312,7 @@ test('ls -l shows the modes the file system holds, so it agrees with test -x for
   assert.match(await run('ls -ld /workspace/modes-dir'), /^drwxr-xr-x /);
   const inDir = await run('cd /workspace; ls -la | grep modes.txt');
   assert.match(inDir, /^-rw------- .* modes\.txt\n$/);
-  assert.match(await run('cd /workspace; ls -ldF modes.txt modes-dir'), /-rw------- .* modes\.txt\n[\s\S]*drwxr-xr-x .* modes-dir\//);
+  assert.match(await run('cd /workspace; ls -ldF modes.txt modes-dir'), /drwxr-xr-x .* modes-dir\/\n[\s\S]*-rw------- .* modes\.txt\n/);
   assert.equal(await run('ls /usr/bin/ls'), '/usr/bin/ls\n');
   assert.equal(await run('test -x /usr/bin/nosuchcmd; echo $?'), '1\n');
 });
@@ -1085,4 +1085,104 @@ test('printf and echo -e write the bytes their high escapes name, keep literal t
   assert.equal(await out('xxd -g 1 p1'), `00000000: ff 80 00 41${' '.repeat(38)}...A\n`);
   assert.equal(await out('xxd -g4 p1'), `00000000: ff800041${' '.repeat(29)}...A\n`);
   assert.equal(await out('od -An -tx1 -v p1'), ' ff 80 00 41\n');
+});
+
+test('nohup runs its command with the output and status unchanged, and refuses a missing operand or command as GNU nohup does', async () => {
+  const shell = await createShell();
+  await shell.run('mkdir -p /workspace/nohupcase');
+  const run = (command) => shell.run(`cd /workspace/nohupcase && ${command}`);
+  assert.equal((await run('nohup echo hi; echo rc=$?')).output, 'hi\nrc=0\n');
+  assert.equal((await run('nohup sh -c "echo out; exit 3" > log 2>&1; echo rc=$?; cat log')).output, 'rc=3\nout\n');
+  const missing = await run('nohup');
+  assert.equal(missing.exitCode, 125);
+  assert.match(missing.output, /^nohup: missing operand/);
+  const absent = await run('nohup not-a-command-here');
+  assert.equal(absent.exitCode, 127);
+  assert.match(absent.output, /^nohup: failed to run command 'not-a-command-here': No such file or directory/);
+  assert.equal((await run('command -v nohup')).output, '/usr/bin/nohup\n');
+});
+
+test('process substitution reads each command as a file, bytes keep their values through a pipe, and set -x shows set -euo pipefail as written', async () => {
+  mkdirSync('/workspace/pipecase', { recursive: true });
+  writeFileSync('/workspace/pipecase/bin', new Uint8Array([255, 128, 0, 65]));
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/pipecase && ${command}`)).output;
+  const shimFs = await import('../web/shims/fs.js');
+  assert.equal(await out('cat <(echo a) <(echo b)'), 'a\nb\n');
+  assert.equal(await out('diff <(printf "1\\n2\\n") <(printf "1\\n3\\n") | tail -2'), '---\n> 3\n');
+  await out('cat bin | cat > copy');
+  assert.equal(Buffer.from(shimFs.readFileSync('/workspace/pipecase/copy')).toString('hex'), 'ff800041');
+  assert.equal(await out('set -x; set -euo pipefail; echo t'), 't\n+ set -euo pipefail\n+ echo t\n');
+});
+
+test('an error message names the /workspace path it is about instead of <path>', async () => {
+  const shell = await createShell();
+  const result = await shell.run('ls /workspace/not-here; cat /workspace/not-here.txt; cd /workspace/not-a-dir');
+  assert.equal(result.output, 'ls: /workspace/not-here: No such file or directory\ncat: /workspace/not-here.txt: No such file or directory\nbash: cd: /workspace/not-a-dir: No such file or directory\n');
+});
+
+test('$! names the last background job, and wait, kill and jobs take its pid or %N anywhere in a script', async () => {
+  mkdirSync('/workspace/jobcase', { recursive: true });
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/jobcase\n${command}`)).output;
+  assert.equal(await out('(sleep 0.1; exit 3) &\np=$!\nwait "$p"\nprintf "rc=%s\\n" "$?"\nif [ "$p" -gt 0 ]; then echo has-pid; else echo no-pid; fi\nwait "$p"; echo again=$?'), '[1] started\nrc=3\nhas-pid\nagain=3\n');
+  assert.equal(await out('sleep 0.1 & jobs -p; wait %2; echo rc=$?'), '[2] started\n1002\nrc=0\n');
+  assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[3\] started\n[^]*rc=143\n$/);
+  assert.equal(await out('wait 4242 2>&1; echo rc=$?; wait %77 2>&1; echo rc=$?'), 'bash: wait: pid 4242 is not a child of this shell\nrc=127\nbash: wait: %77: no such job\nrc=127\n');
+  assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), '[4] started\nf=0\n');
+  assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[5] started\ng-ran\nrc=0\n');
+  assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), '[6] started\n[7] started\nloop-rc=0\n');
+  assert.equal(await out("bash -c 'sleep 0.05 & wait $!; echo inner=$?'"), 'inner=0\n');
+  assert.equal(await out('echo a; sleep 0.05 &'), '[9] started\na\n');
+  assert.equal(await out('{ sleep 0.05 & echo in-group; } > grouped.txt; x=$(sleep 0.05 & echo sub); cat grouped.txt; echo "$x"; wait'), '[10] started\n[11] started\nin-group\nsub\n');
+  assert.equal(await out('wait; echo rc=$?'), 'rc=0\n');
+  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[12] started\njob-done\n');
+});
+
+test('umask prints and sets the mask in octal and symbolic form, and new files and directories take it, as node\'s process.umask does', async () => {
+  mkdirSync('/workspace/umaskcase', { recursive: true });
+  const shell = await createShell();
+  const out = async (command) => (await shell.run(`cd /workspace/umaskcase && ${command}`)).output;
+  try {
+    assert.equal(await out('umask; umask -S; umask -p'), '0022\nu=rwx,g=rx,o=rx\numask 0022\n');
+    assert.equal(await out('umask 077 && touch secret && mkdir private && ls -ld secret private | cut -c1-10'), 'drwx------\n-rw-------\n');
+    assert.equal(await out('umask u=rwx,g=rx,o= && umask'), '0027\n');
+    assert.equal(await out("node -e 'console.log(process.umask().toString(8))'"), '27\n');
+    const bad = await shell.run('umask 9; echo rc=$?');
+    assert.equal(bad.output, 'rc=1\nbash: umask: 9: octal number out of range\n');
+  } finally {
+    await shell.run('umask 022');
+  }
+  assert.equal(await out('touch open && ls -l open | cut -c1-10'), '-rw-r--r--\n');
+});
+
+test('a multi-line call that only just-bash parses runs as one script, and cd takes a quoted directory', async () => {
+  mkdirSync('/workspace/wholecase', { recursive: true });
+  const shell = await createShell();
+  const result = await shell.run("cd '/workspace/wholecase'\ndiff <(printf 'alpha\\nbeta\\n') <(printf 'alpha\\ndelta\\n') > d.out\nprintf 'rc=%s\\n' \"$?\"\npwd");
+  assert.equal(result.output, 'rc=1\n/workspace/wholecase\n');
+  assert.equal((await shell.run("cd '/workspace'; pwd")).output, '/workspace\n');
+});
+
+test('a script file runs its & jobs in the background with their own pids and statuses, in functions, loops and if, and kill, wait -n and jobs answer as bash does', async () => {
+  mkdirSync('/workspace/jobscript', { recursive: true });
+  writeFileSync('/workspace/jobscript/run.sh', [
+    'start() { ( sleep 0.05; exit "$1" ) & local pid=$!; wait "$pid"; echo "function rc=$? pid>0=$([ "$pid" -gt 0 ] && echo yes)"; }',
+    'start 6',
+    'pids=""',
+    'for n in 1 2 3; do ( sleep 0.05; exit "$n" ) & pids="$pids $!"; done',
+    'for pid in $pids; do wait "$pid"; echo "loop rc=$?"; done',
+    '( sleep 0.05; exit 5 ) &',
+    'if wait $!; then echo ok; else echo "failed rc=$?"; fi',
+    'echo done',
+    '',
+  ].join('\n'));
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/jobscript\n${command}`)).output;
+  assert.equal(await run('bash run.sh'), 'function rc=6 pid>0=yes\nloop rc=1\nloop rc=2\nloop rc=3\nfailed rc=5\ndone\n');
+  assert.equal(await run('( sleep 0.2; exit 4 ) & ( sleep 0.05; exit 9 ) & wait -n; echo n=$?; wait -n; echo n=$?; wait -n; echo none=$?'), '[6] started\n[7] started\nn=9\nn=4\nnone=127\n');
+  assert.match(await run('sleep 5 & kill -9 %%; wait $!; echo rc=$?'), /^\[8\] started\n[^]*rc=137\n$/);
+  assert.equal(await run('sleep 0.2 & jobs; jobs -l; jobs -p; wait'), '[9] started\n[9]+  Running                 sleep 0.2 &\n[9]+ 1009 Running                 sleep 0.2 &\n1009\n');
+  assert.equal(await run('(exit 3) & sleep 0.05; jobs'), '[10] started\n[10]+  Exit 3                  (exit 3)\n');
+  assert.equal(await run('sleep 0.05 & env | grep -c __thebird; wait'), '[11] started\n0\n');
 });

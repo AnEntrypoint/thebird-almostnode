@@ -88,6 +88,6 @@ export const xxdCommand = async (args, ctx) => {
     await ctx.fs.writeFile(ctx.fs.resolvePath(ctx.cwd, names[1]), reverse ? output : text);
     return done('', '', 0);
   }
-  if (reverse) return done(Array.from(output, (byte) => String.fromCharCode(byte)).join(''), '', 0, { stdoutEncoding: 'binary' });
+  if (reverse) return done(Array.from(output, (byte) => String.fromCharCode(byte)).join(''), '', 0, { stdoutKind: 'bytes' });
   return done(text, '', 0);
 };

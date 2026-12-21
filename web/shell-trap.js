@@ -9,16 +9,26 @@ const signalName = (spec) => {
   return SIGNALS.includes(name) || PSEUDO.includes(name) ? name : null;
 };
 
+export const signalNumber = (spec) => {
+  if (/^\d+$/.test(spec)) return Number(spec) <= SIGNALS.length ? Number(spec) : null;
+  const at = SIGNALS.indexOf(spec.toUpperCase().replace(/^SIG/, ''));
+  return at === -1 ? null : at + 1;
+};
+
+const LABELS = { 1: 'Hangup', 2: 'Interrupt', 3: 'Quit', 6: 'Aborted', 9: 'Killed', 13: 'Broken pipe', 14: 'Alarm clock', 15: 'Terminated' };
+
+export const signalLabel = (number) => LABELS[number] ?? `Signal ${number}`;
+
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 const shownName = (name) => (PSEUDO.includes(name) ? name : `SIG${name}`);
 
-const LISTING = `${SIGNALS.map((name, at) => `${String(at + 1).padStart(2)}) SIG${name}`).reduce((lines, entry, at) => `${lines}${entry}${at % 5 === 4 || at === SIGNALS.length - 1 ? '\n' : '\t'}`, '')}`;
+export const SIGNAL_LISTING = `${SIGNALS.map((name, at) => `${String(at + 1).padStart(2)}) SIG${name}`).reduce((lines, entry, at) => `${lines}${entry}${at % 5 === 4 || at === SIGNALS.length - 1 ? '\n' : '\t'}`, '')}`;
 
 const done = (stdout, stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode });
 
 export const trapCommand = (frames) => async (args, ctx) => {
   const frame = frames.at(-1);
-  if (args[0] === '-l') return done(LISTING);
+  if (args[0] === '-l') return done(SIGNAL_LISTING);
   let rest = args;
   const printing = rest[0] === '-p';
   if (printing) rest = rest.slice(1);
@@ -47,7 +57,7 @@ export const trapCommand = (frames) => async (args, ctx) => {
     if (UNRUN.has(name) && handler !== '') stderr += `bash: trap: the in-page shell does not run ${name} traps\n`;
   }
   if (frame) {
-    frame.env = ctx.env;
+    frame.env = new Map(ctx.env);
     frame.cwd = ctx.cwd;
   }
   return done('', stderr, exitCode);
@@ -67,11 +77,39 @@ const definitions = (node, found) => {
   for (const value of Object.values(node)) definitions(value, found);
 };
 
+export const EXIT_ENV_COMMAND = '__thebird_exit_env';
+
+const literal = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
+const lastStatus = () => ({ type: 'Word', parts: [{ type: 'DoubleQuoted', parts: [{ type: 'ParameterExpansion', parameter: '?', operation: null }] }] });
+const statement = (command) => ({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [command], negated: false, timed: false, timePosix: false }], operators: [], background: false });
+const literalText = (word) => (word?.type === 'Word' && word.parts.length === 1 && word.parts[0].type === 'Literal' ? word.parts[0].value : null);
+const OWN_SHELL = new Set(['Subshell', 'CommandSubstitution', 'ProcessSubstitution']);
+
+const markExits = (node) => {
+  if (Array.isArray(node)) {
+    for (const item of node) markExits(item);
+    return;
+  }
+  if (node === null || typeof node !== 'object' || OWN_SHELL.has(node.type) || (node.type === 'Pipeline' && node.commands?.length > 1)) return;
+  for (const value of Object.values(node)) markExits(value);
+  const [command] = node.type === 'Pipeline' ? node.commands : [];
+  if (command?.type !== 'SimpleCommand' || literalText(command.name) !== 'exit') return;
+  const snapshot = { type: 'SimpleCommand', name: literal(EXIT_ENV_COMMAND), args: [lastStatus()], assignments: [], redirections: [] };
+  node.commands = [{ type: 'Group', body: [statement(snapshot), statement(command)], redirections: [] }];
+};
+
+export const exitEnvCommand = (frames) => async ([status], ctx) => {
+  const frame = frames.at(-1);
+  if (frame?.traps.has('EXIT')) frame.exitEnv = Object.fromEntries(ctx.env);
+  return done('', '', Number(status) || 0);
+};
+
 export const trapFunctions = (frames) => ({
   name: 'thebird-trap-functions',
   transform({ ast }) {
     const frame = frames.at(-1);
     if (frame) definitions(ast, frame.functions);
+    markExits(ast);
     return { ast };
   },
 });
@@ -88,7 +126,7 @@ export const withExitTraps = (frames, run) => {
     }
     const handler = frame.traps.get('EXIT');
     if (!handler || options.signal?.aborted) return result;
-    const env = Object.fromEntries([...(frame.env ?? [])].filter(([name]) => NAME.test(name)));
+    const env = Object.fromEntries(Object.entries(frame.exitEnv ?? result.env ?? Object.fromEntries(frame.env ?? [])).filter(([name]) => NAME.test(name)));
     const after = await wrapped(`${frame.functions.join('\n')}\n(exit ${result.exitCode})\n${handler}`, { ...options, stdin: '', cwd: env.PWD ?? frame.cwd, env });
     return { ...result, stdout: result.stdout + after.stdout, stderr: result.stderr + after.stderr };
   };

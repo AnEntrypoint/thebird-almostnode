@@ -1,7 +1,7 @@
 import { asStdin, fileBytes, stdinBytes } from './shell-bytes.js';
 import { binaryStringToUint8 } from './engine/utils/binary-encoding.js';
 
-export const JUST_BASH_VERSION = '2.14.5';
+export const JUST_BASH_VERSION = '3.6.5';
 
 const GRACE_MS = 250;
 const HARD_STOP_MS = GRACE_MS * 4;
@@ -147,15 +147,15 @@ const VALUED_LONG = new Set(['--rcfile', '--init-file']);
 const LONG_SETS = { '--posix': ['-o', 'posix'], '--verbose': ['-v'] };
 const shellWord = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
-const runScript = (text, zero, operands, ctx) => {
+const runScript = (run, text, zero, operands, ctx) => {
   const env = { ...(ctx.exportedEnv ?? {}), 0: zero, '#': String(operands.length), '@': operands.join(' '), '*': operands.join(' ') };
   operands.forEach((operand, at) => {
     env[String(at + 1)] = operand;
   });
-  return ctx.exec(text, { env, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
+  return run(text, { env, replaceEnv: true, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
 };
 
-export const shellOptions = (name, execute) => {
+export const shellOptions = (run) => (name, execute) => {
   if (!SHELLS.has(name)) return execute;
   return async (args, ctx) => {
     if (PASSED_THROUGH.has(args[0])) return execute(args, ctx);
@@ -194,15 +194,15 @@ export const shellOptions = (name, execute) => {
     const prefix = [...(sets.length ? [`set ${sets.map(shellWord).join(' ')}`] : []), ...shopts].map((line) => `${line}; `).join('');
     if (command) {
       if (operands.length === 0) return { stdout: '', stderr: `${name}: -c: option requires an argument\n`, exitCode: 2 };
-      return runScript(`${prefix}${operands[0]}`, operands[1] ?? name, operands.slice(2), ctx);
+      return runScript(run, `${prefix}${operands[0]}`, operands[1] ?? name, operands.slice(2), ctx);
     }
     if (fromStdin || operands.length === 0) {
       if (!prefix && !fromStdin && !ctx.stdin?.trim()) return { stdout: '', stderr: '', exitCode: 0 };
-      return runScript(`${prefix}${ctx.stdin ?? ''}`, name, operands, ctx);
+      return runScript(run, `${prefix}${ctx.stdin ?? ''}`, name, operands, ctx);
     }
     const text = await ctx.fs.readFile(ctx.fs.resolvePath(ctx.cwd, operands[0])).catch(() => null);
     if (text === null) return { stdout: '', stderr: `${name}: ${operands[0]}: No such file or directory\n`, exitCode: 127 };
-    return runScript(`${prefix}${text}`, operands[0], operands.slice(1), ctx);
+    return runScript(run, `${prefix}${text}`, operands[0], operands.slice(1), ctx);
   };
 };
 
@@ -211,8 +211,19 @@ const ENV_ASSIGNMENT = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/;
 const BARE_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
 const commandWord = (text) => (BARE_WORD.test(text) ? text : shellWord(text));
 
+const READONLY_ENV = new Set(['SHELLOPTS', 'BASHOPTS']);
+
+const OWN_VARIABLE = /^__thebird_[^=\n]*=.*\n/gm;
+
+const withoutOwnVariables = (execute) => async (args, ctx) => {
+  const result = await execute(args, ctx);
+  return typeof result?.stdout === 'string' ? { ...result, stdout: result.stdout.replace(OWN_VARIABLE, '') } : result;
+};
+
 export const envExports = (name, execute) => {
+  if (name === 'printenv') return withoutOwnVariables(execute);
   if (name !== 'env') return execute;
+  const listing = withoutOwnVariables(execute);
   return async (args, ctx) => {
     const assigned = {};
     const unset = new Set();
@@ -228,11 +239,11 @@ export const envExports = (name, execute) => {
         at++;
         break;
       } else if (pair) assigned[pair[1]] = pair[2];
-      else if (arg.startsWith('-')) return execute(args, ctx);
+      else if (arg.startsWith('-')) return listing(args, ctx);
       else break;
     }
-    if (at >= args.length) return execute(args, ctx);
-    const vars = Object.entries({ ...(clear ? {} : ctx.exportedEnv ?? {}), ...assigned }).filter(([key]) => ENV_NAME.test(key) && !unset.has(key));
+    if (at >= args.length) return listing(args, ctx);
+    const vars = Object.entries({ ...(clear ? {} : ctx.exportedEnv ?? {}), ...assigned }).filter(([key]) => ENV_NAME.test(key) && !READONLY_ENV.has(key) && !key.startsWith('__thebird_') && !unset.has(key));
     const line = [...vars.map(([key, value]) => `${key}=${shellWord(value)}`), ...args.slice(at).map(commandWord)].join(' ');
     return ctx.exec(line, { env: {}, replaceEnv: true, cwd: ctx.cwd, stdin: ctx.stdin, signal: ctx.signal });
   };
@@ -380,8 +391,8 @@ export const highBytes = (name, execute) => {
   if (name !== 'printf' && name !== 'echo') return execute;
   return async (args, ctx) => {
     const result = await execute(args, ctx);
-    if (result.stdoutEncoding || !args.some((arg) => HIGH_ESCAPE.test(arg)) || !args.every((arg) => ASCII_ONLY.test(arg)) || binaryStringToUint8(result.stdout ?? '') === null) return result;
-    return { ...result, stdoutEncoding: 'binary' };
+    if (result.stdoutKind === 'bytes' || result.stdoutEncoding || !args.some((arg) => HIGH_ESCAPE.test(arg)) || !args.every((arg) => ASCII_ONLY.test(arg)) || binaryStringToUint8(result.stdout ?? '') === null) return result;
+    return { ...result, stdoutKind: 'bytes' };
   };
 };
 

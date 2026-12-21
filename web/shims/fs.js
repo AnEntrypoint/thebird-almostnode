@@ -125,8 +125,23 @@ function touchParent(path) {
   touchDir(posix.dirname(path));
 }
 
+let creationMask = 0o22;
+
+export function umaskSync(mask) {
+  const previous = creationMask;
+  if (mask !== undefined) creationMask = mask & 0o777;
+  return previous;
+}
+
+function created(path, full) {
+  if (creationMask === 0o22 || path === '/.thebird' || path.startsWith('/.thebird/')) return;
+  attrs.set(path, { ...attrs.get(path), mode: full & ~creationMask });
+  saveAttrs();
+}
+
 function addDir(path) {
   dirs.add(path);
+  created(path, 0o777);
   touchDir(path);
   touchParent(path);
   mark(path, 'write');
@@ -311,8 +326,10 @@ export function writeFileSync(path, data, options) {
   if (dirs.has(target)) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
   if (flag.includes('x') && files.has(target)) throw fail('EEXIST', 'open', target, 'file already exists');
   ensureParent(target, 'open');
-  if (!files.has(target)) touchParent(target);
+  const fresh = !files.has(target);
+  if (fresh) touchParent(target);
   storeBytes(target, bytesFrom(data, encoding));
+  if (fresh) created(target, 0o666);
   touch(target);
   mark(target, 'write');
 }
@@ -323,8 +340,10 @@ export function appendFileSync(path, data, options) {
   const previous = files.get(target) ?? Buffer.alloc(0);
   const next = Buffer.concat([previous, bytesFrom(data, encoding)]);
   ensureParent(target, 'open');
-  if (!files.has(target)) touchParent(target);
+  const fresh = !files.has(target);
+  if (fresh) touchParent(target);
   storeBytes(target, next);
+  if (fresh) created(target, 0o666);
   touch(target);
   mark(target, 'write');
 }
@@ -566,6 +585,7 @@ export function openSync(path, flags = 'r') {
     ensureParent(target, 'open');
     touchParent(target);
     storeBytes(target, Buffer.alloc(0));
+    created(target, 0o666);
     touch(target);
     mark(target, 'write');
   }

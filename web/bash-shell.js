@@ -1,8 +1,10 @@
 import { BUILTIN_NAMES, runBuiltin } from './builtins.js';
 import { createEngine } from './node-engine.js';
 import { SETTLE_MS, createRun } from './shell-wrap.js';
-import { backgroundSplit, splitSegments, splitTop } from './shell-split.js';
+import { needsExpansion, splitSegments } from './shell-split.js';
 import { createHeredocCollector } from './shell-heredoc.js';
+import { JOB_PID_BASE, TOP_SCOPE } from './shell-jobs.js';
+import { SIGNAL_LISTING, signalLabel, signalNumber } from './shell-trap.js';
 import { parseScript, tokenize } from './shell-parse.js';
 import { statSync } from './shims/fs.js';
 import { posix } from 'gm-lib';
@@ -31,16 +33,17 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   let columns = 80;
   let rows = 24;
   const jobs = new Map();
+  const reaped = new Map();
+  let notices = [];
   let engine = null;
 
   const pageRunners = Object.fromEntries(BUILTIN_NAMES.filter((name) => !ENGINE_COMMANDS.has(name)).map((name) => [
     name,
     (argv, context) => runBuiltin(name, argv, { cwd: context.cwd, signal: context.signal ?? abort.signal, timeoutMs: commandTimeoutMs, stdin: context.stdin, exec: context.exec, env: context.env }),
   ]));
-  engine = createEngine({ cwd, builtins: pageRunners, extraNames: BUILTIN_NAMES, env: { COLUMNS: String(columns), LINES: String(rows) } });
+  engine = createEngine({ cwd, builtins: pageRunners, extraNames: BUILTIN_NAMES, env: { COLUMNS: String(columns), LINES: String(rows) }, jobs: { start: (spec) => startJob(spec), control: (name, scope, operands) => jobControl(name, scope, operands) } });
   await engine.ready();
 
-  const COMPOUND = /(^|[;&|(]\s*)(for|while|until|if|case|select|function)\b|\{/;
 
   const runLine = async (executor, command, last, controller = abort, run) => {
     let timedOut = false;
@@ -63,10 +66,11 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
 
   const runForeground = async (command) => {
     const run = createRun(abort.signal);
+    notices = [];
     const result = await runLine(engine, command, status, abort, run);
     if (run.aborted) stops.push({ children: run.cancelled, settle: async () => run.settle() });
     status = result.exitCode;
-    return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: result.output };
+    return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: notices.join('') + result.output };
   };
 
   const noun = (count) => `${count} running ${count === 1 ? 'command' : 'commands'}`;
@@ -75,8 +79,8 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     ? `[killed: ${children === 0 ? 'nothing was running' : `stopped ${noun(children)}`}; nothing this ${owner} started is still running]\n`
     : `[killed: ${running.join(', ')} did not confirm it stopped within ${SETTLE_MS / 1000}s and may still be running; check its files before trusting them]\n`);
 
-  const spawnLine = (line) => {
-    const executor = engine.fork();
+  const spawnLine = (line, at) => {
+    const executor = engine.fork(at);
     const own = new AbortController();
     const run = createRun(own.signal);
     const job = { finished: false, killed: false, children: 0 };
@@ -92,6 +96,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     });
     return {
       done,
+      run,
       kill: () => {
         if (job.finished || job.killed) return { killed: false, children: job.children };
         job.killed = true;
@@ -106,76 +111,140 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     };
   };
 
-  const startJob = (line) => {
-    if (abort.signal.aborted) return null;
+  const startJob = ({ scope, text, definitions, cwd: where, env, parent }) => {
+    if (abort.signal.aborted || parent?.aborted) return null;
     jobCount += 1;
     const id = jobCount;
-    const job = { id, command: line, call, state: 'running', exitCode: null, output: '' };
+    const job = { id, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
     jobs.set(id, job);
-    const spawned = spawnLine(line);
-    job.kill = spawned.kill;
+    if (scope === TOP_SCOPE) notices.push(`[${id}] started\n`);
+    const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env });
+    job.run = spawned.run;
     job.settle = spawned.settle;
-    job.done = spawned.done.then((result) => {
+    job.kill = () => {
+      for (const child of job.children) {
+        child.delivered = true;
+        child.kill();
+      }
+      return spawned.kill();
+    };
+    [...jobs.values()].find((owner) => owner.run === parent)?.children.push(job);
+    if (scope !== TOP_SCOPE) {
+      parent?.stopped?.then(() => {
+        job.delivered = true;
+        job.kill();
+      });
+    }
+    job.done = spawned.done.then(async (result) => {
+      await Promise.all(job.children.map((child) => child.done));
       job.state = 'done';
-      job.exitCode = result.exitCode;
+      job.exitCode = job.signal === null ? result.exitCode : 128 + job.signal;
       job.reaped = result.exitCode === 124;
-      job.output = job.reaped ? '' : result.output;
+      job.output = job.reaped ? '' : result.output + job.children.filter((child) => !child.delivered).map(deliver).join('');
     }, (error) => {
       job.state = 'done';
       job.exitCode = 1;
       job.output = String(error?.message ?? error);
     });
-    return id;
+    return job;
   };
 
-  const startedLine = (id) => (id === null ? '' : `[${id}] started\n`);
-
-  const drainJobs = () => {
-    let out = '';
-    for (const job of jobs.values()) {
-      if (job.state === 'running' || job.delivered) continue;
-      job.delivered = true;
-      out += job.reaped ? `[${job.id}] reaped at its deadline\t${job.command}\n` : job.output;
+  const deliver = (job) => {
+    const out = job.delivered ? '' : job.reaped ? `[${job.id}] reaped at its deadline\t${job.command}\n` : job.output;
+    job.delivered = true;
+    if (job.state === 'done' && job.scope !== TOP_SCOPE) {
+      jobs.delete(job.id);
+      reaped.set(String(job.pid), job.exitCode);
     }
     return out;
   };
 
-  const pendingJobs = () => [...jobs.values()].some((job) => !job.delivered);
+  const drainJobs = () => [...jobs.values()].filter((job) => job.state !== 'running' && !job.delivered).map(deliver).join('');
+
+  const findJob = (operand, scope) => {
+    const current = /^%[%+-]?$/.exec(operand);
+    if (current) return [...jobs.values()].filter((job) => job.scope === scope).at(operand === '%-' ? -2 : -1);
+    const byJob = /^%(\d+)$/.exec(operand);
+    if (byJob) return jobs.get(Number(byJob[1]));
+    return /^\d+$/.test(operand) ? [...jobs.values()].find((entry) => entry.pid === Number(operand)) : undefined;
+  };
+
+  const jobState = (job) => (job.state === 'running' ? 'Running' : job.signal !== null ? signalLabel(job.signal) : job.exitCode === 0 ? 'Done' : `Exit ${job.exitCode}`);
 
   const jobBuiltins = {
-    jobs: () => {
-      const listing = [...jobs.values()].map((job) => `[${job.id}] ${job.state === 'running' ? 'Running' : 'Done'}\t${job.command}\n`).join('');
-      for (const [id, job] of jobs) if (job.state !== 'running') jobs.delete(id);
-      return listing;
+    jobs: (scope, operands = []) => {
+      const pidsOnly = operands.some((operand) => /^-\w*p/.test(operand));
+      const withPids = operands.some((operand) => /^-\w*l/.test(operand));
+      const listed = [...jobs.values()].filter((job) => job.scope === scope);
+      const marks = new Map([[listed.at(-1)?.id, '+'], [listed.at(-2)?.id, '-']]);
+      const listing = listed.map((job) => (pidsOnly ? `${job.pid}\n` : `[${job.id}]${marks.get(job.id) ?? ' '} ${withPids ? `${job.pid} ` : ' '}${jobState(job).padEnd(24)}${job.command}${job.state === 'running' ? ' &' : ''}\n`)).join('');
+      for (const job of listed) {
+        if (job.state === 'running') continue;
+        job.delivered = true;
+        jobs.delete(job.id);
+        reaped.set(String(job.pid), job.exitCode);
+      }
+      return { stdout: listing, stderr: '', exitCode: 0 };
     },
-    kill: (operands) => {
-      const ids = operands.filter((operand) => !operand.startsWith('-'));
-      if (ids.length === 0) return { output: 'kill: usage: kill [-SIGNAL] %job...\n', exitCode: 2 };
-      let output = '';
-      let exitCode = 0;
+    kill: (scope, operands) => {
+      if (operands.some((operand) => operand === '-l' || operand === '-L')) return { stdout: SIGNAL_LISTING, stderr: '', exitCode: 0 };
+      let signal = 15;
+      const ids = [];
+      for (let at = 0; at < operands.length; at++) {
+        const operand = operands[at];
+        const spec = operand === '-s' || operand === '-n' ? operands[++at] : operand.startsWith('-') && ids.length === 0 && operand !== '--' ? operand.slice(1) : null;
+        if (spec === null) {
+          if (operand !== '--') ids.push(operand);
+          continue;
+        }
+        const number = signalNumber(spec);
+        if (number === null) return { stdout: '', stderr: `bash: kill: ${spec}: invalid signal specification\n`, exitCode: 1 };
+        signal = number;
+      }
+      if (ids.length === 0) return { stdout: '', stderr: 'kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]\n', exitCode: 2 };
+      let stderr = '';
       for (const operand of ids) {
-        const job = jobs.get(Number(operand.replace('%', '')));
+        const job = findJob(operand, scope);
         if (!job) {
-          output += `bash: kill: ${operand}: no such job (only background jobs started with & in this shell can be killed)\n`;
-          exitCode = 1;
-        } else if (job.state === 'running') job.kill();
+          stderr += /^%/.test(operand) ? `bash: kill: ${operand}: no such job\n` : /^\d+$/.test(operand) ? `bash: kill: (${operand}) - No such process\n` : `bash: kill: ${operand}: arguments must be process or job IDs\n`;
+        } else if (signal !== 0 && job.state === 'running') {
+          job.signal = signal;
+          job.kill();
+        }
       }
-      return { output, exitCode };
+      return { stdout: '', stderr, exitCode: stderr === '' ? 0 : 1 };
     },
-    wait: async (ids) => {
-      const targets = ids.length ? ids.map((id) => Number(id.replace('%', ''))) : [...jobs.keys()];
-      for (const id of targets) await jobs.get(id)?.done;
-      let out = '';
-      for (const id of targets) {
-        const job = jobs.get(id);
-        if (!job) continue;
-        if (!job.delivered) out += job.reaped ? `[${job.id}] reaped at its deadline\t${job.command}\n` : job.output;
-        status = job.exitCode;
-        jobs.delete(id);
+    wait: async (scope, operands) => {
+      const next = operands.some((operand) => /^-[fn]*n[fn]*$/.test(operand));
+      const named = operands.filter((operand) => !/^-[fn]+$/.test(operand) && operand !== '--');
+      let stderr = '';
+      const targets = [];
+      for (const operand of named) {
+        const job = findJob(operand, scope);
+        if (job) targets.push({ job });
+        else if (reaped.has(operand)) targets.push({ job: null, exitCode: reaped.get(operand) });
+        else if (operand !== '0') {
+          stderr += /^%/.test(operand) ? `bash: wait: ${operand}: no such job\n` : /^\d+$/.test(operand) ? `bash: wait: pid ${operand} is not a child of this shell\n` : `bash: wait: \`${operand}': not a pid or valid job spec\n`;
+          targets.push({ job: null, exitCode: 127 });
+        }
       }
-      return out;
+      const pending = named.length ? targets.filter((target) => target.job) : [...jobs.values()].filter((job) => job.scope === scope && !job.delivered).map((job) => ({ job }));
+      if (next && pending.length === 0) return { stdout: '', stderr, exitCode: 127 };
+      const chosen = next ? [await Promise.race(pending.map((target) => target.job.done.then(() => target)))] : pending;
+      await Promise.all(chosen.map((target) => target.job.done));
+      const stdout = chosen.map((target) => deliver(target.job)).join('');
+      for (const { job } of chosen) {
+        if (!jobs.has(job.id)) continue;
+        jobs.delete(job.id);
+        reaped.set(String(job.pid), job.exitCode);
+      }
+      const statuses = next ? [chosen[0].job.exitCode] : named.length ? targets.map((target) => (target.job ? target.job.exitCode : target.exitCode)) : [0];
+      status = statuses.at(-1) ?? 0;
+      return { stdout, stderr, exitCode: status };
     },
   };
+
+  const jobControl = (name, scope, operands) => (name === 'wait' ? jobBuiltins.wait(scope, operands) : name === 'jobs' ? jobBuiltins.jobs(scope, operands) : jobBuiltins.kill(scope, operands));
 
   const changeDir = (arg) => {
     const next = posix.resolve(engine.cwd(), arg);
@@ -186,46 +255,8 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   };
 
   const runText = async (text) => {
-    const sequence = text.includes('<<') ? [] : splitTop(text, ['&&', '||', '&', ';']);
-    const at = sequence.findIndex((part, index) => part.op === '&' && sequence.slice(index).some((later) => later.text.trim() !== ''));
-    if (at > 0 && sequence.every((part) => part.op !== '&&' && part.op !== '||')) {
-      const joined = (parts) => parts.map((part, index) => (index === 0 ? '' : part.op) + part.text).join('');
-      const before = joined(sequence.slice(0, at - 1));
-      const foreground = before.trim() === '' ? { ...empty, output: '' } : await runForeground(before);
-      const id = startJob(sequence[at - 1].text.trim());
-      const tail = await runText(joined(sequence.slice(at)).replace(/^&/, ''));
-      return { ...tail, output: `${foreground.output}${startedLine(id)}${tail.output ?? ''}` };
-    }
-    const steps = text.includes('<<') ? [] : splitTop(text, ['&&', '||', ';']);
-    if (steps.length > 1 && steps.every((step) => step.op === null || step.op === ';') && ((pendingJobs() && !COMPOUND.test(text)) || steps.some((step) => /^\s*(jobs|wait|kill)([ \t]+-?[%\w]+)*[ \t]*$/.test(step.text)))) {
-      let output = '';
-      let last = { ...empty };
-      for (const step of steps) {
-        if (step.text.trim() === '' || abort.signal.aborted) continue;
-        last = await runText(step.text);
-        output += (last.output ?? '') + drainJobs();
-      }
-      return { ...last, output };
-    }
-    const split = backgroundSplit(text);
-    if (split.background !== null) {
-      const id = startJob(split.background);
-      if (split.foreground.trim() === '') return { ...empty, output: startedLine(id) };
-      const foreground = await runForeground(split.foreground);
-      return { ...foreground, output: `${foreground.output}${startedLine(id)}` };
-    }
     const words = text.trim().split(/\s+/);
-    const control = /^\s*(jobs|wait|kill)((?:[ \t]+-?[%\w]+)*)[ \t]*(?:;[ \t]*([\s\S]*))?$/.exec(text);
-    if (control) {
-      const [, name, operands, rest] = control;
-      const given = operands.split(/\s+/).filter(Boolean);
-      const killed = name === 'kill' ? jobBuiltins.kill(given) : null;
-      const output = killed ? killed.output : name === 'jobs' ? jobBuiltins.jobs() : await jobBuiltins.wait(given);
-      if (rest === undefined || rest.trim() === '') return { ...empty, ok: !killed || killed.exitCode === 0, exitCode: killed ? killed.exitCode : name === 'wait' ? status : 0, output };
-      const tail = await runForeground(rest);
-      return { ...tail, output: output + tail.output };
-    }
-    if (words[0] === 'cd' && words.length <= 2 && splitSegments(text).length === 1) {
+    if (words[0] === 'cd' && words.length <= 2 && !needsExpansion(words[1] ?? '') && splitSegments(text).length === 1) {
       try {
         changeDir(words[1] ?? '/workspace');
         status = 0;
@@ -289,11 +320,14 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       return inCall(async () => {
         const lines = command.endsWith('\n') ? command.slice(0, -1).split('\n') : command.split('\n');
         if (lines.length === 1) return runStep(command, options);
-        let whole = true;
-        try {
-          parseScript(command, 1);
-        } catch {
-          whole = false;
+        let whole = engine.statements(command) !== null;
+        if (!whole) {
+          try {
+            parseScript(command, 1);
+            whole = true;
+          } catch {
+            whole = false;
+          }
         }
         if (whole) return runStep(command, { ...options, whole: true });
         let output = '';
