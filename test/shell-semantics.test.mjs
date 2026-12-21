@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 
 globalThis.self ??= globalThis;
 const realFetch = globalThis.fetch;
@@ -1341,4 +1343,68 @@ test('what a third real agent found in the built page: sqlite3 .import, jq group
   assert.deepEqual({ ...reply, headers: reply.headers.filter(([key]) => key !== 'date') }, { status: 200, reason: 'OK', headers: [['keep-alive', 'timeout=5'], ['content-length', '2'], ['connection', 'close']], body: btoa('ok') });
   assert.deepEqual(await fetchForPython({ url: 'http://127.0.0.1:4783/', method: 'GET', headers: {}, body: '' }), { refused: true });
   await run('kill %1; wait');
+});
+
+const tarball = (files) => {
+  const blocks = [];
+  for (const [name, text] of Object.entries(files)) {
+    const body = Buffer.from(text);
+    const header = Buffer.alloc(512);
+    header.write(`package/${name}`, 0);
+    header.write('0000644\0', 100);
+    header.write('0000000\0', 108);
+    header.write('0000000\0', 116);
+    header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124);
+    header.write('00000000000\0', 136);
+    header.write('        ', 148);
+    header.write('0', 156);
+    header.write('ustar\0', 257);
+    header.write('00', 263);
+    header.write(`${[...header].reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0')}\0 `, 148);
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+};
+
+test('what a fourth real agent found in the built page: crypto digests, fs.watch, timers/promises, readline over bytes, worker_threads, a streamed spawn, process.chdir and npm init and lock records', async () => {
+  mkdirSync('/workspace/fourthfound', { recursive: true });
+  const files = {
+    'hash.js': "const c = require('crypto'); console.log(c.createHash('sha256').update('hello').digest('hex'), c.createHash('md5').update('hello').digest('hex'), c.createHash('sha1').update('hel').update(Buffer.from('lo')).digest('base64'), c.createHmac('sha256', 'key').update('x').digest('hex'), c.pbkdf2Sync('pw', 'salt', 10, 8, 'sha512').toString('hex'), c.hash('sha1', 'abc'));\n",
+    'child.js': "const wait = (ms) => new Promise((r) => setTimeout(r, ms)); (async () => { for (const i of [1, 2, 3]) { console.log('part-' + i); await wait(60); } process.exitCode = 4; })();\n",
+    'spawn.js': "const c = require('child_process').spawn(process.execPath, ['child.js']); const seen = []; c.stdout.on('data', (d) => seen.push(String(d))); c.on('close', (code) => console.log(JSON.stringify({ code, seen })));\n",
+    'watch.js': "const fs = require('fs'); fs.writeFileSync('w.txt', 'a'); const w = fs.watch('w.txt', (type, name) => { console.log(type, name); w.close(); }); w.on('close', () => console.log('closed', w instanceof require('events'))); setTimeout(() => fs.appendFileSync('w.txt', 'b'), 150);\n",
+    'timers.mjs': "import { setTimeout as wait, setInterval as every } from 'node:timers/promises'; console.log(await wait(5, 'value')); const ac = new AbortController(); ac.abort(); await wait(5, 'x', { signal: ac.signal }).catch((e) => console.log(e.name, e.code)); let n = 0; for await (const v of every(5, 'tick')) { console.log(v, ++n); if (n === 2) break; }\n",
+    'lines.js': "const fs = require('fs'); fs.writeFileSync('r.txt', 'one\\ntwø\\n'); const rl = require('readline').createInterface({ input: fs.createReadStream('r.txt') }); const seen = []; rl.on('line', (l) => seen.push(l)); rl.on('close', () => console.log(JSON.stringify(seen)));\n",
+    'main.js': "const { Worker, isMainThread } = require('worker_threads'); const w = new Worker('./job.js', { workerData: { base: 20 } }); const seen = []; w.on('online', () => seen.push('online')); w.on('message', (m) => { seen.push(m); w.postMessage('stop'); }); w.on('exit', (code) => console.log(JSON.stringify(seen), code, isMainThread)); w.postMessage(1);\nconst bad = new Worker('throw new Error(\"boom\")', { eval: true }); bad.on('error', (e) => console.log('error', e.message)); bad.on('exit', (code) => console.log('bad exit', code));\n",
+    'job.js': "const { parentPort, workerData, isMainThread } = require('worker_threads'); parentPort.on('message', (m) => (m === 'stop' ? parentPort.close() : parentPort.postMessage({ sum: workerData.base + m, isMainThread })));\n",
+    'once.js': "const { Worker } = require('worker_threads'); const w = new Worker('const { parentPort } = require(\"worker_threads\"); parentPort.once(\"message\", (m) => { parentPort.postMessage(m * 2); parentPort.close(); });', { eval: true }); w.on('message', (m) => console.log('reply', m)); w.on('exit', (code) => console.log('exit', code)); w.postMessage(21);\n",
+  };
+  for (const [name, text] of Object.entries(files)) writeFileSync(`/workspace/fourthfound/${name}`, text);
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/fourthfound\n${command}`)).output;
+  const native = await import('node:crypto');
+  assert.equal(await run('node hash.js'), `${[native.createHash('sha256').update('hello').digest('hex'), native.createHash('md5').update('hello').digest('hex'), native.createHash('sha1').update('hello').digest('base64'), native.createHmac('sha256', 'key').update('x').digest('hex'), native.pbkdf2Sync('pw', 'salt', 10, 8, 'sha512').toString('hex'), native.hash('sha1', 'abc')].join(' ')}\n`);
+  assert.equal(await run('node spawn.js'), '{"code":4,"seen":["part-1\\n","part-2\\n","part-3\\n"]}\n');
+  assert.equal(await run('node watch.js'), 'change w.txt\nclosed true\n');
+  assert.equal(await run('node timers.mjs'), 'value\nAbortError ABORT_ERR\ntick 1\ntick 2\n');
+  assert.equal(await run('node lines.js'), '["one","twø"]\n');
+  assert.equal(await run('node main.js'), 'error boom\nbad exit 1\n["online",{"sum":21,"isMainThread":false}] 0 true\n');
+  assert.equal(await run('node once.js'), 'reply 42\nexit 0\n');
+  assert.equal(await run(`node -e 'process.chdir("..");console.log(process.cwd());try{process.chdir("nope")}catch(e){console.log(e.code)}'`), '/workspace\nENOENT\n');
+  const server = createServer((request, response) => {
+    if (request.url === '/tiny') {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ name: 'tiny', 'dist-tags': { latest: '1.2.3' }, versions: { '1.2.3': { name: 'tiny', version: '1.2.3', dist: { tarball: `http://127.0.0.1:${server.address().port}/tiny-1.2.3.tgz` } } } }));
+    } else if (request.url === '/tiny-1.2.3.tgz') response.end(tarball({ 'package.json': '{"name":"tiny","version":"1.2.3"}', 'index.js': 'module.exports = 7;\n' }));
+    else response.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    writeFileSync('/workspace/fourthfound/package.json', '{"name":"kept","scripts":{"start":"node main.js"}}');
+    assert.equal(await run('npm init -y | head -3; node -p "require(\'./package.json\').scripts.start"'), 'Wrote to /workspace/fourthfound/package.json:\n\n{\nnode main.js\n');
+    await run(`npm install tiny --registry http://127.0.0.1:${server.address().port}`);
+    assert.equal(await run('node -p "JSON.stringify([require(\'./package-lock.json\').packages[\'\'].dependencies, require(\'./package.json\').dependencies, require(\'tiny\')])"'), '[{"tiny":"^1.2.3"},{"tiny":"^1.2.3"},7]\n');
+  } finally {
+    server.close();
+  }
 });

@@ -9,9 +9,13 @@ class Interface extends EventEmitter {
     this.waiting = [];
     this.buffer = "";
     this.closed = false;
+    this.decoder = new TextDecoder();
     if (this.input && typeof this.input.on === "function") {
-      this.input.on("data", (chunk) => this.feed(String(chunk)));
-      this.input.on("end", () => this.finish());
+      this.input.on("data", (chunk) => this.feed(typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true })));
+      this.input.on("end", () => {
+        this.feed(this.decoder.decode());
+        this.finish();
+      });
     }
   }
   feed(text) {

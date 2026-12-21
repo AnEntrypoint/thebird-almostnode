@@ -232,9 +232,9 @@ const list = ({ cwd, args }) => {
 
 const init = ({ cwd }) => {
   const path = join(cwd, 'package.json');
-  if (existsSync(path)) return ok(`${path} already exists\n`);
   const name = cwd.split('/').filter(Boolean).pop() ?? 'project';
-  const manifest = { name, version: '1.0.0', description: '', main: 'index.js', scripts: { test: 'echo "Error: no test specified" && exit 1' }, keywords: [], author: '', license: 'ISC' };
+  const defaults = { name, version: '1.0.0', description: '', main: 'index.js', scripts: { test: 'echo "Error: no test specified" && exit 1' }, keywords: [], author: '', license: 'ISC' };
+  const manifest = existsSync(path) ? { ...defaults, ...readJson(path) } : defaults;
   writeJson(path, manifest);
   return ok(`Wrote to ${path}:\n\n${JSON.stringify(manifest, null, 2)}\n`);
 };

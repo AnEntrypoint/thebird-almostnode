@@ -135,4 +135,16 @@ export const createScope = (onError, { holds = false } = {}) => {
   };
 };
 
+export const hold = () => {
+  const scope = current;
+  if (!scope || scope.dead) return () => {};
+  scope.pending += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (!scope.dead) scope.pending -= 1;
+  };
+};
+
 export const nativeSetTimeout = native.setTimeout;

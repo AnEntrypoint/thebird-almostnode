@@ -5,8 +5,8 @@
   },
   "bundle": {
     "name": "deps.js",
-    "bytes": 1491603,
-    "sha256": "c3f50994ae71f5603128278e903d7b0c549e3958418b6aba9e00ab1e57a2d709"
+    "bytes": 1552496,
+    "sha256": "eb4f2e808926c58dddeaf8aae080fba042533658afd85ab9c54f89f6614ff7b1"
   },
   "packages": [
     {
@@ -26,6 +26,12 @@
       "version": "2.2.0",
       "integrity": "sha512-zJq6RP/5q+TO2OpFV3FHzlPnFjmkb7Nc99a5SNjJE+uu/PkpChs+NIZSSzbBoD+6kjiISXjfYdwj1ZRQ81dz/w==",
       "license": "(MIT AND Zlib)"
+    },
+    {
+      "name": "@noble/hashes",
+      "version": "2.5.1",
+      "integrity": "sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==",
+      "license": "MIT"
     }
   ]
 }

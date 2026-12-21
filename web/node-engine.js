@@ -15,7 +15,7 @@ import { UMASK_VARIABLE, umaskCommand, umaskScope } from './shell-umask.js';
 import { ulimitCommand, unlinkCommand } from './shell-limits.js';
 import { BACKGROUND_COMMAND, JOB_COMMANDS, JOB_PID_VARIABLE, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
 import { PROCESS_COMMANDS } from './shell-ps.js';
-import { liveWriter } from './shell-live.js';
+import { liveWriter, sinkOf } from './shell-live.js';
 import { tailFollow } from './shell-tail.js';
 import { jqOrdering } from './shell-jq.js';
 import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
@@ -27,6 +27,10 @@ const STATE_COMMAND = '__thebird_state';
 const LIST_COMMAND = '__thebird_commands';
 
 const envObject = (ctx) => Object.fromEntries(ctx.env);
+const chunkTargets = (...targets) => {
+  const live = targets.filter(Boolean);
+  return live.length === 0 ? undefined : (stream, text) => live.forEach((target) => target(stream, text));
+};
 const programEnv = (ctx) => Object.fromEntries([...ctx.env].filter(([name]) => !name.startsWith('__thebird_')));
 
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
@@ -61,7 +65,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
     const appendLive = (path, text) => scoped.appendFileSync(path, text);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: liveWriter(appendLive, ctx)?.onChunk, pid: Number(ctx.env.get(JOB_PID_VARIABLE)) || undefined });
+    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(liveWriter(appendLive, ctx)?.onChunk, sinkOf(ctx)), pid: Number(ctx.env.get(JOB_PID_VARIABLE)) || undefined });
     const settled = (ctx, outcome) => result(liveWriter(appendLive, ctx)?.settle(outcome) ?? outcome);
     return [
       defineCommand('sleep', sleepCommand(run)),

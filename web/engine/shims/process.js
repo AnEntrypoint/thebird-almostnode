@@ -104,20 +104,16 @@ function createProcess(options) {
   const proc = {
     env,
     cwd() {
-      if (!proc._cwdCallCount) proc._cwdCallCount = 0;
-      proc._cwdCallCount++;
-      if (proc._cwdCallCount <= 5 || proc._cwdCallCount % 100 === 0) {
-        console.log(`[process] cwd() called (${proc._cwdCallCount}x), returning:`, currentDir);
-      }
       return currentDir;
     },
     chdir(directory) {
-      console.log("[process] chdir called:", directory, "from:", currentDir);
-      if (!directory.startsWith("/")) {
-        directory = currentDir + "/" + directory;
+      const parts = [];
+      for (const part of (String(directory).startsWith("/") ? String(directory) : currentDir + "/" + directory).split("/")) {
+        if (part === "" || part === ".") continue;
+        if (part === "..") parts.pop();
+        else parts.push(part);
       }
-      currentDir = directory;
-      console.log("[process] chdir result:", currentDir);
+      currentDir = "/" + parts.join("/");
     },
     platform: "linux",
 

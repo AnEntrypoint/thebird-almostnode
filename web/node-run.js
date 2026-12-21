@@ -7,6 +7,7 @@ import { format } from './engine/shims/util.js';
 import * as osShim from './engine/shims/os.js';
 import { createTestModule, createTotals, findTestFiles, reportTests } from './node-test.js';
 import { createChildProcess } from './node-child.js';
+import { createWorkers } from './node-workers.js';
 
 export const NODE_VERSION = 'v20.0.0';
 const NODE_PATH = '/usr/bin/node';
@@ -109,6 +110,26 @@ const installStdin = (proc, fsShim, text) => {
   };
 };
 
+const checkedChdir = (proc, fsShim) => {
+  const move = proc.chdir.bind(proc);
+  proc.chdir = (directory) => {
+    const target = String(directory).startsWith('/') ? String(directory) : `${proc.cwd()}/${directory}`;
+    let stat = null;
+    try {
+      stat = fsShim.statSync(target);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+    if (!stat || !stat.isDirectory()) {
+      const code = stat ? 'ENOTDIR' : 'ENOENT';
+      const error = new Error(`${code}: ${stat ? 'not a directory' : 'no such file or directory'}, chdir ${proc.cwd()} -> '${directory}'`);
+      Object.assign(error, { errno: stat ? -20 : -2, code, syscall: 'chdir', path: proc.cwd(), dest: String(directory) });
+      throw error;
+    }
+    move(directory);
+  };
+};
+
 const osFor = (env) => ({
   ...osShim,
   homedir: () => env().HOME || osShim.homedir(),
@@ -133,10 +154,18 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   };
   const tests = createTestModule({ out, formatError, run: testRun });
   const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env }) : null;
+  const enterScope = (work) => {
+    try {
+      return scope.run(work);
+    } catch (error) {
+      uncaught(error);
+    }
+  };
+  const workers = createWorkers({ enter: enterScope, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, pid, cwd: proc.cwd(), ...spec }) });
   const runtime = new Runtime(vfs, {
     cwd,
     env,
-    modules: { test: tests.module, os: osFor(() => proc.env), ...(children ? { child_process: children.module } : {}) },
+    modules: { test: tests.module, os: osFor(() => proc.env), worker_threads: workers.module, ...(children ? { child_process: children.module } : {}) },
     onConsole: (method, values) => {
       const line = `${format(...values)}\n`;
       if (method === 'error' || method === 'warn') err(line);
@@ -149,6 +178,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   const proc = runtime.getProcess();
   patchProcess(proc);
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
+  checkedChdir(proc, runtime.fsShim);
   let finish = () => {};
   let settling = false;
   const finished = new Promise((resolve) => {
@@ -222,7 +252,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS)]);
       if (exitCode !== null) break;
-      if (scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !settling) quiet += 1;
+      if (scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !workers.busy() && !settling) quiet += 1;
       else quiet = 0;
       if (quiet >= 2) break;
     }
@@ -236,6 +266,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
       }
     }
   } finally {
+    workers.stopAll();
     signal?.removeEventListener('abort', scope.dispose);
     if (signal?.aborted || keepAlive?.(scope)) scope.release();
     scope.dispose();
@@ -243,6 +274,94 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
   }
   if (signal?.aborted) return { stdout, stderr: `${stderr}cancelled\n`, exitCode: 130 };
   return { stdout, stderr, exitCode: exitCode ?? 0 };
+};
+
+const launchWorker = ({ vfs, exec, out, err, pid, cwd, file, source, argv, env, context, online, error: failed, exit }) => {
+  let done = false;
+  let settling = false;
+  const scope = createScope((problem) => fail(problem));
+  const enter = (work) => {
+    try {
+      return scope.run(work);
+    } catch (problem) {
+      fail(problem);
+    }
+  };
+  context.parentPort.enterWith = enter;
+  const children = exec ? createChildProcess({ run: exec, cwd: () => proc.cwd(), env: () => proc.env }) : null;
+  const nested = createWorkers({ enter, context, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, pid, cwd: proc.cwd(), ...spec }) });
+  const runtime = new Runtime(vfs, {
+    cwd,
+    env,
+    modules: { os: osFor(() => proc.env), worker_threads: nested.module, ...(children ? { child_process: children.module } : {}) },
+    onConsole: (method, values) => {
+      const line = `${format(...values)}\n`;
+      if (method === 'error' || method === 'warn') err(line);
+      else out(line);
+    },
+    onStdout: out,
+    onStderr: err,
+  });
+  installBuiltins();
+  const proc = runtime.getProcess();
+  patchProcess(proc);
+  extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
+  checkedChdir(proc, runtime.fsShim);
+  proc.execPath = NODE_PATH;
+  proc.argv = [NODE_PATH, file, ...argv];
+  proc.pid = pid ?? 1;
+  proc.ppid = pid ? 1 : 0;
+  installStdin(proc, runtime.fsShim, '');
+  const finish = (code) => {
+    if (done) return;
+    done = true;
+    try {
+      proc.emit('exit', code);
+    } catch (problem) {
+      if (!isExit(problem)) err(`${formatError(problem)}\n`);
+    }
+    nested.stopAll();
+    scope.dispose();
+    exit(code);
+  };
+  const fail = (problem) => {
+    if (isExit(problem) || done) return;
+    if (proc.listenerCount('uncaughtException') > 0) {
+      proc.emit('uncaughtException', problem, 'uncaughtException');
+      return;
+    }
+    failed(problem);
+    finish(1);
+  };
+  proc.exit = (code) => {
+    const value = Number(code ?? proc.exitCode) || 0;
+    finish(value);
+    throw new Error(`${EXIT_PREFIX} ${value}`);
+  };
+  enter(() => {
+    online();
+    const ran = source !== null ? runtime.evaluate(source, file, true) : runtime.runFile(file);
+    if (ran?.done) {
+      settling = true;
+      ran.done.then(() => {
+        settling = false;
+      }, (problem) => {
+        settling = false;
+        fail(problem);
+      });
+    }
+  });
+  (async () => {
+    let quiet = 0;
+    while (!done) {
+      await tick(GRACE_MS);
+      if (done) break;
+      if (scope.idle() && !context.parentPort.holding() && !nested.busy() && !children?.busy() && !settling) quiet += 1;
+      else quiet = 0;
+      if (quiet >= 2) finish(Number(proc.exitCode) || 0);
+    }
+  })();
+  return { terminate: () => finish(1) };
 };
 
 const checkSyntax = (vfs, path, cwd) => {

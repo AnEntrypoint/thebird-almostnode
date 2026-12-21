@@ -384,7 +384,11 @@ export const installProject = async ({ cwd, requests = [], registry, flags = {},
     saveManifest(cwd, manifest, requests, root, { exact: flags.saveExact === true });
     return readJson(manifestPath);
   })() : manifest;
-  if (flags.packageLock !== false && (stored || requests.length)) writeJson(join(cwd, LOCKFILE), lockOf(root));
+  if (flags.packageLock !== false && (stored || requests.length)) {
+    const lock = lockOf(root);
+    lock.packages[''] = rootEntry(finalManifest);
+    writeJson(join(cwd, LOCKFILE), lock);
+  }
   const added = fresh.filter((node) => !before.has(node.location) || lostLocations.has(node.location) && !before.get(node.location)).length;
   const changed = fresh.filter((node) => before.has(node.location)).length;
   const removed = [...lostLocations].filter((location) => !walkNodes(root).some((node) => node.location === location)).length;

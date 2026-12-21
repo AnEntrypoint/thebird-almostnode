@@ -1,5 +1,6 @@
 import { Buffer } from "./stream.js";
 import { EventEmitter } from "./events.js";
+import { blake2b, blake2s, hkdf as hkdfBytes, hmac, md5, pbkdf2 as pbkdf2Bytes, ripemd160, scrypt as scryptBytes, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, sha512_224, sha512_256 } from "../../vendor/engine-deps/deps.js";
 function randomBytes(size) {
   const array = new Uint8Array(size);
   crypto.getRandomValues(array);
@@ -28,141 +29,119 @@ function randomInt(min, max) {
 function getRandomValues(array) {
   return crypto.getRandomValues(array);
 }
-function createHash(algorithm) {
-  return new Hash(algorithm);
+const HASHES = {
+  md5, sha1, ripemd160, rmd160: ripemd160, "ripemd-160": ripemd160,
+  sha224, sha256, sha384, sha512, "sha512-224": sha512_224, "sha512-256": sha512_256,
+  "sha3-224": sha3_224, "sha3-256": sha3_256, "sha3-384": sha3_384, "sha3-512": sha3_512,
+  blake2b512: blake2b, blake2s256: blake2s
+};
+function hashFunction(algorithm) {
+  const name = String(algorithm).toLowerCase().replace(/^rsa-/, "").replace(/^sha-(1|224|256|384|512)$/, "sha$1");
+  const found = HASHES[name];
+  if (!found) throw new Error("Digest method not supported");
+  return found;
+}
+function bytesOf(data, encoding) {
+  if (typeof data === "string") return Buffer.from(data, encoding ?? "utf8");
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  const error = new TypeError(`The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${data === null ? "null" : typeof data}`);
+  error.code = "ERR_INVALID_ARG_TYPE";
+  throw error;
+}
+function keyBytes(key) {
+  if (key instanceof KeyObject) return key.export();
+  if (key !== null && typeof key === "object" && "key" in key && !ArrayBuffer.isView(key)) return bytesOf(key.key, key.encoding);
+  return bytesOf(key);
+}
+function encodeOutput(bytes, encoding) {
+  const buffer = Buffer.from(bytes);
+  return encoding && encoding !== "buffer" ? buffer.toString(encoding) : buffer;
+}
+function finalized(name) {
+  const error = new Error("Digest already called");
+  error.code = name;
+  return error;
+}
+function createHash(algorithm, options) {
+  return new Hash(algorithm, options);
 }
 class Hash {
-  algorithm;
-  data = [];
-  constructor(algorithm) {
-    this.algorithm = normalizeHashAlgorithm(algorithm);
+  #state;
+  #done = false;
+  constructor(algorithm, options) {
+    this.#state = algorithm instanceof Hash ? algorithm.#state.clone() : hashFunction(algorithm).create(options?.outputLength ? { dkLen: options.outputLength } : undefined);
   }
   update(data, encoding) {
-    let buffer;
-    if (typeof data === "string") {
-      if (encoding === "base64") {
-        buffer = Buffer.from(atob(data));
-      } else {
-        buffer = Buffer.from(data);
-      }
-    } else {
-      buffer = Buffer.from(data);
-    }
-    this.data.push(buffer);
+    if (this.#done) throw finalized("ERR_CRYPTO_HASH_FINALIZED");
+    this.#state.update(bytesOf(data, encoding));
     return this;
   }
-  async digestAsync(encoding) {
-    const combined = concatBuffers(this.data);
-    const dataBuffer = new Uint8Array(combined).buffer;
-    const hashBuffer = await crypto.subtle.digest(this.algorithm, dataBuffer);
-    return encodeResult(new Uint8Array(hashBuffer), encoding);
-  }
   digest(encoding) {
-    const combined = concatBuffers(this.data);
-    const hash = syncHash(combined, this.algorithm);
-    return encodeResult(hash, encoding);
+    if (this.#done) throw finalized("ERR_CRYPTO_HASH_FINALIZED");
+    this.#done = true;
+    return encodeOutput(this.#state.digest(), encoding);
+  }
+  copy() {
+    if (this.#done) throw finalized("ERR_CRYPTO_HASH_FINALIZED");
+    return new Hash(this);
   }
 }
-function createHmac(algorithm, key) {
-  return new Hmac(algorithm, key);
+function hash(algorithm, data, outputEncoding = "hex") {
+  return encodeOutput(hashFunction(algorithm)(bytesOf(data)), outputEncoding);
+}
+function createHmac(algorithm, key, options) {
+  return new Hmac(algorithm, key, options);
 }
 class Hmac {
-  algorithm;
-  key;
-  data = [];
+  #state;
+  #done = false;
   constructor(algorithm, key) {
-    this.algorithm = normalizeHashAlgorithm(algorithm);
-    this.key = typeof key === "string" ? Buffer.from(key) : key instanceof KeyObject ? key.export() : key;
+    this.#state = hmac.create(hashFunction(algorithm), keyBytes(key));
   }
   update(data, encoding) {
-    const buffer = typeof data === "string" ? Buffer.from(data) : data;
-    this.data.push(buffer);
+    if (this.#done) throw finalized("ERR_CRYPTO_HASH_FINALIZED");
+    this.#state.update(bytesOf(data, encoding));
     return this;
   }
-  async digestAsync(encoding) {
-    const combined = concatBuffers(this.data);
-    const keyBuffer = new Uint8Array(this.key).buffer;
-    const dataBuffer = new Uint8Array(combined).buffer;
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      keyBuffer,
-      { name: "HMAC", hash: this.algorithm },
-      false,
-      ["sign"]
-    );
-    const signature = await crypto.subtle.sign("HMAC", cryptoKey, dataBuffer);
-    return encodeResult(new Uint8Array(signature), encoding);
-  }
   digest(encoding) {
-    const combined = concatBuffers(this.data);
-    const hash = syncHmac(combined, this.key, this.algorithm);
-    return encodeResult(hash, encoding);
+    if (this.#done) return encodeOutput(new Uint8Array(0), encoding);
+    this.#done = true;
+    return encodeOutput(this.#state.digest(), encoding);
   }
-}
-async function pbkdf2Async(password, salt, iterations, keylen, digest) {
-  const passwordBuffer = typeof password === "string" ? Buffer.from(password) : password instanceof Uint8Array ? password : Buffer.from(password);
-  const saltBuffer = typeof salt === "string" ? Buffer.from(salt) : salt instanceof Uint8Array ? salt : Buffer.from(salt);
-  const passwordArrayBuffer = new Uint8Array(passwordBuffer).buffer;
-  const saltArrayBuffer = new Uint8Array(saltBuffer).buffer;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    passwordArrayBuffer,
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
-  const derivedBits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      salt: saltArrayBuffer,
-      iterations,
-      hash: normalizeHashAlgorithm(digest)
-    },
-    key,
-    keylen * 8
-
-  );
-  return Buffer.from(derivedBits);
-}
-function pbkdf2(password, salt, iterations, keylen, digest, callback) {
-  pbkdf2Async(password, salt, iterations, keylen, digest).then((key) => callback(null, key)).catch((err) => callback(err, Buffer.alloc(0)));
 }
 function pbkdf2Sync(password, salt, iterations, keylen, digest) {
-  const passwordBuffer = typeof password === "string" ? Buffer.from(password) : password;
-  const saltBuffer = typeof salt === "string" ? Buffer.from(salt) : salt;
-  const hashAlg = normalizeHashAlgorithm(digest);
-  let hashLen;
-  if (hashAlg.includes("512")) {
-    hashLen = 64;
-  } else if (hashAlg.includes("384")) {
-    hashLen = 48;
-  } else if (hashAlg.includes("1") || hashAlg === "SHA-1") {
-    hashLen = 20;
-  } else {
-    hashLen = 32;
-  }
-  const numBlocks = Math.ceil(keylen / hashLen);
-  const derivedKey = new Uint8Array(numBlocks * hashLen);
-  for (let blockNum = 1; blockNum <= numBlocks; blockNum++) {
-    const blockNumBuf = new Uint8Array(4);
-    blockNumBuf[0] = blockNum >>> 24 & 255;
-    blockNumBuf[1] = blockNum >>> 16 & 255;
-    blockNumBuf[2] = blockNum >>> 8 & 255;
-    blockNumBuf[3] = blockNum & 255;
-    const saltWithBlock = new Uint8Array(saltBuffer.length + 4);
-    saltWithBlock.set(saltBuffer);
-    saltWithBlock.set(blockNumBuf, saltBuffer.length);
-    let u = syncHmac(saltWithBlock, passwordBuffer, hashAlg);
-    const block = new Uint8Array(u);
-    for (let i = 1; i < iterations; i++) {
-      u = syncHmac(u, passwordBuffer, hashAlg);
-      for (let j = 0; j < block.length; j++) {
-        block[j] ^= u[j];
-      }
+  return Buffer.from(pbkdf2Bytes(hashFunction(digest), keyBytes(password), keyBytes(salt), { c: iterations, dkLen: keylen }));
+}
+function pbkdf2(password, salt, iterations, keylen, digest, callback) {
+  deferred(() => pbkdf2Sync(password, salt, iterations, keylen, digest), callback);
+}
+function scryptSync(password, salt, keylen, options = {}) {
+  const N = options.N ?? options.cost ?? 16384;
+  const r = options.r ?? options.blockSize ?? 8;
+  const p = options.p ?? options.parallelization ?? 1;
+  return Buffer.from(scryptBytes(keyBytes(password), keyBytes(salt), { N, r, p, dkLen: keylen, maxmem: options.maxmem ?? 2 ** 32 }));
+}
+function scrypt(password, salt, keylen, options, callback) {
+  const done = typeof options === "function" ? options : callback;
+  deferred(() => scryptSync(password, salt, keylen, typeof options === "function" ? {} : options), done);
+}
+function hkdfSync(digest, ikm, salt, info, keylen) {
+  return hkdfBytes(hashFunction(digest), keyBytes(ikm), keyBytes(salt), keyBytes(info), keylen).buffer;
+}
+function hkdf(digest, ikm, salt, info, keylen, callback) {
+  deferred(() => hkdfSync(digest, ikm, salt, info, keylen), callback);
+}
+function deferred(compute, callback) {
+  setTimeout(() => {
+    let value;
+    try {
+      value = compute();
+    } catch (error) {
+      callback(error);
+      return;
     }
-    derivedKey.set(block, (blockNum - 1) * hashLen);
-  }
-  return Buffer.from(derivedKey.slice(0, keylen));
+    callback(null, value);
+  }, 0);
 }
 function sign(algorithm, data, key, callback) {
   const keyInfo = extractKeyInfo(key);
@@ -318,8 +297,10 @@ function createPrivateKey(key) {
   return new KeyObject("private", keyInfo.keyData, keyInfo.algorithm);
 }
 function timingSafeEqual(a, b) {
-  if (a.length !== b.length) {
-    return false;
+  if (a.byteLength !== b.byteLength) {
+    const error = new RangeError("Input buffers must have the same byte length");
+    error.code = "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH";
+    throw error;
   }
   let result = 0;
   for (let i = 0; i < a.length; i++) {
@@ -331,7 +312,7 @@ function getCiphers() {
   return ["aes-128-cbc", "aes-256-cbc", "aes-128-gcm", "aes-256-gcm"];
 }
 function getHashes() {
-  return ["sha1", "sha256", "sha384", "sha512"];
+  return Object.keys(HASHES).sort();
 }
 const constants = {
   SSL_OP_ALL: 0,
@@ -339,24 +320,6 @@ const constants = {
   RSA_PKCS1_OAEP_PADDING: 4,
   RSA_PKCS1_PSS_PADDING: 6
 };
-function normalizeHashAlgorithm(alg) {
-  const normalized = alg.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  switch (normalized) {
-    case "SHA1":
-      return "SHA-1";
-    case "SHA256":
-      return "SHA-256";
-    case "SHA384":
-      return "SHA-384";
-    case "SHA512":
-      return "SHA-512";
-    case "MD5":
-      return "MD5";
-
-    default:
-      return alg;
-  }
-}
 function getWebCryptoAlgorithm(nodeAlgorithm) {
   const alg = nodeAlgorithm.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (alg.includes("RSA")) {
@@ -436,77 +399,36 @@ function encodeResult(data, encoding) {
   }
   return Buffer.from(data);
 }
-function syncHash(data, algorithm) {
-  let size;
-  if (algorithm.includes("512")) {
-    size = 64;
-  } else if (algorithm.includes("384")) {
-    size = 48;
-  } else if (algorithm.includes("1") || algorithm === "SHA-1") {
-    size = 20;
-  } else {
-    size = 32;
-  }
-  const result = new Uint8Array(size);
-  let h1 = 3735928559;
-  let h2 = 1103547991;
-  for (let i = 0; i < data.length; i++) {
-    h1 = Math.imul(h1 ^ data[i], 2654435761);
-    h2 = Math.imul(h2 ^ data[i], 1597334677);
-  }
-  h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
-  h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
-  for (let i = 0; i < size; i++) {
-    const mix = i < size / 2 ? h1 : h2;
-    result[i] = mix >>> i % 4 * 8 & 255;
-    h1 = Math.imul(h1, 1103515245) + 12345;
-    h2 = Math.imul(h2, 1103515245) + 12345;
-  }
-  return result;
-}
-function syncHmac(data, key, algorithm) {
-  const combined = new Uint8Array(key.length + data.length);
-  combined.set(key, 0);
-  combined.set(data, key.length);
-  return syncHash(combined, algorithm);
-}
 async function signAsync(algorithm, data, keyInfo) {
   const webCryptoAlg = getWebCryptoAlgorithm(algorithm);
-  try {
-    const cryptoKey = await importKey(keyInfo, webCryptoAlg, ["sign"]);
-    const signatureAlg = webCryptoAlg.hash ? { name: webCryptoAlg.name, hash: webCryptoAlg.hash } : { name: webCryptoAlg.name };
-    const dataBuffer = new Uint8Array(data).buffer;
-    const signature = await crypto.subtle.sign(signatureAlg, cryptoKey, dataBuffer);
-    return Buffer.from(signature);
-  } catch (error) {
-    console.warn("WebCrypto sign failed, using fallback:", error);
-    return signSync(algorithm, data, keyInfo);
-  }
+  const cryptoKey = await importKey(keyInfo, webCryptoAlg, ["sign"]);
+  const signatureAlg = webCryptoAlg.hash ? { name: webCryptoAlg.name, hash: webCryptoAlg.hash } : { name: webCryptoAlg.name };
+  const signature = await crypto.subtle.sign(signatureAlg, cryptoKey, new Uint8Array(data).buffer);
+  return Buffer.from(signature);
 }
 async function verifyAsync(algorithm, data, keyInfo, signature) {
   const webCryptoAlg = getWebCryptoAlgorithm(algorithm);
-  try {
-    const cryptoKey = await importKey(keyInfo, webCryptoAlg, ["verify"]);
-    const verifyAlg = webCryptoAlg.hash ? { name: webCryptoAlg.name, hash: webCryptoAlg.hash } : { name: webCryptoAlg.name };
-    const sigBuffer = new Uint8Array(signature).buffer;
-    const dataBuffer = new Uint8Array(data).buffer;
-    return await crypto.subtle.verify(verifyAlg, cryptoKey, sigBuffer, dataBuffer);
-  } catch (error) {
-    console.warn("WebCrypto verify failed, using fallback:", error);
-    return verifySync(algorithm, data, keyInfo, signature);
-  }
+  const cryptoKey = await importKey(keyInfo, webCryptoAlg, ["verify"]);
+  const verifyAlg = webCryptoAlg.hash ? { name: webCryptoAlg.name, hash: webCryptoAlg.hash } : { name: webCryptoAlg.name };
+  return await crypto.subtle.verify(verifyAlg, cryptoKey, new Uint8Array(signature).buffer, new Uint8Array(data).buffer);
 }
 function signSync(algorithm, data, keyInfo) {
-  const keyData = keyInfo.keyData instanceof Uint8Array ? keyInfo.keyData : new Uint8Array(0);
-  const combined = new Uint8Array(keyData.length + data.length);
-  combined.set(keyData, 0);
-  combined.set(data, keyData.length);
-  const hash = syncHash(combined, algorithm);
-  return Buffer.from(hash);
+  if (keyInfo.type === "secret") {
+    const digest = getWebCryptoAlgorithm(algorithm).hash ?? "SHA-256";
+    return Buffer.from(hmac(hashFunction(digest), keyInfo.keyData, data));
+  }
+  const error = new Error("crypto.sign and Sign.sign without a callback cannot use a private key in the page: pass a callback to crypto.sign, or use crypto.subtle");
+  error.code = "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM";
+  throw error;
 }
 function verifySync(algorithm, data, keyInfo, signature) {
-  const expectedSig = signSync(algorithm, data, keyInfo);
-  return timingSafeEqual(Buffer.from(signature), expectedSig);
+  if (keyInfo.type !== "secret") {
+    const error = new Error("crypto.verify and Verify.verify without a callback cannot use a public key in the page: pass a callback to crypto.verify, or use crypto.subtle");
+    error.code = "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM";
+    throw error;
+  }
+  const expected = signSync(algorithm, data, keyInfo);
+  return expected.length === signature.length && timingSafeEqual(Buffer.from(signature), expected);
 }
 async function importKey(keyInfo, algorithm, usages) {
   if (keyInfo.keyData instanceof CryptoKey) {
@@ -550,6 +472,11 @@ var stdin_default = {
   verify,
   pbkdf2,
   pbkdf2Sync,
+  scrypt,
+  scryptSync,
+  hkdf,
+  hkdfSync,
+  hash,
   timingSafeEqual,
   getCiphers,
   getHashes,
@@ -575,12 +502,17 @@ export {
   getCiphers,
   getHashes,
   getRandomValues,
+  hash,
+  hkdf,
+  hkdfSync,
   pbkdf2,
   pbkdf2Sync,
   randomBytes,
   randomFillSync,
   randomInt,
   randomUUID,
+  scrypt,
+  scryptSync,
   sign,
   subtle,
   timingSafeEqual,

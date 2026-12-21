@@ -1,5 +1,7 @@
 import base from './engine/shims/child_process.js';
 import { builtinModules } from './engine/index.js';
+import { nativeSetTimeout } from './node-activity.js';
+import { openSink } from './shell-live.js';
 
 const PROMISIFY = Symbol.for('nodejs.util.promisify.custom');
 const SAFE = /^[\w./:=@%+,-]+$/;
@@ -18,6 +20,8 @@ const splitArgs = (args, options, callback) => {
 
 const failure = (line, { stdout, stderr, exitCode }) => Object.assign(new Error(`Command failed: ${line}\n${stderr}`), { code: exitCode, killed: false, signal: null, cmd: line, stdout, stderr });
 
+const NODE_COMMAND = /^(?:.*\/)?node$/;
+
 const blocking = (name, instead) => () => {
   throw new Error(`child_process.${name} is not available in the in-page node: a page program cannot wait for a command synchronously, so use ${instead === 'spawn' ? 'spawn, which runs' : `${instead} or util.promisify(${instead}), which run`} the command in the calling shell`);
 };
@@ -25,8 +29,21 @@ const blocking = (name, instead) => () => {
 export const createChildProcess = ({ run, cwd, env }) => {
   const { Readable, Writable } = builtinModules.stream;
   let running = 0;
-  const start = (line, file, argv, options, done) => {
+  const start = (line, file, argv, options, done, live = false) => {
     const child = new base.ChildProcess();
+    const streamed = { stdout: '', stderr: '' };
+    const queued = [];
+    const flush = () => {
+      for (const [stream, text] of queued.splice(0)) {
+        streamed[stream] += text;
+        child[stream].push(globalThis.Buffer.from(text));
+      }
+    };
+    const sink = live ? openSink((stream, text) => {
+      queued.push([stream, text]);
+      nativeSetTimeout(flush, 0);
+    }) : null;
+    const rest = (stream, text) => (streamed[stream] && text.startsWith(streamed[stream]) ? text.slice(streamed[stream].length) : streamed[stream] ? '' : text);
     child.stdout = new Readable({ read() {} });
     child.stderr = new Readable({ read() {} });
     const input = [];
@@ -46,19 +63,23 @@ export const createChildProcess = ({ run, cwd, env }) => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         if (input.length > 0 && !child.stdin.writableFinished) await ended;
         const stdin = globalThis.Buffer.concat(input).toString('utf8');
-        result = await run(line, { cwd: options.cwd ?? cwd(), env: options.env ?? env(), stdin });
+        result = await run(line, { cwd: options.cwd ?? cwd(), env: { ...(options.env ?? env()), ...sink?.env }, stdin });
       } catch (error) {
         child.emit('error', error);
         done?.(error, '', '');
         return;
       } finally {
+        sink?.close();
+        flush();
         running -= 1;
       }
       const stdout = result.stdout ?? '';
       const stderr = result.stderr ?? '';
-      if (stdout) child.stdout.push(globalThis.Buffer.from(stdout));
+      const stdoutRest = rest('stdout', stdout);
+      const stderrRest = rest('stderr', stderr);
+      if (stdoutRest) child.stdout.push(globalThis.Buffer.from(stdoutRest));
       child.stdout.push(null);
-      if (stderr) child.stderr.push(globalThis.Buffer.from(stderr));
+      if (stderrRest) child.stderr.push(globalThis.Buffer.from(stderrRest));
       child.stderr.push(null);
       child.exitCode = result.exitCode;
       child.emit('exit', result.exitCode, null);
@@ -80,7 +101,7 @@ export const createChildProcess = ({ run, cwd, env }) => {
   const spawn = (command, args, options) => {
     const parsed = splitArgs(args, options);
     const line = parsed.options.shell ? [command, ...parsed.args].join(' ') : [command, ...parsed.args].map(shellQuote).join(' ');
-    return start(line, command, [command, ...parsed.args], parsed.options);
+    return start(line, command, [command, ...parsed.args], parsed.options, undefined, !parsed.options.shell && NODE_COMMAND.test(command));
   };
   const promised = (run) => (...args) => new Promise((resolve, reject) => {
     run(...args, (error, stdout, stderr) => (error ? reject(error) : resolve({ stdout, stderr })));

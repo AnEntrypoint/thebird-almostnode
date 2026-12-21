@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "dependencies": {
+    "@noble/hashes": "2.5.1",
     "just-bash": "3.6.5",
     "pako": "2.2.0",
     "readable-stream": "4.7.0",

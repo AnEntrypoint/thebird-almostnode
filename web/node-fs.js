@@ -2,6 +2,7 @@ import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
 import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
 import { guard } from './node-activity.js';
+import { installWatch } from './node-watch.js';
 import { posix } from 'gm-lib';
 
 const NO = () => false;
@@ -312,5 +313,6 @@ export const extendFsShim = (shim, vfs, cwd) => {
     shim.promises[base] = async (...args) => shim[name](...args);
   }
   if (shim.promises && !shim.promises.constants) shim.promises.constants = shim.constants;
+  installWatch(shim, where);
   return shim;
 };

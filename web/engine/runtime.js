@@ -40,6 +40,7 @@ import * as asyncHooksShim from "./shims/async_hooks.js";
 import * as domainShim from "./shims/domain.js";
 import * as diagnosticsChannelShim from "./shims/diagnostics_channel.js";
 import assertShim from "./shims/assert.js";
+import * as timersPromisesShim from "./shims/timers_promises.js";
 import { resolveExports, resolveImports } from "./exports-map.js";
 import { transformEsm } from "./esm.js";
 import * as acorn from "../vendor/acorn.mjs";
@@ -312,12 +313,7 @@ const builtinModules = {
   "path/posix": pathShim,
   "path/win32": pathShim.win32,
 
-  "timers/promises": {
-    setTimeout: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    setInterval: globalThis.setInterval,
-    setImmediate: (value) => new Promise((resolve) => setTimeout(() => resolve(value), 0)),
-    scheduler: { wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }
-  }
+  "timers/promises": timersPromisesShim
 };
 function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, processedCodeCache) {
   const resolutionCache =  new Map();

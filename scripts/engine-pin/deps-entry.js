@@ -1,3 +1,11 @@
 export { default as readableStream } from 'readable-stream';
 export { default as pako } from 'pako';
 export { Bash, defineCommand } from 'just-bash';
+export { sha224, sha256, sha384, sha512, sha512_224, sha512_256 } from '@noble/hashes/sha2.js';
+export { md5, sha1, ripemd160 } from '@noble/hashes/legacy.js';
+export { sha3_224, sha3_256, sha3_384, sha3_512 } from '@noble/hashes/sha3.js';
+export { blake2b, blake2s } from '@noble/hashes/blake2.js';
+export { hmac } from '@noble/hashes/hmac.js';
+export { pbkdf2 } from '@noble/hashes/pbkdf2.js';
+export { hkdf } from '@noble/hashes/hkdf.js';
+export { scrypt } from '@noble/hashes/scrypt.js';

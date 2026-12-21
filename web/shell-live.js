@@ -81,3 +81,15 @@ export const liveWriter = (append, ctx) => {
     }),
   };
 };
+
+export const SPAWN_SINK = '__thebird_spawn_sink';
+const sinks = new Map();
+let sinkCount = 0;
+
+export const openSink = (receive) => {
+  const id = String(++sinkCount);
+  sinks.set(id, receive);
+  return { env: { [SPAWN_SINK]: id }, close: () => sinks.delete(id) };
+};
+
+export const sinkOf = (ctx) => sinks.get(ctx.env.get(SPAWN_SINK)) ?? null;
