@@ -136,7 +136,16 @@ const osFor = (env) => ({
   tmpdir: () => (env().TMPDIR || env().TMP || env().TEMP || osShim.tmpdir()).replace(/(.)\/$/, '$1'),
 });
 
-export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal, onChunk, keepAlive, testRun, exec, pid }) => {
+const SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };
+const UNCATCHABLE = new Set(['SIGKILL', 'SIGSTOP']);
+
+export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, env, stdin = '', signal: outer, onChunk, keepAlive, testRun, exec, pid, control }) => {
+  const killer = new AbortController();
+  const signal = killer.signal;
+  const forward = () => killer.abort();
+  outer?.addEventListener('abort', forward, { once: true });
+  if (outer?.aborted) killer.abort();
+  let killedBy = null;
   const scope = createScope((error) => uncaught(error), { holds: Boolean(keepAlive) });
   let stdout = '';
   let stderr = '';
@@ -223,8 +232,20 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     finish();
   };
   globalThis.addEventListener?.('unhandledrejection', rejected);
-  signal?.addEventListener('abort', scope.dispose, { once: true });
-  if (signal?.aborted) scope.dispose();
+  signal.addEventListener('abort', scope.dispose, { once: true });
+  if (signal.aborted) scope.dispose();
+  const detach = control?.({
+    kill: (name) => {
+      if (exitCode !== null || signal.aborted) return false;
+      if (!UNCATCHABLE.has(name) && proc.listenerCount(name) > 0) {
+        enterScope(() => proc.emit(name, name));
+        return 'handled';
+      }
+      killedBy = name;
+      killer.abort();
+      return 'terminated';
+    },
+  });
   try {
     scope.run(() => {
       try {
@@ -249,12 +270,18 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
       }
     });
     let quiet = 0;
+    const idle = () => scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !workers.busy() && !settling;
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS)]);
       if (exitCode !== null) break;
-      if (scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !workers.busy() && !settling) quiet += 1;
+      if (idle()) quiet += 1;
       else quiet = 0;
-      if (quiet >= 2) break;
+      if (quiet < 2) continue;
+      if (proc.listenerCount('beforeExit') === 0) break;
+      enterScope(() => proc.emit('beforeExit', Number(proc.exitCode) || 0));
+      await tick(0);
+      if (exitCode !== null || idle()) break;
+      quiet = 0;
     }
     if (exitCode === null && !signal?.aborted) {
       if (tests.used() && tests.finish() && !Number(proc.exitCode)) proc.exitCode = 1;
@@ -266,12 +293,15 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
       }
     }
   } finally {
+    detach?.();
+    outer?.removeEventListener('abort', forward);
     workers.stopAll();
     signal?.removeEventListener('abort', scope.dispose);
     if (signal?.aborted || keepAlive?.(scope)) scope.release();
     scope.dispose();
     globalThis.removeEventListener?.('unhandledrejection', rejected);
   }
+  if (killedBy) return { stdout, stderr, exitCode: 128 + (SIGNAL_NUMBERS[killedBy] ?? 15) };
   if (signal?.aborted) return { stdout, stderr: `${stderr}cancelled\n`, exitCode: 130 };
   return { stdout, stderr, exitCode: exitCode ?? 0 };
 };
@@ -373,7 +403,7 @@ const checkSyntax = (vfs, path, cwd) => {
   }
 };
 
-export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid }) => {
+export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control }) => {
   const flags = parseNodeArgs(argv);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
   if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, files: flags.testFiles, patterns: flags.testPatterns });
@@ -381,7 +411,7 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const file = `${cwd}/.thebird-eval-${evalCount++}.js`;
     const source = flags.print ? printExpression(flags.eval) : flags.eval;
     try {
-      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid });
+      return await runNodeProgram({ vfs, file, source, argv: flags.rest, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
     } finally {
       rmSync(file, { force: true });
     }
@@ -390,12 +420,12 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     const path = flags.script.startsWith('/') ? flags.script : `${cwd}/${flags.script}`.replace(/\/+/g, '/');
     if (!vfs.existsSync(path)) return { stdout: '', stderr: `Error: Cannot find module '${path}'\n`, exitCode: 1 };
     if (flags.check) return checkSyntax(vfs, path, cwd);
-    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec, pid });
+    return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, control });
   }
   if (stdin) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive, exec, pid });
+      return await runNodeProgram({ vfs, file, source: stdin, argv: [], cwd, env, signal, onChunk, keepAlive, exec, pid, control });
     } finally {
       rmSync(file, { force: true });
     }

@@ -88,8 +88,29 @@ let sinkCount = 0;
 
 export const openSink = (receive) => {
   const id = String(++sinkCount);
-  sinks.set(id, receive);
-  return { env: { [SPAWN_SINK]: id }, close: () => sinks.delete(id) };
+  const entry = { receive, controls: new Set() };
+  sinks.set(id, entry);
+  return {
+    env: { [SPAWN_SINK]: id },
+    close: () => sinks.delete(id),
+    kill: (name) => {
+      let outcome = false;
+      for (const control of entry.controls) {
+        const result = control.kill(name);
+        if (result === 'terminated' || (result && !outcome)) outcome = result;
+      }
+      return outcome;
+    },
+  };
 };
 
-export const sinkOf = (ctx) => sinks.get(ctx.env.get(SPAWN_SINK)) ?? null;
+export const sinkOf = (ctx) => sinks.get(ctx.env.get(SPAWN_SINK))?.receive ?? null;
+
+export const controlOf = (ctx) => {
+  const entry = sinks.get(ctx.env.get(SPAWN_SINK));
+  if (!entry) return null;
+  return (control) => {
+    entry.controls.add(control);
+    return () => entry.controls.delete(control);
+  };
+};

@@ -3,6 +3,7 @@ import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
 import { guard } from './node-activity.js';
 import { installWatch } from './node-watch.js';
+import { CALLBACK_SHAPES, installMoreFs } from './node-fs-more.js';
 import { posix } from 'gm-lib';
 
 const NO = () => false;
@@ -306,6 +307,16 @@ export const extendFsShim = (shim, vfs, cwd) => {
         callback(() => shim[name](...args), done);
       };
     }
+  }
+  installMoreFs(shim, where);
+  for (const name of Object.keys(shim)) {
+    const base = name.slice(0, -4);
+    if (!name.endsWith('Sync') || typeof shim[name] !== 'function' || typeof shim[base] === 'function') continue;
+    shim[base] = CALLBACK_SHAPES[base]?.(shim[name]) ?? ((...args) => {
+      const done = args.pop();
+      if (typeof done !== 'function') throw Object.assign(new TypeError(`The "cb" argument must be of type function. Received ${done === undefined ? 'undefined' : typeof done}`), { code: 'ERR_INVALID_ARG_TYPE' });
+      callback(() => shim[name](...args), done);
+    });
   }
   for (const name of Object.keys(shim)) {
     const base = name.slice(0, -4);

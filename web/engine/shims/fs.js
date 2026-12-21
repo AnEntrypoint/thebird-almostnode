@@ -79,30 +79,6 @@ function toPath(pathLike, getCwd) {
 }
 const fdMap =  new Map();
 let nextFd = 3;
-const callTracker = {
-  statSync:  new Map(),
-  readdirSync:  new Map(),
-  lastReset: Date.now()
-};
-function trackCall(method, path) {
-  const now = Date.now();
-  if (now - callTracker.lastReset > 500) {
-    callTracker.statSync.clear();
-    callTracker.readdirSync.clear();
-    callTracker.lastReset = now;
-  }
-  const map = callTracker[method];
-  const count = (map.get(path) || 0) + 1;
-  map.set(path, count);
-  if (count === 10 && path.includes("_generated")) {
-    console.warn(`[fs] ${method} called ${count}x on ${path}`);
-    const err = new Error();
-    console.log(`[fs] Stack at ${count} calls:`, err.stack?.split("\n").slice(1, 10).join("\n"));
-  }
-  if (count === 50) {
-    console.warn(`[fs] Potential infinite loop: ${method} called ${count}+ times on ${path}`);
-  }
-}
 function createFsShim(vfs, getCwd) {
   const resolvePath = (pathLike) => toPath(pathLike, getCwd);
   const constants = {
@@ -254,9 +230,18 @@ function createFsShim(vfs, getCwd) {
       });
     }
   };
+  const flushOpen = (path) => {
+    for (const entry of fdMap.values()) {
+      if (entry.dirty && entry.path === path) {
+        vfs.writeFileSync(path, entry.content);
+        entry.dirty = false;
+      }
+    }
+  };
   return {
     readFileSync(pathLike, encodingOrOptions) {
       const path = resolvePath(pathLike);
+      flushOpen(path);
       let encoding;
       if (typeof encodingOrOptions === "string") {
         encoding = encodingOrOptions;
@@ -282,6 +267,7 @@ function createFsShim(vfs, getCwd) {
         const bytes = typeof data === "string" ? _encoder.encode(data) : data;
         entry.content = new Uint8Array(bytes);
         entry.position = bytes.length;
+        entry.dirty = true;
         return;
       }
       const path = resolvePath(pathLike);
@@ -296,7 +282,6 @@ function createFsShim(vfs, getCwd) {
     },
     readdirSync(pathLike, options) {
       const path = resolvePath(pathLike);
-      trackCall("readdirSync", path);
       const entries = vfs.readdirSync(path);
       const opts = typeof options === "string" ? { encoding: options } : options;
       if (opts?.withFileTypes) {
@@ -313,29 +298,19 @@ function createFsShim(vfs, getCwd) {
           }
           return new Dirent(name, isDir, isFile);
         });
-        if (path.includes("_generated")) {
-          console.log(`[fs] readdirSync(${path}, withFileTypes) -> [${dirents.map((d) => d.name).join(", ")}]`);
-        }
         return dirents;
-      }
-      if (path.includes("_generated")) {
-        console.log(`[fs] readdirSync(${path}) -> [${entries.join(", ")}]`);
       }
       return entries;
     },
     statSync(pathLike) {
-      const origPath = typeof pathLike === "string" ? pathLike : String(pathLike);
       const path = resolvePath(pathLike);
-      trackCall("statSync", path);
-      const result = vfs.statSync(path);
-      if (path.includes("_generated")) {
-        const wasRemapped = origPath !== path;
-        console.log(`[fs] statSync(${origPath}${wasRemapped ? " -> " + path : ""}) -> isDir: ${result.isDirectory()}`);
-      }
-      return result;
+      flushOpen(path);
+      return vfs.statSync(path);
     },
     lstatSync(pathLike) {
-      return vfs.lstatSync(resolvePath(pathLike));
+      const path = resolvePath(pathLike);
+      flushOpen(path);
+      return vfs.lstatSync(path);
     },
     fstatSync(fd) {
       const entry = fdMap.get(fd);
@@ -345,6 +320,7 @@ function createFsShim(vfs, getCwd) {
         err.errno = -9;
         throw err;
       }
+      flushOpen(entry.path);
       return vfs.statSync(entry.path);
     },
     openSync(pathLike, flags, _mode) {
@@ -361,6 +337,7 @@ function createFsShim(vfs, getCwd) {
         throw err;
       }
       let content;
+      flushOpen(path);
       if (exists && !flagStr.includes("w")) {
         content = vfs.readFileSync(path);
       } else {
@@ -370,6 +347,7 @@ function createFsShim(vfs, getCwd) {
           if (!vfs.existsSync(parentPath)) {
             vfs.mkdirSync(parentPath, { recursive: true });
           }
+          vfs.writeFileSync(path, content);
         }
       }
       const fd = nextFd++;
@@ -386,10 +364,8 @@ function createFsShim(vfs, getCwd) {
       if (!entry) {
         return;
       }
-      if (entry.flags.includes("w") || entry.flags.includes("a") || entry.flags.includes("+")) {
-        vfs.writeFileSync(entry.path, entry.content);
-      }
       fdMap.delete(fd);
+      if (entry.dirty) vfs.writeFileSync(entry.path, entry.content);
     },
     readSync(fd, buffer, offset, length, position) {
       const entry = fdMap.get(fd);
@@ -399,7 +375,14 @@ function createFsShim(vfs, getCwd) {
         err.errno = -9;
         throw err;
       }
-      const readPos = position !== null ? position : entry.position;
+      if (offset !== null && typeof offset === "object" && !ArrayBuffer.isView(offset)) {
+        ({ offset, length, position } = offset);
+      }
+      offset = offset ?? 0;
+      length = length ?? buffer.byteLength - offset;
+      if (typeof position === "bigint") position = Number(position);
+      if (position === -1) position = null;
+      const readPos = position !== null && position !== void 0 ? position : entry.position;
       const bytesToRead = Math.min(length, entry.content.length - readPos);
       if (bytesToRead <= 0) {
         return 0;
@@ -407,7 +390,7 @@ function createFsShim(vfs, getCwd) {
       for (let i = 0; i < bytesToRead; i++) {
         buffer[offset + i] = entry.content[readPos + i];
       }
-      if (position === null) {
+      if (position === null || position === void 0) {
         entry.position += bytesToRead;
       }
       return bytesToRead;
@@ -423,6 +406,7 @@ function createFsShim(vfs, getCwd) {
       let data;
       if (typeof buffer === "string") {
         data = _encoder.encode(buffer);
+        position = typeof offset === "number" ? offset : null;
         offset = 0;
         length = data.length;
       } else {
@@ -443,6 +427,7 @@ function createFsShim(vfs, getCwd) {
       if (position === null || position === void 0) {
         entry.position = endPos;
       }
+      entry.dirty = true;
       return length;
     },
     ftruncateSync(fd, len = 0) {
@@ -460,10 +445,15 @@ function createFsShim(vfs, getCwd) {
         newContent.set(entry.content);
         entry.content = newContent;
       }
+      entry.dirty = true;
     },
-    fsyncSync(_fd) {
+    fsyncSync(fd) {
+      const entry = fdMap.get(fd);
+      if (entry) flushOpen(entry.path);
     },
-    fdatasyncSync(_fd) {
+    fdatasyncSync(fd) {
+      const entry = fdMap.get(fd);
+      if (entry) flushOpen(entry.path);
     },
     mkdtempSync(prefix) {
       const suffix = Math.random().toString(36).slice(2, 8);
@@ -503,9 +493,6 @@ function createFsShim(vfs, getCwd) {
     },
     unlinkSync(pathLike) {
       const path = resolvePath(pathLike);
-      if (path.includes("_generated")) {
-        console.log(`[fs] unlinkSync(${path})`);
-      }
       vfs.unlinkSync(path);
     },
     rmdirSync(pathLike) {
@@ -530,6 +517,7 @@ function createFsShim(vfs, getCwd) {
     copyFileSync(srcLike, destLike) {
       const src = resolvePath(srcLike);
       const dest = resolvePath(destLike);
+      flushOpen(src);
       const data = vfs.readFileSync(src);
       vfs.writeFileSync(dest, data);
     },
@@ -538,6 +526,7 @@ function createFsShim(vfs, getCwd) {
     },
     readFile(pathLike, optionsOrCallback, callback) {
       const path = resolvePath(pathLike);
+      flushOpen(path);
       const done = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
       const encoding = typeof optionsOrCallback === "string" ? optionsOrCallback : typeof optionsOrCallback === "object" && optionsOrCallback ? optionsOrCallback.encoding : void 0;
       vfs.readFile(path, encoding ? { encoding } : {}, (error, data) => done?.(error, error ? void 0 : typeof data === "string" ? data : createBuffer(data)));
@@ -583,7 +572,9 @@ function createFsShim(vfs, getCwd) {
       vfs.access(resolvePath(pathLike), modeOrCallback, callback);
     },
     createReadStream(pathLike) {
-      return vfs.createReadStream(resolvePath(pathLike));
+      const path = resolvePath(pathLike);
+      flushOpen(path);
+      return vfs.createReadStream(path);
     },
     createWriteStream(pathLike) {
       return vfs.createWriteStream(resolvePath(pathLike));

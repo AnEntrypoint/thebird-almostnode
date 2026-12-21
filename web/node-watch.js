@@ -68,6 +68,7 @@ class FSWatcher extends EventEmitter {
       last = next;
       for (const [type, file] of events) this.emit('change', type, options.encoding === 'buffer' ? globalThis.Buffer.from(file) : file);
     }, WATCH_POLL_MS);
+    interval?.unref?.();
     this.#stop = () => clearInterval(interval);
     if (options.persistent !== false) this.ref();
     if (options.signal) {
@@ -118,6 +119,7 @@ class StatWatcher extends EventEmitter {
         this.emit('change', next, previous);
       }
     }, options.interval ?? STAT_POLL_MS);
+    interval?.unref?.();
     this.#stop = () => clearInterval(interval);
     if (options.persistent !== false) this.#release = hold();
   }

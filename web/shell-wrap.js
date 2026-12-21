@@ -94,6 +94,19 @@ export const abortGate = (run) => (name, execute) => async (args, ctx) => {
   return Promise.race([run.track(name, (async () => execute(args, ctx))()), run.stopped]);
 };
 
+const encoder = new TextEncoder();
+const outputBytes = (text, bytes) => (bytes ? text.length : encoder.encode(text).length);
+
+export const sanitizedAccounting = (name, execute) => async (args, ctx) => {
+  const result = await execute(args, ctx);
+  const counted = result?.internalOutputAccounting;
+  if (!counted) return result;
+  const stdout = Math.min(counted.stdout ?? 0, outputBytes(result.stdout ?? '', result.stdoutKind === 'bytes' || result.stdoutEncoding === 'binary'));
+  const stderr = Math.min(counted.stderr ?? 0, outputBytes(result.stderr ?? '', false));
+  if (stdout === counted.stdout && stderr === counted.stderr) return result;
+  return { ...result, internalOutputAccounting: { stdout, stderr } };
+};
+
 export const sleepCommand = (run) => async (args, ctx) => {
   if (args.length === 0) return { stdout: '', stderr: 'sleep: missing operand\n', exitCode: 1 };
   let ms = 0;

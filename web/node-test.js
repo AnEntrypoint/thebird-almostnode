@@ -91,13 +91,106 @@ const createMock = () => {
   const restoreAll = () => {
     for (const restore of restorers.splice(0).reverse()) restore();
   };
+  const timers = createMockTimers();
   return {
     fn,
     method,
+    timers,
     restoreAll,
     reset: () => {
       restoreAll();
+      timers.reset();
       for (const mocked of mocks.splice(0)) mocked.mock.resetCalls();
+    },
+  };
+};
+
+const TIMER_APIS = ['setTimeout', 'setInterval', 'setImmediate', 'Date'];
+
+const createMockTimers = () => {
+  let saved = null;
+  let now = 0;
+  let nextId = 1;
+  const queue = new Map();
+  const handle = (id) => {
+    const timer = { ref: () => timer, unref: () => timer, hasRef: () => true, refresh: () => timer, [Symbol.toPrimitive]: () => id, _mockId: id };
+    return timer;
+  };
+  const schedule = (callback, delay, args, every) => {
+    const id = nextId++;
+    const wait = Math.max(1, Number(delay) || 0);
+    queue.set(id, { id, callback, args, at: now + (every === 0 ? 0 : wait), every: every === null ? null : wait });
+    return handle(id);
+  };
+  const clear = (timer) => {
+    queue.delete(typeof timer === 'object' && timer !== null ? timer._mockId : Number(timer));
+  };
+  const due = (limit) => [...queue.values()].filter((timer) => timer.at <= limit).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+  const advance = (limit) => {
+    for (let timer = due(limit); timer; timer = due(limit)) {
+      now = Math.max(now, timer.at);
+      if (timer.every === null) queue.delete(timer.id);
+      else timer.at = now + timer.every;
+      timer.callback(...timer.args);
+    }
+    now = Math.max(now, limit);
+  };
+  const fail = (text) => Object.assign(new Error(text), { code: 'ERR_INVALID_STATE' });
+  return {
+    enable: ({ apis = TIMER_APIS, now: start = 0 } = {}) => {
+      if (saved) throw fail('MockTimers is already enabled!');
+      now = start instanceof Date ? start.getTime() : Number(start);
+      saved = Object.fromEntries(['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'Date'].map((name) => [name, globalThis[name]]));
+      if (apis.includes('setTimeout')) {
+        globalThis.setTimeout = (callback, delay, ...args) => schedule(callback, delay, args, null);
+        globalThis.clearTimeout = clear;
+      }
+      if (apis.includes('setInterval')) {
+        globalThis.setInterval = (callback, delay, ...args) => schedule(callback, delay, args, delay);
+        globalThis.clearInterval = clear;
+      }
+      if (apis.includes('setImmediate')) {
+        globalThis.setImmediate = (callback, ...args) => schedule(callback, 0, args, null);
+        globalThis.clearImmediate = clear;
+      }
+      if (apis.includes('Date')) {
+        const RealDate = saved.Date;
+        globalThis.Date = class extends RealDate {
+          constructor(...args) {
+            if (args.length === 0) super(now);
+            else super(...args);
+          }
+          static now() {
+            return now;
+          }
+        };
+      }
+    },
+    tick: (milliseconds = 1) => {
+      if (!saved) throw fail('You should enable MockTimers first by calling the .enable function');
+      advance(now + Number(milliseconds));
+    },
+    runAll: () => {
+      if (!saved) throw fail('You should enable MockTimers first by calling the .enable function');
+      for (let guard = 0; queue.size > 0 && guard < 100000; guard++) {
+        const next = [...queue.values()].sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        advance(next.at);
+        if (next.every !== null && queue.has(next.id)) break;
+      }
+    },
+    setTime: (milliseconds) => {
+      if (!saved) throw fail('You should enable MockTimers first by calling the .enable function');
+      now = Number(milliseconds);
+    },
+    reset: () => {
+      if (!saved) return;
+      Object.assign(globalThis, saved);
+      saved = null;
+      queue.clear();
+      now = 0;
+    },
+    [Symbol.dispose]() {
+      this.reset();
     },
   };
 };
@@ -109,6 +202,7 @@ export const createTestModule = ({ out, formatError, run = {} }) => {
   const hooks = () => ({ before: [], after: [], beforeEach: [], afterEach: [] });
   const root = { kind: 'suite', name: '', children: [], hooks: hooks(), parent: null, depth: -1 };
   const mock = createMock();
+  const clock = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
   let collecting = root;
   let running = null;
   let used = false;
@@ -130,9 +224,9 @@ export const createTestModule = ({ out, formatError, run = {} }) => {
     if (!Number.isFinite(ms)) return work;
     let timer;
     const limit = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`test timed out after ${ms}ms`)), ms);
+      timer = clock.set(() => reject(new Error(`test timed out after ${ms}ms`)), ms);
     });
-    return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+    return Promise.race([work, limit]).finally(() => clock.clear(timer));
   };
   const runHooks = async (list, context) => {
     for (const hook of list) await callWith(hook, context);
@@ -340,6 +434,7 @@ export const createTestModule = ({ out, formatError, run = {} }) => {
     busy: () => running !== null,
     used: () => used,
     finish: () => {
+      mock.timers.reset();
       if (!run.totals) reportTests(totals, out);
       return totals.fail > failedBefore;
     },

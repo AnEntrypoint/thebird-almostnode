@@ -1,6 +1,6 @@
 import base from './engine/shims/child_process.js';
 import { builtinModules } from './engine/index.js';
-import { nativeSetTimeout } from './node-activity.js';
+import { adopt, nativeSetTimeout } from './node-activity.js';
 import { openSink } from './shell-live.js';
 
 const PROMISIFY = Symbol.for('nodejs.util.promisify.custom');
@@ -21,6 +21,7 @@ const splitArgs = (args, options, callback) => {
 const failure = (line, { stdout, stderr, exitCode }) => Object.assign(new Error(`Command failed: ${line}\n${stderr}`), { code: exitCode, killed: false, signal: null, cmd: line, stdout, stderr });
 
 const NODE_COMMAND = /^(?:.*\/)?node$/;
+const SIGNAL_NAMES = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 9: 'SIGKILL', 10: 'SIGUSR1', 12: 'SIGUSR2', 15: 'SIGTERM' };
 
 const blocking = (name, instead) => () => {
   throw new Error(`child_process.${name} is not available in the in-page node: a page program cannot wait for a command synchronously, so use ${instead === 'spawn' ? 'spawn, which runs' : `${instead} or util.promisify(${instead}), which run`} the command in the calling shell`);
@@ -31,6 +32,8 @@ export const createChildProcess = ({ run, cwd, env }) => {
   let running = 0;
   const start = (line, file, argv, options, done, live = false) => {
     const child = new base.ChildProcess();
+    const inScope = adopt((work) => work());
+    const later = () => new Promise((resolve) => nativeSetTimeout(resolve, 0));
     const streamed = { stdout: '', stderr: '' };
     const queued = [];
     const flush = () => {
@@ -39,10 +42,22 @@ export const createChildProcess = ({ run, cwd, env }) => {
         child[stream].push(globalThis.Buffer.from(text));
       }
     };
-    const sink = live ? openSink((stream, text) => {
+    const sink = openSink(live ? (stream, text) => {
       queued.push([stream, text]);
-      nativeSetTimeout(flush, 0);
-    }) : null;
+      nativeSetTimeout(() => inScope(flush), 0);
+    } : null);
+    let finished = false;
+    let terminatedBy = null;
+    child.kill = (name = 'SIGTERM') => {
+      if (finished) return false;
+      if (name === 0) return true;
+      const signalName = typeof name === 'number' ? SIGNAL_NAMES[name] ?? 'SIGTERM' : String(name);
+      const outcome = sink.kill(signalName);
+      if (!outcome) return false;
+      child.killed = true;
+      if (outcome === 'terminated') terminatedBy = signalName;
+      return true;
+    };
     const rest = (stream, text) => (streamed[stream] && text.startsWith(streamed[stream]) ? text.slice(streamed[stream].length) : streamed[stream] ? '' : text);
     child.stdout = new Readable({ read() {} });
     child.stderr = new Readable({ read() {} });
@@ -60,32 +75,41 @@ export const createChildProcess = ({ run, cwd, env }) => {
     (async () => {
       let result;
       try {
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await later();
         if (input.length > 0 && !child.stdin.writableFinished) await ended;
         const stdin = globalThis.Buffer.concat(input).toString('utf8');
-        result = await run(line, { cwd: options.cwd ?? cwd(), env: { ...(options.env ?? env()), ...sink?.env }, stdin });
+        result = await run(line, { cwd: options.cwd ?? cwd(), env: { ...(options.env ?? env()), ...sink.env }, stdin });
       } catch (error) {
-        child.emit('error', error);
-        done?.(error, '', '');
+        inScope(() => {
+          child.emit('error', error);
+          done?.(error, '', '');
+        });
         return;
       } finally {
-        sink?.close();
-        flush();
+        finished = true;
+        sink.close();
+        inScope(flush);
         running -= 1;
       }
       const stdout = result.stdout ?? '';
       const stderr = result.stderr ?? '';
-      const stdoutRest = rest('stdout', stdout);
-      const stderrRest = rest('stderr', stderr);
-      if (stdoutRest) child.stdout.push(globalThis.Buffer.from(stdoutRest));
-      child.stdout.push(null);
-      if (stderrRest) child.stderr.push(globalThis.Buffer.from(stderrRest));
-      child.stderr.push(null);
-      child.exitCode = result.exitCode;
-      child.emit('exit', result.exitCode, null);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      child.emit('close', result.exitCode, null);
-      done?.(result.exitCode === 0 ? null : failure(line, { stdout, stderr, exitCode: result.exitCode }), stdout, stderr);
+      const code = terminatedBy ? null : result.exitCode;
+      inScope(() => {
+        const stdoutRest = rest('stdout', stdout);
+        const stderrRest = rest('stderr', stderr);
+        if (stdoutRest) child.stdout.push(globalThis.Buffer.from(stdoutRest));
+        child.stdout.push(null);
+        if (stderrRest) child.stderr.push(globalThis.Buffer.from(stderrRest));
+        child.stderr.push(null);
+        child.exitCode = code;
+        child.signalCode = terminatedBy;
+        child.emit('exit', code, terminatedBy);
+      });
+      await later();
+      inScope(() => {
+        child.emit('close', code, terminatedBy);
+        done?.(code === 0 ? null : Object.assign(failure(line, { stdout, stderr, exitCode: code }), { killed: terminatedBy !== null, signal: terminatedBy }), stdout, stderr);
+      });
     })();
     return child;
   };

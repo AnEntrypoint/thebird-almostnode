@@ -1,0 +1,139 @@
+import { builtinModules } from './engine/index.js';
+
+const optionsOf = (options) => (typeof options === 'string' ? { encoding: options } : options ?? {});
+
+export const installFsStreams = (shim) => {
+  const { Readable, Writable } = builtinModules.stream;
+  const opened = (stream, flags, callback) => {
+    if (stream.fd !== null) {
+      callback();
+      return;
+    }
+    try {
+      stream.fd = shim.openSync(stream.path, flags, stream.mode);
+    } catch (error) {
+      callback(error);
+      return;
+    }
+    callback();
+    stream.emit('open', stream.fd);
+    stream.emit('ready');
+  };
+  const released = (stream, error, callback) => {
+    const { fd, handle } = stream;
+    stream.fd = null;
+    if (!stream.autoClose || fd === null) callback(error);
+    else if (handle) handle.close().then(() => callback(error), (failure) => callback(error ?? failure));
+    else {
+      try {
+        shim.closeSync(fd);
+      } catch (failure) {
+        callback(error ?? failure);
+        return;
+      }
+      callback(error);
+    }
+  };
+  const adopt = (stream, options) => {
+    const given = options.fd ?? null;
+    stream.handle = given !== null && typeof given === 'object' ? given : null;
+    stream.fd = stream.handle ? stream.handle.fd : given;
+    stream.autoClose = options.autoClose ?? true;
+    stream.mode = options.mode ?? 0o666;
+  };
+  class ReadStream extends Readable {
+    constructor(path, options) {
+      const settings = optionsOf(options);
+      super({ highWaterMark: settings.highWaterMark ?? 64 * 1024, encoding: settings.encoding, emitClose: settings.emitClose ?? true, signal: settings.signal });
+      this.path = path;
+      this.flags = settings.flags ?? 'r';
+      adopt(this, settings);
+      this.start = settings.start;
+      this.end = settings.end ?? Infinity;
+      this.pos = this.start ?? (this.end === Infinity ? undefined : 0);
+      this.bytesRead = 0;
+    }
+    get pending() {
+      return this.fd === null;
+    }
+    _construct(callback) {
+      opened(this, this.flags, callback);
+    }
+    _read(size) {
+      const length = this.end === Infinity ? size : Math.min(size, this.end - this.pos + 1);
+      if (length <= 0) {
+        this.push(null);
+        return;
+      }
+      const buffer = globalThis.Buffer.alloc(length);
+      let count;
+      try {
+        count = shim.readSync(this.fd, buffer, 0, length, this.pos ?? null);
+      } catch (error) {
+        this.destroy(error);
+        return;
+      }
+      if (this.pos !== undefined) this.pos += count;
+      this.bytesRead += count;
+      this.push(count === 0 ? null : buffer.subarray(0, count));
+    }
+    _destroy(error, callback) {
+      released(this, error, callback);
+    }
+    close(callback) {
+      if (callback) this.once('close', callback);
+      this.destroy();
+    }
+  }
+  class WriteStream extends Writable {
+    constructor(path, options) {
+      const settings = optionsOf(options);
+      super({ highWaterMark: settings.highWaterMark, defaultEncoding: settings.encoding ?? 'utf8', decodeStrings: true, emitClose: settings.emitClose ?? true, signal: settings.signal });
+      this.path = path;
+      this.flags = settings.flags ?? 'w';
+      adopt(this, settings);
+      this.start = settings.start;
+      this.pos = this.start;
+      this.bytesWritten = 0;
+    }
+    get pending() {
+      return this.fd === null;
+    }
+    _construct(callback) {
+      opened(this, this.flags, callback);
+    }
+    _write(chunk, encoding, callback) {
+      let count;
+      try {
+        count = shim.writeSync(this.fd, chunk, 0, chunk.length, this.pos ?? null);
+      } catch (error) {
+        callback(error);
+        return;
+      }
+      if (this.pos !== undefined) this.pos += count;
+      this.bytesWritten += count;
+      callback();
+    }
+    _destroy(error, callback) {
+      released(this, error, callback);
+    }
+    close(callback) {
+      if (callback) {
+        if (this.closed) {
+          queueMicrotask(callback);
+          return;
+        }
+        this.once('close', callback);
+      }
+      if (this.writableEnded) this.destroy();
+      else this.end();
+    }
+    destroySoon() {
+      this.end();
+    }
+  }
+  shim.ReadStream = ReadStream;
+  shim.WriteStream = WriteStream;
+  shim.createReadStream = (path, options) => new ReadStream(path, options);
+  shim.createWriteStream = (path, options) => new WriteStream(path, options);
+};

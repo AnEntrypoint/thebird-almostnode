@@ -127,11 +127,42 @@ class ServerResponse extends Writable {
     }
     return this;
   }
+  _setStreamer(streamer) {
+    this._streamer = streamer;
+  }
+  _replyHead(streamed, length) {
+    const headers = {};
+    for (const [key, value] of this._headers) {
+      headers[key] = Array.isArray(value) ? value.join(", ") : value;
+    }
+    if (this.sendDate && !("date" in headers)) headers.date = new Date().toUTCString();
+    if (!("connection" in headers)) {
+      headers.connection = "keep-alive";
+      if (!("keep-alive" in headers)) headers["keep-alive"] = `timeout=${Math.floor((this._keepAliveTimeout ?? 5e3) / 1e3)}`;
+    }
+    if (!BODILESS_STATUSES.has(this.statusCode) && !("content-length" in headers) && !("transfer-encoding" in headers)) {
+      if (streamed) headers["transfer-encoding"] = "chunked";
+      else headers["content-length"] = String(length);
+    }
+    return { statusCode: this.statusCode, statusMessage: this.statusMessage || STATUS_CODES[this.statusCode] || "unknown", headers };
+  }
+  flushHeaders() {
+    this.headersSent = true;
+    if (this._streamer && !this._headSent) {
+      this._headSent = true;
+      this._streamer.head(this._replyHead(true));
+    }
+  }
   write(chunk, encodingOrCallback, callback) {
     if (!this.finished) this._streamed = true;
-    this.headersSent = true;
-    const buffer = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-    this._body.push(buffer);
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk, typeof encodingOrCallback === "string" ? encodingOrCallback : void 0) : chunk;
+    if (this._streamer) {
+      this.flushHeaders();
+      this._streamer.chunk(buffer);
+    } else {
+      this.headersSent = true;
+      this._body.push(buffer);
+    }
     const cb = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
     if (cb) {
       queueMicrotask(() => cb(null));
@@ -141,37 +172,28 @@ class ServerResponse extends Writable {
   end(chunkOrCallback, encodingOrCallback, callback) {
     if (typeof chunkOrCallback === "function") {
       callback = chunkOrCallback;
-    } else if (chunkOrCallback !== void 0) {
-      const streamed = this._streamed;
-      this.write(chunkOrCallback);
-      this._streamed = streamed;
+    } else if (chunkOrCallback !== void 0 && chunkOrCallback !== null) {
+      const last = typeof chunkOrCallback === "string" ? Buffer.from(chunkOrCallback, typeof encodingOrCallback === "string" ? encodingOrCallback : void 0) : chunkOrCallback;
+      if (this._streamer && this._headSent) this._streamer.chunk(last);
+      else this._body.push(last);
     }
     if (typeof encodingOrCallback === "function") {
       callback = encodingOrCallback;
     }
+    if (this.finished) return this;
     this.headersSent = true;
     this.finished = true;
-    if (this._resolve) {
-      const headers = {};
-      for (const [key, value] of this._headers) {
-        headers[key] = Array.isArray(value) ? value.join(", ") : value;
-      }
+    if (this._streamer) {
       const body = Buffer.concat(this._body);
-      if (this.sendDate && !("date" in headers)) headers.date = new Date().toUTCString();
-      if (!("connection" in headers)) {
-        headers.connection = "keep-alive";
-        if (!("keep-alive" in headers)) headers["keep-alive"] = `timeout=${Math.floor((this._keepAliveTimeout ?? 5e3) / 1e3)}`;
+      if (!this._headSent) {
+        this._headSent = true;
+        this._streamer.head(this._replyHead(false, body.length));
       }
-      if (!BODILESS_STATUSES.has(this.statusCode) && !("content-length" in headers) && !("transfer-encoding" in headers)) {
-        if (this._streamed) headers["transfer-encoding"] = "chunked";
-        else headers["content-length"] = String(body.length);
-      }
-      this._resolve({
-        statusCode: this.statusCode,
-        statusMessage: this.statusMessage || STATUS_CODES[this.statusCode] || "unknown",
-        headers,
-        body
-      });
+      if (body.length > 0) this._streamer.chunk(body);
+      this._streamer.done();
+    } else if (this._resolve) {
+      const body = Buffer.concat(this._body);
+      this._resolve({ ...this._replyHead(this._streamed, body.length), body });
     }
     queueMicrotask(() => {
       this.emit("finish");
@@ -303,12 +325,53 @@ class Server extends EventEmitter {
     return this;
   }
 
-  async handleRequest(method, url, headers, body) {
+  async handleRequest(method, url, headers, body, { stream = false, signal = null } = {}) {
     return new Promise((resolve, reject) => {
       const req = IncomingMessage.fromRequest(method, url, headers, body);
       const res = new ServerResponse(req);
       res._keepAliveTimeout = this.keepAliveTimeout;
       res._setResolver(resolve);
+      if (stream) {
+        let controller;
+        let open = true;
+        let settle;
+        const finished = new Promise((done) => {
+          settle = done;
+        });
+        const close = () => {
+          open = false;
+          settle();
+        };
+        const body2 = new ReadableStream({
+          start(control) {
+            controller = control;
+          },
+          cancel() {
+            close();
+            res.emit("close");
+          }
+        });
+        const aborted = () => signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+        signal?.addEventListener("abort", () => {
+          if (!res._headSent) reject(aborted());
+          else if (open) {
+            controller.error(aborted());
+            close();
+          }
+          res.emit("close");
+        }, { once: true });
+        res._setStreamer({
+          head: (head) => resolve({ ...head, stream: body2, finished }),
+          chunk: (bytes) => {
+            if (open && bytes.length > 0) controller.enqueue(new Uint8Array(bytes.buffer ? bytes : Buffer.from(bytes)));
+          },
+          done: () => {
+            if (!open) return;
+            controller.close();
+            close();
+          }
+        });
+      }
       const timeoutId = this.timeout ? setTimeout(() => {
         reject(new Error("Request timeout"));
       }, this.timeout) : null;
@@ -436,6 +499,7 @@ function replyToIncomingMessage(reply) {
   return msg;
 }
 const BODILESS_STATUSES = new Set([101, 204, 205, 304]);
+const BODY_READERS = ["text", "json", "arrayBuffer", "blob", "formData", "bytes"];
 async function fetchLocalServer(input, init = {}, { refuse = true } = {}) {
   const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
   let url;
@@ -458,11 +522,25 @@ async function fetchLocalServer(input, init = {}, { refuse = true } = {}) {
   if (!("content-type" in headers) && typeof source === "string") headers["content-type"] = "text/plain;charset=UTF-8";
   if (!("content-type" in headers) && typeof URLSearchParams !== "undefined" && source instanceof URLSearchParams) headers["content-type"] = "application/x-www-form-urlencoded;charset=UTF-8";
   const body = source == null ? null : Buffer.from(typeof source === "string" ? source : source instanceof ArrayBuffer ? new Uint8Array(source) : ArrayBuffer.isView(source) ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength) : await new Response(source).arrayBuffer());
-  const reply = await server.handleRequest(method, url.pathname + url.search, headers, body);
+  const signal = init.signal ?? request?.signal ?? null;
+  if (signal?.aborted) throw signal.reason ?? new DOMException("This operation was aborted", "AbortError");
+  const reply = await server.handleRequest(method, url.pathname + url.search, headers, body, { stream: true, signal });
   const replyHeaders = new Headers();
   for (const [key, value] of Object.entries(reply.headers ?? {})) replyHeaders.append(key, String(value));
   const bodiless = method === "HEAD" || BODILESS_STATUSES.has(reply.statusCode);
-  return new Response(bodiless ? null : replyBytes(reply), { status: reply.statusCode, statusText: reply.statusMessage || STATUS_CODES[reply.statusCode] || "", headers: replyHeaders });
+  if (bodiless) reply.stream.cancel();
+  const response = new Response(bodiless ? null : reply.stream, { status: reply.statusCode, statusText: reply.statusMessage || STATUS_CODES[reply.statusCode] || "", headers: replyHeaders });
+  Object.defineProperty(response, "_thebirdFinished", { value: reply.finished });
+  if (signal) {
+    for (const name of BODY_READERS) {
+      const read = response[name];
+      if (typeof read !== "function") continue;
+      Object.defineProperty(response, name, { value: (...args) => read.apply(response, args).catch((error) => {
+        throw signal.aborted ? signal.reason : error;
+      }) });
+    }
+  }
+  return response;
 }
 function getCorsProxy() {
   if (typeof localStorage !== "undefined") {

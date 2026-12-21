@@ -1,4 +1,5 @@
 import { fetchLocalServer, setServerOwnerCallback } from './engine/shims/http.js';
+import { captureStores } from './engine/shims/async_hooks.js';
 
 const native = {
   setTimeout: globalThis.setTimeout.bind(globalThis),
@@ -10,8 +11,8 @@ const native = {
 
 let current = null;
 let installed = false;
-const timers = new Map();
-const intervals = new Map();
+const handles = new Map();
+let nextHandle = 2 ** 30;
 
 const fail = (scope, error) => {
   if (!scope.onError) throw error;
@@ -39,6 +40,15 @@ const enter = (scope) => {
   }, 0);
 };
 
+export const adopt = (callback) => {
+  const scope = current;
+  if (!scope) return callback;
+  return (...args) => {
+    if (!scope.dead) enter(scope);
+    return callback(...args);
+  };
+};
+
 const install = () => {
   if (installed) return;
   installed = true;
@@ -47,53 +57,102 @@ const install = () => {
     current.servers.add(server);
     server._held = current.holds === true;
   });
+  const release = (entry) => {
+    if (!entry.counted) return;
+    entry.counted = false;
+    if (!entry.scope.dead) entry.scope.pending -= 1;
+  };
+  const retain = (entry) => {
+    if (entry.counted || !entry.live || entry.scope.dead) return;
+    entry.counted = true;
+    entry.scope.pending += 1;
+  };
+  const stop = (entry) => {
+    entry.live = false;
+    release(entry);
+    handles.delete(entry.key);
+    (entry.every ? native.clearInterval : native.clearTimeout)(entry.native);
+  };
+  const schedule = (callback, delay, args, every) => {
+    const scope = current;
+    const stores = captureStores();
+    const key = nextHandle++;
+    const entry = { key, scope, live: true, counted: false, every, native: null };
+    const fire = () => {
+      if (!every) {
+        entry.live = false;
+        release(entry);
+        handles.delete(key);
+      }
+      enter(scope);
+      if (stores) stores(() => guarded(scope, callback, args));
+      else guarded(scope, callback, args);
+    };
+    const start = () => {
+      entry.native = every ? native.setInterval(fire, delay) : native.setTimeout(fire, delay);
+    };
+    const handle = {
+      _id: key,
+      ref: () => {
+        retain(entry);
+        return handle;
+      },
+      unref: () => {
+        release(entry);
+        return handle;
+      },
+      hasRef: () => entry.counted,
+      refresh: () => {
+        if (!entry.live) return handle;
+        (every ? native.clearInterval : native.clearTimeout)(entry.native);
+        start();
+        return handle;
+      },
+      close: () => {
+        if (entry.live) stop(entry);
+        return handle;
+      },
+      [Symbol.toPrimitive]: () => key,
+    };
+    entry.handle = handle;
+    handles.set(key, entry);
+    retain(entry);
+    start();
+    return handle;
+  };
+  const cancel = (fallback) => (timer) => {
+    const key = typeof timer === 'object' && timer !== null ? timer._id : timer;
+    const entry = handles.get(key);
+    if (entry) stop(entry);
+    else fallback(timer);
+  };
   globalThis.setTimeout = (callback, delay, ...args) => {
     const scope = current;
     if (typeof callback !== 'function' || !scope) return native.setTimeout(callback, delay, ...args);
     if (scope.dead) return 0;
-    scope.pending += 1;
-    const id = native.setTimeout(() => {
-      timers.delete(id);
-      scope.pending -= 1;
-      enter(scope);
-      guarded(scope, callback, args);
-    }, delay);
-    timers.set(id, scope);
-    return id;
+    return schedule(callback, delay, args, false);
   };
   globalThis.setInterval = (callback, delay, ...args) => {
     const scope = current;
     if (typeof callback !== 'function' || !scope) return native.setInterval(callback, delay, ...args);
     if (scope.dead) return 0;
-    const id = native.setInterval(() => {
-      enter(scope);
-      guarded(scope, callback, args);
-    }, delay);
-    intervals.set(id, scope);
-    return id;
+    return schedule(callback, delay, args, true);
   };
-  globalThis.clearInterval = (id) => {
-    intervals.delete(id);
-    return native.clearInterval(id);
-  };
-  globalThis.clearTimeout = (id) => {
-    const scope = timers.get(id);
-    if (scope) {
-      timers.delete(id);
-      scope.pending -= 1;
-    }
-    return native.clearTimeout(id);
-  };
+  globalThis.clearInterval = cancel(native.clearInterval);
+  globalThis.clearTimeout = cancel(native.clearTimeout);
   if (native.fetch) {
     globalThis.fetch = (...args) => {
       const scope = current;
       const request = fetchLocalServer(args[0], args[1], { refuse: scope !== null }).then((reply) => reply ?? native.fetch(...args));
       if (!scope) return request;
       scope.pending += 1;
+      let held = true;
       const settled = () => {
-        scope.pending -= 1;
+        if (!held) return;
+        held = false;
+        if (!scope.dead) scope.pending -= 1;
       };
-      request.then(settled, settled);
+      request.then((response) => (response?._thebirdFinished ? response._thebirdFinished.then(settled) : settled()), settled);
       return request;
     };
   }
@@ -107,15 +166,12 @@ export const createScope = (onError, { holds = false } = {}) => {
       scope.dead = true;
       scope.pending = 0;
       if (current === scope) current = scope.outer?.dead === false ? scope.outer : null;
-      for (const [id, owner] of timers) {
-        if (owner !== scope) continue;
-        timers.delete(id);
-        native.clearTimeout(id);
-      }
-      for (const [id, owner] of intervals) {
-        if (owner !== scope) continue;
-        intervals.delete(id);
-        native.clearInterval(id);
+      for (const entry of [...handles.values()]) {
+        if (entry.scope !== scope) continue;
+        entry.live = false;
+        entry.counted = false;
+        handles.delete(entry.key);
+        (entry.every ? native.clearInterval : native.clearTimeout)(entry.native);
       }
     },
     run: (work) => {

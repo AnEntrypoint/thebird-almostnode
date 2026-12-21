@@ -15,10 +15,10 @@ import { UMASK_VARIABLE, umaskCommand, umaskScope } from './shell-umask.js';
 import { ulimitCommand, unlinkCommand } from './shell-limits.js';
 import { BACKGROUND_COMMAND, JOB_COMMANDS, JOB_PID_VARIABLE, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
 import { PROCESS_COMMANDS } from './shell-ps.js';
-import { liveWriter, sinkOf } from './shell-live.js';
+import { controlOf, liveWriter, sinkOf } from './shell-live.js';
 import { tailFollow } from './shell-tail.js';
 import { jqOrdering } from './shell-jq.js';
-import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
+import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, sanitizedAccounting, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
@@ -65,7 +65,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
     const appendLive = (path, text) => scoped.appendFileSync(path, text);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(liveWriter(appendLive, ctx)?.onChunk, sinkOf(ctx)), pid: Number(ctx.env.get(JOB_PID_VARIABLE)) || undefined });
+    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(liveWriter(appendLive, ctx)?.onChunk, sinkOf(ctx)), control: controlOf(ctx), pid: Number(ctx.env.get(JOB_PID_VARIABLE)) || undefined });
     const settled = (ctx, outcome) => result(liveWriter(appendLive, ctx)?.settle(outcome) ?? outcome);
     return [
       defineCommand('sleep', sleepCommand(run)),
@@ -148,7 +148,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
+    wrapCommands(bash, [sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

@@ -1,9 +1,41 @@
+const instances = new Set();
+const storesNow = () => {
+  const pairs = [];
+  for (const ref of instances) {
+    const instance = ref.deref();
+    if (!instance) instances.delete(ref);
+    else if (instance.store !== void 0) pairs.push([instance, instance.store]);
+  }
+  return pairs;
+};
+const runWith = (pairs, fn) => {
+  const previous = [...instances].map((ref) => ref.deref()).filter(Boolean).map((instance) => [instance, instance.store]);
+  for (const [instance] of previous) instance.store = void 0;
+  for (const [instance, store] of pairs) instance.store = store;
+  try {
+    return fn();
+  } finally {
+    for (const [instance, store] of previous) instance.store = store;
+  }
+};
+const captureStores = () => {
+  const pairs = storesNow();
+  return pairs.length === 0 ? null : (fn) => runWith(pairs, fn);
+};
 class AsyncResource {
+  #pairs;
   constructor(_type, _options) {
+    this.#pairs = storesNow();
   }
 
   runInAsyncScope(fn, thisArg, ...args) {
-    return fn.apply(thisArg, args);
+    return runWith(this.#pairs, () => fn.apply(thisArg, args));
+  }
+  bind(fn, thisArg) {
+    const resource = this;
+    return function (...args) {
+      return resource.runInAsyncScope(fn, thisArg ?? this, ...args);
+    };
   }
   emitDestroy() {
     return this;
@@ -15,13 +47,24 @@ class AsyncResource {
     return 0;
   }
 
-  static bind(fn, _type) {
-    return fn;
+  static bind(fn, _type, thisArg) {
+    return new AsyncResource(_type).bind(fn, thisArg);
   }
 }
 class AsyncLocalStorage {
   store;
+  constructor() {
+    instances.add(new WeakRef(this));
+  }
+  static snapshot() {
+    const pairs = storesNow();
+    return (fn, ...args) => runWith(pairs, () => fn(...args));
+  }
+  static bind(fn) {
+    return AsyncResource.bind(fn);
+  }
   disable() {
+    this.store = void 0;
   }
   getStore() {
     return this.store;
@@ -76,6 +119,7 @@ var stdin_default = {
   triggerAsyncId
 };
 export {
+  captureStores,
   AsyncLocalStorage,
   AsyncResource,
   createHook,
