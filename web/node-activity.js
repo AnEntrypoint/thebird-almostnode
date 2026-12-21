@@ -1,3 +1,5 @@
+import { fetchLocalServer, setServerOwnerCallback } from './engine/shims/http.js';
+
 const native = {
   setTimeout: globalThis.setTimeout.bind(globalThis),
   clearTimeout: globalThis.clearTimeout.bind(globalThis),
@@ -40,6 +42,7 @@ const enter = (scope) => {
 const install = () => {
   if (installed) return;
   installed = true;
+  setServerOwnerCallback((server) => current?.servers.add(server));
   globalThis.setTimeout = (callback, delay, ...args) => {
     const scope = current;
     if (typeof callback !== 'function' || !scope) return native.setTimeout(callback, delay, ...args);
@@ -80,7 +83,7 @@ const install = () => {
   if (native.fetch) {
     globalThis.fetch = (...args) => {
       const scope = current;
-      const request = native.fetch(...args);
+      const request = fetchLocalServer(...args).then((reply) => reply ?? native.fetch(...args));
       if (!scope) return request;
       scope.pending += 1;
       const settled = () => {
@@ -94,7 +97,7 @@ const install = () => {
 
 export const createScope = (onError) => {
   install();
-  const scope = { pending: 0, dead: false, outer: null, onError };
+  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set() };
   return {
     dispose: () => {
       scope.dead = true;
@@ -118,6 +121,13 @@ export const createScope = (onError) => {
     },
     idle: () => scope.pending === 0,
     pending: () => scope.pending,
+    serving: () => [...scope.servers].some((server) => server.listening),
+    release: () => {
+      for (const server of scope.servers) {
+        if (server.listening) server.close();
+      }
+      scope.servers.clear();
+    },
   };
 };
 

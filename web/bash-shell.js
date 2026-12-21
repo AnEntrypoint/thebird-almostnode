@@ -1,4 +1,5 @@
 import { BUILTIN_NAMES, runBuiltin } from './builtins.js';
+import { killallCommand, pgrepCommand, pkillCommand, psCommand } from './shell-ps.js';
 import { createEngine } from './node-engine.js';
 import { SETTLE_MS, createRun } from './shell-wrap.js';
 import { needsExpansion, splitSegments } from './shell-split.js';
@@ -115,9 +116,11 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     if (abort.signal.aborted || parent?.aborted) return null;
     jobCount += 1;
     const id = jobCount;
-    const job = { id, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
+    const numbers = [...jobs.values()].filter((other) => other.scope === scope).map((other) => other.number);
+    const number = numbers.length ? Math.max(...numbers) + 1 : 1;
+    const job = { id, number, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
     jobs.set(id, job);
-    if (scope === TOP_SCOPE) notices.push(`[${id}] started\n`);
+    if (scope === TOP_SCOPE) notices.push(`[${number}] started\n`);
     const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env });
     job.run = spawned.run;
     job.settle = spawned.settle;
@@ -150,7 +153,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
   };
 
   const deliver = (job) => {
-    const out = job.delivered ? '' : job.reaped ? `[${job.id}] reaped at its deadline\t${job.command}\n` : job.output;
+    const out = job.delivered ? '' : job.reaped ? `[${job.number}] reaped at its deadline\t${job.command}\n` : job.output;
     job.delivered = true;
     if (job.state === 'done' && job.scope !== TOP_SCOPE) {
       jobs.delete(job.id);
@@ -159,13 +162,21 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     return out;
   };
 
-  const drainJobs = () => [...jobs.values()].filter((job) => job.state !== 'running' && !job.delivered).map(deliver).join('');
+  const drainJobs = () => {
+    const finished = [...jobs.values()].filter((job) => job.state !== 'running');
+    const output = finished.filter((job) => !job.delivered).map(deliver).join('');
+    for (const job of finished) {
+      jobs.delete(job.id);
+      reaped.set(String(job.pid), job.exitCode);
+    }
+    return output;
+  };
 
   const findJob = (operand, scope) => {
     const current = /^%[%+-]?$/.exec(operand);
     if (current) return [...jobs.values()].filter((job) => job.scope === scope).at(operand === '%-' ? -2 : -1);
     const byJob = /^%(\d+)$/.exec(operand);
-    if (byJob) return jobs.get(Number(byJob[1]));
+    if (byJob) return [...jobs.values()].find((job) => job.scope === scope && job.number === Number(byJob[1]));
     return /^\d+$/.test(operand) ? [...jobs.values()].find((entry) => entry.pid === Number(operand)) : undefined;
   };
 
@@ -177,14 +188,15 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       const withPids = operands.some((operand) => /^-\w*l/.test(operand));
       const listed = [...jobs.values()].filter((job) => job.scope === scope);
       const marks = new Map([[listed.at(-1)?.id, '+'], [listed.at(-2)?.id, '-']]);
-      const listing = listed.map((job) => (pidsOnly ? `${job.pid}\n` : `[${job.id}]${marks.get(job.id) ?? ' '} ${withPids ? `${job.pid} ` : ' '}${jobState(job).padEnd(24)}${job.command}${job.state === 'running' ? ' &' : ''}\n`)).join('');
+      const listing = listed.map((job) => (pidsOnly ? `${job.pid}\n` : `[${job.number}]${marks.get(job.id) ?? ' '} ${withPids ? `${job.pid} ` : ' '}${jobState(job).padEnd(24)}${job.command}${job.state === 'running' ? ' &' : ''}\n`)).join('');
+      let earlier = '';
       for (const job of listed) {
         if (job.state === 'running') continue;
-        job.delivered = true;
+        earlier += deliver(job);
         jobs.delete(job.id);
         reaped.set(String(job.pid), job.exitCode);
       }
-      return { stdout: listing, stderr: '', exitCode: 0 };
+      return { stdout: earlier + listing, stderr: '', exitCode: 0 };
     },
     kill: (scope, operands) => {
       if (operands.some((operand) => operand === '-l' || operand === '-L')) return { stdout: SIGNAL_LISTING, stderr: '', exitCode: 0 };
@@ -244,7 +256,25 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     },
   };
 
-  const jobControl = (name, scope, operands) => (name === 'wait' ? jobBuiltins.wait(scope, operands) : name === 'jobs' ? jobBuiltins.jobs(scope, operands) : jobBuiltins.kill(scope, operands));
+  const processRows = () => {
+    const running = [...jobs.values()].filter((job) => job.state === 'running');
+    return running.map((job) => ({ job, pid: job.pid, ppid: running.find((owner) => owner.children.includes(job))?.pid ?? 1, command: job.command }));
+  };
+
+  const signalJob = ({ job }, signal) => {
+    if (signal === 0 || job.state !== 'running') return;
+    job.signal = signal;
+    job.kill();
+  };
+
+  const processCommands = {
+    ps: (operands) => psCommand(operands, processRows()),
+    pgrep: (operands) => pgrepCommand(operands, processRows()),
+    pkill: (operands) => pkillCommand(operands, processRows(), signalJob),
+    killall: (operands) => killallCommand(operands, processRows(), signalJob),
+  };
+
+  const jobControl = (name, scope, operands) => (Object.hasOwn(processCommands, name) ? processCommands[name](operands) : name === 'wait' ? jobBuiltins.wait(scope, operands) : name === 'jobs' ? jobBuiltins.jobs(scope, operands) : jobBuiltins.kill(scope, operands));
 
   const changeDir = (arg) => {
     const next = posix.resolve(engine.cwd(), arg);
@@ -284,7 +314,9 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
       }
       quotePending = null;
     }
-    const result = await runText(text);
+    const early = drainJobs();
+    const ran = await runText(text);
+    const result = early === '' ? ran : { ...ran, output: early + (ran.output ?? '') };
     const interrupted = abort.signal.aborted && result.ok !== false;
     const outcome = interrupted ? { ...result, ok: false, exitCode: 130, output: `${result.output ?? ''}cancelled\n` } : result;
     const late = drainJobs();

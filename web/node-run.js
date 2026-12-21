@@ -220,7 +220,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS)]);
       if (exitCode !== null) break;
-      if (scope.idle() && !keepAlive?.() && !tests.busy() && !children?.busy() && !settling) quiet += 1;
+      if (scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !settling) quiet += 1;
       else quiet = 0;
       if (quiet >= 2) break;
     }
@@ -235,6 +235,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], cwd, en
     }
   } finally {
     signal?.removeEventListener('abort', scope.dispose);
+    if (signal?.aborted || keepAlive?.(scope)) scope.release();
     scope.dispose();
     globalThis.removeEventListener?.('unhandledrejection', rejected);
   }

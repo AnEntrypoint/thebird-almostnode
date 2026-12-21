@@ -230,6 +230,16 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
     return real ? fsStat(real, path) : this.stat(path);
   }
 
+  async rm(path, options) {
+    const entry = fs.lstatSync(path, { throwIfNoEntry: false });
+    if (!entry) {
+      if (options?.force) return;
+      throw Object.assign(new Error(`ENOENT: no such file or directory, rm '${path}'`), { code: 'ENOENT' });
+    }
+    if (entry.isDirectory() && !options?.recursive) fs.rmdirSync(path);
+    else fs.rmSync(path, { recursive: true, force: options?.force });
+  }
+
   async readdir(path) {
     return this.entries(path);
   }

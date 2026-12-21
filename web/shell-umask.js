@@ -1,5 +1,8 @@
 import { umaskSync } from './shims/fs.js';
 
+export const UMASK_VARIABLE = '__thebird_umask';
+const DEFAULT_MASK = 0o22;
+
 const SHIFT = { u: 6, g: 3, o: 0 };
 const BITS = { r: 4, w: 2, x: 1 };
 
@@ -26,7 +29,13 @@ const applySymbolic = (mask, spec) => {
 
 const done = (stdout, stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode });
 
-export const umaskCommand = async (args) => {
+export const umaskScope = (name, execute) => async (args, ctx) => {
+  const kept = ctx.env.get(UMASK_VARIABLE);
+  umaskSync(kept === undefined ? DEFAULT_MASK : Number.parseInt(kept, 8));
+  return execute(args, ctx);
+};
+
+export const umaskCommand = async (args, ctx) => {
   let showSymbolic = false;
   let reusable = false;
   let at = 0;
@@ -46,5 +55,6 @@ export const umaskCommand = async (args) => {
   if (Number.isNaN(next) || next > 0o7777) return done('', `bash: umask: ${operand}: octal number out of range\n`, 1);
   if (next === null) return done('', `bash: umask: ${operand}: invalid symbolic mode\n`, 1);
   umaskSync(next);
+  ctx.env.set(UMASK_VARIABLE, octal(next & 0o777));
   return done(showSymbolic ? `${symbolic(next & 0o777)}\n` : '');
 };

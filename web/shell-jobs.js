@@ -46,6 +46,20 @@ const rewrite = (node, scope, definitions) => {
   }
 };
 
+const commandOf = (statement) => (statement.pipelines?.length === 1 && statement.pipelines[0].commands?.length === 1 ? statement.pipelines[0].commands[0] : null);
+
+const keepsOwnStreams = (statement) => {
+  const only = commandOf(statement);
+  return only?.type === 'FunctionDef' || (only?.type === 'SimpleCommand' && literalText(only.name) === 'exec');
+};
+
+const interleaved = (statement) => (keepsOwnStreams(statement) ? statement : {
+  type: 'Statement',
+  pipelines: [{ type: 'Pipeline', commands: [{ type: 'Group', body: [statement], redirections: [{ type: 'Redirection', fd: 2, operator: '>&', target: literal('1') }] }], negated: false, timed: false, timePosix: false }],
+  operators: [],
+  background: false,
+});
+
 let scopes = 0;
 
 export const jobControl = (interactive) => {
@@ -56,6 +70,7 @@ export const jobControl = (interactive) => {
       execs += 1;
       const scope = interactive && execs === 1 ? TOP_SCOPE : `exec-${++scopes}`;
       rewrite(ast, scope, functionSources(ast, []));
+      if (execs === 1) ast.statements = ast.statements.map(interleaved);
       return { ast };
     },
   };

@@ -202,7 +202,7 @@ test('a failing git command exits non-zero with the error on stderr, so set -e s
   assert.equal(piped.exitCode, 1);
   assert.doesNotMatch(piped.output, /SAILED/);
   const script = await shell.run("printf 'set -e\\ngit status\\necho SAILED\\n' > /workspace/run.sh; bash /workspace/run.sh; echo rc=$?");
-  assert.match(script.output, /^rc=1\n/);
+  assert.match(script.output, /^git: Could not find HEAD\.\nrc=1\n$/);
   assert.doesNotMatch(script.output, /SAILED/);
 });
 
@@ -919,7 +919,7 @@ test('in-page git branch is silent, checkout and switch print git\'s messages, a
   assert.equal(await run('git checkout side'), "Already on 'side'\n");
   assert.equal(await run('git switch -c feature'), "Switched to a new branch 'feature'\n");
   assert.equal(await run('git switch master'), "Switched to branch 'master'\n");
-  assert.equal(await run('git checkout nope; echo rc=$?'), "rc=1\ngit: pathspec 'nope' did not match any file(s) known to git\n");
+  assert.equal(await run('git checkout nope; echo rc=$?'), "git: pathspec 'nope' did not match any file(s) known to git\nrc=1\n");
   assert.equal(await run('git checkout -b side 2>&1; echo rc=$?'), "git: a branch named 'side' already exists\nrc=1\n");
   assert.equal(await run('git branch'), '  feature\n* master\n  side\n');
 });
@@ -1112,7 +1112,7 @@ test('process substitution reads each command as a file, bytes keep their values
   assert.equal(await out('diff <(printf "1\\n2\\n") <(printf "1\\n3\\n") | tail -2'), '---\n> 3\n');
   await out('cat bin | cat > copy');
   assert.equal(Buffer.from(shimFs.readFileSync('/workspace/pipecase/copy')).toString('hex'), 'ff800041');
-  assert.equal(await out('set -x; set -euo pipefail; echo t'), 't\n+ set -euo pipefail\n+ echo t\n');
+  assert.equal(await out('set -x; set -euo pipefail; echo t'), '+ set -euo pipefail\nt\n+ echo t\n');
 });
 
 test('an error message names the /workspace path it is about instead of <path>', async () => {
@@ -1126,17 +1126,17 @@ test('$! names the last background job, and wait, kill and jobs take its pid or 
   const shell = await createShell();
   const out = async (command) => (await shell.run(`cd /workspace/jobcase\n${command}`)).output;
   assert.equal(await out('(sleep 0.1; exit 3) &\np=$!\nwait "$p"\nprintf "rc=%s\\n" "$?"\nif [ "$p" -gt 0 ]; then echo has-pid; else echo no-pid; fi\nwait "$p"; echo again=$?'), '[1] started\nrc=3\nhas-pid\nagain=3\n');
-  assert.equal(await out('sleep 0.1 & jobs -p; wait %2; echo rc=$?'), '[2] started\n1002\nrc=0\n');
-  assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[3\] started\n[^]*rc=143\n$/);
+  assert.equal(await out('sleep 0.1 & jobs -p; wait %1; echo rc=$?'), '[1] started\n1002\nrc=0\n');
+  assert.match(await out('sleep 5 & kill "$!"; wait $!; echo rc=$?'), /^\[1\] started\n[^]*rc=143\n$/);
   assert.equal(await out('wait 4242 2>&1; echo rc=$?; wait %77 2>&1; echo rc=$?'), 'bash: wait: pid 4242 is not a child of this shell\nrc=127\nbash: wait: %77: no such job\nrc=127\n');
-  assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), '[4] started\nf=0\n');
-  assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[5] started\ng-ran\nrc=0\n');
-  assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), '[6] started\n[7] started\nloop-rc=0\n');
+  assert.equal(await out('f() { sleep 0.1 & wait $!; echo f=$?; }; f'), '[1] started\nf=0\n');
+  assert.equal(await out('g() { echo g-ran; }; g & wait $!; echo rc=$?'), '[1] started\ng-ran\nrc=0\n');
+  assert.equal(await out('for i in 1 2; do sleep 0.05 & done; wait; echo loop-rc=$?'), '[1] started\n[2] started\nloop-rc=0\n');
   assert.equal(await out("bash -c 'sleep 0.05 & wait $!; echo inner=$?'"), 'inner=0\n');
-  assert.equal(await out('echo a; sleep 0.05 &'), '[9] started\na\n');
-  assert.equal(await out('{ sleep 0.05 & echo in-group; } > grouped.txt; x=$(sleep 0.05 & echo sub); cat grouped.txt; echo "$x"; wait'), '[10] started\n[11] started\nin-group\nsub\n');
+  assert.equal(await out('echo a; sleep 0.05 &'), '[1] started\na\n');
+  assert.equal(await out('{ sleep 0.05 & echo in-group; } > grouped.txt; x=$(sleep 0.05 & echo sub); cat grouped.txt; echo "$x"; wait'), '[2] started\n[3] started\nin-group\nsub\n');
   assert.equal(await out('wait; echo rc=$?'), 'rc=0\n');
-  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[12] started\njob-done\n');
+  assert.equal(await out('(sleep 0.05; wait; echo job-done) & wait $!'), '[1] started\njob-done\n');
 });
 
 test('umask prints and sets the mask in octal and symbolic form, and new files and directories take it, as node\'s process.umask does', async () => {
@@ -1149,7 +1149,11 @@ test('umask prints and sets the mask in octal and symbolic form, and new files a
     assert.equal(await out('umask u=rwx,g=rx,o= && umask'), '0027\n');
     assert.equal(await out("node -e 'console.log(process.umask().toString(8))'"), '27\n');
     const bad = await shell.run('umask 9; echo rc=$?');
-    assert.equal(bad.output, 'rc=1\nbash: umask: 9: octal number out of range\n');
+    assert.equal(bad.output, 'bash: umask: 9: octal number out of range\nrc=1\n');
+    assert.equal(await out('umask 022; ( umask 077; umask; echo x > inner ); umask; echo y > outer; ls -l inner outer | cut -c1-10'), '0077\n0022\n-rw-------\n-rw-r--r--\n');
+    assert.equal(await out('umask 027; bash -c umask; ( bash -c "umask 0" ); umask; node -e "console.log(Object.keys(process.env).filter((name) => name.startsWith(String.fromCharCode(95, 95))).length)"'), '0027\n0027\n0\n');
+    assert.equal(await out('umask'), '0027\n');
+    assert.equal(await out('env | grep -c __thebird; umask 022'), '0\n');
   } finally {
     await shell.run('umask 022');
   }
@@ -1180,9 +1184,69 @@ test('a script file runs its & jobs in the background with their own pids and st
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/jobscript\n${command}`)).output;
   assert.equal(await run('bash run.sh'), 'function rc=6 pid>0=yes\nloop rc=1\nloop rc=2\nloop rc=3\nfailed rc=5\ndone\n');
-  assert.equal(await run('( sleep 0.2; exit 4 ) & ( sleep 0.05; exit 9 ) & wait -n; echo n=$?; wait -n; echo n=$?; wait -n; echo none=$?'), '[6] started\n[7] started\nn=9\nn=4\nnone=127\n');
-  assert.match(await run('sleep 5 & kill -9 %%; wait $!; echo rc=$?'), /^\[8\] started\n[^]*rc=137\n$/);
-  assert.equal(await run('sleep 0.2 & jobs; jobs -l; jobs -p; wait'), '[9] started\n[9]+  Running                 sleep 0.2 &\n[9]+ 1009 Running                 sleep 0.2 &\n1009\n');
-  assert.equal(await run('(exit 3) & sleep 0.05; jobs'), '[10] started\n[10]+  Exit 3                  (exit 3)\n');
-  assert.equal(await run('sleep 0.05 & env | grep -c __thebird; wait'), '[11] started\n0\n');
+  assert.equal(await run('( sleep 0.2; exit 4 ) & ( sleep 0.05; exit 9 ) & wait -n; echo n=$?; wait -n; echo n=$?; wait -n; echo none=$?'), '[1] started\n[2] started\nn=9\nn=4\nnone=127\n');
+  assert.match(await run('sleep 5 & kill -9 %%; wait $!; echo rc=$?'), /^\[1\] started\n[^]*rc=137\n$/);
+  assert.equal(await run('sleep 0.2 & jobs; jobs -l; jobs -p; wait'), '[1] started\n[1]+  Running                 sleep 0.2 &\n[1]+ 1009 Running                 sleep 0.2 &\n1009\n');
+  assert.equal(await run('(exit 3) & sleep 0.05; jobs'), '[1] started\n[1]+  Exit 3                  (exit 3)\n');
+  assert.equal(await run('sleep 0.05 & env | grep -c __thebird; wait'), '[1] started\n0\n');
+  assert.equal(await run('echo early & sleep 0.1; jobs; echo after'), '[1] started\nearly\n[1]+  Done                    echo early\nafter\n');
+});
+
+test('a background node server keeps its job running while it listens, and kill or cancel closes it, while a foreground one still returns', async () => {
+  mkdirSync('/workspace/jobserver', { recursive: true });
+  writeFileSync('/workspace/jobserver/s.js', "require('http').createServer((q, s) => s.end('up')).listen(Number(process.argv[2]))\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/jobserver\n${command}`)).output;
+  assert.equal(await run('node s.js 4791 & sleep 0.3; jobs; curl -s http://localhost:4791/'), '[1] started\n[1]+  Running                 node s.js 4791 &\nup\n');
+  assert.match(await run('kill %1; wait %1; echo rc=$?; curl -s http://localhost:4791/; echo curl=$?'), /rc=143\n[^]*curl=7\n$/);
+  assert.equal(await run('node s.js 4792; curl -s http://localhost:4792/'), 'up\n');
+  const job = shell.spawn('cd /workspace/jobserver && node s.js 4793');
+  await settle(300);
+  assert.equal(await run('curl -s http://localhost:4793/'), 'up\n');
+  assert.equal(job.kill().killed, true);
+  await job.done;
+  assert.match(await run('curl -s http://localhost:4793/; echo curl=$?'), /curl=7\n$/);
+});
+
+test('ps, pgrep and pkill list and signal the shell\'s jobs as processes', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(command)).output;
+  assert.equal(await run('sleep 3 & ( sleep 3 ) & ps'), '[1] started\n[2] started\n    PID TTY          TIME CMD\n      1 pts/0    00:00:00 bash\n   1001 pts/0    00:00:00 sleep 3\n   1002 pts/0    00:00:00 ( sleep 3 )\n');
+  assert.equal(await run('ps -ef | grep -c sleep; ps aux | head -1; ps -o pid,comm --no-headers -p 1001'), '2\nUSER         PID %CPU %MEM TTY      STAT     TIME COMMAND\n   1001 sleep\n');
+  assert.equal(await run('pgrep sleep; pgrep -l -n sleep; pgrep -af "\\( sleep"; pgrep -c sleep; pgrep nothing; echo rc=$?'), '1001\n1002\n1002 sleep\n1002 ( sleep 3 )\n2\nrc=1\n');
+  assert.match(await run('pkill -9 -n sleep; echo rc=$?; wait %2; echo w=$?; pgrep sleep'), /^rc=0\ncancelled\n\[killed: stopped 1 running command; nothing this job started is still running\]\nw=137\n1001\n$/);
+  assert.match(await run('pkill -f "sleep 3"; wait %1; echo w=$?; pgrep sleep; echo rc=$?; pkill sleep; echo none=$?'), /^cancelled\n\[killed: stopped 1 running command; nothing this job started is still running\]\nw=143\nrc=1\nnone=1\n$/);
+  assert.equal(await run('ps -Z; echo rc=$?; pgrep; echo rc=$?'), 'ps: -Z: not supported in the in-page shell; use ps, ps -ef, ps aux, ps -p <pid> or ps -o <fields>\nrc=1\npgrep: no matching criteria specified\nTry `pgrep --help\' for more information.\nrc=2\n');
+});
+
+test('what a real agent found in the built page: timeout, job numbers in a nested shell, node http to an in-page server, curl requests, symlinks and the missing commands', async () => {
+  mkdirSync('/workspace/agentfound', { recursive: true });
+  writeFileSync('/workspace/agentfound/s.js', "require('http').createServer((q, s) => { let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => { s.statusCode = q.url === '/missing' ? 404 : 200; s.setHeader('content-type', 'text/plain'); s.end(`${q.method} ${q.url} [${b}] ${q.headers['content-type'] ?? ''} ${q.headers['x-t'] ?? ''}`); }); }).listen(4795)\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/agentfound\n${command}`)).output;
+  assert.equal(await run('echo before; timeout 0.2 sleep 3; echo rc=$?; echo after'), 'before\nrc=124\nafter\n');
+  assert.match(await run("bash -c 'sleep 3 & jobs; kill %1; wait %1; echo inner=$?' 2>&1"), /^\[1\]\+  Running {17}sleep 3 &\ncancelled\n\[killed: [^\]]*\]\ninner=143\n$/);
+  assert.equal(await run('node s.js; echo up'), 'up\n');
+  assert.equal(await run(`node -e "require('http').get('http://127.0.0.1:4795/a?b=1', (r) => { let d = ''; r.on('data', (c) => { d += c; }); r.on('end', () => console.log(r.statusCode, d)); })"`), '200 GET /a?b=1 []  \n');
+  assert.equal(await run(`node -e "fetch('http://localhost:4795/p', { method: 'POST', body: 'hi', headers: { 'X-T': 'tt' } }).then(async (r) => console.log(r.status, await r.text()))"`), '200 POST /p [hi] text/plain;charset=UTF-8 tt\n');
+  assert.equal(await run("curl -s -X PUT -d a=1 -d b=2 -H 'X-T: h' http://localhost:4795/u; curl -s --json '{}' http://localhost:4795/j"), 'PUT /u [a=1&b=2] application/x-www-form-urlencoded h\nPOST /j [{}] application/json \n');
+  assert.equal(await run("curl -s -o /dev/null -w '%{http_code}' http://localhost:4795/; curl -sI http://localhost:4795/ | tr -d '\\r'"), '200\nHTTP/1.1 200 OK\ncontent-type: text/plain\n\n');
+  assert.equal(await run('curl -sf http://localhost:4795/missing; echo rc=$?; curl -sSf http://localhost:4795/missing; echo rc=$?; curl -s http://localhost:4796/; echo rc=$?; curl -sS http://localhost:4796/; echo rc=$?'), 'rc=22\ncurl: (22) The requested URL returned error: 404\nrc=22\nrc=7\ncurl: (7) Failed to connect to localhost port 4796: Connection refused\nrc=7\n');
+  assert.equal(await run('mkdir links && ln -s gone links/broken && ln -s s.js links/good && rm links/broken && ls links && rm -rf links; echo rc=$?; ls -d links'), "good\nrc=0\nls: cannot access 'links': No such file or directory\n");
+  assert.equal(await run("ln -s s.js view && ls -l view | awk '{ print $1, $(NF - 2), $(NF - 1), $NF }'; unlink view; unlink view; echo rc=$?; ls -l /dev/null | cut -c1-10"), "lrwxrwxrwx view -> s.js\nunlink: cannot unlink 'view': No such file or directory\nrc=1\ncrw-rw-rw-\n");
+  assert.equal(await run(`mkdir gone && ln -s nowhere gone/x && node -e "require('fs').rmSync('gone', { recursive: true }); console.log(require('fs').existsSync('gone'))"`), 'false\n');
+  assert.equal(await run('ulimit -n; ( ulimit -n 64; ulimit -n ); ulimit -n; ulimit'), '1024\n64\n1024\nunlimited\n');
+  assert.equal(await run("printf 'a\\nb\\nc\\n' | xargs -n1 echo; printf 'x\\ny\\n' | xargs --max-args=2 echo"), 'a\nb\nc\nx y\n');
+  assert.match(await run('sleep 3 & killall sleep; echo rc=$?; wait; killall sleep; echo rc=$?'), /^\[1\] started\nrc=0\n[^]*sleep: no process found\nrc=1\n$/);
+});
+
+test('a call shows each top-level command\'s errors where it ran, not after all the output, and curl and wget take a timeout', async () => {
+  const shell = await createShell();
+  assert.equal((await shell.run('ls nope; echo a; ls nope2 2>/dev/null; echo b')).output, 'ls: nope: No such file or directory\na\nb\n');
+  assert.equal((await shell.run('set -e; false && true; echo hi; f() { echo in; ls nf; }; f; echo after')).output, 'hi\nin\nls: nf: No such file or directory\n');
+  assert.equal((await shell.run('x=$(ls q 2>&1); echo "[$x]"; bash -c "ls q2 2>/dev/null; echo y"')).output, '[ls: q: No such file or directory]\ny\n');
+  await shell.run("node -e \"require('http').createServer(() => {}).listen(4794)\"");
+  assert.equal((await shell.run('curl -sS -m 0.2 http://localhost:4794/; echo rc=$?; curl -s -m 0.2 http://localhost:4794/; echo rc=$?')).output, 'curl: (28) Operation timed out after 200 milliseconds\nrc=28\nrc=28\n');
+  assert.equal((await shell.run('wget -q -T 0.2 -O- http://localhost:4794/; echo rc=$?')).output, 'wget: timed out after 0.2s reading from localhost:4794\nrc=4\n');
+  assert.equal((await shell.run('curl -s --max-time=x http://localhost:4794/; echo rc=$?')).output, 'curl: x: the timeout must be a positive number of seconds\nrc=1\n');
 });

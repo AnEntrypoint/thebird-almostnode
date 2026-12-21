@@ -250,6 +250,7 @@ class Server extends EventEmitter {
     }
     const originalCb = cb;
     const self = this;
+    if (onServerOwnerCallback) onServerOwnerCallback(this);
     cb = function() {
       const addr = self._netServer.address();
       if (addr) {
@@ -345,6 +346,57 @@ const METHODS = [
   "CONNECT",
   "TRACE"
 ];
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
+function localServerFor(hostname, port) {
+  if (!LOCAL_HOSTNAMES.has(hostname)) return null;
+  return serverRegistry.get(Number(port)) ?? null;
+}
+function lowerCaseHeaders(headers) {
+  const lowered = {};
+  for (const [key, value] of Object.entries(headers ?? {})) lowered[key.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value);
+  return lowered;
+}
+function replyBytes(reply) {
+  return reply.body instanceof Uint8Array ? reply.body : Buffer.from(String(reply.body ?? ""));
+}
+function replyToIncomingMessage(reply) {
+  const msg = new IncomingMessage();
+  msg.statusCode = reply.statusCode;
+  msg.statusMessage = reply.statusMessage || STATUS_CODES[reply.statusCode] || "";
+  for (const [key, value] of Object.entries(reply.headers ?? {})) {
+    msg.headers[key.toLowerCase()] = value;
+    msg.rawHeaders.push(key, value);
+  }
+  msg._setBody(Buffer.from(replyBytes(reply)));
+  return msg;
+}
+const BODILESS_STATUSES = new Set([101, 204, 205, 304]);
+async function fetchLocalServer(input, init = {}) {
+  const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
+  let url;
+  try {
+    url = new URL(request ? request.url : String(input));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  const server = localServerFor(url.hostname, url.port || (url.protocol === "https:" ? "443" : "80"));
+  if (!server) return null;
+  const method = (init.method ?? request?.method ?? "GET").toUpperCase();
+  const headers = {};
+  new Headers(init.headers ?? request?.headers ?? {}).forEach((value, key) => {
+    headers[key] = value;
+  });
+  const source = init.body ?? (request && method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : null);
+  if (!("content-type" in headers) && typeof source === "string") headers["content-type"] = "text/plain;charset=UTF-8";
+  if (!("content-type" in headers) && typeof URLSearchParams !== "undefined" && source instanceof URLSearchParams) headers["content-type"] = "application/x-www-form-urlencoded;charset=UTF-8";
+  const body = source == null ? null : Buffer.from(typeof source === "string" ? source : source instanceof ArrayBuffer ? new Uint8Array(source) : ArrayBuffer.isView(source) ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength) : await new Response(source).arrayBuffer());
+  const reply = await server.handleRequest(method, url.pathname + url.search, headers, body);
+  const replyHeaders = new Headers();
+  for (const [key, value] of Object.entries(reply.headers ?? {})) replyHeaders.append(key, String(value));
+  const bodiless = method === "HEAD" || BODILESS_STATUSES.has(reply.statusCode);
+  return new Response(bodiless ? null : replyBytes(reply), { status: reply.statusCode, statusText: reply.statusMessage || STATUS_CODES[reply.statusCode] || "", headers: replyHeaders });
+}
 function getCorsProxy() {
   if (typeof localStorage !== "undefined") {
     return localStorage.getItem("__corsProxyUrl") || null;
@@ -444,6 +496,14 @@ class ClientRequest extends Writable {
       const url = `${protocol}//${hostname}${port}${path}`;
       if (this.headers["upgrade"]?.toLowerCase() === "websocket") {
         this._handleWebSocketUpgrade(url);
+        return;
+      }
+      const local = localServerFor(hostname, port.slice(1) || (protocol === "https:" ? "443" : "80"));
+      if (local) {
+        const body = this._bodyChunks.length > 0 ? Buffer.concat(this._bodyChunks) : null;
+        const reply = await local.handleRequest(this.method, path, lowerCaseHeaders(this.headers), body);
+        if (this._aborted) return;
+        this.emit("response", replyToIncomingMessage(reply));
         return;
       }
       const corsProxy = getCorsProxy();
@@ -659,6 +719,7 @@ function _createClientRequest(urlOrOptions, optionsOrCallback, callback, protoco
 const serverRegistry =  new Map();
 let onServerListenCallback = null;
 let onServerCloseCallback = null;
+let onServerOwnerCallback = null;
 function _registerServer(port, server) {
   serverRegistry.set(port, server);
   if (onServerListenCallback) {
@@ -682,6 +743,9 @@ function setServerListenCallback(callback) {
 }
 function setServerCloseCallback(callback) {
   onServerCloseCallback = callback;
+}
+function setServerOwnerCallback(callback) {
+  onServerOwnerCallback = callback;
 }
 class Agent extends EventEmitter {
   maxSockets;
@@ -843,5 +907,7 @@ export {
   globalAgent,
   request,
   setServerCloseCallback,
-  setServerListenCallback
+  setServerListenCallback,
+  setServerOwnerCallback,
+  fetchLocalServer
 };

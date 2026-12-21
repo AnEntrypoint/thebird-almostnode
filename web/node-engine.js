@@ -11,16 +11,20 @@ import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitT
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
 import { nohupCommand } from './shell-nohup.js';
-import { umaskCommand } from './shell-umask.js';
+import { UMASK_VARIABLE, umaskCommand, umaskScope } from './shell-umask.js';
+import { ulimitCommand, unlinkCommand } from './shell-limits.js';
 import { BACKGROUND_COMMAND, JOB_COMMANDS, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
-import { abortGate, catViews, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate } from './shell-wrap.js';
+import { PROCESS_COMMANDS } from './shell-ps.js';
+import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
+const JOB_LIMITS = { ...LIMITS, maxExecutionTimeMs: 2 ** 31 - 1 };
 const STATE_COMMAND = '__thebird_state';
 const LIST_COMMAND = '__thebird_commands';
 
 const envObject = (ctx) => Object.fromEntries(ctx.env);
+const programEnv = (ctx) => Object.fromEntries([...ctx.env].filter(([name]) => !name.startsWith('__thebird_')));
 
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
 
@@ -40,7 +44,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutKind ? { stdoutKind: value.stdoutKind } : {}) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
-      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children, exec: ctx.exec });
+      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: programEnv(ctx), signal: commandSignal(run, ctx), exec: ctx.exec });
       if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {
@@ -53,7 +57,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
 
   const commandsFor = (run) => {
     const scoped = gateVfs(vfs, run);
-    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: envObject(ctx), stdin: ctx.stdin, signal: run.children, keepAlive: () => false, exec: ctx.exec });
+    const nodeOptions = (ctx) => ({ vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive ? () => false : (program) => program.serving(), exec: ctx.exec });
     return [
       defineCommand('sleep', sleepCommand(run)),
       defineCommand('node', async (args, ctx) => result(await runNode({ ...nodeOptions(ctx), argv: args }))),
@@ -62,13 +66,16 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
         return result(await runNode({ ...nodeOptions(ctx), argv: ['-e', qjsSource(args[1])] }));
       }),
       defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx }))),
-      defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: run.children }))),
+      defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: commandSignal(run, ctx) }))),
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
-      defineCommand('umask', async (args) => result(await umaskCommand(args))),
+      defineCommand('umask', async (args, ctx) => result(await umaskCommand(args, ctx))),
+      defineCommand('ulimit', async (args, ctx) => result(await ulimitCommand(args, ctx))),
+      defineCommand('unlink', async (args, ctx) => result(await unlinkCommand(args, ctx))),
       ...Object.entries(JOB_COMMANDS).map(([name, internal]) => defineCommand(internal, async ([scope, ...args]) => result(await jobs.control(name, scope, args)))),
+      ...PROCESS_COMMANDS.map((name) => defineCommand(name, async (args) => result(await jobs.control(name, null, args)))),
       defineCommand(BACKGROUND_COMMAND, async ([scope, text, ...definitions], ctx) => {
         const started = jobs.start({ scope, text, definitions, cwd: ctx.cwd, env: envObject(ctx), parent: run });
         if (started === null) return result(await ctx.exec([...definitions, text].join('\n'), { cwd: ctx.cwd, env: envObject(ctx) }));
@@ -128,11 +135,11 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     const bash = new Bash({
       fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
       cwd,
-      env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
+      env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color', [UMASK_VARIABLE]: '0022' },
       customCommands: commandsFor(run),
-      executionLimits: LIMITS,
+      executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
+    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

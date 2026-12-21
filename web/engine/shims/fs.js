@@ -474,12 +474,19 @@ function createFsShim(vfs, getCwd) {
     },
     rmSync: function rmSync(pathLike, options) {
       const path = resolvePath(pathLike);
-      if (!vfs.existsSync(path)) {
+      let stats = null;
+      try {
+        stats = typeof vfs.lstatSync === "function" ? vfs.lstatSync(path) : vfs.statSync(path);
+      } catch {
+        stats = null;
+      }
+      if (!stats) {
         if (options?.force) return;
         throw createNodeError("ENOENT", "rm", path);
       }
-      const stats = vfs.statSync(path);
-      if (stats.isDirectory()) {
+      if (stats.isSymbolicLink?.()) {
+        vfs.unlinkSync(path);
+      } else if (stats.isDirectory()) {
         if (options?.recursive) {
           const entries = vfs.readdirSync(path);
           for (const entry of entries) {

@@ -49,15 +49,17 @@ export const createRun = (signal) => {
     waiters.add(check);
   });
   run.wake = new Set();
-  run.sleep = (ms) => new Promise((resolve) => {
-    if (run.aborted) return resolve();
+  run.sleep = (ms, stop) => new Promise((resolve) => {
+    if (run.aborted || stop?.aborted) return resolve();
     const wake = () => {
       clearTimeout(timer);
       run.wake.delete(wake);
+      stop?.removeEventListener('abort', wake);
       resolve();
     };
     const timer = setTimeout(wake, Math.min(ms, MAX_TIMER_MS));
     run.wake.add(wake);
+    stop?.addEventListener('abort', wake, { once: true });
   });
   if (!signal) return run;
   const interpreter = new AbortController();
@@ -92,7 +94,7 @@ export const abortGate = (run) => (name, execute) => async (args, ctx) => {
   return Promise.race([run.track(name, (async () => execute(args, ctx))()), run.stopped]);
 };
 
-export const sleepCommand = (run) => async (args) => {
+export const sleepCommand = (run) => async (args, ctx) => {
   if (args.length === 0) return { stdout: '', stderr: 'sleep: missing operand\n', exitCode: 1 };
   let ms = 0;
   for (const arg of args) {
@@ -100,11 +102,13 @@ export const sleepCommand = (run) => async (args) => {
     if (match === null) return { stdout: '', stderr: `sleep: invalid time interval '${arg}'\n`, exitCode: 1 };
     ms += Number(match[1]) * UNIT_MS[match[2]];
   }
-  await run.sleep(ms);
+  await run.sleep(ms, ctx?.signal);
   return { stdout: '', stderr: '', exitCode: 0 };
 };
 
 const WRITES = ['writeFile', 'appendFile', 'mkdir', 'rm', 'cp', 'mv', 'chmod', 'symlink', 'link', 'utimes'];
+
+export const commandSignal = (run, ctx) => (ctx?.signal ? AbortSignal.any([run.children, ctx.signal]) : run.children);
 
 export const writeGate = (adapter, run) => {
   for (const name of WRITES) {
@@ -310,6 +314,30 @@ const allFiles = async (ctx, operands) => {
   return true;
 };
 
+const XARGS_VALUES = /^-([nIPdL])(.+)$/;
+const XARGS_LONG = { '--max-args': '-n', '--max-procs': '-P', '--delimiter': '-d', '--replace': '-I' };
+
+export const xargsOptions = (name, execute) => {
+  if (name !== 'xargs') return execute;
+  return async (args, ctx) => {
+    const split = [];
+    let at = 0;
+    for (; at < args.length && args[at].startsWith('-') && args[at] !== '--'; at++) {
+      const arg = args[at];
+      const attached = XARGS_VALUES.exec(arg);
+      const long = /^(--[a-z-]+)=(.*)$/.exec(arg);
+      if (attached) split.push(`-${attached[1]}`, attached[2]);
+      else if (long && Object.hasOwn(XARGS_LONG, long[1])) split.push(XARGS_LONG[long[1]], long[2]);
+      else if (Object.hasOwn(XARGS_LONG, arg)) split.push(XARGS_LONG[arg]);
+      else {
+        split.push(arg);
+        if (/^-[nIPdL]$/.test(arg) && at + 1 < args.length) split.push(args[++at]);
+      }
+    }
+    return execute([...split, ...args.slice(at)], ctx);
+  };
+};
+
 export const lsModes = (name, execute) => {
   if (name !== 'ls') return execute;
   return async (args, ctx) => {
@@ -332,8 +360,12 @@ export const lsModes = (name, execute) => {
       const names = CLASSIFIER.test(shown) ? [shown, shown.slice(0, -1)] : [shown];
       for (const parent of bases) {
         for (const candidate of names) {
-          const info = await ctx.fs.stat(ctx.fs.resolvePath(parent, candidate)).catch(() => null);
-          if (info?.mode !== undefined) return `${info.isDirectory ? 'd' : '-'}${permissions(info.mode)}${DOTS.has(shown) && info.mtime ? middle.replace(LS_DATE, ` ${lsDate(info.mtime)} `) : middle}${shown}`;
+          const path = ctx.fs.resolvePath(parent, candidate);
+          const link = await ctx.fs.lstat(path).catch(() => null);
+          if (link?.isSymbolicLink) return `l${permissions(0o777)}${middle}${shown} -> ${await ctx.fs.readlink(path)}`;
+          const info = await ctx.fs.stat(path).catch(() => null);
+          const kind = info?.isDirectory ? 'd' : path === '/dev/null' ? 'c' : '-';
+          if (info?.mode !== undefined) return `${kind}${permissions(info.mode)}${DOTS.has(shown) && info.mtime ? middle.replace(LS_DATE, ` ${lsDate(info.mtime)} `) : middle}${shown}`;
         }
       }
       return line;
