@@ -103,6 +103,51 @@ def _thebird_os_popen(command, mode='r', buffering=-1):
     done = _thebird_run_child(command, shell=True, stdout=_thebird_subprocess.PIPE, text=True)
     return _thebird_popen_file(done.stdout, done.returncode)
 os.popen = _thebird_os_popen
+import http.client as _thebird_http
+_thebird_local_hosts = ('localhost', '127.0.0.1', '::1', '0.0.0.0')
+_thebird_http_request = _thebird_http.HTTPConnection.request
+_thebird_http_getresponse = _thebird_http.HTTPConnection.getresponse
+class _thebird_reply_socket:
+    def __init__(self, raw):
+        self._raw = raw
+    def makefile(self, *args, **kwargs):
+        return _thebird_io.BytesIO(self._raw)
+    def close(self):
+        pass
+def _thebird_http_body(body):
+    if body is None:
+        return b''
+    if isinstance(body, str):
+        return body.encode('iso-8859-1')
+    if isinstance(body, (bytes, bytearray, memoryview)):
+        return bytes(body)
+    if hasattr(body, 'read'):
+        data = body.read()
+        return data.encode('iso-8859-1') if isinstance(data, str) else bytes(data)
+    return b''.join(part.encode('iso-8859-1') if isinstance(part, str) else bytes(part) for part in body)
+def _thebird_request(self, method, url, body=None, headers={}, *, encode_chunked=False):
+    from pyodide.ffi import can_run_sync, run_sync
+    if self.host not in _thebird_local_hosts or not can_run_sync():
+        return _thebird_http_request(self, method, url, body, headers, encode_chunked=encode_chunked)
+    import base64, _thebird_shell
+    scheme = 'https' if isinstance(self, getattr(_thebird_http, 'HTTPSConnection', ())) else 'http'
+    host = '[::1]' if self.host == '::1' else self.host
+    sent = {str(key): str(value) for key, value in dict(headers).items()}
+    reply = _thebird_json.loads(run_sync(_thebird_shell.fetch(f'{scheme}://{host}:{self.port}{url}', method, _thebird_json.dumps(sent), base64.b64encode(_thebird_http_body(body)).decode('ascii'))))
+    if reply.get('refused'):
+        raise ConnectionRefusedError(111, 'Connection refused')
+    head = f"HTTP/1.1 {reply['status']} {reply['reason']}\\r\\n" + ''.join(f'{key}: {value}\\r\\n' for key, value in reply['headers']) + '\\r\\n'
+    self._thebird_reply = (head.encode('iso-8859-1') + base64.b64decode(reply['body']), method)
+def _thebird_getresponse(self):
+    reply = getattr(self, '_thebird_reply', None)
+    if reply is None:
+        return _thebird_http_getresponse(self)
+    self._thebird_reply = None
+    response = _thebird_http.HTTPResponse(_thebird_reply_socket(reply[0]), method=reply[1])
+    response.begin()
+    return response
+_thebird_http.HTTPConnection.request = _thebird_request
+_thebird_http.HTTPConnection.getresponse = _thebird_getresponse
 def _thebird_stream(fd, mode, like):
     return open(fd, mode, buffering=1 if mode == 'w' and like.line_buffering else -1, encoding=like.encoding, errors=like.errors, closefd=False)
 def _thebird_run(source, filename, argv, path0, env=None):
@@ -203,7 +248,7 @@ const pythonRuntime = () => {
     });
     py.setStdout({ write: (bytes) => streamTo('stdout', bytes) });
     py.setStderr({ write: (bytes) => streamTo('stderr', bytes) });
-    py.registerJsModule('_thebird_shell', { run: (line, cwd, input, env) => runChild(py, line, cwd, input, env) });
+    py.registerJsModule('_thebird_shell', { run: (line, cwd, input, env) => runChild(py, line, cwd, input, env), fetch: (url, method, headers, body) => parent.call('fetch', [{ url, method, headers: JSON.parse(headers), body }]).then(JSON.stringify) });
     py.runPython(JOURNAL);
     return py;
   })().catch((err) => {

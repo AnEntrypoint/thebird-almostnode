@@ -25,7 +25,7 @@ OPTIONS include:
    -separator SEP       set output column separator
    -tabs                set output mode to 'tabs'
    -version             show the SQLite version
-Dot commands: .dump .headers .help .mode .nullvalue .quit .read .schema .separator .tables`;
+Dot commands: .dump .headers .help .import .mode .nullvalue .quit .read .schema .separator .tables`;
 
 const failure = (message, exitCode = 1, prefix = '') => Object.assign(new Error(message), { exitCode, stdout: `${prefix}${message}\n` });
 
@@ -325,6 +325,88 @@ function dumpText(db, pattern) {
   return out.join('');
 }
 
+export function splitDelimited(text, column, row, quoted) {
+  const records = [];
+  let fields = [];
+  let field = '';
+  let at = 0;
+  const endField = () => {
+    fields.push(field);
+    field = '';
+  };
+  const endRecord = () => {
+    endField();
+    records.push(fields);
+    fields = [];
+  };
+  while (at < text.length) {
+    if (quoted && field === '' && text[at] === '"') {
+      at += 1;
+      while (at < text.length) {
+        if (text[at] === '"' && text[at + 1] === '"') {
+          field += '"';
+          at += 2;
+        } else if (text[at] === '"') {
+          at += 1;
+          break;
+        } else field += text[at++];
+      }
+      continue;
+    }
+    if (text.startsWith(column, at)) {
+      endField();
+      at += column.length;
+    } else if (text.startsWith(row, at) || (row === '\n' && text.startsWith('\r\n', at))) {
+      at += text.startsWith('\r\n', at) && row === '\n' ? 2 : row.length;
+      endRecord();
+    } else field += text[at++];
+  }
+  if (field !== '' || fields.length) endRecord();
+  return records;
+}
+
+const IMPORT_USAGE = 'Usage: .import [--csv] [--skip N] FILE TABLE';
+
+function importFile(db, settings, cwd, args) {
+  let csv = settings.mode === 'csv';
+  let skip = 0;
+  const operands = [];
+  for (let at = 0; at < args.length; at++) {
+    if (args[at] === '--csv' || args[at] === '-csv') csv = true;
+    else if (args[at] === '--ascii' || args[at] === '-ascii') csv = false;
+    else if (args[at] === '--skip' || args[at] === '-skip') skip = Number(args[++at]);
+    else if (args[at].startsWith('-') && args[at] !== '-') throw new Error(`${IMPORT_USAGE}\n${args[at]}: not supported in the in-page sqlite3`);
+    else operands.push(args[at]);
+  }
+  if (operands.length !== 2 || !(skip >= 0)) throw new Error(IMPORT_USAGE);
+  const [file, table] = operands;
+  if (file.startsWith('|')) throw new Error('.import from a command is not supported in the in-page sqlite3; write the data to a file first');
+  const path = posix.resolve(cwd, file);
+  if (!fs.existsSync(path)) throw new Error(`cannot open "${file}"`);
+  const records = splitDelimited(fs.readFileSync(path, 'utf8'), csv ? ',' : settings.colSep, csv ? '\n' : settings.rowSep, csv).slice(skip);
+  const exists = selectRows(db, "SELECT 1 FROM sqlite_schema WHERE type IN ('table','view') AND name = ?1", [table]).length > 0;
+  if (!exists) {
+    const header = records.shift();
+    if (!header) throw new Error(`${file}: empty file`);
+    db.run(`CREATE TABLE ${quoteIdent(table)}(${header.map((name) => `"${name.replace(/"/g, '""')}" TEXT`).join(', ')})`);
+  }
+  const width = selectRows(db, `PRAGMA table_info(${JSON.stringify(table)})`).length;
+  const insert = db.prepare(`INSERT INTO ${quoteIdent(table)} VALUES(${Array(width).fill('?').join(', ')})`);
+  db.run('BEGIN');
+  try {
+    for (const record of records) {
+      if (record.length === 1 && record[0] === '') continue;
+      insert.run(Array.from({ length: width }, (_, at) => record[at] ?? null));
+    }
+    db.run('COMMIT');
+  } catch (error) {
+    db.run('ROLLBACK');
+    throw error;
+  } finally {
+    insert.free();
+  }
+}
+
 function createSession({ db, settings, cwd, parsed, signal }) {
   const out = [];
   let quit = false;
@@ -375,7 +457,8 @@ function createSession({ db, settings, cwd, parsed, signal }) {
       const target = posix.resolve(cwd, args[0]);
       if (!fs.existsSync(target)) throw new Error(`cannot open "${args[0]}"`);
       runInput(fs.readFileSync(target, 'utf8'));
-    } else if (command === 'help') out.push(`${HELP}\n`);
+    } else if (command === 'import') importFile(db, settings, cwd, args);
+    else if (command === 'help') out.push(`${HELP}\n`);
     else throw new Error(`unknown command or invalid arguments:  "${command}". Enter ".help" for help`);
   };
 

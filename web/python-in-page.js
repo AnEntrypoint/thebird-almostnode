@@ -2,6 +2,7 @@ import * as fs from './shims/fs.js';
 import { posix } from 'gm-lib';
 import { pythonBundle } from './python-bundle.js';
 import { link } from './rpc.js';
+import { fetchLocalServer } from './engine/shims/http.js';
 
 const WORKSPACE = '/workspace';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
@@ -31,7 +32,7 @@ function spawn(bundle) {
   if (python) return python;
   const worker = new Worker(new URL('./python-worker.js', import.meta.url), { type: 'module' });
   worker.onerror = (event) => stop(new Error(event.message || 'python worker failed'));
-  python = link(worker, { exec: runChild });
+  python = link(worker, { exec: runChild, fetch: fetchForPython });
   python.load(bundle).catch(() => {});
   return python;
 }
@@ -124,6 +125,34 @@ function inbound(writes, drops, dirs = []) {
       known.delete(path);
     }
   }
+}
+
+const toBase64 = (bytes) => {
+  let text = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(text);
+};
+
+const BODILESS = new Set(['GET', 'HEAD']);
+const FRAMING = new Set(['transfer-encoding', 'content-length', 'connection']);
+
+export async function fetchForPython({ url, method, headers, body }) {
+  const sent = Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
+  const init = { method, headers, ...(BODILESS.has(method.toUpperCase()) || sent.length === 0 ? {} : { body: sent }) };
+  let response;
+  try {
+    response = (await fetchLocalServer(url, init)) ?? (await fetch(url, init));
+  } catch (error) {
+    if (error?.cause?.code === 'ECONNREFUSED') return { refused: true };
+    throw error;
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const shown = [];
+  response.headers.forEach((value, key) => {
+    if (!FRAMING.has(key)) shown.push([key, value]);
+  });
+  shown.push(['content-length', String(bytes.length)], ['connection', 'close']);
+  return { status: response.status, reason: response.statusText, headers: shown, body: toBase64(bytes) };
 }
 
 async function runChild({ run, line, cwd, stdin, env, writes, drops, dirs }) {

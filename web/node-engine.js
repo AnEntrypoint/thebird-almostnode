@@ -17,6 +17,7 @@ import { BACKGROUND_COMMAND, JOB_COMMANDS, JOB_PID_VARIABLE, LAST_PID, jobContro
 import { PROCESS_COMMANDS } from './shell-ps.js';
 import { liveWriter } from './shell-live.js';
 import { tailFollow } from './shell-tail.js';
+import { jqOrdering } from './shell-jq.js';
 import { abortGate, catViews, commandSignal, createRun, envExports, gateVfs, highBytes, lsModes, odFormats, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
 
 const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
@@ -143,7 +144,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, tailFollow(run), abortGate(run)]);
+    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, xargsOptions, odFormats, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

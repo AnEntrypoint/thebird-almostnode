@@ -77,7 +77,7 @@ export const liveWriter = (append, ctx) => {
     settle: (outcome) => ({
       ...outcome,
       stdout: targets.stdout?.append ? '' : outcome.stdout,
-      stderr: targets.stderr?.append ? '' : outcome.stderr,
+      stderr: targets.stderr?.append ? '' : outcome.exitCode === 130 ? outcome.stderr.replace(/(^|\n)cancelled\n$/, '$1') : outcome.stderr,
     }),
   };
 };

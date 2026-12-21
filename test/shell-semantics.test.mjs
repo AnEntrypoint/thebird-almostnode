@@ -1319,3 +1319,26 @@ test('the page\'s Buffer, the one a node program gets in the browser, takes an e
     globalThis.Buffer = saved;
   }
 });
+
+test('what a third real agent found in the built page: sqlite3 .import, jq group_by and unique order their results, and a killed job\'s log holds only what it wrote', async () => {
+  const { setWasmLoader } = await import('../web/sqlite-in-page.js');
+  setWasmLoader(async () => new Uint8Array(readFileSync(new URL('../web/vendor/sqlite/sql-wasm.wasm', import.meta.url))));
+  mkdirSync('/workspace/thirdfound', { recursive: true });
+  writeFileSync('/workspace/thirdfound/d.csv', 'id,name,note\n1,ann,"a, b"\n2,bob,"say ""hi"""\n3,cy\r\n');
+  writeFileSync('/workspace/thirdfound/p.txt', '7|x\n8|y\n');
+  writeFileSync('/workspace/thirdfound/j.json', '[{"d":"S","v":1},{"d":"D","v":2},{"d":"S","v":3},{"d":"E","v":4}]');
+  writeFileSync('/workspace/thirdfound/s.js', "require('http').createServer((q, r) => r.end('ok')).listen(4782, () => console.log('listening'));\n");
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/thirdfound\n${command}`)).output;
+  assert.equal(await run("sqlite3 d.db <<'SQL'\n.mode csv\n.import d.csv people\n.mode list\nselect count(*), group_concat(note, '/') from people;\n.import --csv --skip 1 d.csv people\nselect count(*) from people where note is null;\n.schema people\nSQL"), '3|a, b/say "hi"\n2\nCREATE TABLE people("id" TEXT, "name" TEXT, "note" TEXT);\n');
+  assert.equal(await run('sqlite3 d.db "create table t(a integer, b text)" ".import p.txt t" "select a + 1, b from t"; sqlite3 d.db ".import nope.csv x"; echo rc=$?; sqlite3 d.db ".import d.csv"; echo rc=$?'), '8|x\n9|y\nError: cannot open "nope.csv"\nrc=1\nError: Usage: .import [--csv] [--skip N] FILE TABLE\nrc=1\n');
+  assert.equal(await run("jq -c 'group_by(.d) | map({d: .[0].d, n: length})' j.json; echo '[3,1,1,\"b\",null,\"a\",false]' | jq -c 'unique'; echo '{\"unique\":1}' | jq -c '.unique, \"group_by(x) unique\"'; jq -c --arg x unique 'unique_by(.d) | map(.d), $x' j.json"), '[{"d":"D","n":1},{"d":"E","n":1},{"d":"S","n":2}]\n[null,false,1,3,"a","b"]\n1\n"group_by(x) unique"\n["D","E","S"]\n"unique"\n');
+  assert.equal(await run('node s.js > server.log 2>&1 & sleep 0.3; kill %1; wait; cat server.log'), '[1] started\ncancelled\n[killed: stopped 1 running command; nothing this job started is still running]\nlistening\n');
+  const { fetchForPython } = await import('../web/python-in-page.js');
+  assert.equal(await run('node s.js &'), '[1] started\n');
+  await settle(300);
+  const reply = await fetchForPython({ url: 'http://127.0.0.1:4782/x', method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: btoa('hi') });
+  assert.deepEqual({ ...reply, headers: reply.headers.filter(([key]) => key !== 'date') }, { status: 200, reason: 'OK', headers: [['keep-alive', 'timeout=5'], ['content-length', '2'], ['connection', 'close']], body: btoa('ok') });
+  assert.deepEqual(await fetchForPython({ url: 'http://127.0.0.1:4783/', method: 'GET', headers: {}, body: '' }), { refused: true });
+  await run('kill %1; wait');
+});

@@ -161,3 +161,55 @@ test('subprocess.run, check_output, call, os.system and os.popen in the page run
   assert.equal(results.executable, '/usr/bin/python3');
   assert.equal(results.calls.at(-1)[0], '/usr/bin/python3 -V');
 });
+
+const HTTP_HARNESS = `
+import json, sys, types, base64
+calls = []
+ffi = types.ModuleType('pyodide.ffi')
+ffi.can_run_sync = lambda: True
+ffi.run_sync = lambda value: value
+sys.modules['pyodide'] = types.ModuleType('pyodide')
+sys.modules['pyodide.ffi'] = ffi
+shell = types.ModuleType('_thebird_shell')
+def fetch(url, method, headers, body):
+    calls.append([url, method, json.loads(headers), base64.b64decode(body).decode()])
+    if ':9/' in url:
+        return json.dumps({'refused': True})
+    text = json.dumps({'method': method, 'path': url.split(':8123')[1]}).encode()
+    return json.dumps({'status': 201 if method == 'POST' else 200, 'reason': 'Created' if method == 'POST' else 'OK', 'headers': [['content-type', 'application/json'], ['content-length', str(len(text))], ['connection', 'close']], 'body': base64.b64encode(text).decode()})
+shell.fetch = fetch
+sys.modules['_thebird_shell'] = shell
+import urllib.request, urllib.error, http.client
+results = {}
+with urllib.request.urlopen('http://127.0.0.1:8123/data.json?x=1', timeout=5) as response:
+    results['get'] = [response.status, response.reason, response.headers['content-type'], json.loads(response.read())]
+post = urllib.request.Request('http://localhost:8123/items', data=b'{"a":1}', headers={'Content-Type': 'application/json'}, method='POST')
+with urllib.request.urlopen(post) as response:
+    results['post'] = [response.status, response.read().decode()]
+connection = http.client.HTTPConnection('localhost', 8123)
+connection.request('DELETE', '/items/1')
+reply = connection.getresponse()
+results['client'] = [reply.status, reply.getheader('content-length'), reply.read().decode()]
+try:
+    urllib.request.urlopen('http://127.0.0.1:9/')
+except urllib.error.URLError as error:
+    results['refused'] = [type(error.reason).__name__, str(error)]
+results['calls'] = calls
+print(json.dumps(results))
+`;
+
+test('a Python program reaches a server a node program listens on in the page through urllib and http.client, and a closed port is refused', { skip: !python && 'python3 is not installed' }, () => {
+  const done = spawnSync('python3', ['-I', '-c', `${JOURNAL}\n${HTTP_HARNESS}`], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+  const results = JSON.parse(done.stdout);
+  assert.deepEqual(results.get, [200, 'OK', 'application/json', { method: 'GET', path: '/data.json?x=1' }]);
+  assert.deepEqual(results.post, [201, '{"method": "POST", "path": "/items"}']);
+  assert.deepEqual(results.client, [200, '40', '{"method": "DELETE", "path": "/items/1"}']);
+  assert.deepEqual(results.refused, ['ConnectionRefusedError', '<urlopen error [Errno 111] Connection refused>']);
+  assert.deepEqual(results.calls.map(([url, method, headers, body]) => [url, method, headers['Content-type'] ?? headers['Content-Type'] ?? null, body]), [
+    ['http://127.0.0.1:8123/data.json?x=1', 'GET', null, ''],
+    ['http://localhost:8123/items', 'POST', 'application/json', '{"a":1}'],
+    ['http://localhost:8123/items/1', 'DELETE', null, ''],
+    ['http://127.0.0.1:9/', 'GET', null, ''],
+  ]);
+});
