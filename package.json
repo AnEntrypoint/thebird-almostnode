@@ -11,7 +11,7 @@
     "./sdk/gm": "./sdk/gm/index.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/freddie/*.js web/freddie/stubs/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js",

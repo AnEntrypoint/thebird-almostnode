@@ -6,7 +6,7 @@ A bash terminal that runs in the browser, with `gm`, a coding agent for the page
 
 - Maximum black magic, minimum code: when two pieces of code do nearly the same thing, they become one parametrised piece. Prefer a table, a derived value or a generic walker over a repeated block.
 - Repo-owned code has no comments. `npm run lint:comments` lists each one and exits non-zero when there are any. Vendored bundles keep their upstream comments and are not edited.
-- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs`; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
+- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs` on Node 24 or later (the cross-tab store tests need `navigator.locks`, which Node 22 lacks, and fail there), and the `test` workflow runs it with `check`, `lint:comments` and the engine bundle checks on every push to main and every pull request; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
 - Use Conventional Commits.
 - Design constraint: Buildless to iterate, built to distribute: source runs as written under plain `node` or the browser (no transpile, bundle or generate step between an edit and a run), while every distributed artifact (Pages site, package, binary) is produced by a separate CI build that bundles, tree-shakes, minifies and precompresses it, and no checkout ever needs that build to run.
 
