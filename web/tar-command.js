@@ -1,4 +1,4 @@
-import { existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, setAttrSync, statSync, symlinkSync, umaskSync, unlinkSync, writeFileSync } from './shims/fs.js';
+import { existsSync, linkSync, lstatSync, mkdirSync, pathFrom, readdirSync, readFileSync, readlinkSync, rmdirSync, setAttrSync, statSync, symlinkSync, umaskSync, unlinkSync, writeFileSync } from './shims/fs.js';
 import { posix } from 'gm-lib';
 import { gunzip, tarEntries } from './npm-tar.js';
 import { tarOf } from './npm-pack.js';
@@ -6,7 +6,7 @@ import { asStdin, stdinBytes } from './shell-bytes.js';
 import { runDate } from './shell-date.js';
 import { TAR_HELP, TarUsage, parseTarArgs } from './tar-options.js';
 import { memberName, patternTest, shownName, transformer } from './tar-names.js';
-import { infoOf, linkOf } from './shell-paths.js';
+import { infoOf, linkOf, reasonOf } from './shell-paths.js';
 
 export { parseTarArgs };
 
@@ -14,7 +14,6 @@ const OWNER = { uid: 1000, gid: 1000, uname: 'user', gname: 'user' };
 const IDS = { root: 0, user: 1000 };
 const RECORD = 10240;
 const FATAL = 'Error is not recoverable: exiting now';
-const REASONS = { ENOENT: 'No such file or directory', ENOTDIR: 'Not a directory', EISDIR: 'Is a directory', EEXIST: 'File exists', EACCES: 'Permission denied', ENOTEMPTY: 'Directory not empty' };
 const PACKED = [['gzip', '-z', [0x1f, 0x8b]], ['bzip2', '-j', [0x42, 0x5a, 0x68]], ['xz', '-J', [0xfd, 0x37, 0x7a, 0x58, 0x5a]], ['zstd', '--zstd', [0x28, 0xb5, 0x2f, 0xfd]]];
 const SUFFIXES = { gz: 'gzip', tgz: 'gzip', taz: 'gzip', bz2: 'bzip2', tbz: 'bzip2', tbz2: 'bzip2', tz2: 'bzip2', xz: 'xz', txz: 'xz', lzma: 'lzma', tlz: 'lzma', lz: 'lzip', lzo: 'lzop', zst: 'zstd', tzst: 'zstd', Z: 'compress', taZ: 'compress' };
 const STREAMS = { '/dev/stdin': '-', '/dev/stdout': '-' };
@@ -22,7 +21,6 @@ const KIND_MARK = { directory: 'd', symlink: 'l', link: 'h' };
 
 class TarFatal extends Error {}
 
-const reason = (error) => REASONS[error?.code] ?? String(error?.message ?? error);
 const bare = (path) => path.replace(/\/+$/, '') || (path ? '/' : '');
 const pad = (value) => String(value).padStart(2, '0');
 const stamp = (seconds) => {
@@ -100,7 +98,7 @@ const changedMode = (text) => {
 const fixedTime = async (options, cwd, env, report) => {
   if (options.mtime === null) return null;
   if (/^[./]/.test(options.mtime)) {
-    const info = infoOf(posix.resolve(cwd, options.mtime));
+    const info = infoOf(pathFrom(cwd, options.mtime));
     if (!info) throw new TarUsage(`Date sample file not found: ${options.mtime}`, 2);
     return Math.floor(info.mtimeMs / 1000);
   }
@@ -115,9 +113,9 @@ const inputBytes = (cwd, file, stdin) => {
   if (file === '-' || STREAMS[file]) return stdinBytes(stdin());
   if (file === '/dev/null') return new Uint8Array(0);
   try {
-    return new Uint8Array(readFileSync(posix.resolve(cwd, file)));
+    return new Uint8Array(readFileSync(pathFrom(cwd, file)));
   } catch (error) {
-    throw new TarFatal(`${file}: Cannot open: ${reason(error)}`);
+    throw new TarFatal(`${file}: Cannot open: ${reasonOf(error)}`);
   }
 };
 
@@ -135,7 +133,7 @@ const resolved = (options, cwd, stdin) => {
   const names = [];
   for (const entry of operands) {
     if (entry.kind === 'directory') {
-      base = posix.resolve(base, entry.value);
+      base = pathFrom(base, entry.value);
       const info = infoOf(base);
       if (!info?.isDirectory()) throw new TarFatal(`${entry.value}: Cannot open: ${info ? 'Not a directory' : 'No such file or directory'}`);
     } else names.push({ name: entry.value, base, rules: rules.slice(0, reach(entry.excludes)) });
@@ -157,12 +155,12 @@ const unsupported = (compressor) => new TarFatal(`${compressor}: the in-page she
 
 const readArchive = async (options, cwd, stdin, report) => {
   const piped = options.file === '-';
-  if (!piped && options.file !== '/dev/null' && infoOf(posix.resolve(cwd, options.file))?.isDirectory()) {
+  if (!piped && options.file !== '/dev/null' && infoOf(pathFrom(cwd, options.file))?.isDirectory()) {
     report.say(`${options.file}: Cannot read: Is a directory`);
     throw new TarFatal('At beginning of tape, quitting now');
   }
   if (options.compressor) throw unsupported(options.compressor);
-  if (!piped && options.file !== '/dev/null' && !existsSync(posix.resolve(cwd, options.file))) {
+  if (!piped && options.file !== '/dev/null' && !existsSync(pathFrom(cwd, options.file))) {
     const who = options.gzip ? 'tar (child)' : 'tar';
     report.note(`${who}: ${options.file}: Cannot open: No such file or directory\n${who}: ${FATAL}\n`);
     if (!options.gzip) throw null;
@@ -205,12 +203,12 @@ const gzipped = async (tar) => new Uint8Array(await new Response(new Blob([tar])
 const writeArchive = async (options, cwd, tar, report) => {
   const bytes = options.gzip ? await gzipped(tar) : tar;
   if (options.file === '-') report.bytes(bytes);
-  else if (options.file !== '/dev/null') writeFileSync(posix.resolve(cwd, options.file), bytes);
+  else if (options.file !== '/dev/null') writeFileSync(pathFrom(cwd, options.file), bytes);
   if (options.totals) report.note(`Total bytes written: ${tar.length} (${Math.round(tar.length / 1024)}KiB, ${Math.max(1, Math.round(tar.length / 1048576))}MiB/s)\n`);
 };
 
 const collector = async (options, { cwd, env, report, newer }) => {
-  const archive = options.file === '-' ? null : posix.resolve(cwd, options.file);
+  const archive = options.file === '-' ? null : pathFrom(cwd, options.file);
   const transform = transformer(options.transforms);
   const owner = ownerOf(options);
   const chmod = options.chmod === null ? (mode) => mode : changedMode(options.chmod);
@@ -222,12 +220,12 @@ const collector = async (options, { cwd, env, report, newer }) => {
   const shown = options.file === '-' ? report.note : report.out;
   const collect = ({ base, rules }, name, argument) => {
     if (excludedBy(rules, name)) return;
-    const path = posix.resolve(base, name);
+    const path = pathFrom(base, name);
     let info;
     try {
       info = options.dereference ? statSync(path) : lstatSync(path);
     } catch (error) {
-      report.fail(`${shownName(name)}: Cannot stat: ${reason(error)}`);
+      report.fail(`${shownName(name)}: Cannot stat: ${reasonOf(error)}`);
       return;
     }
     if (path === archive) {
@@ -280,15 +278,15 @@ const create = async (options, context) => {
   let before = null;
   if (appending && options.file === '-') throw new TarUsage("Options '-Aru' are incompatible with '-f -'", 2);
   if (appending && options.gzip) throw new TarFatal('Cannot update compressed archives');
-  if (appending && existsSync(posix.resolve(cwd, options.file))) {
+  if (appending && existsSync(pathFrom(cwd, options.file))) {
     before = await readArchive(options, cwd, '', report);
     if (before.packed) throw new TarFatal('Cannot update compressed archives');
     if (before.broken) return;
   } else if (options.file !== '-' && options.file !== '/dev/null') {
     try {
-      writeFileSync(posix.resolve(cwd, options.file), new Uint8Array(0));
+      writeFileSync(pathFrom(cwd, options.file), new Uint8Array(0));
     } catch (error) {
-      const message = `${options.file}: Cannot open: ${reason(error)}`;
+      const message = `${options.file}: Cannot open: ${reasonOf(error)}`;
       if (!options.gzip) throw new TarFatal(message);
       report.note(`tar (child): ${message}\ntar (child): ${FATAL}\n`);
       throw new TarFatal('Child returned status 2');
@@ -378,7 +376,7 @@ const extractEntry = (options, entry, { target, base, shown, linkpath }, report,
     return;
   }
   if (entry.kind === 'link') {
-    if (makeRoom(options, target, shown, report, `Cannot hard link to '${linkpath}'`)) linkSync(posix.resolve(base, linkpath), target);
+    if (makeRoom(options, target, shown, report, `Cannot hard link to '${linkpath}'`)) linkSync(pathFrom(base, linkpath), target);
     return;
   }
   if (entry.kind !== 'file') {
@@ -418,9 +416,9 @@ const extract = (options, entries, select, report) => {
     const name = placed(inside || '.');
     const linkpath = entry.kind === 'symlink' ? transform(entry.linkpath, 's') : entry.kind === 'link' ? placed(stripped(transform(entry.linkpath, 'h'), options.strip) ?? entry.linkpath) : '';
     try {
-      extractEntry(options, entry, { target: posix.resolve(base, bare(name)), base, shown: shownName(bare(name)), linkpath }, report, later);
+      extractEntry(options, entry, { target: pathFrom(base, bare(name)), base, shown: shownName(bare(name)), linkpath }, report, later);
     } catch (error) {
-      report.fail(`${shownName(bare(name))}: Cannot open: ${reason(error)}`);
+      report.fail(`${shownName(bare(name))}: Cannot open: ${reasonOf(error)}`);
     }
   }
   for (const { target, mode, mtime } of later.reverse()) {
@@ -458,7 +456,7 @@ const compare = (options, entries, select, report) => {
     if (base === null) continue;
     if (options.verbose) report.out(`${shownName(entry.path)}\n`);
     const name = bare(entry.path);
-    const path = posix.resolve(base, name.replace(/^\/+/, options.absolute ? '/' : ''));
+    const path = pathFrom(base, name.replace(/^\/+/, options.absolute ? '/' : ''));
     const info = linkOf(path);
     if (!info) absent(name, entry.kind === 'symlink' ? 'Cannot readlink' : 'Cannot stat');
     else if (entry.kind === 'symlink') {

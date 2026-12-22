@@ -4,6 +4,7 @@ import { failed, parseOptions } from './shell-options.js';
 import { MERGED_VARIABLE } from './shell-order.js';
 import { bytesResult } from './shell-sort.js';
 import { regexSource } from './tar-names.js';
+import { reasonOf } from './shell-paths.js';
 
 export const readText = async (file, ctx) => {
   const read = file === '-' ? { bytes: stdinBytes(ctx.stdin) } : await fileBytes(file, ctx);
@@ -98,7 +99,11 @@ export const uniqCommand = async (args, ctx) => {
     text = kept.map((run, at) => (every ? `${every === 'prepend' || (every === 'separate' && at) ? ending : ''}${run.lines.map((line) => line + ending).join('')}` : `${parsed.has('c') ? `${String(run.lines.length).padStart(7)} ` : ''}${run.lines[0]}${ending}`)).join('');
   }
   if (parsed.operands[1] === undefined || parsed.operands[1] === '-') return bytesResult(text);
-  await write(ctx, parsed.operands[1], text);
+  try {
+    await write(ctx, parsed.operands[1], text);
+  } catch (error) {
+    return failed(`uniq: ${quotef(parsed.operands[1])}: ${reasonOf(error)}\n`);
+  }
   return bytesResult('');
 };
 

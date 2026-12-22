@@ -1,6 +1,6 @@
-import { posix } from 'gm-lib';
 import { liveWriter } from './shell-live.js';
 import { readerOf } from './shell-reader.js';
+import { pathFrom } from './shims/fs.js';
 
 const POLL_MS = 200;
 const PIPE_CLOSED = 141;
@@ -35,7 +35,7 @@ export const tailFollow = (run) => (name, execute) => {
     const first = await execute(rest, ctx);
     const followed = files.filter((file) => file !== '-');
     if (followed.length === 0 || first.exitCode !== 0) return first;
-    const paths = followed.map((file) => posix.resolve(ctx.cwd, file));
+    const paths = followed.map((file) => pathFrom(ctx.cwd, file));
     const seen = new Map();
     for (const path of paths) seen.set(path, (await ctx.fs.readFile(path).catch(() => '')).length);
     const live = liveWriter((path, text) => ctx.fs.appendFile(path, text), ctx);

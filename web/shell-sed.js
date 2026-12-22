@@ -4,7 +4,7 @@ import { parseScript, ScriptError } from './sed-script.js';
 import { fileBytes, stdinBytes, textResult } from './shell-bytes.js';
 import { failed, parseOptions } from './shell-options.js';
 import * as fs from './shims/fs.js';
-import { infoOf, linkOf } from './shell-paths.js';
+import { infoOf, linkOf, reasonOf } from './shell-paths.js';
 
 const SPEC = {
   short: 'nre:f:Ei::l:suzV',
@@ -68,7 +68,7 @@ export const sedCommand = async (args, ctx) => {
   if (parsed.help) return { stdout: USAGE, stderr: '', exitCode: 0 };
   if (parsed.failure) return failed(parsed.failure.stderr.replace(/Try 'sed --help'.*\n$/, USAGE), 1);
   const { flags, has, get } = parsed;
-  const at = (name) => posix.resolve(ctx.cwd, name);
+  const at = (name) => fs.pathFrom(ctx.cwd, name);
   const operands = [...parsed.operands];
   const input = () => decodeBytes(stdinBytes(ctx.stdin ?? ''));
   let stdinUsed = false;
@@ -119,7 +119,7 @@ export const sedCommand = async (args, ctx) => {
     try {
       await ctx.fs.writeFile(at(command.file), '');
     } catch (error) {
-      return failed(`sed: couldn't open file ${command.file}: ${/EISDIR/.test(error?.message ?? '') ? 'Is a directory' : /EACCES/.test(error?.message ?? '') ? 'Permission denied' : 'No such file or directory'}\n`, 4);
+      return failed(`sed: couldn't open file ${command.file}: ${reasonOf(error)}\n`, 4);
     }
     sinks.set(at(command.file), createSink(ending));
   }

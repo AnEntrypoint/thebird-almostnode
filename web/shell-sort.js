@@ -2,6 +2,7 @@ import { asStdin, fileBytes, stdinBytes, textBytes } from './shell-bytes.js';
 import { gnuQuote, quotef } from './shell-errors.js';
 import { MERGED_VARIABLE } from './shell-order.js';
 import { failed, parseOptions } from './shell-options.js';
+import { reasonOf } from './shell-paths.js';
 
 const ORDERS = 'bdfghiMnRrV';
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -309,8 +310,7 @@ export const sortCommand = async (args, ctx) => {
   try {
     await ctx.fs.writeFile(ctx.fs.resolvePath(ctx.cwd, target), stdinBytes(text));
   } catch (error) {
-    const directory = await ctx.fs.stat(ctx.fs.resolvePath(ctx.cwd, target)).then((info) => info.isDirectory, () => false);
-    return failed(`sort: open failed: ${quotef(target)}: ${directory ? 'Is a directory' : /EACCES/.test(error?.message ?? '') ? 'Permission denied' : 'No such file or directory'}\n`, 2);
+    return failed(`sort: open failed: ${quotef(target)}: ${reasonOf(error)}\n`, 2);
   }
   return { stdout: '', stderr: '', exitCode: 0 };
 };

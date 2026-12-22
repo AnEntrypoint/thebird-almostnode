@@ -1,8 +1,12 @@
+import { posix } from 'gm-lib';
 import { gnuQuote } from './shell-errors.js';
 import { adjustMode, compileMode } from './shell-mode.js';
 import { failed, parseOptions } from './shell-options.js';
 import { hintFor, reasonOf, reporter } from './shell-report.js';
 import { umaskSync } from './shims/fs.js';
+import { look } from './shell-paths.js';
+
+const folderOf = (ctx, name) => posix.dirname(ctx.fs.resolvePath(ctx.cwd, name));
 
 const kindOf = (ctx, path) => ctx.fs.stat(path).then((info) => (info.isDirectory ? 'directory' : 'file'), () => null);
 
@@ -38,7 +42,7 @@ export const mkdirCommand = async (args, ctx) => {
         await made(step);
         if (last && mode !== null) await ctx.fs.chmod(ctx.fs.resolvePath(ctx.cwd, step), mode);
       } catch (error) {
-        refuse(step, (await kindOf(ctx, ctx.fs.resolvePath(ctx.cwd, `${step.replace(/\/+$/, '')}/..`))) === 'file' ? 'Not a directory' : reasonOf(error));
+        refuse(step, (await kindOf(ctx, folderOf(ctx, step))) === 'file' ? 'Not a directory' : reasonOf(error));
         break;
       }
     }
@@ -56,8 +60,8 @@ export const rmdirCommand = async (args, ctx) => {
     if (has('v')) report.out(`rmdir: removing directory, ${gnuQuote(name)}\n`);
     if (name === '') return 'No such file or directory';
     const path = ctx.fs.resolvePath(ctx.cwd, name);
-    const info = await ctx.fs.lstat(path).catch(() => null);
-    if (!info) return (await kindOf(ctx, ctx.fs.resolvePath(path, '..'))) === 'file' ? 'Not a directory' : 'No such file or directory';
+    const { info, reason } = await look(ctx, name, { follow: false });
+    if (!info) return reason;
     if (!info.isDirectory) return 'Not a directory';
     if ((await ctx.fs.readdir(path)).length) return 'Directory not empty';
     try {

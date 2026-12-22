@@ -1,4 +1,6 @@
+import { posix } from 'gm-lib';
 import { fileBytes, stdinBytes } from './shell-bytes.js';
+import { look } from './shell-paths.js';
 
 const HINT = "Try 'dd --help' for more information.\n";
 const FACTOR = /^(\d+)(?:([bcw])|([kKMGTPEZYRQ])(iB|B)?)?$/;
@@ -141,11 +143,12 @@ export const ddCommand = async (args, ctx) => {
   if (options.of === undefined) stdout = Array.from(data, (byte) => String.fromCharCode(byte)).join('');
   else {
     const path = ctx.fs.resolvePath(ctx.cwd, options.of);
-    const existing = await ctx.fs.stat(path).catch(() => null);
+    const { info: existing, reason } = await look(ctx, options.of);
+    if (reason === 'File name too long') return { stdout: '', stderr: `dd: failed to open '${options.of}': ${reason}\n`, exitCode: 1 };
     if (existing && options.conv.has('excl')) return { stdout: '', stderr: `dd: failed to open '${options.of}': File exists\n`, exitCode: 1 };
     if (!existing && options.conv.has('nocreat')) return { stdout: '', stderr: `dd: failed to open '${options.of}': No such file or directory\n`, exitCode: 1 };
     if (existing?.isDirectory) return { stdout: '', stderr: `dd: failed to open '${options.of}': Is a directory\n`, exitCode: 1 };
-    const parent = await ctx.fs.stat(ctx.fs.resolvePath(path, '..')).catch(() => null);
+    const parent = await ctx.fs.stat(posix.dirname(path)).catch(() => null);
     if (!existing && !parent?.isDirectory) return { stdout: '', stderr: `dd: failed to open '${options.of}': No such file or directory\n`, exitCode: 1 };
     const before = existing && !existing.isCharacterDevice ? new Uint8Array(await ctx.fs.readFileBuffer(path)) : new Uint8Array(0);
     const at = options.oflag.has('append') ? before.length : options.oflag.has('seek_bytes') ? options.seek : options.seek * options.obs;

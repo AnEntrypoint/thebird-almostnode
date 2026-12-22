@@ -119,7 +119,7 @@ const curlFailure = (opts, message, exitCode, facts) => Object.assign(new Error(
 const formEncode = (text) => encodeURIComponent(text).replace(/%20/g, '+');
 
 const readData = (cwd, kind, value, stdin) => {
-  const file = (path) => (path === '-' || isInputPath(path) ? stdin?.() ?? '' : asStdin(new Uint8Array(fs.readFileSync(posix.resolve(cwd, path)))));
+  const file = (path) => (path === '-' || isInputPath(path) ? stdin?.() ?? '' : asStdin(new Uint8Array(fs.readFileSync(fs.pathFrom(cwd, path)))));
   if (kind === 'dataUrlencode') {
     const at = value.indexOf('=');
     if (at === -1) return formEncode(value.startsWith('@') ? inputText(file(value.slice(1))) : value);
@@ -213,12 +213,12 @@ export async function curlBuiltin(name, argv, cwd, signal, stdin) {
   const failNote = `curl: (22) The requested URL returned error: ${response.status}`;
   if (failed && !opts.failWithBody) throw curlFailure(opts, failNote, 22, { response, bytes, url, method: init.method });
   const headers = name === 'curl' ? headerBlock(response) : '';
-  if (opts.dumpHeader !== undefined && opts.dumpHeader !== '-') fs.writeFileSync(posix.resolve(cwd, opts.dumpHeader), headers);
+  if (opts.dumpHeader !== undefined && opts.dumpHeader !== '-') fs.writeFileSync(fs.pathFrom(cwd, opts.dumpHeader), headers);
   const body = init.method === 'HEAD' ? new Uint8Array() : bytes;
   const shown = opts.dumpHeader === '-' || opts.include || opts.head ? headers : '';
   const tail = opts.writeOut === undefined ? '' : writeOut(opts.writeOut, { response, bytes, url, method: init.method });
   const toStdout = opts.output === undefined || opts.output === '-';
-  if (!toStdout && opts.output !== '/dev/null') fs.writeFileSync(posix.resolve(cwd, opts.output), opts.include ? new Uint8Array([...new TextEncoder().encode(headers), ...body]) : body);
+  if (!toStdout && opts.output !== '/dev/null') fs.writeFileSync(fs.pathFrom(cwd, opts.output), opts.include ? new Uint8Array([...new TextEncoder().encode(headers), ...body]) : body);
   const stdout = toStdout ? shown + decodeBytes(body) + tail : (opts.dumpHeader === '-' ? headers : '') + tail;
   if (failed) return { stdout, stderr: opts.silent && !opts.showError ? '' : `${failNote}\n`, exitCode: 22 };
   return stdout;

@@ -130,7 +130,7 @@ export const zipCommand = async (args, ctx) => {
   if (target === undefined) return parsed.flags.length || lists.x.length ? failed('\nzip error: Nothing to do! ()\n', 12) : { stdout: 'Copyright (c) 1990-2008 Info-ZIP\nUsage:\nzip [-options] [-b path] [-t mmddyyyy] [-n suffixes] [zipfile list] [-xi list]\n', stderr: '', exitCode: 0 };
   const toStdout = target === '-';
   const shown = /\.[^/]*$/.test(posix.basename(target)) || toStdout ? target : `${target}.zip`;
-  const archive = posix.resolve(ctx.cwd, shown);
+  const archive = fs.pathFrom(ctx.cwd, shown);
   const names = parsed.has('@') ? [...given, ...(ctx.stdin ?? '').split('\n').filter(Boolean)] : given;
   const excluded = matcher(lists.x);
   const included = lists.i.length ? matcher(lists.i) : () => true;
@@ -160,7 +160,7 @@ export const zipCommand = async (args, ctx) => {
       found.push({ name: '-', data: stdinBytes(ctx.stdin), mode: 0o10600, mtime: Date.now(), path: null });
       return;
     }
-    const path = posix.resolve(ctx.cwd, name);
+    const path = fs.pathFrom(ctx.cwd, name);
     const info = parsed.has('y') ? linkOf(path) : infoOf(path);
     if (!info) {
       missing.push(name);
@@ -231,9 +231,9 @@ export const unzipCommand = async (args, ctx) => {
   const [given, ...members] = parsed.operands;
   if (given === undefined) return { stdout: 'UnZip 6.00\nUsage: unzip [-Z] [-opts[modifiers]] file[.zip] [list] [-x xlist] [-d exdir]\n', stderr: '', exitCode: 0 };
   const candidates = [given, `${given}.zip`, `${given}.ZIP`];
-  const archive = candidates.find((name) => infoOf(posix.resolve(ctx.cwd, name))?.isFile());
+  const archive = candidates.find((name) => infoOf(fs.pathFrom(ctx.cwd, name))?.isFile());
   if (archive === undefined) return failed(`unzip:  cannot find or open ${given}, ${given}.zip or ${given}.ZIP.\n`, 9);
-  const all = readZip(new Uint8Array(fs.readFileSync(posix.resolve(ctx.cwd, archive))));
+  const all = readZip(new Uint8Array(fs.readFileSync(fs.pathFrom(ctx.cwd, archive))));
   const quiet = parsed.has('q');
   const banner = quiet || parsed.has('p') || parsed.has('Z') ? '' : `Archive:  ${archive}\n`;
   if (!all) return { stdout: parsed.has('p') ? '' : `Archive:  ${archive}\n`, stderr: `  End-of-central-directory signature not found.  Either this file is not\n  a zipfile, or it constitutes one disk of a multi-part archive.  In the\n  latter case the central directory and zipfile comment will be found on\n  the last disk(s) of this archive.\nunzip:  cannot find zipfile directory in one of ${archive} or\n        ${archive}.zip, and cannot find ${archive}.ZIP, period.\n`, exitCode: 9 };
@@ -294,13 +294,13 @@ export const unzipCommand = async (args, ctx) => {
   let prompts = '';
   const base = parsed.has('d') ? parsed.get('d').replace(/(.)\/+$/, '$1') : '';
   const shownPath = (name) => (base ? `${base}/${name}` : name);
-  if (base) fs.mkdirSync(posix.resolve(ctx.cwd, base), { recursive: true });
+  if (base) fs.mkdirSync(fs.pathFrom(ctx.cwd, base), { recursive: true });
   for (const entry of chosen) {
     const inside = entry.name.split('/').filter((part) => part !== '..').join('/').replace(/^\/+/, '');
     if (inside !== entry.name) errors.push(`warning:  ${entry.name.startsWith('/') ? 'stripped absolute path spec from' : 'skipped "../" path component(s) in'} ${entry.name}\n`);
     if (entry.name.endsWith('/')) {
       if (parsed.has('j')) continue;
-      const path = posix.resolve(ctx.cwd, shownPath(inside));
+      const path = fs.pathFrom(ctx.cwd, shownPath(inside));
       if (!fs.existsSync(path)) {
         fs.mkdirSync(path, { recursive: true });
         if (!quiet) log.push(`   creating: ${shownPath(inside)}\n`);
@@ -308,7 +308,7 @@ export const unzipCommand = async (args, ctx) => {
       continue;
     }
     let name = shownPath(parsed.has('j') ? posix.basename(inside) : inside);
-    let path = posix.resolve(ctx.cwd, name);
+    let path = fs.pathFrom(ctx.cwd, name);
     const present = linkOf(path);
     if (present && (parsed.has('u') || parsed.has('f')) && Math.floor(entry.mtime / 2000) <= Math.floor(present.mtimeMs / 2000)) continue;
     if (!present && parsed.has('f')) continue;
@@ -326,7 +326,7 @@ export const unzipCommand = async (args, ctx) => {
       if (answer === 'r') {
         prompts += 'new name: ';
         name = answers.shift() ?? name;
-        path = posix.resolve(ctx.cwd, name);
+        path = fs.pathFrom(ctx.cwd, name);
       } else if (!/^[yA]/.test(answer)) continue;
     }
     const data = await read(entry);

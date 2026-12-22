@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from './shims/fs.js';
+import { existsSync, pathFrom, readdirSync, readFileSync, statSync, unlinkSync } from './shims/fs.js';
 import { posix } from 'gm-lib';
 import { MERGED_VARIABLE } from './shell-order.js';
 
@@ -90,7 +90,7 @@ const patsubst = (pattern, replacement, word) => {
 const globSegment = (segment) => new RegExp(`^${segment.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]').replace(/\[!/g, '[^')}$`);
 
 const glob = (pattern, cwd) => {
-  if (!/[*?[]/.test(pattern)) return existsSync(posix.resolve(cwd, pattern)) ? [pattern] : [];
+  if (!/[*?[]/.test(pattern)) return existsSync(pathFrom(cwd, pattern)) ? [pattern] : [];
   const absolute = pattern.startsWith('/');
   const segments = pattern.split('/').filter((segment, at) => segment !== '' || at === 0);
   let found = [absolute ? '/' : ''];
@@ -98,10 +98,10 @@ const glob = (pattern, cwd) => {
     if (segment === '') continue;
     const next = [];
     for (const base of found) {
-      const directory = posix.resolve(cwd, base || '.');
+      const directory = pathFrom(cwd, base || '.');
       if (!/[*?[]/.test(segment)) {
         const candidate = base ? posix.join(base, segment) : segment;
-        if (existsSync(posix.resolve(cwd, candidate))) next.push(candidate);
+        if (existsSync(pathFrom(cwd, candidate))) next.push(candidate);
         continue;
       }
       let entries = [];
@@ -261,7 +261,7 @@ export const makeCommand = async (argv, { cwd, env = {}, exec, signal, merged = 
     return finish(0);
   }
   let directory = cwd;
-  for (const step of options.directories) directory = posix.resolve(directory, step);
+  for (const step of options.directories) directory = pathFrom(directory, step);
   if (options.directories.length && !existsSync(directory)) {
     write('stderr', `${name}: *** ${options.directories.at(-1)}: No such file or directory.  Stop.\n`);
     return finish(2);
@@ -294,11 +294,11 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
   const located = new Map();
   const nameOf = (file) => located.get(file) ?? file;
   const search = (file) => {
-    if (file.startsWith('/') || existsSync(posix.resolve(cwd, file))) return file;
+    if (file.startsWith('/') || existsSync(pathFrom(cwd, file))) return file;
     const dirs = [...vpathRules.filter((entry) => stemOf(entry.pattern, file) !== null).flatMap((entry) => entry.dirs), ...searchPath];
     for (const dir of dirs) {
       const candidate = posix.join(dir, file);
-      if (existsSync(posix.resolve(cwd, candidate))) return candidate;
+      if (existsSync(pathFrom(cwd, candidate))) return candidate;
     }
     return file;
   };
@@ -408,7 +408,7 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
       return Array.from({ length: Math.max(left.length, right.length) }, (_, at) => `${left[at] ?? ''}${right[at] ?? ''}`).join(' ');
     },
     wildcard: async ([text], context) => words(await expand(text, context)).flatMap((pattern) => glob(pattern, cwd)).join(' '),
-    realpath: async ([text], context) => words(await expand(text, context)).map((word) => posix.resolve(cwd, word)).filter((path) => existsSync(path)).join(' '),
+    realpath: async ([text], context) => words(await expand(text, context)).map((word) => pathFrom(cwd, word)).filter((path) => existsSync(path)).join(' '),
     abspath: async ([text], context) => words(await expand(text, context)).map((word) => posix.resolve(cwd, word)).join(' '),
     if: async ([condition, then = '', otherwise = ''], context) => ((await expand(condition, context)).trim() !== '' ? expand(then, context) : expand(otherwise, context)),
     or: async (parts, context) => {
@@ -681,7 +681,7 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
       if (include) {
         current = null;
         for (const included of words(await expand(include[2], null))) {
-          const path = posix.resolve(cwd, included);
+          const path = pathFrom(cwd, included);
           if (!existsSync(path)) {
             if (include[1] === 'include') fail(`${included}: No such file or directory`);
             continue;
@@ -834,9 +834,9 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
   };
 
   const loadMakefiles = async () => {
-    const files = options.files.length ? options.files : MAKEFILES.filter((file) => existsSync(posix.resolve(cwd, file))).slice(0, 1);
+    const files = options.files.length ? options.files : MAKEFILES.filter((file) => existsSync(pathFrom(cwd, file))).slice(0, 1);
     for (const file of files) {
-      const path = file === '-' ? null : posix.resolve(cwd, file);
+      const path = file === '-' ? null : pathFrom(cwd, file);
       if (path && !existsSync(path)) {
         write('stderr', `${name}: ${file}: No such file or directory\n`);
         throw new MakeStop(`${name}: *** No rule to make target '${file}'.  Stop.\n`);
@@ -872,7 +872,7 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
         const stem = stemOf(pattern, target);
         if (stem === null) continue;
         const prereqs = rule.prereqs.map((prereq) => prereq.replaceAll('%', stem));
-        const possible = prereqs.every((prereq) => existsSync(posix.resolve(cwd, search(prereq))) || rules.has(prereq) || (depth < 2 && patternFor(prereq, depth + 1)));
+        const possible = prereqs.every((prereq) => existsSync(pathFrom(cwd, search(prereq))) || rules.has(prereq) || (depth < 2 && patternFor(prereq, depth + 1)));
         if (possible) return { rule, stem, prereqs, orderOnly: rule.orderOnly.map((prereq) => prereq.replaceAll('%', stem)) };
       }
     }
@@ -891,8 +891,8 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
     const orderOnly = givenOrderOnly.map(nameOf);
     const updated = givenPrereqs.filter((prereq) => {
       const state = states.get(prereq);
-      const time = modified(posix.resolve(cwd, nameOf(prereq)));
-      const own = modified(posix.resolve(cwd, target));
+      const time = modified(pathFrom(cwd, nameOf(prereq)));
+      const own = modified(pathFrom(cwd, target));
       return own === null || time === null || time > own || state?.remade;
     });
     const unique = [...new Set(prereqs)];
@@ -946,9 +946,9 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
           continue;
         }
         write('stderr', `${name}: *** [${where}] Error ${code}\n`);
-        if (rules.has('.DELETE_ON_ERROR') && !phony().has(target) && existsSync(posix.resolve(cwd, target))) {
+        if (rules.has('.DELETE_ON_ERROR') && !phony().has(target) && existsSync(pathFrom(cwd, target))) {
           write('stderr', `${name}: *** Deleting file '${target}'\n`);
-          unlinkSync(posix.resolve(cwd, target));
+          unlinkSync(pathFrom(cwd, target));
         }
         return { ok: false, remade: true };
       }
@@ -966,7 +966,7 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
     const phonies = phony();
     const found = phonies.has(target) ? target : search(target);
     if (found !== target) located.set(target, found);
-    const path = posix.resolve(cwd, found);
+    const path = pathFrom(cwd, found);
     let prereqs = rule?.prereqs ?? [];
     let orderOnly = rule?.orderOnly ?? [];
     let recipe = recipeBlock(rule)?.recipe ?? [];
@@ -1019,14 +1019,14 @@ const createMaker = ({ cwd, env, exec, signal, options, name, level, write, merg
     const stale = flags.has('B') || isPhony || own === null || prereqs.some((prereq) => {
       const state = states.get(prereq);
       if (phonies.has(prereq)) return true;
-      const time = modified(posix.resolve(cwd, nameOf(prereq)));
+      const time = modified(pathFrom(cwd, nameOf(prereq)));
       return time === null ? Boolean(state?.remade) : time > own || (Boolean(state?.remade) && time >= own);
     });
     if (rule?.doubleColon) {
       let outcome = { ok: true, remade: false };
       for (const block of rule.blocks.filter((entry) => entry.recipe.length)) {
         const due = flags.has('B') || isPhony || own === null || block.prereqs.length === 0 || block.prereqs.some((prereq) => {
-          const time = modified(posix.resolve(cwd, nameOf(prereq)));
+          const time = modified(pathFrom(cwd, nameOf(prereq)));
           return phonies.has(prereq) || time === null || time > own || Boolean(states.get(prereq)?.remade);
         });
         if (!due) continue;

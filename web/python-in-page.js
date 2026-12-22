@@ -1,10 +1,10 @@
 import * as fs from './shims/fs.js';
-import { posix } from 'gm-lib';
 import { pythonBundle } from './python-bundle.js';
 import { link } from './rpc.js';
 import { fetchLocalServer } from './engine/shims/http.js';
 import { stdinBytes } from './shell-bytes.js';
 import { inputText, isInputPath } from './shell-stdin.js';
+import { codeOf, reasonOf } from './shell-paths.js';
 
 const WORKSPACE = '/workspace';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
@@ -196,6 +196,14 @@ function exited({ stdout, stderr, status, error }) {
   return { stdout, stderr, exitCode: status };
 }
 
+const ERRNO = { EACCES: 13, ELOOP: 40, ENAMETOOLONG: 36, ENOENT: 2, ENOTDIR: 20 };
+
+const unopened = (path, error) => {
+  const code = codeOf(error);
+  if (code === 'EISDIR') return { stdout: '', stderr: `python3: can't find '__main__' module in '${path}'\n`, exitCode: 1 };
+  return { stdout: '', stderr: `python3: can't open file '${path}': [Errno ${ERRNO[code] ?? 5}] ${reasonOf(error)}\n`, exitCode: 2 };
+};
+
 const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n-c cmd : run the program text cmd\n-m mod : run library module as a script (-m pip runs the in-page pip)\nfile   : run the program in a file under /workspace or /tmp\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
 
 export async function pythonBuiltin(argv, signal, stdin = () => '', cwd = WORKSPACE, shell = null) {
@@ -227,8 +235,12 @@ export async function pythonBuiltin(argv, signal, stdin = () => '', cwd = WORKSP
     args = [first, ...rest];
     input = null;
   } else if (first) {
-    filename = posix.resolve(cwd, first);
-    source = fs.readFileSync(filename, 'utf8');
+    filename = fs.pathFrom(cwd, first);
+    try {
+      source = fs.readFileSync(filename, 'utf8');
+    } catch (error) {
+      return unopened(filename, error);
+    }
     args = [first, ...rest];
   } else {
     throw new UsageError(PYTHON_USAGE);

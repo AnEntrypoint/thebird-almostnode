@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, setAttrSync, writeFileSync } from './shims/fs.js';
+import { existsSync, mkdirSync, pathFrom, setAttrSync, writeFileSync } from './shims/fs.js';
 import { posix } from 'gm-lib';
 import { gnuQuote } from './shell-errors.js';
 import { failed, parseOptions } from './shell-options.js';
@@ -81,9 +81,9 @@ export const mktempCommand = (argv, cwd, env = {}) => {
   if (folder === '/tmp' || prefix === '/tmp/' || template.startsWith('/tmp/')) mkdirSync('/tmp', { recursive: true });
   let name;
   do name = `${prefix}${head}${randomSuffix(run.length)}${tail}`;
-  while (existsSync(posix.resolve(cwd, name)));
+  while (existsSync(pathFrom(cwd, name)));
   if (parsed.has('u')) return shown(`${name}\n`);
-  const path = posix.resolve(cwd, name);
+  const path = pathFrom(cwd, name);
   if (!infoOf(posix.dirname(path))?.isDirectory()) return quiet(`mktemp: failed to create ${kind} via template ${gnuQuote(`${prefix}${head}${run}${tail}`)}: No such file or directory\n`);
   if (parsed.has('d')) mkdirSync(path);
   else writeFileSync(path, '');

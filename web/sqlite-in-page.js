@@ -382,7 +382,7 @@ function importFile(db, settings, cwd, args) {
   if (operands.length !== 2 || !(skip >= 0)) throw new Error(IMPORT_USAGE);
   const [file, table] = operands;
   if (file.startsWith('|')) throw new Error('.import from a command is not supported in the in-page sqlite3; write the data to a file first');
-  const path = posix.resolve(cwd, file);
+  const path = fs.pathFrom(cwd, file);
   if (!fs.existsSync(path)) throw new Error(`cannot open "${file}"`);
   const records = splitDelimited(fs.readFileSync(path, 'utf8'), csv ? ',' : settings.colSep, csv ? '\n' : settings.rowSep, csv).slice(skip);
   const exists = selectRows(db, "SELECT 1 FROM sqlite_schema WHERE type IN ('table','view') AND name = ?1", [table]).length > 0;
@@ -455,7 +455,7 @@ function createSession({ db, settings, cwd, parsed, signal }) {
     } else if (command === 'nullvalue') settings.nullValue = unescapeSeparator(args[0] ?? '');
     else if (command === 'read') {
       if (!args[0]) throw new Error('Usage: .read FILE');
-      const target = posix.resolve(cwd, args[0]);
+      const target = fs.pathFrom(cwd, args[0]);
       if (!fs.existsSync(target)) throw new Error(`cannot open "${args[0]}"`);
       runInput(fs.readFileSync(target, 'utf8'));
     } else if (command === 'import') importFile(db, settings, cwd, args);
@@ -507,7 +507,7 @@ export async function sqliteBuiltin(argv, { cwd = '/workspace', stdin, signal } 
     }
   }
   const memory = parsed.file === null || parsed.file === '' || parsed.file === ':memory:';
-  const path = memory ? null : posix.resolve(cwd, parsed.file);
+  const path = memory ? null : fs.pathFrom(cwd, parsed.file);
   const input = parsed.sql.length ? null : inputText(stdin?.());
   if (input !== null && !input.trim() && !parsed.cmds.length) throw failure(USAGE);
   let original = null;

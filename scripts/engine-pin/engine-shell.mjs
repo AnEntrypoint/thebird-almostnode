@@ -12,7 +12,7 @@ const __thebirdNumbered = (ctx, text) => {
   const name = ctx.state.__thebirdShell?.name && (__thebirdBashSource(ctx.state)[0] || ctx.state.__thebirdShell.name);
   return name && text.includes("bash: ") ? text.replace(/^bash: (?!line \\d+: )/gm, name + ": line " + ctx.state.currentLine + ": ") : text;
 };
-const __thebirdUnread = /^bash: [^\\n]*: No such file or directory\\n$/;
+const __thebirdUnread = /^bash: [^\\n]*: (?:No such file or directory|Not a directory|File name too long|Too many levels of symbolic links)\\n$/;
 const __thebirdSpoken = (name, stderr) => (name === "[" || name === "test" ? stderr.replace(/^(?:bash: )?(?:test|\\[): /gm, "bash: " + name + ": ") : __thebirdSpeakers.test(name) ? stderr.replace(new RegExp("^" + name + ": (?!usage: )", "gm"), "bash: " + name + ": ") : name === "printf" ? stderr.replace(/^printf: (?!usage: )/gm, "bash: printf: ") : stderr);
 const __thebirdForeign = (ctx, name, status, stderr) => ctx.state.functions.has(name) || (__thebirdNested.has(name) && !((name === "source" || name === ".") && status === 1 && __thebirdUnread.test(stderr))) || (name === "__thebird_path" && status !== 126 && status !== 127) || (name.includes("/") && status !== 126 && status !== 127) || (ctx.commands.has(name) && !__thebirdNative.has(name));
 const __thebirdLabelled = (ctx, name, result) => {

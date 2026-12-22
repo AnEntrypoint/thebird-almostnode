@@ -5,10 +5,8 @@ import { adjustMode, compileMode } from './shell-mode.js';
 import { failed, parseOptions, sizeOf } from './shell-options.js';
 import { MERGED_VARIABLE } from './shell-order.js';
 import { GROUPS, USERS, memoryBytes } from './system-info.js';
-import { infoOf, linkOf } from './shell-paths.js';
+import { infoOf, linkOf, look, reasonOf } from './shell-paths.js';
 
-const REASONS = { ENOENT: 'No such file or directory', ENOTDIR: 'Not a directory', EISDIR: 'Is a directory', EEXIST: 'File exists', EPERM: 'Operation not permitted' };
-const reason = (error) => REASONS[error?.code] ?? String(error?.message ?? error);
 const hint = (name) => `Try '${name} --help' for more information.\n`;
 
 const recorder = (ctx) => {
@@ -45,13 +43,13 @@ export const truncateCommand = async (args, ctx) => {
   if (!parsed.operands.length) return failed(`truncate: missing file operand\n${hint('truncate')}`);
   let base = null;
   if (parsed.has('r')) {
-    const reference = infoOf(posix.resolve(ctx.cwd, parsed.get('r')));
+    const reference = infoOf(fs.pathFrom(ctx.cwd, parsed.get('r')));
     if (!reference) return failed(`truncate: cannot stat ${gnuQuote(parsed.get('r'))}: No such file or directory\n`);
     base = reference.size;
   }
   const { result, fail } = recorder(ctx);
   for (const name of parsed.operands) {
-    const path = posix.resolve(ctx.cwd, name);
+    const path = fs.pathFrom(ctx.cwd, name);
     const info = infoOf(path);
     if (!info && parsed.has('c')) continue;
     if (info?.isDirectory()) {
@@ -65,7 +63,7 @@ export const truncateCommand = async (args, ctx) => {
       if (info) next.set(new Uint8Array(fs.readFileSync(path)).subarray(0, target));
       fs.writeFileSync(path, next);
     } catch (error) {
-      fail(`truncate: cannot open ${gnuQuote(name)} for writing: ${reason(error)}\n`);
+      fail(`truncate: cannot open ${gnuQuote(name)} for writing: ${reasonOf(error)}\n`);
     }
   }
   return result;
@@ -80,11 +78,11 @@ export const installCommand = async (args, ctx) => {
   const { result, say, fail } = recorder(ctx);
   const names = [...parsed.operands];
   const makeAll = (name) => {
-    const path = posix.resolve(ctx.cwd, name);
+    const path = fs.pathFrom(ctx.cwd, name);
     const parts = name.replace(/\/+$/, '').split('/');
     for (let at = 1; at <= parts.length; at++) {
       const part = parts.slice(0, at).join('/');
-      const where = posix.resolve(ctx.cwd, part || '/');
+      const where = fs.pathFrom(ctx.cwd, part || '/');
       if (infoOf(where)) continue;
       fs.mkdirSync(where, { recursive: true });
       if (parsed.has('v')) say(`install: creating directory ${gnuQuote(part)}\n`);
@@ -97,7 +95,7 @@ export const installCommand = async (args, ctx) => {
       try {
         fs.setAttrSync(makeAll(name), true, 'mode', mode);
       } catch (error) {
-        fail(`install: cannot create directory ${gnuQuote(name)}: ${reason(error)}\n`);
+        fail(`install: cannot create directory ${gnuQuote(name)}: ${reasonOf(error)}\n`);
       }
     }
     return result;
@@ -106,20 +104,26 @@ export const installCommand = async (args, ctx) => {
   if (!names.length) return failed(`install: missing file operand\n${hint('install')}`);
   if (folder === undefined && names.length === 1) return failed(`install: missing destination file operand after ${gnuQuote(names[0])}\n${hint('install')}`);
   const last = folder === undefined ? names.pop() : null;
-  if (last !== null && !parsed.has('T') && (names.length > 1 || last.endsWith('/') || infoOf(posix.resolve(ctx.cwd, last))?.isDirectory())) folder = last;
-  if (folder !== undefined && !infoOf(posix.resolve(ctx.cwd, folder))?.isDirectory()) {
-    if (!parsed.has('D')) return failed(`install: ${parsed.has('t') ? `failed to access ${gnuQuote(folder)}: No such file or directory` : `target ${gnuQuote(folder)}: ${infoOf(posix.resolve(ctx.cwd, folder)) ? 'Not a directory' : 'No such file or directory'}`}\n`);
+  if (last !== null && !parsed.has('T') && (names.length > 1 || last.endsWith('/') || infoOf(fs.pathFrom(ctx.cwd, last))?.isDirectory())) folder = last;
+  if (folder !== undefined && !infoOf(fs.pathFrom(ctx.cwd, folder))?.isDirectory()) {
+    if (!parsed.has('D')) return failed(`install: ${parsed.has('t') ? `failed to access ${gnuQuote(folder)}: No such file or directory` : `target ${gnuQuote(folder)}: ${infoOf(fs.pathFrom(ctx.cwd, folder)) ? 'Not a directory' : 'No such file or directory'}`}\n`);
     makeAll(folder);
   }
   for (const name of names) {
-    const source = posix.resolve(ctx.cwd, name);
+    const source = fs.pathFrom(ctx.cwd, name);
     const info = infoOf(source);
+    const blocked = info ? null : (await look(ctx, name)).reason;
     if (!info || info.isDirectory()) {
-      fail(info ? `install: omitting directory ${gnuQuote(name)}\n` : `install: cannot stat ${gnuQuote(name)}: No such file or directory\n`);
+      fail(info ? `install: omitting directory ${gnuQuote(name)}\n` : `install: cannot stat ${gnuQuote(name)}: ${blocked}\n`);
       continue;
     }
     const shown = folder === undefined ? last : `${folder.replace(/(.)\/+$/, '$1')}${folder === '/' ? '' : '/'}${posix.basename(name)}`;
-    const target = posix.resolve(ctx.cwd, shown);
+    const target = fs.pathFrom(ctx.cwd, shown);
+    const there = await look(ctx, shown);
+    if (there.reason === 'File name too long') {
+      fail(`install: cannot stat ${gnuQuote(shown)}: ${there.reason}\n`);
+      continue;
+    }
     if (parsed.has('D') && folder === undefined && posix.dirname(shown) !== '.') makeAll(posix.dirname(shown));
     if (target === source) {
       fail(`install: ${gnuQuote(name)} and ${gnuQuote(shown)} are the same file\n`);
@@ -134,7 +138,7 @@ export const installCommand = async (args, ctx) => {
       if (parsed.has('p')) fs.setAttrSync(target, true, 'mtime', info.mtimeMs);
       if (parsed.has('v')) say(`${gnuQuote(name)} -> ${gnuQuote(shown)}\n`);
     } catch (error) {
-      fail(`install: cannot create regular file ${gnuQuote(shown)}: ${reason(error)}\n`);
+      fail(`install: cannot create regular file ${gnuQuote(shown)}: ${reasonOf(error)}\n`);
     }
   }
   return result;
@@ -148,10 +152,10 @@ export const linkCommand = async (args, ctx) => {
   if (to === undefined) return failed(`link: missing operand after ${gnuQuote(from)}\n${hint('link')}`);
   if (extra !== undefined) return failed(`link: extra operand ${gnuQuote(extra)}\n${hint('link')}`);
   try {
-    fs.linkSync(posix.resolve(ctx.cwd, from), posix.resolve(ctx.cwd, to));
+    fs.linkSync(fs.pathFrom(ctx.cwd, from), fs.pathFrom(ctx.cwd, to));
     return { stdout: '', stderr: '', exitCode: 0 };
   } catch (error) {
-    return failed(`link: cannot create link ${gnuQuote(to)} to ${gnuQuote(from)}: ${reason(error)}\n`);
+    return failed(`link: cannot create link ${gnuQuote(to)} to ${gnuQuote(from)}: ${reasonOf(error)}\n`);
   }
 };
 
@@ -159,7 +163,7 @@ export const syncCommand = async (args, ctx) => {
   const parsed = parseOptions('sync', args, { short: 'df', long: { data: 'd', 'file-system': 'f' }, usage: 'sync [OPTION] [FILE]...' });
   if (parsed.failure ?? parsed.help) return parsed.failure ?? parsed.help;
   const { result, fail } = recorder(ctx);
-  for (const name of parsed.operands) if (!infoOf(posix.resolve(ctx.cwd, name))) fail(`sync: error opening ${gnuQuote(name)}: No such file or directory\n`);
+  for (const name of parsed.operands) if (!infoOf(fs.pathFrom(ctx.cwd, name))) fail(`sync: error opening ${gnuQuote(name)}: No such file or directory\n`);
   if (globalThis.navigator?.storage?.getDirectory) await fs.flushFs();
   return result;
 };
@@ -176,7 +180,7 @@ export const ownerCommand = (name) => async (args, ctx) => {
   let gid = null;
   const lookup = (table, text) => table[text] ?? (/^\+?\d+$/.test(text) ? Number(text) : null);
   if (wanted === null) {
-    const info = infoOf(posix.resolve(ctx.cwd, parsed.get('reference')));
+    const info = infoOf(fs.pathFrom(ctx.cwd, parsed.get('reference')));
     if (!info) return failed(`${name}: failed to get attributes of ${gnuQuote(parsed.get('reference'))}: No such file or directory\n`);
     uid = group ? null : info.uid;
     gid = info.gid;
@@ -215,7 +219,7 @@ export const ownerCommand = (name) => async (args, ctx) => {
     if (next.gid !== info.gid) fs.setAttrSync(path, !parsed.has('h'), 'gid', next.gid);
     if (parsed.has('v') || (parsed.has('c') && next.gid !== info.gid)) say(next.gid === info.gid ? `${group ? 'group' : 'ownership'} of ${gnuQuote(shown)} retained as ${shownOwner(next)}\n` : `changed ${group ? 'group' : 'ownership'} of ${gnuQuote(shown)} from ${shownOwner(info)} to ${shownOwner(next)}\n`);
   };
-  for (const one of names) change(one, posix.resolve(ctx.cwd, one));
+  for (const one of names) change(one, fs.pathFrom(ctx.cwd, one));
   return result;
 };
 
@@ -252,7 +256,7 @@ export const dfCommand = async (args, { env, ...rest }) => {
     }
   }
   const shown = parsed.operands.filter((name) => {
-    const known = infoOf(posix.resolve(ctx.cwd, name)) || name.startsWith('/dev');
+    const known = infoOf(fs.pathFrom(ctx.cwd, name)) || name.startsWith('/dev');
     if (!known) fail(`df: ${quotef(name)}: No such file or directory\n`);
     return known;
   });

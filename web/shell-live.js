@@ -1,4 +1,4 @@
-import { posix } from 'gm-lib';
+import { pathFrom } from './shims/fs.js';
 
 export const LIVE_STDOUT = '__thebird_live_stdout';
 export const LIVE_STDERR = '__thebird_live_stderr';
@@ -28,7 +28,7 @@ export const liveTargets = (text, cwd, env = {}) => {
   let at = cwd;
   for (;;) {
     const prefix = CD_PREFIX.exec(rest);
-    if (prefix) at = posix.resolve(at, prefix[1]);
+    if (prefix) at = pathFrom(at, prefix[1]);
     const quiet = prefix ? null : QUIET_PREFIX.exec(rest);
     if (!prefix && !quiet) break;
     rest = rest.slice((prefix ?? quiet)[0].length);
@@ -47,7 +47,7 @@ export const liveTargets = (text, cwd, env = {}) => {
     const target = wordOf(file[2], env);
     if (target === null) return null;
     const fds = operator.startsWith('&') ? [1, 2] : operator.startsWith('2') ? [2] : [1];
-    redirections.unshift({ fds, path: posix.resolve(at, target), append: operator.endsWith('>>') });
+    redirections.unshift({ fds, path: pathFrom(at, target), append: operator.endsWith('>>') });
     rest = rest.slice(0, file.index);
   }
   if (redirections.length === 0 || rest.trim() === '' || SPECIAL.test(rest)) return null;

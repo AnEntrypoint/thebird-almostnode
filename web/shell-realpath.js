@@ -1,7 +1,8 @@
+import { posix } from 'gm-lib';
 import { MERGED_VARIABLE } from './shell-order.js';
+import { codeOf, reasonFor } from './shell-paths.js';
 
 const SYMLINK_LIMIT = 40;
-const REASONS = { ENOENT: 'No such file or directory', ENOTDIR: 'Not a directory', ELOOP: 'Too many levels of symbolic links' };
 
 class PathError extends Error {
   constructor(code) {
@@ -27,6 +28,11 @@ const streams = (ctx) => {
 
 const hint = (name) => `Try '${name} --help' for more information.\n`;
 
+const linkInfo = (fs, path, mode) => fs.lstat(path).catch((error) => {
+  if (codeOf(error) === 'ENAMETOOLONG' && mode !== 'missing') throw new PathError('ENAMETOOLONG');
+  return null;
+});
+
 const canonical = async (fs, start, mode, follow) => {
   const pending = start.split('/').filter(Boolean);
   const parts = [];
@@ -40,7 +46,7 @@ const canonical = async (fs, start, mode, follow) => {
       continue;
     }
     const path = `/${[...parts, part].join('/')}`;
-    const info = missing ? null : await fs.lstat(path).catch(() => null);
+    const info = missing ? null : await linkInfo(fs, path, mode);
     const last = pending.every((rest) => rest === '.' || rest === '');
     if (!info) {
       if (mode === 'existing' || (mode === 'parents' && !last)) throw new PathError('ENOENT');
@@ -122,9 +128,11 @@ const REALPATH_LETTERS = {
   },
   L: (options) => {
     options.follow = true;
+    options.logical = true;
   },
   P: (options) => {
     options.follow = true;
+    options.logical = false;
   },
   s: (options) => {
     options.follow = false;
@@ -156,7 +164,10 @@ export const realpathCommand = async (args, ctx) => {
   const { options, operands } = parsed;
   if (operands.length === 0) return { stdout: '', stderr: `realpath: missing operand\n${hint('realpath')}`, exitCode: 1 };
   const mode = options.mode ?? 'parents';
-  const resolve = (text) => canonical(ctx.fs, ctx.fs.resolvePath(ctx.cwd, text), mode, options.follow);
+  const resolve = (text) => {
+    const path = text.startsWith('/') ? text : `${ctx.cwd}/${text}`;
+    return canonical(ctx.fs, options.logical ? posix.normalize(path) : path, mode, options.follow);
+  };
   let relativeTo = null;
   let relativeBase = null;
   try {
@@ -165,7 +176,7 @@ export const realpathCommand = async (args, ctx) => {
   } catch (error) {
     if (!(error instanceof PathError)) throw error;
     const shown = options.relativeTo !== null && relativeTo === null ? options.relativeTo : options.relativeBase;
-    return { stdout: '', stderr: `realpath: ${shown}: ${REASONS[error.code]}\n`, exitCode: 1 };
+    return { stdout: '', stderr: `realpath: ${shown}: ${reasonFor(error.code)}\n`, exitCode: 1 };
   }
   if (relativeBase !== null && relativeTo === null) relativeTo = relativeBase;
   if (relativeBase !== null && !within(relativeBase, relativeTo)) relativeBase = null;
@@ -177,7 +188,7 @@ export const realpathCommand = async (args, ctx) => {
       out(`${shown}${options.zero ? '\0' : '\n'}`);
     } catch (error) {
       if (!(error instanceof PathError)) throw error;
-      if (!options.quiet) err(`realpath: ${operand}: ${REASONS[error.code]}\n`);
+      if (!options.quiet) err(`realpath: ${operand}: ${reasonFor(error.code)}\n`);
       result.exitCode = 1;
     }
   }
@@ -231,16 +242,16 @@ export const readlinkCommand = async (args, ctx) => {
   for (const operand of operands) {
     const path = ctx.fs.resolvePath(ctx.cwd, operand);
     try {
-      if (options.mode !== null) out(`${await canonical(ctx.fs, path, options.mode, true)}${end}`);
+      if (options.mode !== null) out(`${await canonical(ctx.fs, operand.startsWith('/') ? operand : `${ctx.cwd}/${operand}`, options.mode, true)}${end}`);
       else {
-        const info = await ctx.fs.lstat(path).catch(() => null);
+        const info = await linkInfo(ctx.fs, path);
         if (!info) throw new PathError('ENOENT');
         if (!info.isSymbolicLink) throw new PathError('EINVAL');
         out(`${await ctx.fs.readlink(path)}${end}`);
       }
     } catch (error) {
       if (!(error instanceof PathError)) throw error;
-      if (options.verbose) err(`readlink: ${operand}: ${REASONS[error.code] ?? 'Invalid argument'}\n`);
+      if (options.verbose) err(`readlink: ${operand}: ${reasonFor(error.code)}\n`);
       result.exitCode = 1;
     }
   }

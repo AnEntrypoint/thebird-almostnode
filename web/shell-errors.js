@@ -1,6 +1,6 @@
+import { look, MISSING } from './shell-paths.js';
 import { quoteWith } from './shell-quote.js';
 
-const MISSING = 'No such file or directory';
 const RAW_MISSING = /^(\S+): (?:ENOENT: no such file or directory, (?:open|scandir|stat|lstat) '([^']*)'|(\/[^:]*): No such file or directory)$/gm;
 
 export const gnuQuote = (text) => quoteWith('shell-escape-always', String(text));
@@ -28,9 +28,13 @@ const rewrite = (pattern, replace) => async (result, args, ctx) => {
 };
 
 const RULES = {
-  file: async (result) => {
-    const fixed = result.stdout.replace(/^(.+): cannot open \(No such file or directory\)$/gm, (line, path) => `${path}: cannot open \`${path}' (${MISSING})`);
-    return fixed === result.stdout ? result : { ...result, stdout: fixed, exitCode: 0 };
+  file: async (result, args, ctx) => {
+    let stdout = '';
+    for (const line of result.stdout.split(/(?<=\n)/)) {
+      const [, path] = /^(.+): cannot open \(No such file or directory\)\n?$/.exec(line) ?? [];
+      stdout += path === undefined ? line : `${path}: cannot open \`${path}' (${(await look(ctx, path)).reason ?? MISSING})\n`;
+    }
+    return stdout === result.stdout ? result : { ...result, stdout, exitCode: 0 };
   },
   column: rewrite(/^column: (.+): No such file or directory$/, ([, path]) => `column: cannot open ${path}: ${MISSING}`),
   expr: async (result, args) => {

@@ -1,8 +1,8 @@
 import { posix } from 'gm-lib';
-import { readdirSync, readFileSync, readlinkSync } from './shims/fs.js';
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from './shims/fs.js';
 import { codeOf, linkOf } from './shell-paths.js';
 
-const ERRNO = { EACCES: 2, EINVAL: 28, EISDIR: 31, ELOOP: 32, ENOENT: 44, ENOTDIR: 54 };
+const ERRNO = { EACCES: 2, EINVAL: 28, EISDIR: 31, ELOOP: 32, ENAMETOOLONG: 37, ENOENT: 44, ENOTDIR: 54 };
 const OWN_FOLDERS = new Set(['dev', 'proc']);
 
 const pageFiles = (FS) => {
@@ -14,14 +14,12 @@ const pageFiles = (FS) => {
     }
   };
   const nodeFor = (parent, name, path) => {
-    const info = linkOf(path);
-    if (!info) throw new FS.ErrnoError(ERRNO.ENOENT);
+    const info = guarded(() => lstatSync(path));
     return Object.assign(FS.createNode(parent, name, info.mode, 0), { page: path, node_ops, stream_ops });
   };
   const node_ops = {
     getattr: (node) => {
-      const info = linkOf(node.page);
-      if (!info) throw new FS.ErrnoError(ERRNO.ENOENT);
+      const info = guarded(() => lstatSync(node.page));
       return { dev: 1, ino: node.id, mode: info.mode, nlink: 1, uid: info.uid ?? 0, gid: info.gid ?? 0, rdev: 0, size: info.size, atime: info.mtime, mtime: info.mtime, ctime: info.mtime, blksize: 4096, blocks: Math.ceil(info.size / 512) };
     },
     lookup: (parent, name) => nodeFor(parent, name, posix.join(parent.page, name)),

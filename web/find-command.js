@@ -10,7 +10,7 @@ import { describe, modeText, USER } from './shell-stat.js';
 import { derived } from './shell-stdin.js';
 import { lsStamp } from './shell-times.js';
 import { clockOf, zoneOf } from './zoned-date.js';
-import { MISSING, look } from './shell-paths.js';
+import { MISSING, look, reasonOf } from './shell-paths.js';
 
 const LIMIT = 131072;
 const VERSION = `find (GNU findutils) 4.9.0
@@ -21,7 +21,6 @@ There is NO WARRANTY, to the extent permitted by law.
 `;
 const HELP = `Usage: find [-H] [-L] [-P] [-Olevel] [-D debugopts] [path...] [expression]
 `;
-const REASONS = { EACCES: 'Permission denied', ELOOP: 'Too many levels of symbolic links', ENOTDIR: 'Not a directory' };
 
 const leading = (args) => {
   const options = { follow: 'P', depth: false, explicitDepth: false, max: Infinity, min: 0, now: Date.now() };
@@ -123,7 +122,7 @@ export const findCommand = async (args, ctx) => {
       try {
         await ctx.fs.writeFile(path, '');
       } catch (error) {
-        throw new FindError(`${gnuQuote(name)}: ${/EISDIR/.test(error?.message ?? '') ? 'Is a directory' : 'No such file or directory'}`);
+        throw new FindError(`${gnuQuote(name)}: ${reasonOf(error)}`);
       }
       files.set(path, '');
     }
@@ -185,7 +184,7 @@ export const findCommand = async (args, ctx) => {
         await ctx.fs.rm(entry.full, { recursive: entry.type === 'd' });
         return true;
       } catch (error) {
-        return no(/EACCES|EPERM/.test(error?.message ?? '') ? 'Permission denied' : 'No such file or directory');
+        return no(reasonOf(error));
       }
     },
     command: async (command, entry) => {
@@ -233,8 +232,7 @@ export const findCommand = async (args, ctx) => {
       try {
         found = await children(ctx, entry);
       } catch (error) {
-        const code = Object.keys(REASONS).find((one) => (error?.message ?? '').includes(one));
-        refuse(`${gnuQuote(entry.path)}: ${code ? REASONS[code] : 'No such file or directory'}`);
+        refuse(`${gnuQuote(entry.path)}: ${reasonOf(error)}`);
       }
       for (const [name, listedType] of found) {
         const path = `${entry.path}${entry.path.endsWith('/') ? '' : '/'}${name}`;

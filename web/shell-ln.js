@@ -2,9 +2,8 @@ import * as fs from './shims/fs.js';
 import { posix } from 'gm-lib';
 import { gnuQuote, quotef } from './shell-errors.js';
 import { failed, parseOptions } from './shell-options.js';
-import { infoOf, linkOf } from './shell-paths.js';
+import { codeOf, infoOf, linkOf, look, reasonFor } from './shell-paths.js';
 
-const REASONS = { ENOENT: 'No such file or directory', ENOTDIR: 'Not a directory', EEXIST: 'File exists', EISDIR: 'Is a directory', ELOOP: 'Too many levels of symbolic links' };
 const HINT = "Try 'ln --help' for more information.\n";
 const realOf = (path) => {
   try {
@@ -56,13 +55,14 @@ export const lnCommand = async (args, ctx) => {
     const path = at(name);
     const kind = symbolic ? 'symbolic link' : 'hard link';
     const refuse = (code, detail = '') => {
-      stderr += `ln: failed to create ${kind} ${gnuQuote(shown)}${detail}: ${REASONS[code] ?? code}\n`;
+      stderr += `ln: failed to create ${kind} ${gnuQuote(shown)}${detail}: ${reasonFor(code)}\n`;
     };
     const source = at(target);
+    const detail = symbolic ? '' : ` => ${gnuQuote(target)}`;
     if (!symbolic) {
       const info = linkOf(source);
       if (!info) {
-        stderr += `ln: failed to access ${gnuQuote(target)}: No such file or directory\n`;
+        stderr += `ln: failed to access ${gnuQuote(target)}: ${(await look(ctx, target, { follow: false })).reason}\n`;
         continue;
       }
       if (info.isDirectory()) {
@@ -72,7 +72,7 @@ export const lnCommand = async (args, ctx) => {
     }
     const lost = missingParent(path);
     if (lost) {
-      refuse(lost, symbolic ? '' : ` => ${gnuQuote(target)}`);
+      refuse(lost, detail);
       continue;
     }
     const old = linkOf(path);
@@ -101,7 +101,8 @@ export const lnCommand = async (args, ctx) => {
       else if (!has('L') && linkOf(source).isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(source), path);
       else fs.linkSync(has('L') ? fs.realpathSync(source) : source, path);
     } catch (error) {
-      refuse(error?.code ?? String(error?.message ?? error));
+      const code = codeOf(error);
+      refuse(code ?? String(error?.message ?? error), code === 'ENAMETOOLONG' && symbolic ? ` -> ${gnuQuote(target)}` : detail);
       continue;
     }
     if (has('v')) stdout += `${gnuQuote(shown)} ${symbolic ? '->' : '=>'} ${gnuQuote(symbolic && has('r') ? fs.readlinkSync(path) : target)}\n`;

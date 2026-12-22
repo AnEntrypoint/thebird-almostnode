@@ -7,7 +7,7 @@ import { MERGED_VARIABLE } from './shell-order.js';
 import { bytesResult } from './shell-sort.js';
 import { crc32 } from './shell-zip.js';
 import { derived } from './shell-stdin.js';
-import { infoOf, linkOf } from './shell-paths.js';
+import { infoOf, linkOf, look } from './shell-paths.js';
 
 const KNOWN = /(?:\.gz|\.z|\.taz|\.tgz|-gz|-z|_z)$/i;
 const LONG = { ascii: 'a', 'to-stdout': 'c', stdout: 'c', decompress: 'd', uncompress: 'd', force: 'f', keep: 'k', list: 'l', license: 'L', 'no-name': 'n', name: 'N', quiet: 'q', silent: 'q', synchronous: 'synchronous', recursive: 'r', suffix: 'S:', test: 't', verbose: 'v', fast: '1', best: '9', bits: 'b:', rsyncable: 'rsyncable' };
@@ -204,7 +204,7 @@ export const gzipCommand = (alias) => async (args, ctx) => {
       return;
     }
     let name = given;
-    let path = posix.resolve(ctx.cwd, name);
+    let path = fs.pathFrom(ctx.cwd, name);
     if (!linkOf(path) && unpacking && !known(name)) {
       const found = [suffix, '.gz', '.z', '-z', '.Z'].find((one) => infoOf(`${path}${one}`));
       name += found ?? suffix;
@@ -213,7 +213,7 @@ export const gzipCommand = (alias) => async (args, ctx) => {
     const own = linkOf(path);
     const info = infoOf(path);
     if (!own || !info) {
-      fail(`${name}: No such file or directory`);
+      fail(`${name}: ${(await look(ctx, name)).reason}`);
       return;
     }
     if (own.isSymbolicLink() && !toStdout && !has('f')) {
@@ -241,7 +241,7 @@ export const gzipCommand = (alias) => async (args, ctx) => {
       if (has('v')) note(`${name}:\t${ratio(saved, whole)} -- ${has('k') && !has('c') ? 'created' : 'replaced with'} ${target}\n`);
     };
     const exists = () => {
-      const place = posix.resolve(ctx.cwd, target);
+      const place = fs.pathFrom(ctx.cwd, target);
       if (!linkOf(place)) return false;
       if (!has('f')) {
         note(`gzip: ${target} already exists;\tnot overwritten\n`);
@@ -252,7 +252,7 @@ export const gzipCommand = (alias) => async (args, ctx) => {
       return false;
     };
     const store = (content, mtime) => {
-      const place = posix.resolve(ctx.cwd, target);
+      const place = fs.pathFrom(ctx.cwd, target);
       fs.writeFileSync(place, content);
       fs.setAttrSync(place, true, 'mode', info.mode & 0o7777);
       fs.setAttrSync(place, true, 'mtime', mtime);

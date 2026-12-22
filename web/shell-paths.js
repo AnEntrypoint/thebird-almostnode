@@ -1,5 +1,5 @@
 import { posix } from 'gm-lib';
-import { lstatSync, statSync } from './shims/fs.js';
+import { lstatSync, pathFrom, statSync } from './shims/fs.js';
 
 const REASONS = {
   EACCES: 'Permission denied',
@@ -18,6 +18,8 @@ const REASONS = {
 
 export const MISSING = REASONS.ENOENT;
 
+export const reasonFor = (code) => REASONS[code] ?? code;
+
 export const codeOf = (error) => error?.code ?? /\bE[A-Z]{3,}\b/.exec(error?.message ?? '')?.[0] ?? null;
 
 export const reasonOf = (error) => REASONS[codeOf(error)] ?? error?.message ?? String(error);
@@ -34,7 +36,7 @@ export const infoOf = quietly(statSync);
 
 export const linkOf = quietly(lstatSync);
 
-export const pathOf = (ctx, name) => (name.startsWith('/') ? posix.normalize(name) : posix.join(ctx.cwd, name)).replace(/(.)\/+$/, '$1');
+export const pathOf = (ctx, name) => pathFrom(ctx.cwd, name);
 
 const infoFrom = async (read, path) => {
   try {
@@ -57,7 +59,7 @@ export const look = async (ctx, name, { follow = true } = {}) => {
   const path = pathOf(ctx, name);
   const slashed = /.\/$/.test(name);
   const { info, code } = await infoFrom((one) => (follow || slashed ? ctx.fs.stat(one) : ctx.fs.lstat(one)), path);
-  if (!info) return { path, info: null, reason: code && code !== 'ENOENT' ? REASONS[code] ?? code : (await blocked(ctx, path)) ?? MISSING };
+  if (!info) return { path, info: null, reason: code && code !== 'ENOENT' ? reasonFor(code) : (await blocked(ctx, path)) ?? MISSING };
   if (slashed && !info.isDirectory) return { path, info: null, reason: REASONS.ENOTDIR };
   return { path, info, reason: null };
 };

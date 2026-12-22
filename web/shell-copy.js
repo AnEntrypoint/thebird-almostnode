@@ -298,6 +298,7 @@ export const mvCommand = async (args, ctx) => {
     if (!info) return refuse(`cannot stat ${gnuQuote(from)}: ${reason}`);
     const lost = (why) => refuse(`cannot move ${gnuQuote(from)} to ${gnuQuote(to)}: ${why}`);
     const old = await look(ctx, info.isDirectory ? stripped(to) : to, { follow: false });
+    if (old.reason === 'File name too long') return refuse(`cannot stat ${gnuQuote(to)}: ${old.reason}`);
     const target = old.path;
     let there = old.info;
     let backedUp = null;

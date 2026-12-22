@@ -2,6 +2,7 @@ import { posix } from 'gm-lib';
 import { shellQuote } from './node-child.js';
 import { childInput } from './shell-stdin.js';
 import { MISSING, look } from './shell-paths.js';
+import { pathFrom } from './shims/fs.js';
 
 export const PATH_COMMAND = '__thebird_path';
 
@@ -95,7 +96,7 @@ export const interpreterOf = (text) => {
 export const pathCommand = (commands) => {
   const commandAt = (path) => (STUBS.test(path) ? commands.get(posix.basename(path)) : undefined);
   const runWith = async ({ path, args }, file, rest, ctx, depth) => {
-    const command = commandAt(posix.resolve(ctx.cwd, path));
+    const command = commandAt(pathFrom(ctx.cwd, path));
     if (command?.name === 'env' && args.length) {
       const direct = /^[\w.+-]+$/.test(args[0]) && !args[0].startsWith('-') ? commands.get(args[0]) : undefined;
       if (direct) return direct.execute([file, ...rest], ctx);
@@ -105,13 +106,13 @@ export const pathCommand = (commands) => {
     }
     if (command) return command.execute([...args, file, ...rest], ctx);
     if (depth >= NESTED_INTERPRETERS) return refused(file, 'Too many levels of symbolic links', 126);
-    const info = await ctx.fs.stat(posix.resolve(ctx.cwd, path)).catch(() => null);
+    const info = await ctx.fs.stat(pathFrom(ctx.cwd, path)).catch(() => null);
     if (!info) return refused(file, MISSING_INTERPRETER, 127);
     if (info.isDirectory || (info.mode & 0o111) === 0) return refused(file, `${path}: bad interpreter: Permission denied`, 126);
     return execute([path, ...args, file, ...rest], ctx, depth + 1);
   };
   const execute = async ([file, ...args], ctx, depth = 0) => {
-    const path = posix.resolve(ctx.cwd, file);
+    const path = pathFrom(ctx.cwd, file);
     if (commandAt(path)) return ctx.exec(['builtin', 'command', file, ...args].map(shellQuote).join(' '), { cwd: ctx.cwd, env: Object.fromEntries(ctx.env), ...childInput(ctx) });
     const { info, reason } = await look(ctx, file);
     if (!info) return refused(file, reason, reason === MISSING ? 127 : 126);

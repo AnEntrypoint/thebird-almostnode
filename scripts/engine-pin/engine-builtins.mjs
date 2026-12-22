@@ -42,7 +42,7 @@ const USAGES = {
 const HELPERS = (builtins) => `
 const __thebirdUsages = new Map(${JSON.stringify(Object.entries(USAGES))});
 const __thebirdJobWords = new Set(["wait", "kill", "jobs", "disown", "fg", "bg"]);
-const __thebirdReason = (error) => (/ENOTDIR/.test(error?.message ?? "") ? "Not a directory" : /ELOOP/.test(error?.message ?? "") ? "Too many levels of symbolic links" : "No such file or directory");
+const __thebirdReason = (error) => (/ENOTDIR/.test(error?.message ?? "") ? "Not a directory" : /ELOOP/.test(error?.message ?? "") ? "Too many levels of symbolic links" : /ENAMETOOLONG/.test(error?.message ?? "") ? "File name too long" : "No such file or directory");
 const __thebirdWhy = (ctx, name) => ctx.fs.stat(ctx.fs.resolvePath(ctx.state.cwd, name)).then(() => __thebirdReason(), __thebirdReason);
 const __thebirdSays = (stderr, exitCode, stdout = "") => ({ stdout, stderr, exitCode });
 const __thebirdRefusal = (name, args) => {
@@ -114,6 +114,7 @@ const PATCHES = [
   ['test of a folder name', 1, pattern('(async function #\\((#),#,(#)\\)\\{let (#)=#\\(\\2,\\3\\);)(switch\\(#\\)\\{case"-e":)'), (_, before, ctx, name, path, after) => `${before}if(/.\\/$/.test(${name})&&!await ${ctx}.fs.stat(${path}).then((info)=>info.isDirectory,()=>!1))return!1;${after}`],
   ['builtin dispatch', 1, pattern('(async function #\\(#,(#),(#),#,(#),(#),#,#,(#)=!1,(#)=!1,(#)=!1\\)\\{let\\{ctx:(#),runCommand:(#)\\}=#;)(if\\(\\9\\.coverage)'), (_, head, name, args, stdin, skipped, first, second, third, ctx, run, after) => `${head}let __thebirdEarly=await __thebirdBuiltin(${ctx},${name},${args},${skipped},(name,words)=>${run}(name,words,[],${stdin},!0,!1,-1,${first},${second},${third}));if(__thebirdEarly)return __thebirdEarly;${after}`],
   ['job scope of a command', 1, pattern('(,shellState:\\(\\)=>__thebirdKept\\((#)\\.state\\))'), (_, before, ctx) => `${before},jobScope:${ctx}.state.__thebirdJobs`],
+  ['folder of cd -P', 1, pattern('(let #=\\()(#\\.startsWith\\("/"\\)\\?#:`\\$\\{(#)\\.state\\.cwd\\}/\\$\\{(#)\\}`)(\\)\\.split\\("/"\\)\\.filter\\(#=>#&&#!=="\\."\\),#="";[\\s\\S]*?if\\((#)\\)try)'), (_, before, logical, ctx, dir, after, physical) => `${before}${physical} ? ${ctx}.fs.resolvePath(${ctx}.state.cwd, ${dir}) : ${logical}${after}`],
   ['folder of cd', 1, pattern('(catch\\((#)\\)\\{return #\\(\\2\\),#\\(`bash: cd: \\$\\{#\\}: )No such file or directory'), (_, before, error) => `${before}\${__thebirdReason(${error})}`],
   ['folder above the root', 1, pattern('\\.slice\\(0,-1\\)\\.join\\("/"\\)\\|\\|"/";else\\{'), () => '.slice(0,-1).join("/");else{'],
   ['input redirection', 1, pattern('(catch\\((#)\\)\\{return #\\(\\2\\),#\\(#\\("",`bash: \\$\\{#\\}: )No such file or directory(\\n`,1\\),#\\)\\}\\}else if\\(#\\.operator==="<>"\\))'), (_, before, error, after) => `${before}\${__thebirdReason(${error})}${after}`],
