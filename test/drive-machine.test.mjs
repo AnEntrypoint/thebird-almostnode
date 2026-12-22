@@ -49,6 +49,7 @@ test('in the machine: a file is saved, changed on Google Drive, archived, read a
   const log = () => sh(`tail -n 20 /run/thebird/drive.log; curl -s http://127.0.0.1:${PORT}/status.json`);
   const measured = (what, value) => t.diagnostic(`${what}: ${value}`);
 
+  await vm.exec('flock', ['/run/thebird/drive.lock', 'true'], { user: 'root' });
   assert.equal(await sh("pgrep -f '^node /opt/thebird/drive' || echo none"), 'none');
   const started = await vm.exec('bash', ['/opt/thebird/boot/start.sh', '/opt/thebird/drive/serve'], { user: 'root' });
   assert.equal(started.exitCode, 0, started.stderr);
