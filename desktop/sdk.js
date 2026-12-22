@@ -57,6 +57,7 @@ export const createKernel = async (options) => {
       ...commands,
       ...(throughPage && { 'page-network': pageNetwork(options.log) }),
       'open-app': ({ args: [id] }) => KW.openApp(id),
+      'freefall-screen': async (call) => (await import('./freefall/client.js')).attach(call),
     },
     mounts: { ...options.mounts, ...mounts, [TOOLS]: { fs, readOnly: true, requestTimeout: 0 } },
   });

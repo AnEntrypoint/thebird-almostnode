@@ -7,11 +7,11 @@ What thebird adds to that desktop, as apps in the launcher and programs in the m
 - **Freddie**, an agent that works in the machine, on your files and with your programs.
 - **Drive & status**, which keeps the files on Google Drive and says at a glance what is saved, whether there is internet and how much room is left: see [docs/google-drive.md](docs/google-drive.md).
 - **The craft apps**: documents, spreadsheets, presentations, PDF, photos, drawings, video and sound. `open report.docx` in a terminal opens the file in its app, and an agent edits it with `wordcraft-cli`.
-- **agent-desktop and agent-browser**, with which an agent sees and uses windows and web pages: see [below](#let-an-agent-use-the-desktop).
+- **Freefall and agent-browser**, with which an agent sees and uses windows and web pages: see [below](#let-an-agent-use-the-desktop).
 - **Sandboxes**: separate machines in one browser, each with its own files. `?sandbox=<name>` opens one, and the Sandboxes app lists and deletes them.
 - **A network for a page without a server**: see [below](#network).
 
-Open it at <https://anentrypoint.github.io/thebird-almostnode/>. It needs a browser with WebAssembly JSPI: Chrome or Edge 137, Firefox 153, Safari 27, or later.
+Open it at <https://anentrypoint.github.io/thebird-almostnode/>. It needs a browser with WebAssembly JSPI: Chrome or Edge 137, Firefox 153, Safari 27, or later. It is tested in Chrome 158, also with the simulated screen, touch and memory of a phone and a tablet, and in Firefox 153 and 162. It is not tested in Safari itself, only in WebKitGTK 2.54, which has the same engine.
 
 ## Run it yourself
 
@@ -35,8 +35,8 @@ That serves the page from its source at <http://127.0.0.1:4173/> (`PORT` changes
 
 ## Start
 
-- The first visit gets a machine that is already started, with Freddie running, from the `seed/` folder of the site. It is about 50 MB for each number of processors. A device with fewer than four threads, or a site without that folder, boots the machine instead.
-- A tab that is in the background saves the machine as soon as nothing works in it, and the next visit goes on from there, with the same windows and programs. As long as an agent, a download or a program works, the machine keeps running.
+- The first visit gets a machine that is already started, with Freddie running, from the `seed/` folder of the site. It is about 50 MB for each number of processors. A phone, a device with fewer than four threads, or a site without that folder, boots the machine instead.
+- A tab that is in the background saves the machine as soon as nothing works in it, and the next visit goes on from there, with the same windows and programs. As long as an agent, a download or a program works, the machine keeps running. A phone stops a tab in the background, so there the machine is saved at once and goes on when the tab is back.
 - A tab that is closed while the machine works loses the running programs, not the files.
 
 ## Network
@@ -56,7 +56,12 @@ On the network of the page, git reaches GitHub through its API (`guest/git-githu
 
 ## Let an agent use the desktop
 
-In the machine, Freddie has the tools `desktop` and `browser`, and any other agent finds the programs `agent-desktop` and `agent-browser` and a skill for each. `open-app <id>` in a terminal opens an app of the launcher; without an ID it lists them.
+In the machine, an agent works in the Linux windows through [Freefall](https://github.com/walidboulanouar/freefall): it sees a picture of them, clicks, types and drags, or hands a whole task to a planning model. Freddie and gm have it as the tool `desktop`, any other agent as `gm desktop` with a skill, and a web page is the tool `browser` or the program `agent-browser`.
+
+- The arrow in the top bar shows what the agent does and has a Stop button. Pressing Esc twice stops it too.
+- Freefall asks on the page before it sends, deletes, pays or closes something. No answer counts as no.
+- The model, the safety checker and how far the agent may go are in Freddie's settings, under Computer use.
+- `open-app <id>` in a terminal opens an app of the launcher; without an ID it lists them.
 
 An agent on your computer uses the whole page with [agent-browser](https://github.com/vercel-labs/agent-browser):
 

@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+for skills in ~/.agents/skills ~/.claude/skills; do
+  mkdir -p "$skills"
+  rm -f "$skills/agent-desktop"
+  ln -sfn /opt/thebird/freefall/skill "$skills/desktop"
+done

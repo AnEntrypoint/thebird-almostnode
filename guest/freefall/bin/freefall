@@ -1,0 +1,26 @@
+#!/bin/bash
+set -eu
+packed=$(echo /opt/thebird/freefall/freefall-*.tar.zst)
+kept=$HOME/.cache/freefall
+here=$kept/$(basename "$packed" .tar.zst)
+if [ ! -d "$here" ]; then
+  mkdir -p "$kept"
+  fresh=$(mktemp -d "$kept/.new.XXXXXX")
+  trap 'rm -rf "$fresh"' EXIT
+  tar --zstd -xf "$packed" -C "$fresh"
+  find "$kept" -mindepth 1 -maxdepth 1 -name 'freefall-*' -exec rm -rf {} +
+  mv -T "$fresh" "$here" || [ -d "$here" ]
+fi
+if [ "${1:-}" = serve ] && command -v freefall-screen > /dev/null; then
+  port=8765
+  for ((at = 1; at < $#; at++)); do
+    [ "${!at}" != --port ] || { next=$((at + 1)); port=${!next}; }
+  done
+  while kill -0 $$ 2> /dev/null; do
+    freefall-screen "$port" || true
+    sleep 0.5
+  done < /dev/null &> /dev/null &
+fi
+export PYTHONPATH=$here
+export FREEFALL_MAX_SECONDS=${FREEFALL_MAX_SECONDS:-900} FREEFALL_APP_RESPONSE_TIMEOUT_S=${FREEFALL_APP_RESPONSE_TIMEOUT_S:-4}
+exec python3 -P -m freefall "$@"

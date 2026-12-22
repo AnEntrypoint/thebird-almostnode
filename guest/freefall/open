@@ -1,0 +1,22 @@
+#!/bin/bash
+set -eu
+name=$1
+start() { setsid -f "$@" > /dev/null 2>&1 < /dev/null; }
+case $name in
+  http://* | https://*)
+    browser=$(command -v chromium firefox-esr firefox | head -1)
+    [ -n "$browser" ] || exit 1
+    start "$browser" "$name"
+    echo url
+    exit ;;
+  '~'*) name=$HOME${name#\~} ;;
+esac
+if [ -e "$name" ]; then
+  start exo-open "$name"
+  echo folder
+  exit
+fi
+entry=$(grep -lixF -- "Name=$name" ~/.local/share/applications/*.desktop /usr/local/share/applications/*.desktop /usr/share/applications/*.desktop 2> /dev/null | head -1)
+[ -n "$entry" ] || exit 1
+start exo-open "$entry"
+echo app
