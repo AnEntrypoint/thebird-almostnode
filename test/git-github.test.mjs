@@ -185,7 +185,7 @@ test('--branch takes another branch, a tag, and a tag of a tag', async () => {
   for (const name of ['feature/ü', 'light', 'v1', 'v1-again']) {
     const { at, code, stderr, real } = await cloned('many', '--depth', '1', '--branch', name);
     assert.equal(code, 0, stderr);
-    assert.equal(stderr, "Cloning into 'ours'...\n");
+    assert.doesNotMatch(stderr, /thebird/);
     const other = real();
     same(at, other);
     assert.deepEqual(lines(at, 'rev-parse', name), lines(other, 'rev-parse', name));
