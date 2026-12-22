@@ -2,7 +2,8 @@ import { createServer } from 'node:http';
 import sirv from 'sirv';
 
 export const servePages = async (folder, base) => {
-  const files = sirv(folder, { dev: true });
+  let answers = 0;
+  const files = sirv(folder, { dev: true, setHeaders: (response) => response.setHeader('etag', `"${answers += 1}"`) });
   const missing = (response) => response.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
   const server = createServer((request, response) => {
     if (!request.url.startsWith(base)) return missing(response);

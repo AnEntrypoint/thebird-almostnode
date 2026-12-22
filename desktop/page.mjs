@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sirv from 'sirv';
 import { serveWisp, WISP_PATH } from '../src/wisp.js';
 import { appletEdits } from './applets.js';
+import { piecesOf } from './image-pieces.js';
 
 const desktop = import.meta.dirname;
 const root = join(desktop, '..');
@@ -50,7 +51,11 @@ const EDITS = {
     ['copyOut(ev);\n', 'copyOut(ev);\n\t\t\t\t\tif (ev.type === "text-input" || ev.type === "disconnect") texts[ev.active ? "add" : "delete"](ev.conn);\n'],
   ],
   'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
-  'js/core/block.ts': [['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);']],
+  'js/core/block.ts': [
+    [/^/, `import { fetchPieces } from ${JSON.stringify(join(desktop, 'image-pieces.js'))};\n`],
+    [/\bfetch\(url, /g, 'fetchPieces(url, '],
+    ['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);'],
+  ],
   'js/core/http.ts': [['if (req.body) {', 'if (req.body ?? init?.body) {']],
   'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
   'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX'], [/^/, `import { hostNested } from ${nestedWorker};\n`], ['w.addEventListener("message", revoke, { once: true });', 'hostNested(w);\n\tw.addEventListener("message", revoke, { once: true });']],
@@ -135,7 +140,7 @@ const configOf = async ({ source, web, vite, command, base, distro }) => {
   const plugins = (await Promise.all(config.plugins.flat(Infinity))).flat(Infinity).filter((plugin) => plugin && !DROPPED.test(plugin.name));
   const { pages, ...environments } = config.environments;
   const own = () => edited({ source, base });
-  const define = { ...config.define, 'import.meta.env.THEBIRD_IMAGE': JSON.stringify(distro.sha256) };
+  const define = { ...config.define, 'import.meta.env.THEBIRD_IMAGE': JSON.stringify(distro.sha256), 'import.meta.env.THEBIRD_IMAGE_SIZE': command === 'build' ? statSync(distro.file).size : 'undefined' };
   return { ...config, define, environments, configFile: false, root: web, base, worker: { ...config.worker, plugins: () => [own()] }, plugins: [extended({ page: join(web, 'src') }), own(), ...plugins] };
 };
 
@@ -159,7 +164,9 @@ export const buildPage = async ({ source, image, base, out }) => {
   for (const name of DROPPED_PAGES) rmSync(join(out, name));
   for (const [name, file] of Object.entries(PAGES)) copyFileSync(join(desktop, file), join(out, name));
 
-  cpSync(loaded.distro.file, join(out, 'distros', loaded.served));
+  const whole = readFileSync(loaded.distro.file);
+  mkdirSync(join(out, 'distros', loaded.served), { recursive: true });
+  for (const [number, [from, to]] of piecesOf(whole.length).entries()) writeFileSync(join(out, 'distros', loaded.served, String(number)), whole.subarray(from, to));
   for (const name of IMAGE_NOTES) cpSync(join(image, name), join(out, 'distros', name));
 
   for (const { file, path } of filesOf('craft')) cpSync(file, join(out, 'craft', path));
