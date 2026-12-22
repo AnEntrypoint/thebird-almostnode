@@ -10,7 +10,10 @@ const simple = ([name, value]) => SIMPLE.has(name) && (name !== 'content-type' |
 
 export const refusal = (url) => `thebird: the browser may not reach ${new URL(url).host}: the site does not allow pages of other origins (CORS), or it did not answer. A Wisp server in the settings, or thebird served by its own relay, gives the machine a full network.`;
 
-const framed = (headers) => new Headers([...headers].filter(([name]) => name !== 'content-encoding' && (name !== 'content-length' || !headers.has('content-encoding'))));
+const framed = (method, { type, status, headers }) => {
+  const unpacked = headers.has('content-encoding') || (type === 'cors' && status !== 206 && method !== 'HEAD');
+  return new Headers([...headers].filter(([name]) => name !== 'content-encoding' && !(unpacked && name === 'content-length')));
+};
 
 export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...args) } = {}) => {
   const plainOnly = new Set();
@@ -21,6 +24,7 @@ export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...a
     headers,
     body: BODILESS.has(method) || !body?.length ? undefined : body,
     signal,
+    cache: headers.some(([name]) => name === 'range') ? 'no-store' : 'default',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
     redirect: 'follow',
@@ -49,8 +53,9 @@ export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...a
 
   return {
     async fetch(request) {
-      const { status, statusText, headers, body } = await answer(request, this.signal);
-      return streams.hold({ status, statusText, headers: framed(headers), body });
+      const response = await answer(request, this.signal);
+      const { status, statusText, body } = response;
+      return streams.hold({ status, statusText, headers: framed(request.method, response), body });
     },
     read: streams.read,
     cancel: streams.cancel,
