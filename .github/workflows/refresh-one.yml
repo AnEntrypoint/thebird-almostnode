@@ -1,0 +1,100 @@
+name: refresh one
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      merge:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      changed: ${{ steps.newest.outputs.changed }}
+      built: ${{ steps.image.outputs.built }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Take the newest version
+        id: newest
+        env:
+          NAME: ${{ inputs.name }}
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          if [ -z "$REPOSITORY" ]; then
+            npm install --save-exact "$NAME@latest"
+          else
+            commit=$(git ls-remote "https://github.com/$REPOSITORY" refs/heads/main | grep -oE '^[0-9a-f]{40}')
+            sed -i "s/^const COMMIT = .*/const COMMIT = '$commit';/" "scripts/guest/$NAME.mjs"
+          fi
+          git diff > refresh.patch
+          [ ! -s refresh.patch ] || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Build its Linux image unless that is released
+        id: image
+        if: steps.newest.outputs.changed
+        run: bash scripts/linux-image/release.sh build
+      - run: npm test
+        if: steps.newest.outputs.changed
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: steps.newest.outputs.changed
+        with:
+          name: refresh-${{ inputs.name }}
+          path: refresh.patch
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: steps.image.outputs.built
+        with:
+          name: image-${{ steps.image.outputs.built }}
+          path: .thebird/linux/${{ steps.image.outputs.built }}
+          compression-level: 0
+
+  publish:
+    needs: test
+    if: needs.test.outputs.changed
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: refresh-${{ inputs.name }}
+      - run: git apply --include=package.json --include=package-lock.json --include='scripts/guest/*.mjs' refresh.patch
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        if: needs.test.outputs.built
+        with:
+          name: image-${{ needs.test.outputs.built }}
+          path: .thebird/linux/${{ needs.test.outputs.built }}
+      - name: Release its Linux image
+        if: needs.test.outputs.built
+        run: |
+          npm ci --ignore-scripts
+          bash scripts/linux-image/release.sh publish
+      - name: Open or update the refresh pull request
+        env:
+          NAME: ${{ inputs.name }}
+          MERGE: ${{ inputs.merge }}
+        run: |
+          bash scripts/open-refresh-pr.sh "chore/refresh-$NAME" "chore(deps): take the newest $NAME" "Scheduled refresh. The test suite passed with it." "$MERGE" package.json package-lock.json scripts/guest
