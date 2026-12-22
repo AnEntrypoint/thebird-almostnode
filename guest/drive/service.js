@@ -47,7 +47,7 @@ export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = 
   let archived = { at: 0 };
 
   const mark = () => {
-    const now = engine.state.working && facts.page.online !== false && !engine.state.blocked && !settings.get('paused') && !(engine.state.fullUntil > Date.now());
+    const now = engine.state.working && facts.page.online !== false && !engine.state.blocked && !settings.get('paused') && !engine.state.full;
     if (now === marked) return;
     marked = now;
     if (now) writeFileSync(working, '');
@@ -97,7 +97,7 @@ export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = 
     waiting: { files: engine.state.waiting, bytes: engine.state.waitingBytes },
     coming: { files: engine.state.coming, bytes: engine.state.comingBytes },
     documents: engine.state.documents ?? 0,
-    transfers: [...engine.busy.values()].filter(({ what }) => what === 'upload' || what === 'download').map(({ what, path, size, done, began }) => ({ what, path, size, done, speed: Math.round((done * 1000) / Math.max(1, Date.now() - began)) })),
+    transfers: [...engine.busy.values()].filter(({ what }) => what === 'upload' || what === 'download').map(({ what, path, size, done, began }) => ({ what, path, size, done, speed: Math.round((done * 1000) / Math.max(1, performance.now() - began)) })),
     history: engine.history.slice(0, SHOWN),
     conflicts: engine.conflicts(),
     problems: engine.problems(),
@@ -153,8 +153,8 @@ export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = 
     try {
       await engine.open(id);
       watch();
-      const saved = [...items.values()].find((item) => item.mime === HOME && item.parent === id && !item.gone);
-      if (saved) await programs.restore(saved).catch((error) => log(`the settings of the programs were not brought back: ${error.stack}`));
+      const saved = [...items.values()].filter((item) => item.mime === HOME && item.parent === id && !item.gone).sort((a, b) => a.mtime - b.mtime);
+      for (const one of saved) await programs.restore(one).catch((error) => log(`the settings of the programs were not brought back: ${error.stack}`));
       facts.sandboxes = null;
     } finally {
       facts.opening = false;
@@ -206,7 +206,7 @@ export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = 
     open: ({ id }) => open(id),
     create: async ({ name }) => open((await makeSandbox(String(name).trim() || 'Sandbox')).id),
     'leave-folder': async () => {
-      engine.close();
+      await engine.close();
       await choose();
     },
     pause: () => settings.set('paused', true),
@@ -219,11 +219,10 @@ export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = 
       await look();
     },
     async disconnect() {
-      rmSync(connected);
-      engine.close();
+      rmSync(connected, { force: true });
+      await engine.close();
       google.leave();
       settings.delete('about');
-      settings.delete('home');
     },
     tidy: async () => ({ freed: await engine.tidy({ least: Infinity }) }),
     days: ({ days }) => settings.set('archiveDays', Math.max(0, Math.min(3650, Math.round(Number(days))))),

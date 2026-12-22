@@ -31,8 +31,7 @@ test('a saved file reaches Google Drive and a change on Google Drive reaches the
 test('a second machine receives everything, with the same times, programs and links', async (t) => {
   const drive = createFakeDrive();
   const box = await openSandbox(t, drive);
-  await writeFile(box.path('run.sh'), 'echo hi');
-  await chmod(box.path('run.sh'), 0o755);
+  await writeFile(box.path('run.sh'), 'echo hi', { mode: 0o755 });
   await symlink('run.sh', box.path('link'));
   await until(() => Object.keys(box.remote()).length === 2, box.describe);
   const { mtimeMs } = await stat(box.path('run.sh'));

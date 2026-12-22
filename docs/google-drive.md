@@ -34,3 +34,11 @@ On a site without a client, or to keep Google's limits for yourself: do steps 1,
 The scope `drive.file` gives access to the files that thebird made and to the files that a person chose with "Add files from Google Drive", and to nothing else. A file that someone puts into the folder of a sandbox on Google Drive with another program must be chosen this way once. Choosing a folder does not give access to the files inside it.
 
 The sign-in stays in the sandbox, in `~/.local/state/thebird`, and requests go from the browser to Google directly. A person can end the access at <https://myaccount.google.com/connections>.
+
+## What happens to the files
+
+- **Two places change the same file.** Both versions stay. The one of this sandbox gets a name like `notes (from this sandbox, 2026-12-22 20.30).txt`. A version of Google Drive that was replaced before anybody saw it comes back as `notes (from Google Drive, …).txt`; thebird marks that version "Keep forever" on Google Drive, because Google gives out no other old versions. Two files with one name in a folder get different names with `(other)`.
+- **A file is deleted on Google Drive.** The copy here moves to `/workspace/.thebird-drive/trash` and stays there for 7 days, or until the disk is nearly full. What was never saved is not removed for a full disk.
+- **A file or folder is deleted here.** It goes to the trash of Google Drive, where Google keeps it for 30 days. When another machine put a new file into the folder at the same moment, the folder comes back.
+- **Files that are not saved.** What git ignores, and folders that a program makes again, like `node_modules` or a Python environment. A file that was saved before it was ignored stays on Google Drive.
+- **Names.** A name that no Linux disk takes, for example one longer than 255 bytes, is changed here only.

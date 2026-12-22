@@ -1,14 +1,17 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, watch } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 const SETTLE_MS = 300;
 const RESCAN_MS = 600_000;
+const AGAIN_MS = 10_000;
 const GENERATED = /\.(o|obj|a|la|lo|so|d|pyc|pyo|class|log|tmp|swp|gch|pch|map)$|~$/;
-const TEMPORARY = /^(\.~lock\..*#|\..*\.sw[a-p]|\.#.*|4913)$/;
+const TEMPORARY = /^(\.~lock\..*#|\..*\.sw[a-p]|\.#.*)$/;
+const ENVIRONMENT = /^(bin|include|lib|lib64|share|etc|pyvenv\.cfg|CACHEDIR\.TAG|\.gitignore|\.lock)$/;
+export const GONE = new Set(['ENOENT', 'ENOTDIR', 'ESTALE', 'EISDIR', 'EINVAL', 'EEXIST', 'ENOTEMPTY']);
 const PACK = /^pack-.*\.(pack|idx|rev|bitmap|mtimes)$/;
 
 export const WORK = '.thebird-drive';
@@ -20,18 +23,28 @@ export const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 export const within = (path, folder) => path.startsWith(`${folder}/`);
 export const joined = (folder, name) => (folder ? `${folder}/${name}` : name);
 
+const unlessGone = (work, otherwise = null) => {
+  try {
+    return work();
+  } catch (error) {
+    if (!GONE.has(error.code)) throw error;
+    return otherwise;
+  }
+};
+
 const archivedAs = (target) => (target.startsWith(`${ARCHIVE}/`) ? target.slice(ARCHIVE.length + 1).split('/')[0] : null);
 export const archiveLink = ({ id, size, mtime, exec }, path) => `${ARCHIVE}/${id}/${size}-${mtime}${exec ? '-x' : ''}/${nameOf(path)}`;
 
 export const look = (file) => {
-  const info = lstatSync(file, { throwIfNoEntry: false });
+  const info = unlessGone(() => lstatSync(file));
   if (!info) return null;
-  const { ino, size, blocks, mode } = info;
+  const { ino, size, blocks, mode, ctimeMs: ctime } = info;
   const mtime = Math.floor(info.mtimeMs);
-  const facts = { ino, size, mtime, used: Math.max(info.atimeMs, info.mtimeMs), blocks };
+  const facts = { ino, size, mode: mode & 0o777, mtime, ctime, used: Math.max(info.atimeMs, info.mtimeMs), blocks };
   if (info.isDirectory()) return { ...facts, kind: 'folder', tag: 'folder' };
   if (info.isSymbolicLink()) {
-    const target = readlinkSync(file);
+    const target = unlessGone(() => readlinkSync(file));
+    if (target === null) return null;
     const id = archivedAs(target);
     return { ...facts, kind: id ? 'archived' : 'link', target, id, tag: `link ${target}` };
   }
@@ -40,19 +53,16 @@ export const look = (file) => {
   return { ...facts, kind: 'file', exec, tag: `${size} ${info.mtimeMs}${exec ? ' x' : ''}` };
 };
 
-const isGit = (names) => names.has('HEAD') && names.has('objects') && names.has('refs');
+const isGit = (folder, names) => names.has('HEAD') && ['objects', 'refs'].every((name) => names.has(name) && look(join(folder, name))?.kind === 'folder');
+const isRemade = (names) => names.has('CACHEDIR.TAG') || (names.has('pyvenv.cfg') && [...names].every((name) => ENVIRONMENT.test(name)));
+
+const filesIn = (folder) => unlessGone(() => readdirSync(folder, { recursive: true, withFileTypes: true }), []).filter((entry) => entry.isFile() && !/\.lock$/.test(entry.name)).map((entry) => join(entry.parentPath, entry.name)).filter((file) => !/\/hooks\/[^/]*\.sample$/.test(file));
+const modulesOf = (folder) => ['modules', 'worktrees'].flatMap((inner) => unlessGone(() => readdirSync(join(folder, inner), { recursive: true, withFileTypes: true }), []).filter((entry) => entry.isFile() && entry.name === 'HEAD' && !/\/(logs|refs)(\/|$)/.test(entry.parentPath.slice(folder.length))).map(({ parentPath }) => parentPath));
 
 export const gitTag = (folder) => {
   const hash = createHash('sha1');
-  const add = (path) => {
-    try {
-      hash.update(`${path}\n`).update(readFileSync(join(folder, path)));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  };
-  for (const path of ['HEAD', 'packed-refs', 'config', 'logs/refs/stash']) add(path);
-  for (const entry of readdirSync(join(folder, 'refs'), { recursive: true, withFileTypes: true })) if (entry.isFile() && !entry.name.endsWith('.lock')) add(join(entry.parentPath, entry.name).slice(folder.length + 1));
+  const parts = [folder, ...modulesOf(folder)].flatMap((at) => [...['HEAD', 'packed-refs', 'config', 'info/exclude', 'logs/refs/stash'].map((name) => join(at, name)), ...['refs', 'hooks'].flatMap((name) => filesIn(join(at, name)))]);
+  for (const file of parts.sort()) unlessGone(() => hash.update(`${file.slice(folder.length)}\n`).update(readFileSync(file)));
   return `git ${hash.digest('hex')}`;
 };
 
@@ -66,6 +76,7 @@ export const watchTree = ({ root, changed, log }) => {
   let timer = null;
   let scanning = Promise.resolve();
   let working = 0;
+  let whole = false;
   let stopped = false;
 
   const full = (path) => join(root, path);
@@ -96,15 +107,21 @@ export const watchTree = ({ root, changed, log }) => {
 
   const remove = (path) => {
     for (const child of childrenOf(path)) remove(child);
+    for (const child of left.keys()) if (within(child, path)) left.delete(child);
     children.get(parentOf(path))?.delete(path);
     for (const held of [entries, children, repositories, left]) held.delete(path);
     unlisten(path);
   };
+  const isLeft = (path) => {
+    for (let at = path; at; at = parentOf(at)) if (left.has(at) || at === WORK) return true;
+    return false;
+  };
 
+  const stays = (before, entry) => before?.kind === entry.kind && before.ino === entry.ino;
   const put = (path, entry) => {
     const before = entries.get(path);
-    if (before?.kind === 'folder' && before.ino !== entry.ino) remove(path);
-    entries.set(path, { ...entry, seen: before?.tag === entry.tag && before.ino === entry.ino ? before.seen : Date.now() });
+    if (before?.kind === 'folder' && !stays(before, entry)) remove(path);
+    entries.set(path, { ...entry, seen: before?.tag === entry.tag && before.ino === entry.ino && before.ctime === entry.ctime ? before.seen : performance.now() });
     if (!children.has(parentOf(path))) children.set(parentOf(path), new Set());
     children.get(parentOf(path)).add(path);
   };
@@ -130,14 +147,14 @@ export const watchTree = ({ root, changed, log }) => {
     const refs = joined(path, 'refs');
     for (const folder of [path, objects, packs]) {
       const entry = look(full(folder));
-      if (!entry) return;
+      if (!entry) continue;
       put(folder, entry);
       listen(folder, path);
     }
     listen(refs, path);
     for (const entry of readdirSync(full(refs), { recursive: true, withFileTypes: true })) if (entry.isDirectory()) listen(join(entry.parentPath, entry.name).slice(root.length + 1), path);
     put(joined(path, GIT_STATE), { kind: 'git', tag: gitTag(full(path)), ino: `git ${entries.get(path).ino}`, size: 0, mtime: Date.now(), used: Date.now(), blocks: 0, repository: true });
-    const found = new Set(readdirSync(full(packs)).filter((name) => PACK.test(name)).map((name) => joined(packs, name)));
+    const found = new Set([...unlessGone(() => namesIn(packs), [])].filter((name) => PACK.test(name)).map((name) => joined(packs, name)));
     for (const file of found) {
       const entry = look(full(file));
       if (entry) put(file, { ...entry, repository: true });
@@ -145,76 +162,117 @@ export const watchTree = ({ root, changed, log }) => {
     for (const known of childrenOf(packs)) if (!found.has(known)) remove(known);
   };
 
-  const namesIn = (path) => {
+  const namesIn = (path) => new Set(readdirSync(full(path)));
+  const remadeIn = (path) => {
     try {
-      return new Set(readdirSync(full(path)));
+      return isRemade(namesIn(path));
+    } catch {
+      return false;
+    }
+  };
+
+  const reasonFor = (path, name, entry) => {
+    if (path === '' && name === WORK) return 'work';
+    if (TEMPORARY.test(name)) return 'temporary';
+    if (entry) return null;
+    return name.includes('\ufffd') ? 'its name is not valid text' : 'special';
+  };
+
+  const scanned = async (path, deep) => {
+    try {
+      await scan(path, deep);
     } catch (error) {
-      if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error;
-      return null;
+      if (GONE.has(error.code)) return soon(look(full(path)) ? path : parentOf(path));
+      remove(path);
+      left.set(path, `it cannot be read: ${error.message}`);
     }
   };
 
   const scan = async (path, deep = false) => {
     listen(path);
     const names = namesIn(path);
-    if (names === null) return;
-    if (path && isGit(names)) return scanGit(path);
-    const found = [...names].filter((name) => !(path === '' && name === WORK) && !TEMPORARY.test(name)).map((name) => [joined(path, name), look(full(joined(path, name)))]).filter(([, entry]) => entry);
+    if (path && isGit(full(path), names)) return scanGit(path);
+    const found = [];
+    for (const name of names) {
+      const child = joined(path, name);
+      const entry = look(full(child));
+      const reason = reasonFor(path, name, entry);
+      if (reason === null) found.push([child, entry]);
+      else {
+        if (entries.has(child)) remove(child);
+        left.set(child, reason);
+      }
+    }
+    if (!names.has('.git')) repositories.delete(path);
     const news = found.some(([child, { kind, tag }]) => (kind === 'folder' || GENERATED.test(child) ? !entries.has(child) && !left.has(child) : nameOf(child) === '.gitignore' && entries.get(child)?.tag !== tag));
     const top = names.has('.git') && existsSync(full(joined(path, '.git/HEAD'))) ? path : repositoryOf(path);
     if (top !== null && (news || !repositories.has(top))) await readIgnored(top);
     const here = new Set();
     for (const [child, entry] of found) {
-      const inside = entry.kind === 'folder' && !REPRODUCIBLE.has(nameOf(child)) ? namesIn(child) : new Set();
-      if (inside === null || REPRODUCIBLE.has(nameOf(child)) || repositories.get(top)?.has(child) || inside.has('CACHEDIR.TAG') || inside.has('pyvenv.cfg')) {
+      const remade = REPRODUCIBLE.has(nameOf(child)) || (entry.kind === 'folder' && remadeIn(child));
+      if (remade || repositories.get(top)?.has(child)) {
         if (entries.has(child)) remove(child);
-        left.set(child, repositories.get(top)?.has(child) && !REPRODUCIBLE.has(nameOf(child)) ? 'ignored' : 'reproducible');
+        left.set(child, remade ? 'reproducible' : 'ignored');
         continue;
       }
       here.add(child);
-      left.delete(child);
       const known = entries.get(child);
+      left.delete(child);
       put(child, { ...entry, repository: top !== null });
-      if (entry.kind === 'folder' && (deep || known?.ino !== entry.ino)) await scan(child, deep);
+      if (entry.kind === 'folder' && (deep || !stays(known, entry))) await scanned(child, deep);
     }
     for (const known of childrenOf(path)) if (!here.has(known)) remove(known);
     for (const known of [...left.keys()]) if (parentOf(known) === path && !names.has(nameOf(known))) left.delete(known);
+  };
+
+  const scanAll = async () => {
+    mkdirSync(root, { recursive: true });
+    await scan('', true);
+    whole = true;
   };
 
   const rescan = async () => {
     timer = null;
     const paths = [...dirty].sort();
     dirty.clear();
-    for (const path of paths) if (path === '' || entries.has(path)) await scan(path);
+    if (!whole) return scanAll();
+    if (paths.includes('')) await scan('');
+    for (const path of paths) if (path && entries.has(path)) await scanned(path);
   };
 
   const settled = (path) => {
     const now = look(full(path));
-    if (now?.tag !== entries.get(path)?.tag) return false;
-    const names = now?.kind === 'folder' ? namesIn(path) ?? new Set() : new Set();
-    if (isGit(names)) return gitTag(full(path)) === entries.get(joined(path, GIT_STATE))?.tag;
-    return [...names].every((name) => TEMPORARY.test(name) || left.has(joined(path, name)) || settled(joined(path, name)));
+    const entry = entries.get(path);
+    if (!now || !entry || now.tag !== entry.tag) return false;
+    if (now.kind !== 'folder') return now.ino === entry.ino && now.ctime === entry.ctime;
+    const names = namesIn(path);
+    if (isGit(full(path), names)) return gitTag(full(path)) === entries.get(joined(path, GIT_STATE))?.tag;
+    return [...names].every((name) => left.has(joined(path, name)) || settled(joined(path, name)));
   };
 
   const queue = (work) => {
     working += 1;
-    scanning = scanning.then(work).catch((error) => log(error.stack)).then(() => {
+    scanning = scanning.then(work).catch((error) => {
+      log(error.stack);
+      if (!whole && !stopped) timer ??= setTimeout(() => queue(rescan), AGAIN_MS);
+    }).then(() => {
       working -= 1;
       if (!stopped) changed();
     });
     return scanning;
   };
-  const again = setInterval(() => queue(() => scan('', true)), RESCAN_MS);
+  const again = setInterval(() => queue(scanAll), RESCAN_MS);
 
   return {
-    get scanning() { return working > 0; },
+    get scanning() { return working > 0 || !whole; },
     entries,
     left,
+    isLeft,
     full,
     childrenOf,
-    ready: queue(() => scan('', true)),
+    ready: queue(scanAll),
     rescan: (...paths) => queue(async () => {
-      for (const path of paths) await scan(path);
+      for (const path of paths) await (path ? scanned(path) : scan(''));
     }),
     refresh(path) {
       const entry = look(full(path));

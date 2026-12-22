@@ -83,7 +83,7 @@ test('a full Google Drive is said and tried again, small changes elsewhere still
   const box = await openSandbox(t, drive);
   drive.limit = 1000;
   await writeFile(box.path('a.txt'), 'x'.repeat(2000));
-  await until(() => box.engine.state.fullUntil > Date.now(), box.describe);
+  await until(() => box.engine.state.full, box.describe);
   drive.write('thebird/box/b.txt', 'b');
   await until(async () => (await box.local())['b.txt'] === 'b', box.describe);
   drive.limit = Infinity;

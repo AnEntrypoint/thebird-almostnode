@@ -26,7 +26,7 @@ export const treeOf = async (root) => {
   return out;
 };
 
-export const openSandbox = async (test, drive, { name = 'box', home = mkdtempSync(join(tmpdir(), 'thebird-drive-')), fetch = drive.fetch, ...options } = {}) => {
+export const openSandbox = async (test, drive, { name = 'box', home = mkdtempSync(join(tmpdir(), 'thebird-drive-')), fetch = drive.fetch, folder, small, chunk, ...options } = {}) => {
   const root = join(home, 'workspace');
   await mkdir(root, { recursive: true });
   const store = openStore(join(home, 'state/drive.db'));
@@ -37,11 +37,11 @@ export const openSandbox = async (test, drive, { name = 'box', home = mkdtempSyn
     const { access_token: access } = JSON.parse(drive.token());
     account.set({ access, refresh: 'refresh-1', expires: Date.now() + drive.tokenSeconds * 1000 });
   }
-  const google = createGoogle({ fetch, client: () => ({ id: 'client' }), account, retryMs: 5 });
+  const google = createGoogle({ fetch, client: () => ({ id: 'client' }), account, retryMs: 5, small, chunk });
   const engine = createEngine({ root, google, store, changed() {}, log, room: () => ({ free: 1e12, size: 1e12 }), pollMs: 100, quietMs: 50, gitQuietMs: 200, ...options });
   if (!store.settings.get('root')) {
-    const folder = drive.find(`thebird/${name}`) ?? (await google.create({ name, mimeType: FOLDER, parents: [(drive.find('thebird') ?? (await google.create({ name: 'thebird', mimeType: FOLDER }))).id] }));
-    await engine.open(folder.id);
+    const make = async () => drive.find(`thebird/${name}`) ?? google.create({ name, mimeType: FOLDER, parents: [(drive.find('thebird') ?? await google.create({ name: 'thebird', mimeType: FOLDER })).id] });
+    await engine.open(folder ?? (await make()).id);
   }
   const sandbox = {
     home,

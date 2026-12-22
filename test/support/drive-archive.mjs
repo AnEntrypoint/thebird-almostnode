@@ -2,6 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export const archiveFolder = mkdtempSync(join(tmpdir(), 'thebird-archive-'));
-process.env.THEBIRD_ARCHIVE = archiveFolder;
-process.on('exit', () => rmSync(archiveFolder, { recursive: true, force: true }));
+const made = process.env.THEBIRD_ARCHIVE === undefined;
+export const archiveFolder = process.env.THEBIRD_ARCHIVE ??= mkdtempSync(join(tmpdir(), 'thebird-archive-'));
+if (made) process.on('exit', () => rmSync(archiveFolder, { recursive: true, force: true }));
