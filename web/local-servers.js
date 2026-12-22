@@ -13,11 +13,6 @@ export const registerLocalServers = (next) => {
 
 export const hasLocalServer = (port) => provider?.servers().includes(port) === true;
 
-export const requestLocalServer = (port, request) => {
-  if (!provider) throw new Error(`nothing is listening on port ${port}`);
-  return provider.request(port, request);
-};
-
 const localPorts = () => [...new Set([...bySession.values()].flat())];
 
 const tellDesktop = () => desktop.syncKind('port', new Map(localPorts().map((port) => ['port:' + port, { kind: 'webserver', title: 'localhost:' + port, url: endpoint('port/' + port + '/') }])));

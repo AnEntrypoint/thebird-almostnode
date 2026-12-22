@@ -133,7 +133,7 @@ const mountSession = ({ box, primary, key }) => {
     document.body.dataset.gmTools = 'wired';
     document.body.dataset.gmPrompt = 'normal-computer';
     document.body.dataset.gmRefusals = assertNoHostRefusal(pageSystemPrompt()).length ? 'present' : 'none';
-    navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
+    navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { serves: (number) => client.hasServer(number), bridge: (request) => client.bridge(request), bridgeRead: (id) => client.bridgeRead(id), bridgeCancel: (id) => client.bridgeCancel(id) }));
   }
 
   const pty = createPtyAdapter({

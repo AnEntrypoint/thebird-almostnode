@@ -10,6 +10,7 @@ import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 import { noticed } from './save-notice.js';
+import { createPortBridge } from './port-bridge.js';
 
 const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -120,7 +121,7 @@ try {
     cancel: () => shell.cancel(),
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => shell.resize({ cols, rows }),
-    bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
+    ...createPortBridge(),
     fsOp: flushed(fsOp),
     runCode(payload) {
       const { signal } = this;

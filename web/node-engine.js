@@ -1,6 +1,5 @@
 import { Bash, defineCommand } from './vendor/engine-deps/deps.js';
 import { getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './engine/index.js';
-import { fetchLocalServer } from './engine/shims/http.js';
 import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
 import { realpathSync } from './shims/fs.js';
 import { runNode } from './node-run.js';
@@ -252,12 +251,6 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       if (!server) return false;
       server._stop();
       return true;
-    },
-    async request(port, { method = 'GET', path = '/', headers = {}, body = '' } = {}) {
-      if (!getServer(port)) throw new Error(`nothing is listening on port ${port}`);
-      const bodiless = method === 'GET' || method === 'HEAD';
-      const reply = await fetchLocalServer(`http://localhost:${port}${path}`, { method, headers, ...(bodiless ? {} : { body }) }, { redirect: 'manual' });
-      return { status: reply.status, headers: Object.fromEntries(reply.headers), body: await reply.text() };
     },
   };
   registerLocalServers(self);

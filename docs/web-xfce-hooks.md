@@ -6,7 +6,7 @@ The page posts messages to its embedding window (parent or opener, and a Broadca
 
 - `interface.registered` / `interface.updated` { interface }: an interface that can be a desktop window. `interface` = `{ id, kind, title, url?, html? }`.
   - `panel:<name>`, kind `panel`: a widget the agent wrote under /workspace/panels; `html` is a complete srcdoc to render in a sandboxed iframe (updated on every edit). The srcdoc starts with a no-server guard: a `connect-src 'none'` policy and a `WebSocket` and `EventSource` that throw, because a panel has no server and a generated dev-server client (a hot-reload socket on `/ws`) otherwise retries against the host page's origin forever.
-  - `port:<n>`, kind `webserver`: a server listening in any terminal tab, announced when it starts listening and removed when it stops, with nothing to register; `url` is `<site>/__thebird/port/<n>/` (the service worker serves it from the page that holds the server; the Node relay proxies real local ports there).
+  - `port:<n>`, kind `webserver`: a server listening in any terminal tab, announced when it starts listening and removed when it stops, with nothing to register; `url` is `<site>/__thebird/port/<n>/` (the service worker serves it from the page that holds the server, with every method, binary bodies, streams, cookies and redirects; what the shown page links to, loads or fetches by root-relative path or as `http://localhost:<n>/` goes to the same server; the Node relay proxies real local ports there).
   - `craft:<app>`, kind `craft`: a craft app opened through the loader; `url` is the running build under `craft-live/`.
   - `term:<key>`, kind `terminal`.
 - `interface.removed` { id }.
