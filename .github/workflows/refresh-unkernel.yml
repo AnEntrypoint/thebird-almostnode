@@ -42,4 +42,5 @@ jobs:
         if: steps.newest.outputs.version
         env:
           VERSION: ${{ steps.newest.outputs.version }}
-        run: bash scripts/open-refresh-pr.sh chore/refresh-unkernel "chore(deps): take unkernel $VERSION" "Scheduled refresh: the newest unkernel and wland, with their Linux image built and released and the test suite run on it." package.json package-lock.json
+        run: |
+          bash scripts/open-refresh-pr.sh chore/refresh-unkernel "chore(deps): take unkernel $VERSION" "Scheduled refresh: the newest unkernel and wland, with their Linux image built and released and the test suite run on it." package.json package-lock.json
