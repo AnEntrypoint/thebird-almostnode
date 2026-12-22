@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /opt/thebird/agent-desktop/lib/agent-browser/bin/agent-browser "$@"

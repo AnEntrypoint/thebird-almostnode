@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Drive &amp; status</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="page.js"></script>
+</head>
+<body>
+  <main>
+    <header id="top">
+      <span id="mark" aria-hidden="true"></span>
+      <div>
+        <h1 id="line" role="status">One moment</h1>
+        <p id="under"></p>
+      </div>
+    </header>
+
+    <section id="start" hidden>
+      <p>Your files are copied to a folder in your Google Drive a moment after you save them. What you change there comes back here. If this browser or computer breaks, one click brings everything back on another.</p>
+      <button type="button" class="main" data-do="connect">Connect Google Drive</button>
+      <p class="quiet">thebird sees only the files it made itself or that you pick. No server of ours is in between.</p>
+    </section>
+
+    <section id="code" hidden>
+      <ol>
+        <li>Copy this code: <span class="code"><output id="user-code"></output><button type="button" id="copy">Copy</button></span></li>
+        <li><a id="google" class="button main" target="_blank" rel="noopener">Open Google's page</a> Paste the code there and allow the access.</li>
+        <li>Come back. This window goes on by itself.</li>
+      </ol>
+      <button type="button" data-do="cancel">Cancel</button>
+    </section>
+
+    <section id="choose" hidden>
+      <h2>Go on with a sandbox you have</h2>
+      <p class="quiet">Its files join the ones that are here. Large old ones stay on Google Drive until you use them.</p>
+      <ul id="sandboxes" class="rows"></ul>
+      <form data-do="create">
+        <h2><label for="name">Or start a new one with the files that are here</label></h2>
+        <span class="field"><input id="name" name="name" required maxlength="100" autocomplete="off" placeholder="Its name"><button>Start</button></span>
+      </form>
+    </section>
+
+    <section id="missing" hidden>
+      <h2>What is missing</h2>
+      <p>Google wants every site that uses Drive to have an ID of its own. The owner of this site has not entered one yet. You can make one for yourself in about five minutes, free of charge:</p>
+      <ol>
+        <li>Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener">Google's page for personal use</a> and follow its steps. Turn on the Google Drive API when it asks.</li>
+        <li>Create a client of the type "TVs and Limited Input devices".</li>
+        <li>Enter its ID and its secret here. They stay in this machine.</li>
+      </ol>
+      <div class="own"></div>
+    </section>
+
+    <p id="trouble" role="alert" hidden></p>
+
+    <section aria-label="Overview"><dl id="items"></dl></section>
+
+    <section id="network" hidden>
+      <h2>What works on the internet from here</h2>
+      <p>Without a relay, programs in this machine reach the internet through your browser. Your browser only opens sites that allow other pages to use them. Google Drive, npm, PyPI and most AI services do. A site that does not is refused.</p>
+      <p>For every site, enter a Wisp relay in Settings, Network, or start thebird on your own computer.</p>
+    </section>
+
+    <section id="problems" hidden><h2>Could not be saved</h2><ul class="rows"></ul></section>
+    <section id="conflicts" hidden>
+      <h2>Changed in two places</h2>
+      <p class="quiet">Nothing was lost. The file from Google Drive kept its name, and yours is next to it. Keep what you need and delete the other.</p>
+      <ul class="rows"></ul>
+    </section>
+    <section id="transfers" hidden><h2>On the way</h2><ul class="rows"></ul></section>
+
+    <div id="more" hidden>
+      <details id="history"><summary>What happened</summary><ul class="rows"></ul></details>
+      <details id="archived"><summary>Older files on Google Drive only</summary>
+        <p class="quiet">They need no space here. Open one as usual, and it comes back by itself.</p>
+        <ul class="rows"></ul>
+      </details>
+      <details><summary>Settings</summary>
+        <div class="settings">
+          <p><a id="folder" class="button" target="_blank" rel="noopener">Open the folder in Google Drive</a> <a id="pick" class="button" target="_blank" rel="opener">Add files from Google Drive</a></p>
+          <form data-do="days"><label for="days">Files of 1 MB and more that nobody opened go to Google Drive only after</label> <span class="field"><input id="days" name="days" type="number" min="0" max="3650" required> days <button>Set</button></span><p class="quiet">0 means: only when the disk is nearly full.</p></form>
+          <p><button type="button" id="pause"></button> <button type="button" id="disconnect">Disconnect Google Drive</button></p>
+          <p id="sure" hidden></p>
+        </div>
+      </details>
+      <details><summary>What is saved</summary>
+        <p>Every file in <code>/workspace</code>, a moment after it changes. Your git repositories are saved whole, with their history.</p>
+        <p>The settings and history of your programs (the folder <code>~</code>) are saved every ten minutes as one file. They come back when you open this sandbox on another machine. <span id="home"></span></p>
+        <p>Not saved: what a program can make again, such as <code>node_modules</code>, caches, and the folders that your <code>.gitignore</code> names. Programs you installed for the whole system stay in this browser. <span id="left"></span></p>
+        <p id="documents"></p>
+      </details>
+    </div>
+
+    <details id="client"><summary>Your own Google client</summary>
+      <p class="quiet">For people who want to use an ID of their own with Google.</p>
+      <div class="own"></div>
+      <button type="button" id="forget-client" data-do="forget-client" hidden>Use the ID of this site again</button>
+    </details>
+  </main>
+
+  <template id="own">
+    <form data-do="client">
+      <label>Client ID <input name="id" required autocomplete="off" spellcheck="false"></label>
+      <label>Client secret <input name="secret" type="password" required autocomplete="off"></label>
+      <button class="main">Use it</button>
+    </form>
+  </template>
+</body>
+</html>

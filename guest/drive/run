@@ -1,0 +1,2 @@
+#!/bin/bash
+[ ! -e ~/.local/state/thebird/connected ] || exec /opt/thebird/drive/serve

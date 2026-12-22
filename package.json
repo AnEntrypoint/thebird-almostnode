@@ -1,54 +1,36 @@
 {
   "name": "thebird",
   "version": "0.2.0",
-  "description": "A Linux machine in the browser: real terminals, a gm agent and craft apps in tiles, on unkernel",
+  "description": "A Linux desktop in the browser, on unkernel, with agents, craft apps and Google Drive",
   "type": "module",
   "bin": {
-    "thebird-relay": "./bin/thebird-relay.js",
-    "thebird-web-host": "./bin/thebird-web-host.js"
-  },
-  "exports": {
-    "./sdk/gm": "./sdk/gm/index.js"
+    "thebird-relay": "./bin/thebird-relay.js"
   },
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "check": "git ls-files -z '*.js' '*.mjs' ':!web/vendor' | xargs -0 -n1 -P4 node --check",
-    "hooks:install": "git config core.hooksPath scripts/git-hooks",
-    "lint:comments": "node scripts/lint-comments.mjs",
-    "start": "node scripts/start-thebird.mjs",
-    "host": "node bin/thebird-web-host.js start",
-    "host:serve": "node scripts/serve-web-host.mjs",
-    "host:stop": "node bin/thebird-web-host.js stop",
-    "host:status": "node bin/thebird-web-host.js status",
-    "host:check": "node scripts/check-web-host.mjs",
-    "craft": "node bin/thebird-craft.js",
-    "craft:ensure": "node bin/thebird-craft.js ensure",
-    "craft:samples": "node bin/thebird-craft.js sample",
-    "craft:status": "node bin/thebird-craft.js status",
-    "image": "node scripts/linux-image/build.mjs",
+    "start": "node scripts/dev.mjs",
+    "dev": "npm start",
     "build": "node scripts/build-pages.mjs",
-    "vendor:birdman": "node scripts/vendor-birdman.mjs",
-    "vendor:freddie": "node scripts/vendor-freddie.mjs",
-    "vendor:freddie-fresh": "node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json",
-    "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
-    "test": "node --test --test-force-exit test/*.test.mjs"
+    "seed": "node scripts/seed.mjs",
+    "serve": "node bin/thebird-relay.js",
+    "craft": "node scripts/mirror-craft.mjs",
+    "image": "node scripts/linux-image/build.mjs",
+    "check": "git ls-files -z '*.js' '*.mjs' | xargs -0 -n1 -P4 node --check",
+    "lint:comments": "node scripts/lint-comments.mjs",
+    "pretest": "node scripts/prepare.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
-  "repository": "https://github.com/AnEntrypoint/thebird.git",
+  "repository": "https://github.com/AnEntrypoint/thebird-almostnode.git",
   "devDependencies": {
-    "@noble/hashes": "2.5.1",
     "acorn": "8.19.2",
-    "buffer": "6.0.3",
     "esbuild": "0.28.2",
-    "object-inspect": "1.14.0"
+    "fzstd": "0.1.1",
+    "playwright-core": "1.66.1"
   },
   "dependencies": {
-    "@xterm/addon-fit": "0.11.0",
-    "@xterm/addon-unicode11": "0.9.0",
-    "@xterm/xterm": "6.0.0",
-    "gm-lib": "github:AnEntrypoint/gm-lib#ca48973cd813d34844dc1a3a0802e1730d276cbf",
-    "unkernel": "0.3.0-261211-8c60aa6",
-    "wland": "0.1.0-261208-e72f4c9"
+    "sirv": "3.0.2",
+    "unkernel": "0.3.0-261211-8c60aa6"
   }
 }

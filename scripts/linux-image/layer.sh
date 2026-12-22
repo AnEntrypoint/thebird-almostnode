@@ -15,17 +15,42 @@ touch /run/stamp
 sleep 1
 
 apt-get install -y -q --no-install-recommends $PACKAGES
-curl -fsS "http://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-arm64.tar.xz" -o /tmp/node.tar.xz
-echo "$NODE_SHA256  /tmp/node.tar.xz" | sha256sum -c -
+fetch() {
+  curl -fsS "$1" -o "$2"
+  echo "$3  $2" | sha256sum -c -
+}
+fetch "http://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-arm64.tar.xz" /tmp/node.tar.xz "$NODE_SHA256"
 tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclude='*/include' --exclude='*/share' --exclude='*/CHANGELOG.md' --exclude='*/README.md'
 install -D -m 644 /usr/local/LICENSE /usr/share/doc/nodejs/copyright
 rm /usr/local/LICENSE
+strip /usr/local/bin/node
+rm /usr/bin/*lto-dump*
 printf 'update-notifier=false\nfund=false\naudit=false\n' | install -D -m 644 /dev/stdin /usr/local/etc/npmrc
 printf '[global]\nbreak-system-packages = true\ndisable-pip-version-check = true\nroot-user-action = ignore\n' > /etc/pip.conf
+fetch "$UV_URL" "/tmp/${UV_URL##*/}" "$UV_SHA256"
+pip install --no-index --no-compile "/tmp/${UV_URL##*/}"
+printf 'python-downloads = "manual"\n[pip]\nbreak-system-packages = true\n' | install -D -m 644 /dev/stdin /etc/uv/uv.toml
 printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE"\n' | install -m 440 /dev/stdin /etc/sudoers.d/thebird
 install -d -o user -g user /var/cache/node
 sudo -u user env HOME=/tmp/warm NODE_COMPILE_CACHE=/var/cache/node npm install --registry http://registry.npmjs.org --prefix /tmp/warm ms
-update-rc.d ssh disable 2>/dev/null || true
+install -D -m 644 /dev/null /usr/local/share/ca-certificates/thebird.crt
+install -d -o user -g user /workspace
+cat > /etc/profile.d/thebird.sh << 'END'
+export LANG=C.UTF-8 COLORTERM=truecolor BROWSER=open THEBIRD=1
+export QT_ACCESSIBILITY=1 AT_SPI_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR:-/run/user/1000}/at-spi/bus"
+export NODE_COMPILE_CACHE=/var/cache/node NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/thebird.crt
+export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+[ "$PWD" != "$HOME" ] || cd /workspace
+END
+rm /etc/apt/apt.conf.d/70debconf
+cat > /etc/apt/apt.conf.d/71thebird << 'END'
+Acquire::CompressionTypes::Order { "gz"; };
+Acquire::GzipIndexes "false";
+END
+printf '%s\n' '#!/bin/sh' '### BEGIN INIT INFO' '# Provides: workspace' '# Required-Start:' '# Required-Stop:' '# Default-Start: 2 3 4 5' '# Default-Stop:' '### END INIT INFO' \
+  'mountpoint -q /data || exit 0' 'install -d -o user -g user /data/workspace' 'mount --bind /data/workspace /workspace' | install -m 755 /dev/stdin /etc/init.d/workspace
+update-rc.d workspace defaults
+update-rc.d rsync disable
 rm -f "$policy"
 echo "$IMAGE_ID" > /usr/lib/kw-image
 
@@ -40,5 +65,18 @@ mount -t erofs -o ro /dev/wda "$image"
 mount -t overlay overlay -o "lowerdir=$layer:$image" "$merged"
 cd "$merged"
 tar -cf "$share/root.tar" --sort=name --numeric-owner --mtime="@$EPOCH" --clamp-mtime .
+lib=/usr/lib/aarch64-linux-gnu
+files_of() {
+  local program
+  {
+    type -P $1
+    for program in $1; do ldd "$(type -P "$program")"; done | awk '$3 ~ /^\// { print $3 }'
+    find -L "${@:2}" -type f
+  } | xargs realpath | cut -c2- | grep -v bin/node
+}
+files_of 'install ip nft openssl runuser head ln mv rm touch getent true node' /usr/share/iproute2 /usr/share/licenses/unkernel /root/.bashrc /root/.profile $lib/{libcrypt.so.1,libdl.so.2,libpthread.so.0} \
+  $lib/security/pam_{deny,keyinit,limits,permit,rootok,umask,unix}.so /etc/{profile.d,ssl/openssl.cnf,ssl/certs/ca-certificates.crt} > "$share/restore-files"
+files_of 'startpar mountpoint mount flock grep basename dirname mkdir stty env tar zstd update-desktop-database update-mime-database dbus-daemon /usr/libexec/at-spi-bus-launcher' /usr/lib/init/rc /usr/lib/lsb /usr/local/bin/Xwayland \
+  /usr/share/{dbus-1,defaults,glib-2.0/schemas/gschemas.compiled} $lib/gio/modules /etc/{gtk-3.0/settings.ini,gtk-4.0/settings.ini,init.d,inputrc,login.defs,pam.d,security} > "$share/warm-files"
 dpkg-query -W -f '${Package} ${Version}\n' > "$share/packages.list"
 sync

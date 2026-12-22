@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+shopt -s nullglob
+here=/opt/thebird/craft
+share=$HOME/.local/share
+kept=$share/craft
+mkdir -p "$share/applications" "$share/mime/packages" "$kept" ~/.agents/skills ~/.claude/skills
+ln -sfn "$here/skill" ~/.agents/skills/craft
+ln -sfn "$here/skill" ~/.claude/skills/craft
+ln -sf "$here/mimeapps.txt" "$share/applications/mimeapps.list"
+changed=
+for packed in "$here"/*-share-*.tar.zst; do
+  name=$(basename "$packed")
+  [ ! -e "$kept/$name" ] || continue
+  tar --zstd -xf "$packed" -C "$share"
+  rm -f "$kept/${name%%-*}"-*
+  touch "$kept/$name"
+  changed=1
+done
+[ -z "$changed" ] || { update-mime-database "$share/mime"; update-desktop-database "$share/applications"; }

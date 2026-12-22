@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright-core';
+import { buildPage } from '../desktop/page.mjs';
+import { prepare } from '../scripts/prepare.mjs';
+import { servePages } from './support/pages-site.mjs';
+
+const BASE = '/thebird-almostnode/';
+const OTHER_SITE = 'https://other.example';
+const work = mkdtempSync(join(tmpdir(), 'thebird-desktop-'));
+const site = join(work, 'site');
+const context = {};
+
+before(async () => {
+  await buildPage({ ...await prepare(), base: BASE, out: site });
+  context.pages = await servePages(site, BASE);
+  context.browser = await chromium.launchPersistentContext(join(work, 'profile'), { channel: 'chrome', viewport: { width: 1280, height: 800 } });
+  context.browser.setDefaultTimeout(300_000);
+});
+
+after(async () => {
+  await context.browser?.close();
+  await context.pages?.close();
+  rmSync(work, { recursive: true });
+});
+
+const screen = (page, text) => page.waitForFunction((wanted) => globalThis.KW?.screenText?.().includes(wanted), text);
+const booted = async (page) => {
+  await screen(page, 'Welcome to Debian');
+  await page.waitForFunction(() => KW.vm);
+  await run(page, 'until [ -e /run/thebird/booted ]; do sleep 0.2; done');
+};
+const visit = async (page, address = '') => {
+  await page.goto(new URL(address, context.pages.url).href);
+  await booted(page);
+};
+const run = async (page, command) => {
+  const { exitCode, stdout, stderr } = await page.evaluate((line) => KW.vm.exec('bash', ['-lc', line]), command);
+  assert.equal(exitCode, 0, `${command}: ${stderr}`);
+  return stdout.trim();
+};
+const launch = async (page, title) => {
+  await page.bringToFront();
+  await page.keyboard.press('Control+Shift+O');
+  await page.locator('#launcher input').fill(title);
+  await page.locator('#launcher').getByRole('option', { name: title }).first().click();
+};
+
+test('the old address boots the desktop to a shell on a server that sends no headers, and the old caches go', async () => {
+  const page = context.page = await context.browser.newPage();
+  await page.goto(`${context.pages.url}licenses.md`);
+  await page.evaluate(() => caches.open('thebird-site-precache'));
+  await visit(page, 'terminal.html');
+  assert.equal(page.url(), context.pages.url);
+  assert.equal(await page.evaluate(() => crossOriginIsolated), true);
+  assert.ok(!(await page.evaluate(() => caches.keys())).includes('thebird-site-precache'));
+  await page.keyboard.type('echo $((6 * 7)) from $(uname -s) | tee /workspace/kept\n');
+  await screen(page, '42 from Linux');
+});
+
+test('a file is still there after a reload', async () => {
+  const { page } = context;
+  await run(page, 'sync');
+  await visit(page);
+  assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
+});
+
+test('the files of the earlier thebird are copied into the workspace once, and none is replaced', async () => {
+  const { page } = context;
+  await page.evaluate(async () => {
+    const put = async (path, body) => {
+      const names = path.split('/');
+      let folder = await navigator.storage.getDirectory();
+      for (const name of names.slice(0, -1)) folder = await folder.getDirectoryHandle(name, { create: true });
+      const writer = await (await folder.getFileHandle(names.at(-1), { create: true })).createWritable();
+      await writer.write(body);
+      await writer.close();
+    };
+    await put('thebird-workspace/workspace/kept', 'older');
+    await put('thebird-workspace/workspace/notes/what\uf05c003f.sh', 'echo "from the earlier site"');
+    await put('thebird-workspace/.thebird/links.json', JSON.stringify([['/workspace/link', 'notes/what?.sh']]));
+    await put('thebird-workspace/.thebird/attrs.json', JSON.stringify([['/workspace/notes/what?.sh', { mode: 0o755, mtimeMs: 1.6e12 }]]));
+  });
+  const copied = 'until sudo test -e /var/lib/thebird/old-workspace; do sleep 0.2; done';
+  await visit(page, '');
+  assert.equal(await run(page, `${copied}; /workspace/link; stat -c '%a %U %Y' '/workspace/notes/what?.sh'; cat /workspace/kept`), 'from the earlier site\n755 user 1600000000\n42 from Linux');
+  await run(page, 'rm -r /workspace/notes /workspace/link; sync');
+  await visit(page, '');
+  assert.equal(await run(page, `${copied}; sleep 3; ls /workspace`), 'kept');
+});
+
+test('a file of the tools is asked for again when the network drops', async () => {
+  const { browser, page } = context;
+  let asked = 0;
+  await browser.route('**/opt/agent-desktop/skill/SKILL.md', (route) => (++asked < 3 ? route.abort() : route.continue()));
+  assert.equal(await run(page, 'head -n 2 /opt/thebird/agent-desktop/skill/SKILL.md'), '---\nname: agent-desktop');
+  assert.equal(asked, 3);
+});
+
+test('a program in the machine reaches another site through the page', async () => {
+  const { browser, page } = context;
+  await browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
+  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/a`), 'GET answered');
+});
+
+test('a suspended machine goes on with its programs, its tools and its network', async () => {
+  const { page } = context;
+  await run(page, 'setsid sleep 100000 > /dev/null 2>&1 < /dev/null & echo $! > /tmp/sleeper');
+  await page.evaluate(() => KW.suspend());
+  await page.goto(context.pages.url);
+  await page.waitForFunction(() => globalThis.KW?.vm);
+  assert.equal(await run(page, 'ps -o comm= -p $(cat /tmp/sleeper); head -n 1 /opt/thebird/boot/boot.sh'), 'sleep\n#!/bin/bash');
+  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/resumed`), 'GET answered');
+});
+
+test('the machine also runs on the thread of the page', async () => {
+  const { browser } = context;
+  const page = await browser.newPage();
+  await visit(page, '?worker=0&sandbox=inline');
+  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/inline`), 'GET answered');
+  await page.close();
+});
+
+test('a named sandbox has files of its own until it is deleted', async () => {
+  const { browser, page } = context;
+  await launch(page, 'Sandboxes');
+  await page.locator('#sandboxes').getByRole('textbox').fill('work-a1b2');
+  const [other] = await Promise.all([browser.waitForEvent('page'), page.locator('#sandboxes').getByRole('button', { name: 'Create' }).click()]);
+  await booted(other);
+  assert.equal(new URL(other.url()).search, '?sandbox=work-a1b2');
+  assert.equal(await run(other, 'cat /run/thebird/sandbox'), 'work-a1b2');
+  assert.equal(await run(other, 'ls /workspace'), '');
+  await run(other, 'echo other > /workspace/other');
+  assert.ok(!(await run(page, 'ls /workspace')).includes('other'));
+
+  const row = page.locator('#sandboxes li', { hasText: 'work-a1b2' });
+  await row.getByText('open in another tab').waitFor();
+  await other.close();
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
+  await row.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(async () => Array.fromAsync((await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).keys())), ['thebird-default-v1']);
+});
+
+test('a program in the machine opens an app of the launcher, and a service shows its page in a window', async () => {
+  const { page } = context;
+  assert.match(await run(page, 'open-app nothing 2>&1 || true'), /no such app/);
+  assert.match(await run(page, 'open-app'), /^freddie: Freddie\. /m);
+  await run(page, 'open-app freddie');
+  await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
+  assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
+});

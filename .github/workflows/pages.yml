@@ -14,59 +14,40 @@ concurrency:
 
 jobs:
   image:
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
+    uses: ./.github/workflows/image.yml
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-      - run: npm ci
-      - name: Build and release the Linux image unless this version has one
-        run: bash scripts/linux-image/release.sh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build:
     needs: image
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-      - name: Fail when the vendored Freddie host is behind Freddie main
-        run: node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Restore Pages build cache
+      - name: Restore the craft apps of the last build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          path: .thebird/pages-cache
-          key: pages-cache-${{ hashFiles('web/**', 'sdk/**', 'package-lock.json', 'scripts/build-pages.mjs', 'scripts/pack-site-brotli.mjs') }}
-          restore-keys: |
-            pages-cache-
-      - name: Restore craft zip cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: .thebird/craft-zips
-          key: craft-zips-${{ github.run_id }}
-          restore-keys: |
-            craft-zips-
+          path: |
+            .thebird/craft-web
+            .thebird/guest/craft
+          key: craft-${{ hashFiles('scripts/mirror-craft.mjs', 'desktop/craft/apps.js', 'guest/craft/cli') }}-${{ github.run_id }}
+          restore-keys: craft-${{ hashFiles('scripts/mirror-craft.mjs', 'desktop/craft/apps.js', 'guest/craft/cli') }}-
       - run: npm ci
-      - run: node scripts/build-pages.mjs --linux
-      - name: Mirror the 13 craft web builds from their latest releases
+      - name: Take the newest releases of the craft apps
+        run: npm run craft
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/mirror-craft.mjs _site --zips .thebird/craft-zips
-      - name: Brotli pack entire Pages package
-        run: |
-          node scripts/pack-site-brotli.mjs
-          node scripts/pack-site-brotli.mjs --verify
+      - run: npm run build -- --base "/${GITHUB_REPOSITORY#*/}/"
+        env:
+          THEBIRD_GOOGLE_CLIENT_ID: ${{ vars.THEBIRD_GOOGLE_CLIENT_ID }}
+          THEBIRD_GOOGLE_CLIENT_SECRET: ${{ secrets.THEBIRD_GOOGLE_CLIENT_SECRET }}
+          THEBIRD_GOOGLE_PICKER_CLIENT_ID: ${{ vars.THEBIRD_GOOGLE_PICKER_CLIENT_ID }}
+      - run: npm run seed -- --base "/${GITHUB_REPOSITORY#*/}/"
+      - name: Check that the site fits on GitHub Pages
+        run: test "$(du -sb _site | cut -f1)" -lt $((1024 ** 3))
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
           path: _site

@@ -1,125 +1,19 @@
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { cacheControlFor, createThebirdHandler, DEFAULT_HOST, DEFAULT_PORT, DEFAULT_ROOT, resolveSiteRoot } from './web-host.js';
-import { buildSite, siteProblem, startManagedHost, stopManagedHost } from './web-host-manager.js';
+import sirv from 'sirv';
+import { serveWisp } from './wisp.js';
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const webRoot = resolve(repoRoot, 'web');
-const sdkRoot = resolve(repoRoot, 'sdk');
-const PACKAGES = ['gm-lib', 'unkernel', 'wland', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'];
-const BARE = new RegExp(`(\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(${PACKAGES.join('|')})((?:\\/[\\w.-]+)*)\\2`, 'g');
-const MACHINE_WASM = '/web/unkernel.wasm';
+const ISOLATED = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
 
-const packages = new Map(PACKAGES.map((name) => {
-  const manifest = createRequire(import.meta.url).resolve(`${name}/package.json`);
-  const { exports, module } = JSON.parse(readFileSync(manifest, 'utf8'));
-  return [name, { root: dirname(manifest), exports: exports ?? { '.': `./${module}` } }];
-}));
-
-const browserTarget = (entry) => (typeof entry === 'object' && entry !== null ? browserTarget(entry.default) : entry);
-
-export function rewritePackageSpecifiers(source) {
-  return source.replace(BARE, (whole, lead, quote, name, subpath) => {
-    const target = browserTarget(packages.get(name).exports[`.${subpath}`]);
-    return typeof target === 'string' ? `${lead}${quote}/${name}/${target.slice(2)}${quote}` : whole;
-  });
-}
-const TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-};
-
-function within(root, rel) {
-  const target = resolve(root, rel);
-  return target.startsWith(root + sep) ? target : null;
-}
-
-function staticFile(pathname) {
-  if (pathname === '/') return join(webRoot, 'terminal.html');
-  if (pathname === MACHINE_WASM) return join(packages.get('unkernel').root, 'dist', 'unkernel.wasm');
-  if (pathname.startsWith('/web/')) return within(webRoot, pathname.slice('/web/'.length));
-  if (pathname.startsWith('/sdk/')) return within(sdkRoot, pathname.slice('/sdk/'.length));
-  const name = PACKAGES.find((each) => pathname.startsWith(`/${each}/`));
-  return name ? within(packages.get(name).root, pathname.slice(name.length + 2)) : null;
-}
-
-const MODULE_TYPES = new Set(['.js', '.mjs']);
-
-const SERVICE_WORKER = "import './web/package-sw.js';\n";
-
-async function serve(handler, req, res) {
-  const pathname = new URL(req.url, 'http://relay').pathname;
-  if (await handler.route(req, res, pathname)) return;
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { allow: 'GET, HEAD' });
-    return res.end('method not allowed');
-  }
-  if (pathname === '/sw.js' && !staticFile(pathname)) {
-    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
-    return res.end(req.method === 'HEAD' ? undefined : SERVICE_WORKER);
-  }
-  const file = staticFile(pathname);
-  if (!file) {
-    res.writeHead(404);
-    return res.end('not found');
-  }
-  try {
-    const raw = await readFile(file);
-    const bytes = MODULE_TYPES.has(extname(file)) && file.startsWith(webRoot) && !req.headers['x-guest'] ? Buffer.from(rewritePackageSpecifiers(raw.toString('utf8'))) : raw;
-    const cache = cacheControlFor(file);
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', ...(cache === 'no-store' ? {} : { 'cache-control': cache }) });
-    res.end(req.method === 'HEAD' ? undefined : bytes);
-  } catch {
-    res.writeHead(404);
-    res.end('not found');
-  }
-}
-
-async function ensureCanonicalHost(projectRoot, log) {
-  const options = { projectRoot, host: DEFAULT_HOST, port: DEFAULT_PORT, root: DEFAULT_ROOT, isolated: true };
-  if (await siteProblem(projectRoot, resolveSiteRoot(DEFAULT_ROOT, projectRoot))) {
-    log('building the canonical site');
-    await stopManagedHost(options);
-    await buildSite(projectRoot);
-  }
-  const host = await startManagedHost(options);
-  log(host.started ? `canonical host started on ${host.url} (pid ${host.pid})` : `canonical host already running on ${host.url}`);
-}
-
-export async function startRelay({ host = '127.0.0.1', port = 0, projectRoot = repoRoot, ensureHost = false, log = (line) => console.log(line) } = {}) {
-  const handler = await createThebirdHandler({ projectRoot, isolated: true });
-  const server = createServer((req, res) => {
-    res.setHeader('cross-origin-opener-policy', 'same-origin');
-    res.setHeader('cross-origin-embedder-policy', 'require-corp');
-    serve(handler, req, res).catch((err) => {
-      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end(err.message);
-    });
-  });
-  server.on('upgrade', (req, socket, head) => {
-    handler.upgrade(req, socket, head).catch(() => socket.destroy());
-  });
-  await new Promise((ok, fail) => {
-    server.once('error', fail);
-    server.listen(port, host, ok);
-  });
-  const { port: bound } = server.address();
-  if (ensureHost) {
-    ensureCanonicalHost(projectRoot, log).catch((error) => log(`canonical host not started: ${error.message}`));
-  }
+export const startRelay = async ({ site, host = '127.0.0.1', port = 0 }) => {
+  const files = sirv(site, { dev: true, setHeaders: (response) => response.setHeaders(new Map(Object.entries(ISOLATED))) });
+  const server = createServer((request, response) => files(request, response, () => response.writeHead(404, ISOLATED).end('not found\n')));
+  serveWisp(server);
+  await new Promise((ok, fail) => server.once('error', fail).listen(port, host, ok));
   return {
-    url: `http://${host}:${bound}/`,
-    close: async () => {
+    url: `http://${host}:${server.address().port}/`,
+    close() {
       server.closeAllConnections();
-      await new Promise((ok) => server.close(ok));
+      return new Promise((ok) => server.close(ok));
     },
   };
-}
+};
