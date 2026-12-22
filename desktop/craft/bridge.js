@@ -1,4 +1,4 @@
-const accepts = ({ accept }, { name }) => accept.split(',').some((ending) => name.toLowerCase().endsWith(ending.trim()));
+import { accepts } from './files.js';
 
 export const bridge = (page, saves, receive) => {
   const { document, HTMLAnchorElement, HTMLInputElement, DataTransfer, DragEvent, Event, File, KeyboardEvent } = page;
@@ -16,7 +16,7 @@ export const bridge = (page, saves, receive) => {
   HTMLInputElement.prototype.click = function () {
     if (this.type !== 'file' || !opening) return pick.call(this);
     const { files } = opening;
-    const wanted = accepts(this, files[0]);
+    const wanted = accepts(this, files[0].name);
     if (wanted) this.files = files;
     else canvas.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: opening }));
     opening = undefined;
@@ -29,7 +29,7 @@ export const bridge = (page, saves, receive) => {
   const started = () => {
     if (document.querySelector('[id$="loading"]')) return;
     observer.disconnect();
-    receive('ready', {});
+    page.requestAnimationFrame(() => page.requestAnimationFrame(() => receive('ready', {})));
   };
   observer.observe(document.body, { childList: true });
   queueMicrotask(started);

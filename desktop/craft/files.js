@@ -2,6 +2,7 @@ import { KW } from 'unkernel-page/kw.ts';
 
 const MOST = 2 ** 31 - 1;
 const CHANGED = 9;
+const LIST = 'find "$1" -name node_modules -prune -o -name ".*" -prune -o -type f -print | sort';
 const LOCATE = 'cd -- "$1" && f=$(readlink -e -- "$2") && [ -f "$f" ] && printf %s "$f"';
 const STAMP = 'stat -c "%s %.Y" -- "$1"';
 const READ = `${STAMP} && cat -- "$1"`;
@@ -24,6 +25,10 @@ export const locate = async (path, folder = '/') => {
   const { exitCode, stdout } = await shell(LOCATE, [folder, path]);
   return exitCode === 0 ? decode(stdout) : undefined;
 };
+
+export const list = async (folder) => decode((await shell(LIST, [folder])).stdout).split('\n').filter(Boolean);
+
+export const accepts = ({ accept }, path) => accept === '' || accept.split(',').some((ending) => path.toLowerCase().endsWith(ending.trim()));
 
 export const stampOf = async (path) => decode((await shell(STAMP, [path])).stdout);
 
