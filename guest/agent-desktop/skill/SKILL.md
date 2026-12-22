@@ -9,14 +9,20 @@ Read the program's own guide first: `agent-desktop skills get desktop`. This pag
 
 | Windows | What works |
 |---|---|
-| On the page: programs started from the launcher or from a terminal | Reading (`list-windows`, `find`, `snapshot`, `get`) and actions on elements (`click`, `set-value`, `select`, `toggle`). No screenshots, key presses, dragging or window control. |
-| In the Xfce desktop: the "Xfce" entry of the launcher | All of that, and screenshots, keys and window control. |
+| On the page: programs started from the launcher or from a terminal | Reading (`list-windows`, `find`, `snapshot`, `get`) and actions on elements (`click`, `set-value`, `select`, `toggle`). No screenshots, key presses, typing, dragging or window control: for those, open Xfce first. |
+| In the Xfce desktop: `open-app xfce`, or the "Xfce" entry of the launcher | All of that, and screenshots, keys and window control. |
 
-While Xfce is open, `agent-desktop launch <program>` opens the program there, unless it already runs on the page: then the open one shows the file.
+While Xfce is open, `agent-desktop` works in it, and `agent-desktop launch <program>` opens the program there, unless it already runs on the page: then the open one shows the file.
+
+Xfce needs about half a minute to start. Until then `launch` answers `POLICY_DENIED` ("The window that has the focus could not be read"): send it again.
+
+## Open an app of the launcher
+
+`open-app <id>` opens it for the user and answers once it runs; the first time it may download the app first. `open-app` alone lists every app with its id.
 
 ## Working
 
-- This is a slow computer. Reading a window full of menus takes from 10 seconds to a minute. Give `--timeout-ms 60000` to every `find`, `snapshot`, `get` and element action, and `--timeout 60000` to `launch`. Other commands have a fixed limit; repeat one once after a `TIMEOUT`.
+- This is a slow computer. Reading a window full of menus takes from 10 seconds to a minute. Give `--timeout-ms 60000` to every `find`, `snapshot`, `get` and element action, and `--timeout 60000` to `launch`. Other commands (`press`, `list-windows`, `screenshot`) refuse these options and have a fixed limit; repeat one once after a `TIMEOUT`.
 - Prefer `find --app <name> --role <role> --name <text>` to a `snapshot` of a whole program, and send known steps together with `batch`.
 - Fill fields with `set-value` and save through the menu. `type --headed` and `press` send real keys, which this computer can drop or repeat; read the field afterwards.
 - Run commands in your own shell, never by typing into a terminal window: its text cannot be read back.

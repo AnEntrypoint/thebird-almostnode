@@ -46,7 +46,7 @@ export const createKernel = async (options) => {
   const [net, fs] = await Promise.all([options.net && relayed(options), guestFs()]);
   const distro = typeof options.distro === 'string' ? { kind: 'http', url: options.distro, ...IMAGE } : options.distro;
   const { commands, mounts } = driveMachine();
-  const vm = await create({ ...options, distro, net, commands: { ...options.commands, ...commands }, mounts: { ...options.mounts, ...mounts, [TOOLS]: { fs, readOnly: true } } });
+  const vm = await create({ ...options, distro, net, commands: { ...options.commands, ...commands, 'open-app': ({ args: [id] }) => KW.openApp(id) }, mounts: { ...options.mounts, ...mounts, [TOOLS]: { fs, readOnly: true } } });
   start(vm, options.net && !net ? 'page' : 'kernel', options.log).catch((error) => options.log(`[thebird] ${error.message}`));
   return vm;
 };

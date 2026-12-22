@@ -145,9 +145,11 @@ test('a named sandbox has files of its own until it is deleted', async () => {
   assert.deepEqual(await page.evaluate(async () => Array.fromAsync((await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).keys())), ['thebird-default-v1']);
 });
 
-test('the launcher starts a service and shows its page in a window', async () => {
+test('a program in the machine opens an app of the launcher, and a service shows its page in a window', async () => {
   const { page } = context;
-  await launch(page, 'Freddie');
+  assert.match(await run(page, 'open-app nothing 2>&1 || true'), /no such app/);
+  assert.match(await run(page, 'open-app'), /^freddie: Freddie\. /m);
+  await run(page, 'open-app freddie');
   await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
   assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
 });

@@ -73,6 +73,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(START_MS);
     page.on('console', (message) => message.type() === 'error' && console.error(message.text()));
+    page.on('pageerror', (error) => console.error(error));
     await page.goto(`${address}?net=0&datastore=idb&mem=${MEMORY}&cpus=${count}`);
     await page.waitForFunction(() => globalThis.KW?.vm);
     await inMachine(page, STARTED);

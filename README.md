@@ -49,7 +49,7 @@ The machine takes the first of these that is there:
 
 ## Let an agent use the desktop
 
-In the machine, Freddie has the tools `desktop` and `browser`, and any other agent finds the programs `agent-desktop` and `agent-browser` and a skill for each.
+In the machine, Freddie has the tools `desktop` and `browser`, and any other agent finds the programs `agent-desktop` and `agent-browser` and a skill for each. `open-app <id>` in a terminal opens an app of the launcher; without an ID it lists them.
 
 An agent on your computer uses the whole page with [agent-browser](https://github.com/vercel-labs/agent-browser):
 
