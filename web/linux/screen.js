@@ -1,7 +1,6 @@
 const WAYLAND_PORT = 1023;
 const OPAQUE = new Set([0x34325258, 0x34324258]);
 const UPSIDE_DOWN = 1;
-const BUSY = 'the windows of this Linux machine are shown in another tab';
 
 export const createScreen = async ({ machine, wanted }) => {
   const { vm } = await machine;
@@ -48,11 +47,15 @@ export const createScreen = async ({ machine, wanted }) => {
   return {
     leave,
     table: (client) => ({
-      showScreen() {
-        if (shown !== null && shown.client !== client()) throw new Error(BUSY);
+      showScreen({ take }) {
+        if (shown !== null && shown.client !== client()) {
+          if (connection !== null && !take) return { elsewhere: true };
+          shown.client.post.screenMoved();
+          leave(shown.client);
+        }
         shown = { client: client() };
         shownNow();
-        return { gpu: Boolean(vm.gl?.gpu) };
+        return { elsewhere: false, gpu: Boolean(vm.gl?.gpu) };
       },
       hideScreen: () => leave(client()),
       screenInput: (bytes) => connection?.input.write(bytes),

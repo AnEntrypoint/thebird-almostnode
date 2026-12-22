@@ -6,7 +6,7 @@ import { CRAFT_APPS, craftFolder, ensureCraftApps, readCraftConfig, craftDescrip
 import { proxyHttp, proxyUpgrade } from './port-proxy.js';
 import { WISP_PATH, handleWispUpgrade } from './wisp.js';
 import { createThebirdMcp } from './thebird-mcp.js';
-import { IMAGE_PATH, linuxImage } from './linux-image.js';
+import { IMAGE_PATH, imageKey, linuxImage } from './linux-image.js';
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 4173;
@@ -110,7 +110,9 @@ export async function createThebirdHandler({ projectRoot, isolated = true } = {}
     if (await thebirdMcp.handle(req, res, pathname)) return true;
     if (portProxy(req, res, pathname)) return true;
     if (pathname === IMAGE_PATH) {
-      await sendResolvedFile(req, res, await linuxImage(projectRoot), isolated);
+      const image = await linuxImage(projectRoot);
+      if (image) await sendResolvedFile(req, res, image, isolated);
+      else json(res, { error: `no Linux image ${imageKey()} is built or released: build it with npm run image` }, 404, isolated);
       return true;
     }
     return api(req, res, pathname);

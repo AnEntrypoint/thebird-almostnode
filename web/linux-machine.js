@@ -32,7 +32,7 @@ export const startMachine = () => {
     },
     progress: (state) => tell('progress', state),
     servers: (ports, first) => tell('servers', ports, first),
-    files: (changes) => tell('files', changes),
+    files: (changes, first) => tell('files', changes, first),
     windows: () => tell('windows'),
     openUrl(url) {
       return askToOpen(url, this.signal);

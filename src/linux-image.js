@@ -3,7 +3,6 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync } fr
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { fetchDistro } from 'unkernel/node';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const recipe = join(root, 'scripts', 'linux-image');
@@ -37,7 +36,7 @@ export const linuxImage = async (projectRoot) => {
   const dir = imageDir(projectRoot);
   if (!existsSync(join(dir, IMAGE))) {
     fetching ??= fetchReleased(dir).finally(() => (fetching = null));
-    if (!await fetching) return fetchDistro('debian');
+    if (!await fetching) return null;
   }
   return join(dir, IMAGE);
 };

@@ -17,6 +17,10 @@ export const workspaceMount = mountOf('thebird-workspace');
 
 export const freddieMount = mountOf('thebird-freddie');
 
+export const machineDisk = (id) => `thebird-${id}`;
+
+export const tailscaleKey = (id) => `thebird.tailscale.${id}`;
+
 export function withSandbox(href, base, search = globalThis.location?.search ?? '') {
   const url = new URL(href, base);
   const id = sandboxId(search);

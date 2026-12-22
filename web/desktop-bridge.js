@@ -42,6 +42,8 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
     send({ type: 'notify', notification: { title: String(title), body: String(body), level, at: Date.now() } });
   };
 
+  const filesChanged = (changes) => send({ type: 'files.changed', changes });
+
   const command = async (message) => {
     const { op, id } = message;
     if (op === 'list') return { interfaces: [...interfaces.values()] };
@@ -94,6 +96,7 @@ export const createDesktopBridge = ({ post = defaultPost } = {}) => {
     unregister,
     syncKind,
     notify,
+    filesChanged,
     command,
     listen,
     list: () => [...interfaces.values()],

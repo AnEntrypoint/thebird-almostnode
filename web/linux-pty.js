@@ -23,6 +23,7 @@ export const createLinuxPty = ({ term, id, machine, onBusy = () => {}, onStart =
   let running = null;
   let input = null;
   let notice = false;
+  let early = null;
 
   const settle = () => {
     if (state !== 'prompt' || queued.length) return;
@@ -84,12 +85,17 @@ export const createLinuxPty = ({ term, id, machine, onBusy = () => {}, onStart =
 
   const start = async () => {
     state = 'starting';
+    early = '';
+    const { cols, rows } = term;
     try {
-      await machine.openTerminal(id, { cols: term.cols, rows: term.rows });
+      await machine.openTerminal(id, { cols, rows });
+      if (term.cols !== cols || term.rows !== rows) machine.resize(id, term.cols, term.rows);
+      if (early) machine.type(id, early);
+      early = null;
     } catch (error) {
       state = 'closed';
       clearNotice();
-      writeOutput(`${error.message}\n`);
+      writeOutput(`Linux did not start: ${error.message}\n`);
     }
   };
 
@@ -104,6 +110,7 @@ export const createLinuxPty = ({ term, id, machine, onBusy = () => {}, onStart =
     start,
     onData(data) {
       if (state === 'closed') start();
+      else if (early !== null) early += data;
       else machine.type(id, data);
     },
     onOutput(bytes) {

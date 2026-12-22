@@ -46,8 +46,6 @@ When thebird is an iframe (web-xfce's Thebird window), the extension answers onl
 | the parent does not relay | `birdman-embedded`; `next` says to open thebird in its own tab, or embed it in a desktop that relays Birdman |
 | the parent relays and nothing answers | `birdman-embedded`; `next` says to install or enable Birdman, activate it on the desktop tab and reload the desktop page |
 
-The playwriter builtin runs in the shell worker, which cannot see whether the page is embedded, so it still reports Birdman's own message there.
-
 Witness (2026-12-13, Chrome 158, Birdman 0.3.2, desktop from web-xfce): web-xfce `npm run test:birdman-embedded`, see its docs/birdman-embedded.md. A `gm -p` turn in the embedded window read the `#secret` of another tab through the desktop on a scripted provider and on `meta/muse-ember-1.1:free` through OpenRouter.
 
 ## Witnesses

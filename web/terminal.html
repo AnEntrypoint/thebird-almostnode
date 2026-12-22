@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
 #tabs .tab-close { margin-left: 8px; color: #8eb5be }
 #tabs #tab-new { color: #edf5f7; font-size: 16px; line-height: 1 }
 html[data-embed] #tabs, html[data-embed] #settings-toggle, html[data-embed] #panels > :not(.thebird-panel) { display: none !important }
-html[data-embed="term"] .thebird-panel { display: none !important }
+html[data-embed="term"] .thebird-panel, html[data-embed="panel"] .thebird-panel > header { display: none !important }
 html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 #tile-area { position: fixed; left: 8px; top: 44px; right: 8px; bottom: 44px; pointer-events: none }
 [data-tile-handle], .thebird-panel > header { user-select: none; -webkit-user-select: none; cursor: grab }

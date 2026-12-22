@@ -18,6 +18,7 @@ await isolateThroughWorker();
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
+import { shellWords, takeDroppedFiles } from './dropped-files.js';
 import { linuxMachine } from './linux-machine.js';
 import { createLinuxPty } from './linux-pty.js';
 import { createFreddieBridge } from './freddie-page.js';
@@ -40,8 +41,9 @@ mountSettings(document);
 
 const machine = linuxMachine();
 machine.watch('servers', setServers);
-machine.watch('files', (changes) => {
-  for (const { type, path } of changes) agentEvents.emit('files', type, path);
+machine.watch('files', (changes, first) => {
+  if (first) for (const { type, path } of changes) agentEvents.emit('files', type, path);
+  desktop.filesChanged(changes);
 });
 
 const params = new URLSearchParams(location.search);
@@ -126,7 +128,7 @@ const mountSession = ({ box, primary, key }) => {
     globalThis.THEBIRD_GM_SYSTEM_PROMPT = pageSystemPrompt();
     globalThis.THEBIRD_GM_TOOLS = gmTools;
     globalThis.THEBIRD_GM_HOST = gmHost;
-    globalThis.THEBIRD_FREDDIE = createFreddieBridge(gmHost);
+    if (!embed) globalThis.THEBIRD_FREDDIE = createFreddieBridge(gmHost);
     globalThis.THEBIRD_EVENT_HUB = eventHub;
     document.body.dataset.gmTools = 'wired';
     document.body.dataset.gmPrompt = 'normal-computer';
@@ -227,26 +229,19 @@ const mountSession = ({ box, primary, key }) => {
   });
 
   const engineBoot = (async () => {
-    let engineReady = false;
-    try {
-      const opening = pty.start();
-      await client.ready;
-      engineReady = true;
-      if (primary && eventHub) {
-        startEventHub(eventHub).catch((error) => pty.writeOutput('event hub: ' + error.message + '\n'));
-        rearmBirdmanEvents(eventHub, { fsOp: gmHost.fsOp }).catch((error) => pty.writeOutput('birdman events: ' + error.message + '\n'));
-      }
-      await opening;
-      if (primary) {
-        document.body.dataset.shellMs = String(Math.round(performance.now()));
-      }
-    } catch (err) {
-      pty.writeOutput('engine error: ' + err.message + '\n');
+    const opening = pty.start();
+    const started = await client.ready.then(() => true, () => false);
+    if (!started) return;
+    if (primary && eventHub) {
+      startEventHub(eventHub).catch((error) => pty.writeOutput('event hub: ' + error.message + '\n'));
+      rearmBirdmanEvents(eventHub, { fsOp: gmHost.fsOp }).catch((error) => pty.writeOutput('birdman events: ' + error.message + '\n'));
     }
-    if (engineReady && primary) {
+    await opening;
+    if (primary) {
+      document.body.dataset.shellMs = String(Math.round(performance.now()));
       for (const command of params.getAll('run')) pty.runLine(command);
     }
-    if (engineReady && gmOf(key)) pty.runLine('gm --resume ' + gmOf(key));
+    if (gmOf(key)) pty.runLine('gm --resume ' + gmOf(key));
     await pty.whenIdle();
   })();
 
@@ -288,6 +283,13 @@ const saveTabs = () => sessionStorage.setItem(TABS_KEY, JSON.stringify({
   active: tabs[activeTab]?.key ?? null,
 }));
 
+const focusTerm = (term) => {
+  if (window.parent === window || document.hasFocus()) term.focus();
+};
+window.addEventListener('focus', () => {
+  if (document.activeElement === document.body) tabs[activeTab]?.session.term.focus();
+});
+
 const showTab = (index) => {
   activeTab = index;
   tabs.forEach((tab, position) => {
@@ -298,7 +300,7 @@ const showTab = (index) => {
   const session = tabs[index]?.session;
   if (session) {
     session.fit.fit();
-    session.term.focus();
+    focusTerm(session.term);
   }
   saveTabs();
 };
@@ -367,6 +369,8 @@ for (const key of (saved?.keys ?? []).filter((item) => item !== 'primary')) addT
 if (saved && !saved.keys.includes('primary')) closeTab(0);
 showTab(Math.max(0, tabs.findIndex((tab) => tab.key === saved?.active && !tab.closed)));
 
+takeDroppedFiles((paths, target) => tabs.find((tab) => tab.box.contains(target))?.session.term.paste(`${shellWords(paths)} `));
+
 globalThis.thebirdTabs = {
   count: () => tabs.filter((tab) => !tab.closed).length,
   open: () => addTab(),
@@ -384,7 +388,7 @@ const termTab = (id) => {
   if (index === -1) throw new Error('no open terminal ' + id);
   return index;
 };
-const DESKTOP_FS_OPS = new Set(['write', 'mkdir', 'remove', 'rename', 'copy', 'stat', 'readBase64', 'list']);
+const DESKTOP_FS_OPS = new Set(['write', 'mkdir', 'remove', 'rename', 'copy', 'stat', 'readBase64', 'list', 'walk']);
 desktop.handle({
   fs: (request) => {
     if (!DESKTOP_FS_OPS.has(request.op)) throw new Error('the desktop may not ' + request.op);
@@ -423,5 +427,5 @@ installEmbeddedBirdman();
 primarySession.engineBoot.then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';
-  primarySession.term.focus();
+  focusTerm(primarySession.term);
 });

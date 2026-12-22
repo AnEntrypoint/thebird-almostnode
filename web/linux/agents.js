@@ -34,11 +34,12 @@ export const createAgents = ({ machine, onServers, onFiles, log = () => {} }) =>
     cancelBash: async (id) => (await agentFor('files')).post.cancelBash(id),
     async runCode(payload, onVerb, signal) {
       const agent = await agentFor('code');
-      verbs.set(payload.id, (name, args) => onVerb(payload.id, name, args));
+      const id = crypto.randomUUID();
+      verbs.set(id, (name, args) => onVerb(payload.id, name, args));
       try {
-        return await agent.runCode(payload, signal);
+        return await agent.runCode({ ...payload, id }, signal);
       } finally {
-        verbs.delete(payload.id);
+        verbs.delete(id);
       }
     },
   };

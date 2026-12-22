@@ -1,20 +1,12 @@
+import { saveDropped } from './dropped-files.js';
 import { linuxMachine } from './linux-machine.js';
 
 const DESKTOP_APP = 'org.freedesktop.Xwayland';
-const DROPS = '/workspace/Downloads';
 const START = 'Start the XFCE desktop';
+const HERE = 'Show them here';
+const ELSEWHERE = 'The windows are shown in another tab of this page. When you show them here, the programs in them close.';
 const MAX_REASON = 400;
 const EMPTY = 'No windows yet. A program with a window opens here when you start it in a terminal, for example foot, thunar or mousepad.';
-
-const base64 = async (file) => {
-  const url = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-  return url.slice(url.indexOf(',') + 1);
-};
 
 const streamsOf = (screen) => {
   let arrived;
@@ -33,13 +25,14 @@ const streamsOf = (screen) => {
   };
 };
 
-const showScreen = async (container, onWindowsChange) => {
+const showScreen = async (container, take, onWindowsChange) => {
   const machine = linuxMachine();
   const { screen } = machine;
   const [{ createStreamLink, createWland }, { detectLayout, layoutKeymap }] = await Promise.all([import('wland/client'), import('wland/keymaps')]);
   const { connections, handlers } = streamsOf(screen);
   machine.serveScreen(handlers);
-  const { gpu } = await screen.showScreen();
+  const { elsewhere, gpu } = await screen.showScreen({ take });
+  if (elsewhere) return undefined;
   return createWland({
     container,
     link: createStreamLink(connections),
@@ -53,13 +46,7 @@ const showScreen = async (container, onWindowsChange) => {
       },
     },
     ...(gpu ? { gpu: { resolve: ({ resource, width, height, format, flags, offset }) => screen.picture({ resource, width, height, format, flags, offset }), release: (image) => image.close() } } : {}),
-    dnd: {
-      files: (files) => Promise.all(files.map(async (file) => {
-        const path = `${DROPS}/${file.name}`;
-        await machine.fsOp({ op: 'write', path, base64: await base64(file) });
-        return path;
-      })),
-    },
+    dnd: { files: saveDropped },
     onWindowsChange,
   });
 };
@@ -86,7 +73,7 @@ export const renderWindowsPanel = (doc) => {
       window.setFullscreen(true);
     }
     hint.hidden = windows.length > 0;
-    bar.hidden = windows.length === 0;
+    bar.hidden = windows.every(({ appId }) => appId === DESKTOP_APP);
     bar.replaceChildren(...windows.map((window) => {
       const button = doc.createElement('button');
       button.type = 'button';
@@ -98,27 +85,46 @@ export const renderWindowsPanel = (doc) => {
   };
   paint();
 
-  const say = (text) => hint.firstChild.replaceWith(text);
+  const say = (text, label) => {
+    hint.firstChild.replaceWith(text);
+    start.textContent = label;
+    paint();
+  };
+
+  const show = async (take) => {
+    wland?.dispose();
+    seen.clear();
+    try {
+      wland = await showScreen(container, take, paint);
+      if (wland === undefined) say(ELSEWHERE, HERE);
+      else say(EMPTY, START);
+    } catch (error) {
+      say(error.message, START);
+    }
+  };
 
   start.addEventListener('click', async () => {
+    if (start.textContent === HERE) return show(true);
     start.disabled = true;
     start.textContent = 'Starting XFCE, which takes up to a minute';
     try {
       const { exitCode, output } = await linuxMachine().run(`desktop ${container.clientWidth}x${container.clientHeight}`);
-      say(exitCode === 0 ? EMPTY : `XFCE did not start: ${output.slice(-MAX_REASON)}`);
+      say(exitCode === 0 ? EMPTY : `XFCE did not start: ${output.slice(-MAX_REASON)}`, START);
     } catch (error) {
-      say(error.message);
+      say(error.message, START);
     }
     start.disabled = false;
-    start.textContent = START;
+    return undefined;
   });
 
-  const show = async () => {
-    wland?.dispose();
-    wland = await showScreen(container, paint);
-    paint();
-  };
-  show().catch((error) => say(error.message));
-  linuxMachine().watch('restarted', () => show().catch((error) => say(error.message)));
+  linuxMachine().serveScreen({
+    screenMoved() {
+      wland?.dispose();
+      wland = undefined;
+      say(ELSEWHERE, HERE);
+    },
+  });
+  linuxMachine().watch('restarted', () => show(false));
+  show(false);
   return root;
 };

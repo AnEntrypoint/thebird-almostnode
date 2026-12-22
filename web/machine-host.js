@@ -10,7 +10,7 @@ import { GUEST } from './linux/guest-program.js';
 import { createOldWorkspace } from './linux/old-workspace.js';
 import { createScreen } from './linux/screen.js';
 import { createPortBridge } from './port-bridge.js';
-import { workspaceMount } from './sandbox.js';
+import { machineDisk, tailscaleKey, workspaceMount } from './sandbox.js';
 
 const MIB = 1024 ** 2;
 const DISK_BYTES = 64 * 1024 * MIB;
@@ -48,7 +48,7 @@ const createSound = () => {
 
 const tailnetOf = (sandbox, { tailnet, tailnetServer, exitNode }) => {
   if (!tailnet) return {};
-  const key = `thebird.tailscale.${sandbox}`;
+  const key = tailscaleKey(sandbox);
   return {
     tailscale: { hostname: tailnet, controlURL: tailnetServer || undefined, exitNode: exitNode || undefined, acceptRoutes: true, state: JSON.parse(localStorage.getItem(key)) ?? undefined },
     save: (state) => localStorage.setItem(key, JSON.stringify(state)),
@@ -60,6 +60,7 @@ const hasWebGpu = async () => Boolean(await navigator.gpu?.requestAdapter().catc
 export const startHost = ({ sandbox, settings }) => {
   const clients = new Set();
   const terminals = new Map();
+  let joined = 0;
   let servers = [];
   let stopped = null;
 
@@ -72,9 +73,9 @@ export const startHost = ({ sandbox, settings }) => {
   };
 
   const terminalOf = (context) => {
-    const id = context.env.THEBIRD_TERM;
-    if (!terminals.has(id)) throw new Error('this command needs a terminal tab of the page');
-    return { id, ...terminals.get(id) };
+    const terminal = terminals.get(context.env.THEBIRD_TERM);
+    if (terminal === undefined) throw new Error('this command needs a terminal tab of the page');
+    return terminal;
   };
 
   const clientOf = (context) => terminals.get(context.env.THEBIRD_TERM)?.client ?? [...clients][0];
@@ -139,7 +140,7 @@ export const startHost = ({ sandbox, settings }) => {
       },
       log: (line) => console.debug(line),
     });
-    const disk = { kind: 'data', template: 'bundled', backend: 'opfs', name: `thebird-${sandbox}`, size: DISK_BYTES };
+    const disk = { kind: 'data', template: 'bundled', backend: 'opfs', name: machineDisk(sandbox), size: DISK_BYTES };
     const kept = await machineOf([disk]).then((machine) => ({ ...machine, kept: true }), async (error) => {
       if (!inUse(error)) throw error;
       return { ...await machineOf([]), kept: false };
@@ -161,14 +162,16 @@ export const startHost = ({ sandbox, settings }) => {
       servers = ports;
       tellServers();
     },
-    onFiles: (changes) => [...clients][0]?.post.files(changes),
+    onFiles(changes) {
+      for (const client of clients) client.post.files(changes, client === [...clients][0]);
+    },
     log: (line) => console.debug(line),
   });
 
-  const openTerminal = async (client, id, { cols, rows }) => {
+  const openTerminal = async (client, key, id, { cols, rows }) => {
     const { vm, environment } = await machine;
-    const pty = await vm.spawn('bash', ['--rcfile', `${GUEST}/bashrc.sh`, '-i'], { cols, rows, cwd: '/workspace', env: { ...environment, THEBIRD_TERM: id } });
-    terminals.set(id, { client, pty });
+    const pty = await vm.spawn('bash', ['--rcfile', `${GUEST}/bashrc.sh`, '-i'], { cols, rows, cwd: '/workspace', env: { ...environment, THEBIRD_TERM: key } });
+    terminals.set(key, { client, id, pty });
     (async () => {
       const inFlight = [];
       for await (const bytes of pty.output) {
@@ -176,7 +179,7 @@ export const startHost = ({ sandbox, settings }) => {
         if (inFlight.length > CHUNKS_IN_FLIGHT) await inFlight.shift();
       }
       const end = await pty.ended;
-      if (terminals.get(id)?.pty === pty) terminals.delete(id);
+      if (terminals.get(key)?.pty === pty) terminals.delete(key);
       client.post.ended(id, end);
     })();
   };
@@ -191,6 +194,9 @@ export const startHost = ({ sandbox, settings }) => {
 
   return {
     join(port) {
+      const number = ++joined;
+      const keyOf = (id) => `${number}:${id}`;
+      const ptyOf = (id) => terminals.get(keyOf(id))?.pty;
       const screenCall = (name) => async (...args) => (await screen).table(() => client)[name](...args);
       const client = link(port, {
         async leave() {
@@ -198,10 +204,10 @@ export const startHost = ({ sandbox, settings }) => {
           (await screen).leave(client);
           for (const { client: owner, pty } of terminals.values()) if (owner === client) pty.close();
         },
-        openTerminal: (id, size) => openTerminal(client, id, size),
-        type: (id, data) => terminals.get(id)?.pty.write(data),
-        resize: (id, cols, rows) => terminals.get(id)?.pty.resize(cols, rows),
-        closeTerminal: (id) => terminals.get(id)?.pty.close(),
+        openTerminal: (id, size) => openTerminal(client, keyOf(id), id, size),
+        type: (id, data) => ptyOf(id)?.write(data),
+        resize: (id, cols, rows) => ptyOf(id)?.resize(cols, rows),
+        closeTerminal: (id) => ptyOf(id)?.close(),
         fsOp: agents.fsOp,
         bash: agents.bash,
         cancelBash: agents.cancelBash,

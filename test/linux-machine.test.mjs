@@ -79,9 +79,11 @@ test('the Linux machine of the page: earlier files, file tools, shell calls, pro
     assert.equal((await agents.bash('four', 'sleep 1.2; ls /tmp/late 2>/dev/null; pgrep -c sleep')).output, '0\n');
   });
 
-  await t.test('a run_code body runs in Node on the machine and calls verbs of the page', async () => {
-    const reply = await agents.runCode({ id: 'tab:1', body: 'return [process.arch, await page_title({ of: "tab" })]', format: 'cjs', names: ['page_title'] }, (id, name, args) => ({ id, name, args }));
-    assert.deepEqual([reply.ok, reply.value], [true, ['arm64', { id: 'tab:1', name: 'page_title', args: { of: 'tab' } }]]);
+  await t.test('run_code bodies of two tabs run in Node on the machine at once, each with the verbs of its own tab', async () => {
+    const run = (tab) => agents.runCode({ id: 'same', body: 'return [process.arch, await page_title({ of: "tab" })]', format: 'cjs', names: ['page_title'] }, (id, name, args) => ({ tab, id, name, args }));
+    for (const [at, reply] of (await Promise.all([run('a'), run('b')])).entries()) {
+      assert.deepEqual([reply.ok, reply.value], [true, ['arm64', { tab: 'ab'[at], id: 'same', name: 'page_title', args: { of: 'tab' } }]]);
+    }
   });
 
   await t.test('a server started in the background stays, is announced and answers with its cookies', async () => {

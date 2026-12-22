@@ -10,6 +10,7 @@ Every interface the page registers carries a `url` a desktop can load in a frame
 |---|---|---|---|
 | `term:<key>` | terminal | `<site>/?embed=term` | a terminal with a new shell on the sandbox's Linux machine (a window is a new shell, not a view of `term:<key>`) |
 | `panel:<name>` | panel | `<site>/?embed=panel:<name>` | the generated interface alone, hot-reloading from `/workspace/panels/<name>` |
+| `panel:windows` | panel | `<site>/?embed=panel:windows` | the windows of Linux programs, among them the XFCE desktop ([linux.md](linux.md#windows)); one page at a time shows them |
 | `port:<n>` | webserver | `<site>/__thebird/port/<n>/` | a server listening in any terminal tab, listed on its own as it starts |
 | `craft:<app>` | craft | `<site>/craft-live/<app>/<version>/index.html` | the running craft build (docs/craft-loader.md) |
 
