@@ -8,7 +8,12 @@ const SIMPLE_TYPE = /^(application\/x-www-form-urlencoded|multipart\/form-data|t
 
 const simple = ([name, value]) => SIMPLE.has(name) && (name !== 'content-type' || SIMPLE_TYPE.test(value));
 
-export const refusal = (url) => `thebird: the browser may not reach ${new URL(url).host}: the site does not allow pages of other origins (CORS), or it did not answer. A Wisp server in the settings, or thebird served by its own relay, gives the machine a full network.`;
+export const refusal = (url) => {
+  const { host, hostname } = new URL(url);
+  return hostname === 'localhost'
+    ? `thebird: no program on your computer answered at ${host}, or it does not allow this page (CORS): let it accept the origin ${location.origin} (Ollama: OLLAMA_ORIGINS, LM Studio: Enable CORS).`
+    : `thebird: the browser may not reach ${host}: the site does not allow pages of other origins (CORS), or it did not answer. A Wisp server in the settings, or thebird served by its own relay, gives the machine a full network.`;
+};
 
 const framed = (method, { type, status, headers }) => {
   const unpacked = headers.has('content-encoding') || (type === 'cors' && status !== 206 && method !== 'HEAD');
@@ -47,7 +52,8 @@ export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...a
       }
     } catch (error) {
       if (signal.aborted) throw error;
-      return new Response(utf8(`${refusal(request.url)}\n`), { status: 502, statusText: 'The browser may not reach this site (CORS); a Wisp server in the settings gives full network', headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      const reason = refusal(request.url);
+      return new Response(utf8(`${reason}\n`), { status: 502, statusText: reason, headers: { 'content-type': 'text/plain; charset=utf-8' } });
     }
   };
 

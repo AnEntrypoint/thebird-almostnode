@@ -38,6 +38,14 @@ test('a site that refuses pages is named, with the way out in the status line th
   assert.match(new TextDecoder().decode(await table.read(answer.stream)), /deb\.debian\.org/);
 });
 
+test('a program on the computer of the user that refuses the page is told which origin to allow', async () => {
+  globalThis.location = new URL('https://thebird.example/page');
+  const table = createPageFetch({ transport: async () => { throw new TypeError('Failed to fetch'); } });
+  const answer = await table.fetch.call({ signal: new AbortController().signal }, { url: 'http://localhost:11434/api/chat', method: 'POST', headers: [], body: null });
+  assert.equal(answer.status, 502);
+  assert.match(answer.statusText, /at localhost:11434.*accept the origin https:\/\/thebird\.example /);
+});
+
 test('a request for a part stays out of the browser cache, which would answer later whole requests with 206', async () => {
   assert.equal((await ask(new Response('abc'), { headers: [['range', 'bytes=0-2']] })).call.cache, 'no-store');
   assert.equal((await ask(new Response('abc'))).call.cache, 'default');
