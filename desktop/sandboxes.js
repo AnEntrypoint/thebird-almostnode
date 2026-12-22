@@ -8,15 +8,16 @@ import { tailscaleOf } from 'unkernel-page/tailscale.ts';
 import { NAME } from './sandbox.js';
 
 const REFRESH_MS = 2000;
-const DISK = /^thebird-(.+)-v\d+$/;
+const AGAIN_MS = 200;
+const DISK = /^(?:kwdisk:)?thebird-(.+)-v\d+$/;
 const BUTTON = 'rounded-md border border-line px-3 py-1 text-fg hover:bg-ink/8';
 const disk = (name) => ({ name: `thebird-${name}`, backend: 'opfs' });
 
 const sandboxes = async () => {
   const { held } = await navigator.locks.query();
   const disks = await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk', { create: true });
-  const databases = (await indexedDB.databases()).map(({ name }) => name.replace(/^kwdisk:/, ''));
-  const names = [...await Array.fromAsync(disks.keys()), ...databases].map((folder) => DISK.exec(folder)?.[1]).filter(Boolean);
+  const databases = await indexedDB.databases();
+  const names = [...await Array.fromAsync(disks.keys()), ...databases.map((each) => each.name)].map((each) => DISK.exec(each)?.[1]).filter(Boolean);
   return Promise.all([...new Set([THEBIRD_SANDBOX, ...names])].sort().map(async (name) => ({
     name,
     open: held.some((lock) => lock.name === `kwdisk:thebird-${name}`),
@@ -24,14 +25,25 @@ const sandboxes = async () => {
   })));
 };
 
+const onceFree = async (work) => {
+  for (;;) {
+    try {
+      return await work();
+    } catch (error) {
+      if (error.name !== 'DiskInUseError') throw error;
+      await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
+    }
+  }
+};
+
 const remove = async (name) => {
   if (!await KW.ui.ask({ title: `Delete ${name}?`, msg: 'Its files and its programs are gone for good.', ok: 'Delete', danger: true })) return;
   const lock = await acquireDiskLock(disk(name).name);
   if (!lock.held) return KW.ui.toast(`${name} is open in another tab`);
   try {
-    await resetDataDisk(disk(name));
-    await resetDataDisk({ ...disk(name), backend: 'idb' });
-    indexedDB.deleteDatabase(sessionOf(name));
+    await onceFree(() => resetDataDisk(disk(name)));
+    const databases = (await indexedDB.databases()).map((each) => each.name).filter((each) => DISK.exec(each)?.[1] === name);
+    for (const each of [...databases, sessionOf(name)]) indexedDB.deleteDatabase(each);
     localStorage.removeItem(tailscaleOf(name));
   } finally {
     lock.release();

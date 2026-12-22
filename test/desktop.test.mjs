@@ -139,6 +139,12 @@ test('a named sandbox has files of its own until it is deleted', async () => {
   const row = page.locator('#sandboxes li', { hasText: 'work-a1b2' });
   await row.getByText('open in another tab').waitFor();
   await other.close();
+  await row.getByRole('button', { name: 'Delete' }).waitFor();
+  await page.evaluate(async () => {
+    const disk = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).getDirectoryHandle('thebird-work-a1b2-v1');
+    const held = await (await disk.getFileHandle('meta')).createWritable();
+    setTimeout(() => held.abort(), 3000);
+  });
   await row.getByRole('button', { name: 'Delete' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
   await row.waitFor({ state: 'detached' });
