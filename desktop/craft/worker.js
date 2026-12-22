@@ -68,7 +68,7 @@ const open = async (app, search) => {
   const { version, start, files } = await installed(app);
   const missing = await Promise.all(start.map(async (path) => (await held(files[path]) ? 0 : files[path][2])));
   progress.postMessage({ app, total: missing.reduce((sum, size) => sum + size, 0) });
-  return Response.redirect(at(`${app}/${version}/${search}`));
+  return new Response(null, { status: 302, headers: { ...ISOLATED, location: at(`${app}/${version}/${search}`) } });
 };
 
 const serve = async (app, version, path) => {

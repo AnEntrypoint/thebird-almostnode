@@ -201,6 +201,7 @@ test('an update takes only what changed, and the open window keeps its version',
   await text().fill('a,4\n');
   await press('Save');
   await holds('notes.csv', 'a,4');
+  await titled('notes.csv');
   await until(async () => {
     await again('a,4\n');
     return await version() === '1.1';
