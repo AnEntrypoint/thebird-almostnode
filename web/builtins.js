@@ -1,6 +1,7 @@
 import { gitBuiltin } from './git-in-page.js';
 import { pythonBuiltin, pipBuiltin } from './python-in-page.js';
 import { curlBuiltin } from './curl-in-page.js';
+import { wgetBuiltin } from './wget-in-page.js';
 import { gmBuiltin } from './gm-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
@@ -16,8 +17,8 @@ const RUNNERS = {
   python3: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
   python: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
   pip: ({ argv, signal }) => pipBuiltin(argv, signal),
-  curl: ({ argv, cwd, signal, stdin }) => curlBuiltin('curl', argv, cwd, signal, stdin),
-  wget: ({ argv, cwd, signal, stdin }) => curlBuiltin('wget', argv, cwd, signal, stdin),
+  curl: ({ argv, cwd, signal, stdin, merged }) => curlBuiltin(argv, { cwd, signal, stdin, merged }),
+  wget: ({ argv, cwd, signal, stdin, merged }) => wgetBuiltin(argv, { cwd, signal, stdin, merged }),
   gm: ({ argv, signal, stdin }) => gmBuiltin(argv, { signal, stdin }),
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
   uname: ({ argv }) => unameCommand(argv),

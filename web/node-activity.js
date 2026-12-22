@@ -1,4 +1,6 @@
-import { fetchLocalServer, setServerOwnerCallback } from './engine/shims/http.js';
+import { NODE_FETCH_HEADERS, fetchLocalServer } from './engine/shims/http.js';
+import { setIoHooks } from './engine/shims/io-scope.js';
+import { soon } from './soon.js';
 import { captureStores } from './engine/shims/async_hooks.js';
 import * as timersPromises from './engine/shims/timers_promises.js';
 import { callbackArg } from './node-errors.js';
@@ -20,18 +22,6 @@ const delayOf = (delay) => {
 };
 
 const checkCallback = (callback) => callbackArg(callback, 'callback');
-
-const messages = [];
-let channel = null;
-const soon = (task) => {
-  if (!channel) {
-    channel = new MessageChannel();
-    channel.port1.onmessage = () => messages.shift()();
-    channel.port1.unref?.();
-  }
-  messages.push(task);
-  channel.port2.postMessage(null);
-};
 
 let current = null;
 let installed = false;
@@ -180,13 +170,59 @@ export const adopt = (callback) => {
   };
 };
 
+const outside = (scope, stores, callback, args) => {
+  const previous = current;
+  current = null;
+  try {
+    if (stores) stores(() => callback(...args));
+    else callback(...args);
+  } catch (error) {
+    if (!scope) throw error;
+    scope.lingering(error);
+  } finally {
+    current = previous;
+  }
+};
+
+const holdIn = (scope) => {
+  if (!scope || scope.dead) return () => {};
+  scope.pending += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (!scope.dead) scope.pending -= 1;
+  };
+};
+
+const ioFor = (scope) => {
+  const stores = captureStores();
+  return {
+    run: (callback, ...args) => {
+      if (scope && !scope.dead) {
+        drainTicks();
+        phase(() => runIn(scope, stores, callback, args));
+      } else if (!scope || scope.lingering) outside(scope, stores, callback, args);
+    },
+    hold: () => holdIn(scope),
+    onEnd: (callback) => {
+      scope?.endings.add(callback);
+      return () => scope?.endings.delete(callback);
+    },
+  };
+};
+
 const install = () => {
   if (installed) return;
   installed = true;
-  setServerOwnerCallback((server) => {
-    if (!current) return;
-    current.servers.add(server);
-    server._held = current.holds === true;
+  setIoHooks({
+    scope: () => ioFor(current),
+    outside: () => ioFor(null),
+    own: (server) => {
+      if (!current) return;
+      current.servers.add(server);
+      server._held = current.holds === true;
+    },
   });
   const release = (entry) => {
     if (!entry.counted) return;
@@ -334,7 +370,7 @@ const install = () => {
   if (native.fetch) {
     globalThis.fetch = (...args) => {
       const scope = current;
-      const request = fetchLocalServer(args[0], args[1], { refuse: scope !== null }).then((reply) => reply ?? native.fetch(...args));
+      const request = fetchLocalServer(args[0], args[1], { refuse: scope !== null, defaults: NODE_FETCH_HEADERS }).then((reply) => reply ?? native.fetch(...args));
       if (!scope) return request;
       scope.pending += 1;
       let held = true;
@@ -351,7 +387,7 @@ const install = () => {
 
 export const createScope = (onError, { holds = false } = {}) => {
   install();
-  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set(), holds, starting: null };
+  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set(), endings: new Set(), lingering: null, holds, starting: null };
   scopes.push(scope);
   return {
     owning: () => (current && !current.dead ? current : scopes.at(-1)) === scope,
@@ -392,26 +428,20 @@ export const createScope = (onError, { holds = false } = {}) => {
     },
     idle: () => scope.pending === 0,
     pending: () => scope.pending,
-    serving: () => [...scope.servers].some((server) => server.listening),
+    serving: () => [...scope.servers].some((server) => server.listening && !server._unref),
+    linger: (onError) => {
+      scope.lingering = onError;
+    },
     release: () => {
-      for (const server of scope.servers) {
-        if (server.listening) server.close();
-      }
+      scope.lingering = null;
+      for (const server of scope.servers) server._drop();
       scope.servers.clear();
+      for (const end of [...scope.endings]) end();
+      scope.endings.clear();
     },
   };
 };
 
-export const hold = () => {
-  const scope = current;
-  if (!scope || scope.dead) return () => {};
-  scope.pending += 1;
-  let held = true;
-  return () => {
-    if (!held) return;
-    held = false;
-    if (!scope.dead) scope.pending -= 1;
-  };
-};
+export const hold = () => holdIn(current);
 
 export const nativeSetTimeout = native.setTimeout;

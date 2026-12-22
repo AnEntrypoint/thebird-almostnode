@@ -1201,12 +1201,12 @@ test('a background node server keeps its job running while it listens, and kill 
   writeFileSync('/workspace/jobserver/s.js', "require('http').createServer((q, s) => s.end('up')).listen(Number(process.argv[2]))\n");
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/jobserver\n${command}`)).output;
-  assert.equal(await run('node s.js 4791 & sleep 0.3; jobs; curl -s http://localhost:4791/'), '[1] started\n[1]+  Running                 node s.js 4791 &\nup\n');
+  assert.equal(await run('node s.js 4791 & sleep 0.3; jobs; curl -s http://localhost:4791/'), '[1] started\n[1]+  Running                 node s.js 4791 &\nup');
   assert.match(await run('kill %1; wait %1; echo rc=$?; curl -s http://localhost:4791/; echo curl=$?'), /rc=143\n[^]*curl=7\n$/);
-  assert.equal(await run('node s.js 4792; curl -s http://localhost:4792/'), 'up\n');
+  assert.equal(await run('node s.js 4792; curl -s http://localhost:4792/'), 'up');
   const job = shell.spawn('cd /workspace/jobserver && node s.js 4793');
   await settle(300);
-  assert.equal(await run('curl -s http://localhost:4793/'), 'up\n');
+  assert.equal(await run('curl -s http://localhost:4793/'), 'up');
   assert.equal(job.kill().killed, true);
   await job.done;
   assert.match(await run('curl -s http://localhost:4793/; echo curl=$?'), /curl=7\n$/);
@@ -1236,8 +1236,8 @@ test('what a real agent found in the built page: timeout, job numbers in a neste
   assert.equal(await run('node s.js; echo up'), 'up\n');
   assert.equal(await run(`node -e "require('http').get('http://127.0.0.1:4795/a?b=1', (r) => { let d = ''; r.on('data', (c) => { d += c; }); r.on('end', () => console.log(r.statusCode, d)); })"`), '200 GET /a?b=1 []  \n');
   assert.equal(await run(`node -e "fetch('http://localhost:4795/p', { method: 'POST', body: 'hi', headers: { 'X-T': 'tt' } }).then(async (r) => console.log(r.status, await r.text()))"`), '200 POST /p [hi] text/plain;charset=UTF-8 tt\n');
-  assert.equal(await run("curl -s -X PUT -d a=1 -d b=2 -H 'X-T: h' http://localhost:4795/u; curl -s --json '{}' http://localhost:4795/j"), 'PUT /u [a=1&b=2] application/x-www-form-urlencoded h\nPOST /j [{}] application/json \n');
-  assert.match(await run("curl -s -o /dev/null -w '%{http_code}' http://localhost:4795/; curl -sI http://localhost:4795/ | tr -d '\\r'"), /^200\nHTTP\/1\.1 200 OK\nconnection: keep-alive\ncontent-length: \d+\ncontent-type: text\/plain\ndate: \w{3}, \d{2} \w{3} \d{4} [\d:]{8} GMT\nkeep-alive: timeout=5\n\n$/);
+  assert.equal(await run("curl -s -X PUT -d a=1 -d b=2 -H 'X-T: h' http://localhost:4795/u; curl -s --json '{}' http://localhost:4795/j"), 'PUT /u [a=1&b=2] application/x-www-form-urlencoded hPOST /j [{}] application/json ');
+  assert.match(await run("curl -s -o /dev/null -w '%{http_code}' http://localhost:4795/; curl -sI http://localhost:4795/ | tr -d '\\r'"), /^200HTTP\/1\.1 200 OK\ncontent-type: text\/plain\nDate: \w{3}, \d{2} \w{3} \d{4} [\d:]{8} GMT\nConnection: keep-alive\nKeep-Alive: timeout=5\n\n$/);
   assert.equal(await run('curl -sf http://localhost:4795/missing; echo rc=$?; curl -sSf http://localhost:4795/missing; echo rc=$?; curl -s http://localhost:4796/; echo rc=$?; curl -sS http://localhost:4796/; echo rc=$?'), "rc=22\ncurl: (22) The requested URL returned error: 404\nrc=22\nrc=7\ncurl: (7) Failed to connect to localhost port 4796 after 0 ms: Couldn't connect to server\nrc=7\n");
   assert.equal(await run('mkdir links && ln -s gone links/broken && ln -s s.js links/good && rm links/broken && ls links && rm -rf links; echo rc=$?; ls -d links'), "good\nrc=0\nls: cannot access 'links': No such file or directory\n");
   assert.equal(await run("ln -s s.js view && ls -l view | awk '{ print $1, $(NF - 2), $(NF - 1), $NF }'; unlink view; unlink view; echo rc=$?; ls -l /dev/null | cut -c1-10"), "lrwxrwxrwx view -> s.js\nunlink: cannot unlink 'view': No such file or directory\nrc=1\ncrw-rw-rw-\n");
@@ -1253,9 +1253,10 @@ test('a call shows each top-level command\'s errors where it ran, not after all 
   assert.equal((await shell.run('set -e; false && true; echo hi; f() { echo in; ls nf; }; f; echo after')).output, "hi\nin\nls: cannot access 'nf': No such file or directory\n");
   assert.equal((await shell.run('x=$(ls q 2>&1); echo "[$x]"; bash -c "ls q2 2>/dev/null; echo y"')).output, "[ls: cannot access 'q': No such file or directory]\ny\n");
   await shell.run("node -e \"require('http').createServer(() => {}).listen(4794)\"");
-  assert.equal((await shell.run('curl -sS -m 0.2 http://localhost:4794/; echo rc=$?; curl -s -m 0.2 http://localhost:4794/; echo rc=$?')).output, 'curl: (28) Operation timed out after 200 milliseconds\nrc=28\nrc=28\n');
-  assert.equal((await shell.run('wget -q -T 0.2 -O- http://localhost:4794/; echo rc=$?')).output, 'wget: timed out after 0.2s reading from localhost:4794\nrc=4\n');
-  assert.equal((await shell.run('curl -s --max-time=x http://localhost:4794/; echo rc=$?')).output, 'curl: x: the timeout must be a positive number of seconds\nrc=1\n');
+  assert.equal((await shell.run('curl -sS -m 0.2 http://localhost:4794/; echo rc=$?; curl -s -m 0.2 http://localhost:4794/; echo rc=$?')).output.replace(/after \d+/g, 'after N'), 'curl: (28) Operation timed out after N milliseconds with 0 bytes received\nrc=28\nrc=28\n');
+  assert.equal((await shell.run('wget -q -T 0.2 -t 1 -O- http://localhost:4794/; echo rc=$?')).output, 'rc=4\n');
+  assert.match((await shell.run('wget -T 0.2 -t 1 -O- http://localhost:4794/; echo rc=$?')).output, /HTTP request sent, awaiting response\.\.\. Read error \(Connection timed out\) in headers\.\nGiving up\.\n\nrc=4\n$/);
+  assert.equal((await shell.run('curl -s --max-time=x http://localhost:4794/; echo rc=$?')).output, "curl: option --max-time: expected a proper numerical parameter\ncurl: try 'curl --help' or 'curl --manual' for more information\nrc=2\n");
 });
 
 test('what a real agent found building an HTTP API in the built page: status phrases and headers, refused and held ports, timeout around curl, live job logs and pgrep of an npm script', async () => {
@@ -1267,20 +1268,20 @@ test('what a real agent found building an HTTP API in the built page: status phr
   assert.equal(await run('cd /workspace && cd apifound && npm start > server.log 2>&1 &'), '[1] started\n');
   await settle(300);
   assert.equal(await run('cat server.log'), 'listening 4791\n');
-  assert.equal(await run("curl -si http://127.0.0.1:4791/new | tr -d '\\r' | grep -v '^date'; curl -s -o /dev/null -w '%{http_code}\\n' localhost:4791/gone; curl -sI localhost:4791/nope | head -1"), 'HTTP/1.1 201 Created\nconnection: keep-alive\ncontent-length: 1\ncontent-type: text/plain\nkeep-alive: timeout=5\n\nx\n204\nHTTP/1.1 404 Not Found\r\n');
-  assert.equal(await run("curl -si localhost:4791/chunks | tr -d '\\r' | grep -i 'transfer-encoding\\|^ab'"), 'transfer-encoding: chunked\nab\n');
+  assert.equal(await run("curl -si http://127.0.0.1:4791/new | tr -d '\\r' | grep -v '^Date'; curl -s -o /dev/null -w '%{http_code}\\n' localhost:4791/gone; curl -sI localhost:4791/nope | head -1"), 'HTTP/1.1 201 Created\ncontent-type: text/plain\nConnection: keep-alive\nKeep-Alive: timeout=5\nTransfer-Encoding: chunked\n\nx\n204\nHTTP/1.1 404 Not Found\r\n');
+  assert.equal(await run("curl -si localhost:4791/chunks | tr -d '\\r' | grep -i 'transfer-encoding\\|^ab'"), 'Transfer-Encoding: chunked\nab\n');
   assert.equal(await run('cat server.log'), 'listening 4791\nreq /new\nreq /gone\nreq /nope\nreq /chunks\n');
   assert.match(await run('pgrep -f src/server.js; pgrep -x node; pgrep -f nothing-like-it; echo rc=$?'), /^(\d+)\n\1\nrc=1\n$/);
-  assert.equal(await run('PORT=4791 node src/server.js; echo rc=$?'), 'error EADDRINUSE listen EADDRINUSE: address already in use :::4791\nrc=1\n');
-  assert.equal(await run('timeout 0.3 curl -sS --max-time 5 http://127.0.0.1:4791/hang; echo rc=$?; curl -sS -m 0.2 localhost:4791/hang; echo rc=$?'), 'rc=124\ncurl: (28) Operation timed out after 200 milliseconds\nrc=28\n');
+  assert.equal(await run('PORT=4791 node src/server.js; echo rc=$?'), 'error EADDRINUSE listen EADDRINUSE: address already in use 0.0.0.0:4791\nrc=1\n');
+  assert.equal((await run('timeout 0.3 curl -sS --max-time 5 http://127.0.0.1:4791/hang; echo rc=$?; curl -sS -m 0.2 localhost:4791/hang; echo rc=$?')).replace(/after \d+/g, 'after N'), 'rc=124\ncurl: (28) Operation timed out after N milliseconds with 0 bytes received\nrc=28\n');
   assert.equal(await run(`node -e "const net = require('net'); for (const port of [4791, 4789]) net.connect(port, '127.0.0.1').on('connect', function () { console.log(port, 'connected'); this.end(); }).on('error', (e) => console.log(port, e.code, e.message))"`), '4791 connected\n4789 ECONNREFUSED connect ECONNREFUSED 127.0.0.1:4789\n');
   assert.equal(await run(`node -e "require('http').get('http://127.0.0.1:4789/', () => {}).on('error', (e) => console.log(e.code, e.address, e.port))"; node -e "fetch('http://localhost:4789/').catch((e) => console.log(e.message, e.cause.code))"`), 'ECONNREFUSED 127.0.0.1 4789\nfetch failed ECONNREFUSED\n');
-  assert.equal(await run(`node -e "fetch('http://localhost:4791/new').then((r) => console.log(r.status, r.statusText, r.headers.get('content-length')))"`), '201 Created 1\n');
+  assert.equal(await run(`node -e "fetch('http://localhost:4791/new').then((r) => console.log(r.status, r.statusText, r.headers.get('content-length')))"`), '201 Created null\n');
   assert.equal(await run(`node -e "require('net').connect(5432, 'db.example.com').on('error', (e) => console.log(e.code))"`), 'EHOSTUNREACH\n');
-  assert.equal(await run('curl -s ftp://example.com/x; echo rc=$?'), 'curl: (1) Protocol "ftp" not supported\nrc=1\n');
+  assert.equal(await run('curl -s ftp://example.com/x; echo rc=$?; curl -sS ftp://example.com/x; echo rc=$?'), 'rc=1\ncurl: (1) Protocol "ftp" not supported or disabled in libcurl\nrc=1\n');
   assert.equal(await run('PORT=4793 node src/server.js >> appended.log &'), '[2] started\n');
   await settle(300);
-  assert.equal(await run('cat appended.log; PORT=4794 node src/server.js; curl -s localhost:4794/new; PORT=4794 node src/server.js; curl -s localhost:4794/new'), 'listening 4793\nlistening 4794\nx\nlistening 4794\nx\n');
+  assert.equal(await run('cat appended.log; PORT=4794 node src/server.js; curl -s localhost:4794/new; PORT=4794 node src/server.js; curl -s localhost:4794/new'), 'listening 4793\nlistening 4794\nxlistening 4794\nx');
   assert.match(await run('pkill -f src/server.js; echo rc=$?; wait; cat server.log appended.log'), /^rc=0\n[^]*listening 4791\nreq \/new\nreq \/gone\nreq \/nope\nreq \/chunks\nreq \/hang\nreq \/hang\nreq \/new\nlistening 4793\n$/);
   assert.equal(await run('curl -s localhost:4791/; echo rc=$?; curl -s localhost:4793/; echo rc=$?'), 'rc=7\nrc=7\n');
 });
@@ -1294,7 +1295,7 @@ test('what a second real agent found in the built page: Buffer encodings, $VAR j
   assert.equal(await run(`node -e 'const b = Buffer.alloc(12); console.log(b.write("DIRC", 0, "ascii"), b.write("ff", 4, "hex"), b.write("zz", "latin1"), b.write("abcdef", 6, 2), b.toString("hex")); console.log(b, Buffer.from("hi"), new Uint8Array([1, 2]), Buffer.from("hello world").indexOf("world"), Buffer.from("abc").includes("bc"), Buffer.alloc(5).fill("ab").toString())'`), '4 1 2 2 7a7a5243ff00616200000000\n<Buffer 7a 7a 52 43 ff 00 61 62 00 00 00 00> <Buffer 68 69> Uint8Array(2) [ 1, 2 ] 6 true ababa\n');
   assert.equal(await run('LOG=server.log; PORT=4781 node s.js > "$LOG" 2>&1 &'), '[1] started\n');
   await settle(300);
-  assert.match(await run("printf '{\"b\":2}' | curl -s -X POST --data-binary @- localhost:4781/echo; curl -s -d @- localhost:4781/form <<'X'\nhi\nX\ncat server.log"), /^\{"b":2\}\nhi\nup [1-9]\d* [1-9]\d+\nreq \/echo \{"b":2\}\nreq \/form hi\n$/);
+  assert.match(await run("printf '{\"b\":2}' | curl -s -X POST --data-binary @- localhost:4781/echo; curl -s -d @- localhost:4781/form <<'X'\nhi\nX\ncat server.log"), /^\{"b":2\}hiup [1-9]\d* [1-9]\d+\nreq \/echo \{"b":2\}\nreq \/form hi\n$/);
   assert.match(await run("node -e 'console.log(process.pid, process.ppid)'"), /^[1-9]\d* [1-9]\d+\n$/);
   assert.equal(await run('tail -f t.log > follow.out & sleep 0.3; echo three >> t.log; sleep 0.4; kill %2; wait %2; cat follow.out; timeout 0.3 tail -f t.log; echo rc=$?'), '[2] started\none\ntwo\nthree\nrc=124\n');
   assert.equal(await run('kill %1; wait; tail -n 1 server.log'), 'req /form hi\n');

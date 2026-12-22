@@ -420,6 +420,7 @@ export function writeFileSync(path, data, options) {
   const flag = typeof options === 'object' ? options?.flag ?? 'w' : 'w';
   const encoding = typeof options === 'string' ? options : options?.encoding;
   if (dirs.has(target)) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
+  if (flag.startsWith('a') && files.has(target) && !flag.includes('x')) return appendFileSync(path, data, options);
   if (flag.includes('x') && files.has(target)) throw fail('EEXIST', 'open', target, 'file already exists');
   ensureParent(target, 'open');
   const fresh = !files.has(target);

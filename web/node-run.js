@@ -177,6 +177,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     exited = true;
     finish();
   };
+  let called = false;
   const leave = () => {
     if (!exiting) {
       exiting = true;
@@ -196,7 +197,11 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     }
   };
   proc.exit = (code) => {
-    if (exited) throw new Error(`${EXIT_PREFIX} ${exitCode}`);
+    called = true;
+    if (exited) {
+      scope.release();
+      throw new Error(`${EXIT_PREFIX} ${exitCode}`);
+    }
     if (code !== undefined) proc.exitCode = code;
     leave();
     throw new Error(`${EXIT_PREFIX} ${exitCode}`);
@@ -280,6 +285,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
       if (idle()) quiet += 1;
       else quiet = 0;
       if (quiet < 2) continue;
+      if (scope.serving()) break;
       if (proc.listenerCount('beforeExit') === 0) break;
       enterScope(() => proc.emit('beforeExit', Number(proc.exitCode) || 0));
       await tick(0);
@@ -289,7 +295,8 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     if (exitCode === null && !signal?.aborted) {
       if (tests.used() && tests.finish() && !Number(proc.exitCode)) proc.exitCode = 1;
       try {
-        leave();
+        if (scope.serving()) end();
+        else leave();
       } catch (error) {
         uncaught(error);
         end();
@@ -300,7 +307,11 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     outer?.removeEventListener('abort', forward);
     workers.stopAll();
     signal?.removeEventListener('abort', scope.dispose);
-    if (signal?.aborted || keepAlive?.(scope)) scope.release();
+    if (signal?.aborted || called || !scope.serving() || keepAlive?.(scope)) scope.release();
+    else scope.linger((error) => {
+      scope.release();
+      if (!isExit(error)) console.error(formatError(error));
+    });
     scope.dispose();
     closeFiles();
     globalThis.removeEventListener?.('unhandledrejection', rejected);

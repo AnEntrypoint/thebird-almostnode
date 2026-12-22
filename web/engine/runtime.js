@@ -2,9 +2,9 @@ import { simpleHash } from "./utils/hash.js";
 import { uint8ToBase64, uint8ToHex } from "./utils/binary-encoding.js";
 import * as pathShim from "./shims/path.js";
 import { createProcess } from "./shims/process.js";
-import * as httpShim from "./shims/http.js";
-import * as httpsShim from "./shims/https.js";
-import * as netShim from "./shims/net.js";
+import httpShim, { internals as httpInternals } from "./shims/http.js";
+import httpsShim from "./shims/https.js";
+import netShim from "./shims/net.js";
 import eventsShim from "./shims/events.js";
 import streamShim from "./shims/stream.js";
 import * as urlShim from "./shims/url.js";
@@ -30,7 +30,7 @@ import * as esbuildShim from "./shims/esbuild.js";
 import * as rollupShim from "./shims/rollup.js";
 import * as v8Shim from "./shims/v8.js";
 import * as readlineShim from "./shims/readline.js";
-import * as tlsShim from "./shims/tls.js";
+import tlsShim from "./shims/tls.js";
 import * as http2Shim from "./shims/http2.js";
 import * as clusterShim from "./shims/cluster.js";
 import * as dgramShim from "./shims/dgram.js";
@@ -238,8 +238,8 @@ function makeMutable(mod) {
 const builtinModules = {
   path: pathShim,
 
-  http: makeMutable(httpShim),
-  https: makeMutable(httpsShim),
+  http: httpShim,
+  https: httpsShim,
   net: netShim,
   events: eventsShim,
   stream: streamShim,
@@ -256,9 +256,7 @@ const builtinModules = {
   assert: assertShim,
   string_decoder: createStringDecoderModule(),
   timers: createTimersModule(),
-  _http_common: {},
-  _http_incoming: {},
-  _http_outgoing: {},
+  ...httpInternals,
 
   chokidar: chokidarShim,
   ws: wsShim,
