@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPageFetch } from '../web/linux/page-fetch.js';
+import { createPageFetch } from '../desktop/network/page-fetch.js';
 
 const crossOrigin = (body, init) => Object.defineProperty(new Response(body, init), 'type', { value: 'cors' });
 

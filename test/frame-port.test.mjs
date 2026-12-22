@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { framePort } from '../web/linux/frame-port.js';
-import { link } from '../web/rpc.js';
+import { framePort } from '../guest/network/frame-port.js';
+import { link } from '../guest/network/rpc.js';
 
 const joined = (size) => {
   const ports = [];
