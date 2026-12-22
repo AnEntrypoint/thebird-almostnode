@@ -10,7 +10,7 @@ Read the program's own guide first: `agent-desktop skills get desktop`. This pag
 | Windows | What works |
 |---|---|
 | On the page: programs started from the launcher or from a terminal | Reading (`list-windows`, `find`, `snapshot`, `get`) and actions on elements (`click`, `set-value`, `select`, `toggle`). No screenshots, key presses, typing, dragging or window control: for those, open Xfce first. |
-| In the Xfce desktop: `open-app xfce`, or the "Xfce" entry of the launcher | All of that, and screenshots, keys and window control. |
+| In the Xfce desktop: `open-app xfce`, or the "Xfce" entry of the launcher | All of that, and screenshots. Keys, typing and window control work with `--headed`. |
 
 While Xfce is open, `agent-desktop` works in it, and `agent-desktop launch <program>` opens the program there, unless it already runs on the page: then the open one shows the file.
 
@@ -26,7 +26,7 @@ Xfce needs about half a minute to start. Until then `launch` answers `POLICY_DEN
 - Prefer `find --app <name> --role <role> --name <text>` to a `snapshot` of a whole program, and send known steps together with `batch`.
 - Fill fields with `set-value` and save through the menu. `type --headed` and `press` send real keys, which this computer can drop or repeat; read the field afterwards.
 - Run commands in your own shell, never by typing into a terminal window: its text cannot be read back.
-- Use `--headed` only when the user wants to see the pointer or the focus move, or when nothing else works.
+- On the page, `--headed` changes nothing. In Xfce, use it for keys, typing and window control, and tell the user before it takes the focus from a window they work in.
 
 ## Web pages
 
