@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { openSandbox, until, wait } from './support/drive-sandbox.mjs';
 import { createFakeDrive } from './support/fake-drive.mjs';
@@ -283,4 +283,48 @@ test('a file saved into a folder that was just deleted on Google Drive stays', a
   await until(async () => !(await box.local())['x/old.txt'], box.describe);
   await box.same();
   assert.deepEqual(await box.local(), { 'x/new.txt': 'new' });
+});
+
+test('a file replaced by another one of the same size and time is still sent', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  const at = new Date(1_700_000_000_000);
+  await writeFile(box.path('a'), 'one');
+  await utimes(box.path('a'), at, at);
+  await until(() => box.remote().a === 'one', box.describe);
+  await box.same();
+  await writeFile(box.path('../b'), 'two');
+  await utimes(box.path('../b'), at, at);
+  await rename(box.path('../b'), box.path('a'));
+  await until(() => box.remote().a === 'two', box.describe);
+  await box.same();
+});
+
+test('a folder deleted here and moved on Google Drive comes back at its new place', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  for (const path of ['x/z', 'w']) await mkdir(box.path(path), { recursive: true });
+  await writeFile(box.path('x/z/old'), 'old');
+  await writeFile(box.path('w/kept'), 'kept');
+  await until(() => Object.keys(box.remote()).length === 2, box.describe);
+  await box.same();
+  drive.offline = true;
+  await until(() => box.engine.state.online === false, box.describe);
+  await rm(box.path('x'), { recursive: true });
+  drive.move('thebird/box/x/z', 'thebird/box/w');
+  drive.write('thebird/box/w/z/new', 'new');
+  await wait(500);
+  drive.offline = false;
+  await until(async () => (await box.local())['w/z/new'] === 'new', box.describe);
+  await box.same();
+  assert.deepEqual(await box.local(), { 'w/kept': 'kept', 'w/z/new': 'new', 'w/z/old': 'old' });
+});
+
+test('a file that is written all the time is saved too', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive, { quietMs: 1000, mostMs: 1500 });
+  let lines = 0;
+  const writing = setInterval(() => appendFile(box.path('log'), `${lines += 1}\n`), 100);
+  t.after(() => clearInterval(writing));
+  await until(() => (box.remote().log ?? '').split('\n').length > 40, box.describe);
 });

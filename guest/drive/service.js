@@ -32,7 +32,7 @@ const siteClient = () => {
   }
 };
 
-export const createService = ({ root, home, state, fetch, watchPage, neighbours = NEIGHBOURS, site = siteClient(), engineOptions, lookMs = LOOK_MS }) => {
+export const createService = ({ root, home, state, fetch, watchPage, neighbours = NEIGHBOURS, site = siteClient(), working, engineOptions, lookMs = LOOK_MS }) => {
   const store = openStore(join(state, 'drive.db'));
   const connected = join(state, 'connected');
   const { settings, items } = store;
@@ -46,15 +46,27 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
   const listeners = new Set();
   let said = '';
   let saying = null;
+  let marked = false;
   let archived = { at: 0 };
 
-  const say = () => (saying ??= setTimeout(() => {
-    saying = null;
-    const now = JSON.stringify(status());
-    if (now === said) return;
-    said = now;
-    for (const listener of listeners) listener.write(`data: ${now}\n\n`);
-  }, SAY_MS));
+  const mark = () => {
+    const now = engine.state.working && facts.page.online !== false && !engine.state.blocked && !settings.get('paused') && !(engine.state.fullUntil > Date.now());
+    if (now === marked) return;
+    marked = now;
+    if (now) writeFileSync(working, '');
+    else rmSync(working, { force: true });
+  };
+
+  const say = () => {
+    mark();
+    saying ??= setTimeout(() => {
+      saying = null;
+      const now = JSON.stringify(status());
+      if (now === said) return;
+      said = now;
+      for (const listener of listeners) listener.write(`data: ${now}\n\n`);
+    }, SAY_MS);
+  };
 
   const room = () => {
     const { bavail, blocks, bsize } = statfsSync(root);
@@ -122,9 +134,9 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
   const watch = () => {
     unwatch?.();
     unwatch = watchPage({
-      token: settings.get('account')?.access ?? '',
-      since: settings.get('token') ?? '',
+      place: () => (settings.get('account') && engine.state.blocked !== 'signed-out' ? { TOKEN: settings.get('account').access, SINCE: settings.get('token') ?? '' } : { TOKEN: '', SINCE: '' }),
       heard(page) {
+        if (page.hidden && !facts.page.hidden) saveHome();
         facts.page = page;
         if (page.changed || (page.online && engine.state.online === false)) engine.poll();
         say();
@@ -132,11 +144,12 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
     });
   };
 
-  const saveHome = async () => {
+  let saving = null;
+  const saveHome = () => (saving ??= (async () => {
     if (!settings.get('root') || settings.get('paused') || engine.state.blocked || !engine.state.online) return;
     await programs.save().catch((error) => log(`the settings of the programs were not saved: ${error.message}`));
     say();
-  };
+  })().finally(() => (saving = null)));
 
   const account = async () => {
     const { user, storageQuota } = await google.about();
@@ -269,6 +282,7 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
     status,
     answer: respond,
     async start() {
+      rmSync(working, { force: true });
       watch();
       look();
       await engine.start();
@@ -285,7 +299,7 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
 };
 
 export const startService = () => {
-  const service = createService({ root: '/workspace', home: homedir(), state: join(homedir(), '.local/state/thebird'), fetch: pageFetch, watchPage: pageWatch });
+  const service = createService({ root: '/workspace', home: homedir(), state: join(homedir(), '.local/state/thebird'), fetch: pageFetch, watchPage: pageWatch, working: '/run/thebird/drive-working' });
   service.start().catch((error) => log(error.stack));
   return service;
 };

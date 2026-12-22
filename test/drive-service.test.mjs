@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,14 +11,16 @@ import { createFakeDrive } from './support/fake-drive.mjs';
 import { serve } from '../guest/drive/main.js';
 import { createService } from '../guest/drive/service.js';
 
-const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' }, page = {} } = {}) => {
+const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' }, page = {}, engineOptions } = {}) => {
   const folder = await mkdtemp(join(tmpdir(), 'thebird-drive-service-'));
   await mkdir(join(folder, 'workspace'));
   await mkdir(join(folder, 'home'));
-  const service = createService({ root: join(folder, 'workspace'), home: join(folder, 'home'), state: join(folder, 'state'), fetch: drive.fetch, watchPage({ heard }) {
-    heard({ online: true, sandbox: 'default', ...page });
+  const said = {};
+  const service = createService({ root: join(folder, 'workspace'), home: join(folder, 'home'), state: join(folder, 'state'), working: join(folder, 'working'), fetch: drive.fetch, watchPage({ heard }) {
+    said.page = (more) => heard({ online: true, sandbox: 'default', ...page, ...more });
+    said.page();
     return () => {};
-  }, neighbours: [['AI', 9]], site, engineOptions: { pollMs: 100, quietMs: 50 } });
+  }, neighbours: [['AI', 9]], site, engineOptions: { pollMs: 100, quietMs: 50, ...engineOptions } });
   const server = serve(service).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -31,7 +34,7 @@ const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' 
   const status = async () => (await fetch(`${url}/status.json`)).json();
   const act = async (name, options) => (await fetch(`${url}/do`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, ...options }) })).json();
   const says = (line) => until(async () => line.test((await status()).line), () => service.status().line);
-  return { folder, service, url, status, act, says };
+  return { folder, service, url, status, act, says, said };
 };
 
 test('without a client the page says what is missing, and a person can enter their own', async (t) => {
@@ -133,4 +136,53 @@ test('files that a person picked on Google Drive arrive in the sandbox', async (
   assert.equal((await act('pick', { ids: [id] })).ok, true);
   await until(() => readFile(join(folder, 'workspace/report.csv'), 'utf8').catch(() => false), () => JSON.stringify(drive.tree('thebird')));
   assert.equal(drive.find('Reports/report.csv').id, id);
+});
+
+test('one file says that something is still unsaved, as long as it can be saved now', async (t) => {
+  const drive = createFakeDrive();
+  const { folder, act, says, said, status } = await start(t, drive, { engineOptions: { quietMs: 1500 } });
+  const working = () => existsSync(join(folder, 'working'));
+  await act('connect');
+  drive.allowed = true;
+  await says(/^Everything is saved/);
+  await until(() => !working(), () => 'it is there');
+  await writeFile(join(folder, 'workspace/a.txt'), 'a');
+  await until(working, () => 'it is not there', 1000);
+  assert.equal(drive.find('thebird/default/a.txt'), undefined);
+  while (!drive.find('thebird/default/a.txt')) {
+    assert.equal(working(), true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await until(() => !working(), () => 'it is there');
+  await writeFile(join(folder, 'workspace/b.txt'), 'b');
+  await until(working, () => 'it is not there', 1000);
+  said.page({ online: false });
+  assert.equal(working(), false);
+  said.page();
+  assert.equal(working(), true);
+  drive.intercept = (url, { method }) => (method === 'GET' || url.pathname === '/token' ? null : new Response('{}', { status: 400 }));
+  await writeFile(join(folder, 'workspace/c.txt'), 'c');
+  await until(async () => (await status()).problems.length > 0, () => 'no problem');
+  assert.equal(working(), true);
+  drive.intercept = null;
+  await until(() => !working(), () => 'it is there');
+  assert.equal(drive.find('thebird/default/c.txt').bytes.toString(), 'c');
+  await writeFile(join(folder, 'workspace/d.txt'), 'd');
+  await until(working, () => 'it is not there', 1000);
+  await act('pause');
+  assert.equal(working(), false);
+});
+
+test('the settings of the programs are saved when the page is hidden', async (t) => {
+  const drive = createFakeDrive();
+  const { folder, act, says, said } = await start(t, drive);
+  await act('connect');
+  drive.allowed = true;
+  await says(/^Everything is saved/);
+  const saved = () => drive.find('thebird/default/Settings and history of the programs.tgz')?.headRevisionId;
+  await until(saved, () => 'the first time');
+  const before = saved();
+  await writeFile(join(folder, 'home/.bash_history'), 'ls\n');
+  said.page({ hidden: true });
+  await until(() => saved() !== before, () => 'the second time');
 });

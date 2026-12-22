@@ -20,7 +20,12 @@ export const createArchive = ({ token, bring, fetch = (...args) => globalThis.fe
   const load = async (id, from, to) => {
     const signal = AbortSignal.timeout(ANSWER_MS);
     const late = new Promise((_, reject) => signal.addEventListener('abort', reject));
-    const reply = await Promise.race([token(), late]).then((key) => fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { authorization: `Bearer ${key}`, range: `bytes=${from}-${to - 1}` }, signal })).catch(() => null);
+    const ask = async (old) => {
+      const key = await Promise.race([token(old), late]);
+      const reply = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { authorization: `Bearer ${key}`, range: `bytes=${from}-${to - 1}` }, signal });
+      return reply.status === 401 && key && old === undefined ? ask(key) : reply;
+    };
+    const reply = await ask().catch(() => null);
     if (!reply?.ok) throw fail('EIO');
     return new Uint8Array(await reply.arrayBuffer());
   };

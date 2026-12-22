@@ -11,6 +11,7 @@ const POLL_MS = 300_000;
 const AGAIN_MS = 30_000;
 const FRESH_MS = 3000;
 const QUIET_MS = 1000;
+const MOST_MS = 30_000;
 const GIT_QUIET_MS = 5000;
 const HOT = 5;
 const HOT_MS = 300_000;
@@ -84,14 +85,15 @@ const hashOf = async (file) => {
   return hash.digest('hex');
 };
 
-export const createEngine = ({ root, google, store, changed, log, room, pollMs = POLL_MS, quietMs = QUIET_MS, gitQuietMs = GIT_QUIET_MS }) => {
+export const createEngine = ({ root, google, store, changed, log, room, pollMs = POLL_MS, quietMs = QUIET_MS, mostMs = MOST_MS, gitQuietMs = GIT_QUIET_MS }) => {
   const { items, settings, together } = store;
   const work = join(root, WORK);
   const busy = new Map();
   const retries = new Map();
   const hot = new Map();
+  const due = new Map();
   const history = settings.get('history') ?? [];
-  const state = { online: null, stopped: false, waiting: 0, waitingBytes: 0, coming: 0, comingBytes: 0, planned: false, blocked: settings.get('root')?.gone ? 'folder-gone' : null, polledAt: 0, savedAt: settings.get('savedAt') ?? null };
+  const state = { online: null, stopped: false, waiting: 0, waitingBytes: 0, coming: 0, comingBytes: 0, planned: false, working: Boolean(settings.get('root')), blocked: settings.get('root')?.gone ? 'folder-gone' : null, polledAt: 0, savedAt: settings.get('savedAt') ?? null };
   let noted = false;
   let planMs = 0;
   let timer = null;
@@ -164,6 +166,9 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     return check || file.trashed ? items.set(item.id, { ...item, check: { ...check, dead: file.trashed } }) : item;
   };
 
+  const same = (entry, base) => entry.tag === base.tag && (entry.kind !== 'file' || entry.ino === base.ino);
+  const byPath = () => new Map([...items.values()].filter(basePath).map((item) => [basePath(item), item]));
+  const altered = (path, known = byPath()) => [...tree.entries].some(([below, entry]) => entry.kind !== 'folder' && (below === path || within(below, path)) && !(known.has(below) && same(entry, known.get(below).base)));
 
   const partOf = (item) => join(work, `${item.id}-${item.md5 ?? 'x'}`);
   const matches = (path, tag) => (look(tree.full(path))?.tag ?? null) === tag;
@@ -233,6 +238,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       settle(learned, (item && basePath(items.get(item.id))) || placeOf(parent, nameOf(path)) || path, source, { md5, ...(item ? {} : { parent, name: nameOf(path) }) });
       note(item ? 'updated' : 'saved', path, { size: source.size });
       setting('savedAt', state.savedAt = Date.now());
+      due.delete(path);
       hot.set(path, Date.now() + Math.min(HOT_MS, HOT * (Date.now() - began)));
     } finally {
       await source.close();
@@ -358,18 +364,23 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     note('moved', path, { from });
   };
 
+  const dead = async () => {
+    await poll();
+    throw problem('changed', 'the other folder was deleted on Google Drive');
+  };
+
   const adopt = async (id, from, into) => {
     const file = await google.update(id, {}, { add: into, remove: from });
     if (file.trashed) {
       await google.update(id, {}, { add: from, remove: into });
-      await poll();
-      throw problem('changed', 'the other folder was deleted on Google Drive');
+      await dead();
     }
     if (items.has(id)) learn(file);
   };
 
   const merge = async (item, into) => {
     for (const { id } of await google.list(`'${item.id}' in parents and trashed=false`)) await adopt(id, item.id, into.id);
+    if ((await google.get(into.id)).trashed) await dead();
     learn(await google.update(item.id, { trashed: true, appProperties: { merged: into.id } }));
   };
 
@@ -442,7 +453,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   };
 
   const erase = (path) => {
-    if (!tree.settled(path)) throw problem('changed', 'it changed here');
+    if (!tree.settled(path) || altered(path)) throw problem('changed', 'it changed here');
     mkdirSync(join(work, 'trash'), { recursive: true });
     renameSync(tree.full(path), join(work, 'trash', `${Date.now()} ${nameOf(path)}`));
     tree.remove(path);
@@ -476,7 +487,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       items.set(id, loose(items.get(id)));
     }
     const paths = pathsOf();
-    const known = new Map([...items.values()].filter(basePath).map((item) => [basePath(item), item]));
+    const known = byPath();
     const strangers = new Map([...entries].filter(([path]) => !known.has(path)).map(([path, { ino }]) => [ino, path]));
     const actions = [];
     const claimed = new Set([...busy.values()].map(({ path }) => path));
@@ -519,7 +530,8 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       waiting += 1;
       waitingBytes += entry.size;
       if (entry.kind === 'git' && !packsSaved(parentOf(path))) return;
-      const ready = Math.max(entry.seen + (entry.kind === 'git' ? gitQuietMs : quietMs), hot.get(path) ?? 0);
+      if (!due.has(path)) due.set(path, now + mostMs);
+      const ready = Math.max(Math.min(entry.seen + (entry.kind === 'git' ? gitQuietMs : quietMs), due.get(path)), hot.get(path) ?? 0);
       if (ready > now) later(ready);
       else act(key, 'upload', path, (job) => send(path, entry, item, job), { size: entry.size });
     };
@@ -534,7 +546,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     const isKnown = (path) => path === '' || known.get(path)?.folder;
     const inPlace = ({ parent }, path) => hasFolder(parentOf(path)) && (parent === top() || basePath(items.get(parent)) === parentOf(path));
     const isCovered = (path) => covered.some((folder) => within(path, folder));
-    const fresh = (path) => [...entries].some(([below, { kind, tag }]) => within(below, path) && kind !== 'folder' && (known.get(below)?.base.tag !== tag || known.get(below).check || paths.get(known.get(below).id)));
+    const fresh = (path) => altered(path, known) || [...entries].some(([below, { kind }]) => kind !== 'folder' && within(below, path) && (known.get(below).check || paths.get(known.get(below).id)));
     const apart = (one, two, path, options) => {
       const { id } = older(one, two) ? two : one;
       act(id, 'move', path, async () => learn(await google.update(id, { name: nameOf(beside(path, 'other', (made) => entries.has(made) || known.has(made) || claimed.has(made))) })), options);
@@ -576,27 +588,24 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       if (busy.has(item.id) || held.has(item.id) || isCovered(path)) continue;
       if (!entry) {
         const moved = strangers.get(base.ino);
-        const same = item.folder ? entries.get(moved)?.kind === 'folder' : entries.get(moved)?.tag === base.tag;
-        if (same && there !== null) {
+        const found = item.folder ? entries.get(moved)?.kind === 'folder' : entries.get(moved)?.tag === base.tag;
+        if (found && claimed.has(moved)) covered.push(path);
+        else if (found && there !== null) {
           claimed.add(moved);
           covered.push(path, moved);
           if (isKnown(parentOf(moved))) act(item.id, 'move', moved, () => moveThere(item, moved), { alone: true });
         } else if (there === null) forget(path);
-        else if (item.folder) {
-          if (!newsIn(item, path)) {
-            covered.push(path);
-            act(item.id, 'delete', path, () => discard(item, path));
-          } else if (hasFolder(parentOf(path))) {
-            folderHere(item, path);
-          }
-        } else if (item.md5 !== base.md5) {
-          if (hasFolder(parentOf(path))) download(item, path, null);
-        } else if (gitSettled(path)) act(item.id, 'delete', path, () => discard(item, path));
-        else later(now + 1000);
+        else if (item.folder ? newsIn(item, path) : item.md5 !== base.md5) {
+          items.set(item.id, loose(item));
+          known.delete(path);
+        } else if (gitSettled(path)) {
+          covered.push(path);
+          act(item.id, 'delete', path, () => discard(item, path));
+        } else later(now + 1000);
         continue;
       }
       if (there === null) {
-        if (lost(item) !== 'missing' && item.mime !== GIT && (item.folder ? !fresh(path) : entry.tag === base.tag)) {
+        if (lost(item) !== 'missing' && item.mime !== GIT && !fresh(path)) {
           claimed.add(path);
           if (gitSettled(path)) act(item.id, 'remove', path, () => erase(path), { alone: true });
         } else items.delete(item.id);
@@ -633,7 +642,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         else if (entry.tag !== base.tag) settle(item, path, entry);
         continue;
       }
-      const here = entry.tag !== base.tag;
+      const here = !same(entry, base);
       const away = item.md5 !== base.md5;
       if (here && away) act(item.id, 'compare', path, (job) => compare(item, path, entry, job), { alone: true });
       else if (away && item.size > spare && mayStay(path, item)) act(item.id, 'link', path, () => linked(item, path, archiveLink(item, path), base.tag));
@@ -655,6 +664,10 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         continue;
       }
       const twin = known.get(path) ?? news.find((other) => other !== item && claimed.has(path) && paths.get(other.id) === path);
+      if (twin && paths.get(twin.id) === null) {
+        later(now + 1000);
+        continue;
+      }
       if (twin && item.folder && twin.folder) {
         if (known.has(path)) act(item.id, 'move', path, () => (older(item, twin) ? merge(twin, item) : merge(item, twin)), { alone: true });
         continue;
@@ -741,7 +754,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       return changed();
     }
     const { actions, wake, ...counts } = next;
-    Object.assign(state, counts, { planned: true });
+    Object.assign(state, counts, { planned: true, working: actions.length + busy.size > 0 || wake <= Date.now() + HOT_MS });
     const alone = actions.find((action) => action.alone);
     if (!state.online || state.blocked) return changed();
     if (settings.get('paused')) actions.filter(({ key }) => wanted.has(key)).forEach(start);
@@ -773,7 +786,12 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
 
   const poll = () => (polling ??= (async () => {
     try {
-      const { changes, token } = await google.changes(settings.get('token'));
+      const news = await google.changes(settings.get('token')).catch((error) => {
+        if (error.kind !== 'refused') throw error;
+        return null;
+      });
+      if (news === null) return await engine.open(top());
+      const { changes, token } = news;
       let lost;
       for (const { fileId, file } of changes) if (file?.mimeType === FOLDER && !file.trashed && (!items.has(fileId) || items.get(fileId).gone)) await below(fileId);
       together(() => {
@@ -868,7 +886,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         setting('root', files.map(factsOf).filter((file) => file.id === id).map(({ id, name }) => ({ id, name }))[0]);
       });
       state.blocked = null;
-      state.planned = false;
+      Object.assign(state, { planned: false, working: true });
       state.online = true;
       state.polledAt = Date.now();
       pump();
@@ -877,7 +895,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       items.clear();
       for (const key of ['root', 'token', 'conflicts', 'session']) settings.delete(key);
       retries.clear();
-      state.blocked = null;
+      Object.assign(state, { working: false, blocked: null });
     },
     async resume() {
       if (state.blocked === 'signed-out') state.blocked = null;

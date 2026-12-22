@@ -26,12 +26,13 @@ export const pageFetch = (url, { method = 'GET', headers = {}, body = '', signal
   });
 });
 
-export const pageWatch = ({ token, since, heard }) => {
+export const pageWatch = ({ place, heard }) => {
   let program;
   let again;
   let rest = '';
   const begin = () => {
-    program = spawn('page-watch', { env: { PATH, TOKEN: token, SINCE: since }, stdio: ['ignore', 'pipe', 'inherit'] });
+    rest = '';
+    program = spawn('page-watch', { env: { PATH, ...place() }, stdio: ['ignore', 'pipe', 'inherit'] });
     program.on('error', (error) => console.log(`the page cannot be asked: ${error.message}`));
     program.on('close', () => (again = setTimeout(begin, AGAIN_MS)));
     program.stdout.setEncoding('utf8').on('data', (more) => {

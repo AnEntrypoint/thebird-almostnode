@@ -157,6 +157,7 @@ export const createFakeDrive = ({ tokenSeconds = 3600, latency = 0 } = {}) => {
     if (what === 'about') return json({ user: { displayName: 'Test Person', emailAddress: 'person@example.com' }, storageQuota: { limit: '16106127360', usage: String(used()), usageInDrive: String(used()), usageInDriveTrash: '0' } });
     if (what === 'changes') {
       if (id === 'startPageToken') return json({ startPageToken: String(changes.length) });
+      if (Number.isNaN(Number(url.searchParams.get('pageToken')))) return failure(400, 'invalid', 'Invalid Value');
       const result = page(changes, url, 'changes');
       return json({ ...result, changes: [...new Set(result.changes)].map((fileId) => ({ fileId, removed: !files.has(fileId), ...(files.has(fileId) ? { file: shown(files.get(fileId)) } : {}) })), ...(result.nextPageToken ? {} : { newStartPageToken: String(changes.length) }) });
     }

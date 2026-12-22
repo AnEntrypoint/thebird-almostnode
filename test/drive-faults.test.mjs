@@ -170,3 +170,20 @@ test('a machine killed at any moment continues without loss or duplicates', asyn
   await last.same();
   assert.deepEqual(Object.fromEntries(Object.entries(await last.local()).sort()), Object.fromEntries(Object.entries(wanted).sort()));
 });
+
+test('a place in the list of changes that Google has given up is replaced by a full look', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  await writeFile(box.path('a.txt'), 'a');
+  await box.same();
+  drive.offline = true;
+  await until(() => box.engine.state.online === false, box.describe);
+  box.store.settings.set('token', 'given-up');
+  drive.write('thebird/box/c.txt', 'c');
+  drive.write('thebird/box/a.txt', 'changed there');
+  await writeFile(box.path('d.txt'), 'd');
+  drive.offline = false;
+  await until(async () => (await box.local())['c.txt'], box.describe);
+  await box.same();
+  assert.deepEqual(await box.local(), { 'a.txt': 'changed there', 'c.txt': 'c', 'd.txt': 'd' });
+});

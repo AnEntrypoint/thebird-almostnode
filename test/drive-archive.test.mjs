@@ -4,6 +4,7 @@ import { appendFile, lstat, mkdir, readFile, readlink, rename, stat, unlink, uti
 import { dirname } from 'node:path';
 import { test } from 'node:test';
 import { createArchive } from '../desktop/drive/archive-fs.js';
+import { driveHost } from '../desktop/drive/host.js';
 import { archiveFolder } from './support/drive-archive.mjs';
 import { openSandbox, until } from './support/drive-sandbox.mjs';
 import { createFakeDrive } from './support/fake-drive.mjs';
@@ -133,6 +134,38 @@ test('the page serves an archived file piece by piece, brings it back after a fu
   const other = createArchive({ token: () => access, bring: async () => { throw new Error('offline'); }, fetch: drive.fetch });
   await assert.rejects(other.open(path, { read: true }).read(0, 10), { code: 'EIO' });
   await assert.rejects(other.open(path, { write: true }), { code: 'EIO' });
+});
+
+test('the page watches Google Drive until its token or its place is refused, and an archived file waits for the next one', async (t) => {
+  const drive = createFakeDrive();
+  const network = globalThis.fetch;
+  globalThis.fetch = drive.fetch;
+  t.after(() => (globalThis.fetch = network));
+  const { id } = drive.write('x.bin', 'content');
+  const { commands, mounts } = driveHost({ service: async () => ({ ok: true }), facts: () => ({}) });
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const watch = (TOKEN, SINCE) => {
+    const heard = [];
+    const stdout = new WritableStream({ write: (line) => void heard.push(JSON.parse(new TextDecoder().decode(line))) });
+    return { heard, ended: commands['page-watch']({ env: { TOKEN, SINCE }, stdout, signal: stop.signal }) };
+  };
+  const { access_token: access } = JSON.parse(drive.token());
+  const file = mounts['/mnt/archive'].fs.open(`/${id}/7-1700000000000/x.bin`, { read: true });
+  let content;
+  const reading = file.read(0, 7).then((bytes) => (content = Buffer.from(bytes).toString()));
+  const old = watch('expired', '0');
+  await old.ended;
+  assert.deepEqual(old.heard, [{ online: true, changed: true, hidden: false }]);
+  assert.equal(content, undefined);
+  const lost = watch(access, 'given-up');
+  await Promise.all([lost.ended, reading]);
+  assert.equal(content, 'content');
+  assert.equal(lost.heard[0].changed, true);
+  const good = watch(access, '0');
+  await until(() => good.heard.length === 1, () => 'nothing heard');
+  drive.write('x.bin', 'changed');
+  await until(() => good.heard.length === 2, () => 'nothing heard');
 });
 
 test('appending to a file while it is being archived keeps what was appended', async (t) => {

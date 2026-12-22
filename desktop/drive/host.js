@@ -17,33 +17,40 @@ const pageFetch = async ({ env, stdin, stdout, stderr, signal }) => {
   if (reply.body) await reply.body.pipeTo(stdout);
 };
 
-export const driveHost = ({ service, facts }) => {
-  const connected = Promise.withResolvers();
+export const driveHost = ({ service, facts, hidden = () => false }) => {
   let token;
+  let next = Promise.withResolvers();
+
+  const tokenAfter = async (old) => {
+    while (token === old) await next.promise;
+    return token;
+  };
 
   const pageWatch = async ({ env, stdout, signal }) => {
     const out = stdout.getWriter();
     let since = env.SINCE;
     let said = { at: 0 };
     token = env.TOKEN;
-    connected.resolve();
+    next.resolve();
+    next = Promise.withResolvers();
 
     const ask = async () => {
       const options = { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(ANSWER_MS) };
       const reply = await (since ? fetch(CHANGES + since, { ...options, headers: { authorization: `Bearer ${env.TOKEN}` } }) : fetch(PROBE, options)).catch(() => null);
-      if (!since || !reply?.ok) return { online: reply !== null, changed: Boolean(since && reply) };
+      if (!since || !reply?.ok) return { online: reply !== null, changed: Boolean(since && reply), ended: Boolean(since && reply) };
       const { changes, newStartPageToken, nextPageToken } = await reply.json();
       since = newStartPageToken ?? nextPageToken;
       return { online: true, changed: changes.length > 0 };
     };
 
     while (!signal.aborted) {
-      const news = await ask();
-      if (news.changed || news.online !== said.online || Date.now() - said.at > FACTS_MS) {
-        said = { online: news.online, at: Date.now() };
+      const { ended, ...news } = { ...await ask(), hidden: hidden() };
+      if (news.changed || news.online !== said.online || news.hidden !== said.hidden || Date.now() - said.at > FACTS_MS) {
+        said = { ...news, at: Date.now() };
         await out.write(new TextEncoder().encode(`${JSON.stringify({ ...await facts(), ...news })}\n`));
       }
       await new Promise((resolve) => setTimeout(resolve, WATCH_MS));
+      if (ended) return;
     }
   };
 
@@ -52,5 +59,5 @@ export const driveHost = ({ service, facts }) => {
     if (!reply.ok) throw Object.assign(new Error((await reply.json()).error), { code: reply.status === 507 ? 'ENOSPC' : 'EIO' });
   };
 
-  return { commands: { 'page-fetch': pageFetch, 'page-watch': pageWatch }, mounts: { '/mnt/archive': { fs: createArchive({ token: () => connected.promise.then(() => token), bring }) } } };
+  return { commands: { 'page-fetch': pageFetch, 'page-watch': pageWatch }, mounts: { '/mnt/archive': { fs: createArchive({ token: tokenAfter, bring }) } } };
 };
