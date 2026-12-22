@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+mkdir -p ~/.agents/skills ~/.claude/skills
+ln -sfn /opt/thebird/agent-desktop/skill ~/.agents/skills/agent-desktop
+ln -sfn /opt/thebird/agent-desktop/skill ~/.claude/skills/agent-desktop
+dbus-daemon --session --address="unix:path=$XDG_RUNTIME_DIR/bus" --fork --nopidfile
+exec env -u DISPLAY -u WAYLAND_DISPLAY /usr/libexec/at-spi-bus-launcher --launch-immediately

@@ -1,0 +1,7 @@
+#!/bin/bash
+if desktop=$(pgrep -xo xfwm4); then
+  mapfile -t session < <(tr '\0' '\n' < "/proc/$desktop/environ" | grep -E '^(DISPLAY|GDK_BACKEND|QT_QPA_PLATFORM|SDL_VIDEODRIVER|XDG_SESSION_TYPE)=')
+  unset WAYLAND_DISPLAY
+  export "${session[@]}"
+fi
+exec /opt/thebird/agent-desktop/lib/agent-desktop "$@"
