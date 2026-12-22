@@ -23,7 +23,7 @@ const siteBuildId = (out) => {
 
 export async function buildPages(out = join(root, '_site')) {
   if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendor('floosie');
-  for (const name of ['engine-deps', 'sqlite', 'jq']) verify(name);
+  for (const name of ['engine-deps', 'sqlite', 'jq', 'brotli-codec']) verify(name);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   cpSync(join(root, 'web'), join(out, 'web'), { recursive: true, filter: (source) => !source.startsWith(join(root, 'web', 'vendor', 'floosie')) });

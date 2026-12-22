@@ -14,7 +14,7 @@ import { Console, createConsole } from "./shims/console.js";
 import * as ttyShim from "./shims/tty.js";
 import * as osShim from "./shims/os.js";
 import * as cryptoShim from "./shims/crypto.js";
-import * as zlibShim from "./shims/zlib.js";
+import zlibShim from "./shims/zlib.js";
 import * as dnsShim from "./shims/dns.js";
 import bufferShim from "./shims/buffer.js";
 import * as childProcessShim from "./shims/child_process.js";

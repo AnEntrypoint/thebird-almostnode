@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESBUILD_VERSION, loadEsbuild } from './esbuild-pin.mjs';
 import { engineResolve } from './engine-pin/engine-resolve.mjs';
+import { brotliGlue } from './engine-pin/brotli-glue.mjs';
 import { jqGlue, roomyMemory } from './engine-pin/jq-glue.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -93,6 +94,16 @@ export const ROWS = {
     bytes: true,
     packages: ['sql.js'],
     assets: [{ from: 'node_modules/sql.js/dist/sql-wasm.wasm', name: 'sql-wasm.wasm' }],
+  },
+  'brotli-codec': {
+    source: 'npm',
+    entry: 'brotli-entry.js',
+    file: 'codec.js',
+    key: 'bundle',
+    bytes: true,
+    plugin: brotliGlue,
+    packages: ['brotli-wasm'],
+    assets: [{ from: 'node_modules/brotli-wasm/pkg.web/brotli_wasm_bg.wasm', name: 'brotli.wasm' }],
   },
   jq: {
     source: 'npm',

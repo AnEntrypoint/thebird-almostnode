@@ -1,5 +1,8 @@
 export { default as readableStream } from 'readable-stream';
-export { default as pako } from 'pako';
+export { default as zlibDeflate } from 'pako/lib/zlib/deflate.js';
+export { default as zlibInflate } from 'pako/lib/zlib/inflate.js';
+export { default as zlibCrc32 } from 'pako/lib/zlib/crc32.js';
+export { default as ZStream } from 'pako/lib/zlib/zstream.js';
 export { Bash, defineCommand } from 'just-bash';
 export { sha224, sha256, sha384, sha512, sha512_224, sha512_256 } from '@noble/hashes/sha2.js';
 export { md5, sha1, ripemd160 } from '@noble/hashes/legacy.js';
