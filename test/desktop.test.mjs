@@ -171,7 +171,7 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   await page.bringToFront();
   assert.match(await run(page, 'until [ -e ~/.claude/skills/desktop ]; do sleep 0.2; done; cat ~/.claude/skills/desktop/SKILL.md ~/.agents/skills/desktop/SKILL.md'), /^name: desktop$/m);
   assert.match(await run(page, 'agent-browser skills get core'), /agent-browser snapshot/);
-  assert.match(await run(page, '/opt/thebird/freefall/open'), /^Mousepad$/m);
+  assert.equal(await run(page, '/opt/thebird/freefall/open'), 'Bulk Rename\nMousepad\nThunar File Manager');
   await run(page, `echo first > /workspace/note.txt; printf '%s' '${PLAN}' > /tmp/plan; FREEFALL_FAKE_SCRIPT_FILE=/tmp/plan setsid -f freefall serve --host 127.0.0.1 --port 8765 --provider fake:plan > /tmp/freefall.log 2>&1 < /dev/null; until [ -S ~/.freefall/control-8765.sock ]; do sleep 0.2; done`);
 
   await act('open "/workspace/note.txt"', 'wait 1000', 'press ctrl+end', 'wait 1500');
