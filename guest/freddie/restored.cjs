@@ -14,9 +14,7 @@ const certificate = process.env.NODE_EXTRA_CA_CERTS;
 if (readFileSync(certificate).length === 0) {
   const watcher = watch(dirname(certificate), { persistent: false }, (_, name) => {
     if (name !== basename(certificate)) return;
-    const text = readFileSync(certificate, 'utf8');
-    if (!text.includes('END CERTIFICATE')) return;
     watcher.close();
-    tls.setDefaultCACertificates([...tls.getCACertificates(), text]);
+    tls.setDefaultCACertificates([...tls.getCACertificates(), readFileSync(certificate, 'utf8')]);
   });
 }

@@ -9,7 +9,8 @@ certificates() {
   openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$kept/ca.key"
   openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$kept/site.key"
   openssl req -x509 -key "$kept/ca.key" -days 36500 -subj '/CN=thebird page network' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$kept/ca.crt.new"
-  install -D -m 644 "$kept/ca.crt.new" /usr/local/share/ca-certificates/thebird.crt
+  install -m 644 "$kept/ca.crt.new" /usr/local/share/ca-certificates/thebird.new
+  mv /usr/local/share/ca-certificates/thebird.new /usr/local/share/ca-certificates/thebird.crt
   cat "$kept/ca.crt.new" >> /etc/ssl/certs/ca-certificates.crt
   ln -sf /usr/local/share/ca-certificates/thebird.crt "/etc/ssl/certs/$(openssl x509 -hash -noout -in "$kept/ca.crt.new").0"
   mv "$kept/ca.crt.new" "$kept/ca.crt"
