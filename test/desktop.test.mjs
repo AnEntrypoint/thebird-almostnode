@@ -175,6 +175,7 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   await run(page, `echo first > /workspace/note.txt; printf '%s' '${PLAN}' > /tmp/plan; FREEFALL_FAKE_SCRIPT_FILE=/tmp/plan setsid -f freefall serve --host 127.0.0.1 --port 8765 --provider fake:plan > /tmp/freefall.log 2>&1 < /dev/null; until [ -S ~/.freefall/control-8765.sock ]; do sleep 0.2; done`);
 
   await act('open "/workspace/note.txt"', 'wait 1000', 'press ctrl+end', 'wait 1500');
+  assert.equal(await run(page, 'pgrep -l Xwayland || true'), '');
   await act('type "Größe: ñ € 😀"', 'press ctrl+s', 'wait 500');
   assert.equal(await note(), 'first\nGröße: ñ € 😀');
 

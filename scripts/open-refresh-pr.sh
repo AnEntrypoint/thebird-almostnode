@@ -7,7 +7,9 @@ git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git switch -C "$branch"
 git add -- "$@"
-git commit -m "$title"
+note=()
+[ "$merge" != true ] || note=(-m '[skip ci]')
+git commit -m "$title" "${note[@]}"
 git fetch origin "$branch" 2>/dev/null || true
 lease=$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)
 git push --force-with-lease="$branch:$lease" origin "$branch"
