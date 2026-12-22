@@ -6,8 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: refresh
@@ -15,35 +14,22 @@ concurrency:
 
 jobs:
   refresh:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: unkernel
-            update: npm install --save-exact unkernel@latest
+          - name: freefall
+            repository: walidboulanouar/freefall
           - name: freddie
-            update: sed -i "s/^const COMMIT = .*/const COMMIT = '$(git ls-remote https://github.com/AnEntrypoint/freddie refs/heads/main | cut -f1)';/" scripts/guest/freddie.mjs
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-      - run: npm ci
-      - name: Take the newest version
-        id: newest
-        run: |
-          ${{ matrix.update }}
-          git diff --quiet || echo "changed=true" >> "$GITHUB_OUTPUT"
-      - name: Release its Linux image and test it
-        if: steps.newest.outputs.changed
-        run: |
-          bash scripts/linux-image/release.sh
-          npm test
-      - name: Open or update the refresh pull request
-        if: steps.newest.outputs.changed
-        run: |
-          bash scripts/open-refresh-pr.sh chore/refresh-${{ matrix.name }} "chore(deps): take the newest ${{ matrix.name }}" "Scheduled refresh. The test suite passed with it." package.json package-lock.json scripts/guest/freddie.mjs
+            repository: AnEntrypoint/freddie
+            merge: true
+    uses: ./.github/workflows/refresh-one.yml
+    with:
+      name: ${{ matrix.name }}
+      repository: ${{ matrix.repository || '' }}
+      merge: ${{ matrix.merge || false }}
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write

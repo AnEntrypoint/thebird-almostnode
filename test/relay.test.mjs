@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -19,7 +20,13 @@ test('the relay serves a site isolated from other origins, in parts too, with th
     assert.equal((await fetch(`${relay.url}missing`)).status, 404);
     const socket = new WebSocket(new URL(WISP_PATH, relay.url));
     await new Promise((ok, no) => Object.assign(socket, { onopen: ok, onerror: () => no(new Error('no network')) }));
-    socket.close();
+    for (const [path, headers] of [['//', {}], ['/elsewhere', {}], [WISP_PATH, { host: 'attacker.example', origin: 'http://attacker.example' }]]) {
+      const refused = request(relay.url, { path, headers: { connection: 'upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...headers } });
+      const ended = new Promise((ok) => refused.on('error', () => ok('closed')).on('response', ({ statusCode }) => ok(statusCode)).on('upgrade', () => ok('open')));
+      refused.end();
+      assert.equal(await ended, path === WISP_PATH ? 403 : 'closed', path);
+    }
+    assert.equal((await fetch(relay.url)).status, 200);
   } finally {
     await relay.close();
     rmSync(site, { recursive: true });

@@ -28,7 +28,7 @@ const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes
 export const packWeb = async (app, folder, { site }) => {
   const shipped = new Set(filesIn(folder));
   const paths = [...shipped].filter((path) => !UNUSED.test(path) && !(/\.(br|gz)$/.test(path) && shipped.has(path.slice(0, -3))));
-  const page = readFileSync(join(folder, 'index.html'), 'utf8');
+  const page = readFileSync(join(folder, 'index.html'), 'utf8').replace(/<link rel="[^"]*icon"[^>]*>/g, '');
   const start = paths.filter((path) => path === 'index.html' || page.includes(basename(path)) || APPS[app].start?.test(path));
   const files = {};
   mkdirSync(join(site, 'store'), { recursive: true });

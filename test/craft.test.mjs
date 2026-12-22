@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
 import { buildPage } from '../desktop/page.mjs';
 import { finish, packNative, packWeb } from '../scripts/mirror-craft.mjs';
 import { prepare } from '../scripts/prepare.mjs';
-import { nativeBuild, webBuild } from './support/craft-app.mjs';
+import { layeredPicture, nativeBuild, webBuild } from './support/craft-app.mjs';
 import { servePages } from './support/pages-site.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'thebird-craft-'));
 const site = join(work, 'site');
-const places = { site: join(site, 'craft'), guest: join(site, 'opt', 'craft') };
+const places = { site: join(site, 'craft'), guest: join(work, 'guest') };
 const context = { asked: [] };
 
 const publish = async (version) => {
@@ -22,11 +22,14 @@ const publish = async (version) => {
 };
 const listGuest = () => {
   const index = join(site, 'opt', 'index.json');
-  const craft = readdirSync(places.guest, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).map((file) => {
+  const own = readdirSync(places.guest, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map(({ parentPath, name }, at) => {
+    const file = join(parentPath, name);
     const { mode, size } = statSync(file);
-    return [file.slice(join(site, 'opt').length + 1), mode & 0o777, size];
+    copyFileSync(file, join(site, 'opt', `own-${at}`));
+    return [`craft/${relative(places.guest, file)}`, mode & 0o777, size, `own-${at}`];
   });
-  writeFileSync(index, JSON.stringify([...JSON.parse(readFileSync(index, 'utf8')).filter(([path]) => !path.startsWith('craft/')), ...craft]));
+  const taken = new Set(own.map(([path]) => path));
+  writeFileSync(index, JSON.stringify([...JSON.parse(readFileSync(index, 'utf8')).filter(([path]) => !/^craft\/.*-(cli|share)-/.test(path) && !taken.has(path)), ...own]));
 };
 
 const run = async (command, cwd = '/workspace') => {
@@ -48,16 +51,15 @@ const titled = (title) => until(() => context.page.evaluate((wanted) => KW.wm.li
 const version = () => app().locator('meta[name="version"]').getAttribute('content');
 const taken = () => context.asked.splice(0).sort();
 const namesOf = ({ files }, paths) => paths.map((path) => files[path][0]).sort();
-const again = async (shown) => {
+const again = async (shown, file = 'notes.csv') => {
   await context.page.evaluate(() => KW.wm.close('craft-gridcraft-1'));
   await context.page.locator('iframe[title="GridCraft"]').waitFor({ state: 'detached' });
-  await run('gridcraft notes.csv');
+  await run(`gridcraft ${file}`);
   await shows(shown);
 };
 
 before(async () => {
   await buildPage({ ...await prepare(), base: '/thebird-almostnode/', out: site });
-  for (const name of readdirSync(places.guest)) if (/-(cli|share)-/.test(name)) rmSync(join(places.guest, name));
   context.packed = await publish('1.0');
   await packNative('gridcraft', '1.0', nativeBuild(join(work, 'native')), places);
   listGuest();
@@ -79,10 +81,10 @@ after(async () => {
 
 test('a file is kept once, without the forms a server makes itself', () => {
   const { files, start } = context.packed;
-  assert.deepEqual(Object.keys(files).sort(), ['app-1.0.js', 'engine.wasm', 'help/last.txt', 'help/one.txt', 'help/two.txt', 'index.html']);
+  assert.deepEqual(Object.keys(files).sort(), ['app-1.0.js', 'app.ico', 'engine.wasm', 'help/last.txt', 'help/one.txt', 'help/two.txt', 'index.html']);
   assert.deepEqual(start.toSorted(), ['app-1.0.js', 'engine.wasm', 'index.html']);
   assert.equal(files['help/one.txt'][0], files['help/two.txt'][0]);
-  assert.equal(readdirSync(join(places.site, 'store')).length, 5);
+  assert.equal(readdirSync(join(places.site, 'store')).length, 6);
 });
 
 test('nothing is loaded before a program in the machine opens a file, and then only what the start needs', async () => {
@@ -144,6 +146,47 @@ test('the app opens the files of the machine, and a name that two files share as
   assert.equal(await run('cat notes.csv'), 'a,3');
 });
 
+test('changes that could not be saved stay marked, and can be taken out of the machine', async () => {
+  await again('a,3\n');
+  await text().fill('a,5\n');
+  await run('chmod 555 .');
+  await press('Save');
+  const [download] = await Promise.all([context.page.waitForEvent('download'), context.page.getByRole('button', { name: 'Download' }).click()]);
+  assert.equal(readFileSync(await download.path(), 'utf8'), 'a,5\n');
+  await titled('\u2022 notes.csv');
+  assert.equal(await run('chmod 755 . && cat notes.csv'), 'a,3');
+});
+
+test('a file goes back in its own kind when the app itself saves another', async () => {
+  await run("printf 'd\\t1\\n' > table.tsv");
+  await context.page.evaluate(() => KW.wm.close('craft-gridcraft-1'));
+  await answer('Close');
+  await again('d\t1\n', 'table.tsv');
+  await text().fill('d\t2\n');
+  await press('Save');
+  await holds('table.tsv', 'tsv: d\t2');
+  await titled('table.tsv');
+  assert.equal(await run('ls *.xlsx 2>/dev/null || true'), '');
+});
+
+test('a layered picture becomes a PNG with its transparency, and a JPEG with its camera data', async () => {
+  const code = `data:text/javascript,${encodeURIComponent(readFileSync(new URL('../desktop/craft/convert.js', import.meta.url), 'utf8'))}`;
+  const [png, jpeg] = await context.page.evaluate(async ([code, picture]) => {
+    const { CONVERTS } = await import(code);
+    return Promise.all(['png', 'jpg'].map(async (ending) => {
+      const bytes = new Uint8Array(await CONVERTS.photocraft[ending](globalThis, Uint8Array.from(picture).buffer));
+      const paper = new OffscreenCanvas(2, 2).getContext('2d');
+      paper.drawImage(await createImageBitmap(new Blob([bytes])), 0, 0);
+      return { start: String.fromCharCode(...bytes.subarray(0, 16)), colors: [...paper.getImageData(0, 0, 2, 2).data] };
+    }));
+  }, [code, [...layeredPicture('camera data!')]]);
+  assert.deepEqual(png.colors.slice(0, 4), [255, 0, 0, 255]);
+  for (const [at, wanted] of [20, 220, 40, 128].entries()) assert.ok(Math.abs(png.colors[4 + at] - wanted) <= 1, `${png.colors}`);
+  assert.deepEqual([png.colors[11], png.colors[15]], [0, 0]);
+  assert.equal(jpeg.start, '\xff\xd8\xff\xe1\0\x14Exif\0\0came');
+  assert.ok(jpeg.colors.slice(8).every((part) => part > 200), `${jpeg.colors}`);
+});
+
 test('the next start takes nothing from the site', async () => {
   await again('a,3\n');
   assert.deepEqual(taken(), []);
@@ -158,6 +201,7 @@ test('an update takes only what changed, and the open window keeps its version',
   await text().fill('a,4\n');
   await press('Save');
   await holds('notes.csv', 'a,4');
+  await titled('notes.csv');
   await until(async () => {
     await again('a,4\n');
     return await version() === '1.1';

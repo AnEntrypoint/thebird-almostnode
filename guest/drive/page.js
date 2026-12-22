@@ -66,7 +66,7 @@ const actionOf = ({ action }) => {
   return button(action.label, () => act(action.do));
 };
 
-const HAPPENED = { saved: 'Saved', updated: 'Saved again', fetched: 'Fetched', 'changed on Drive': 'Changed on Google Drive', moved: 'Moved', 'moved on Drive': 'Moved on Google Drive', deleted: 'Deleted', 'deleted on Drive': 'Deleted on Google Drive', archived: 'Now on Google Drive only', 'kept both versions of': 'Both versions kept', 'bringing everything back': 'Bringing everything back' };
+const HAPPENED = { saved: 'Saved', updated: 'Saved again', fetched: 'Fetched', 'changed on Drive': 'Changed on Google Drive', moved: 'Moved', 'moved on Drive': 'Moved on Google Drive', deleted: 'Deleted', 'deleted on Drive': 'Deleted on Google Drive', archived: 'Now on Google Drive only', 'kept both versions of': 'Both versions kept', 'lost the other version of': 'Google Drive no longer has the other version', 'bringing everything back': 'Bringing everything back' };
 
 const underLine = ({ phase, savedAt, about }) => [phase === 'on' && savedAt ? `Last saved ${ago(savedAt)}` : null, about ? `${about.mail}${about.limit ? `, ${sizeOf(Math.max(0, about.limit - about.used))} free there` : ''}` : null].filter(Boolean).join(' \u00b7 ');
 

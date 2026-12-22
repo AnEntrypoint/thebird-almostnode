@@ -1,58 +1,72 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, constants, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs';
+import { chmodSync, constants, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs';
 import { copyFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { joinGit, packGit, unpackGit } from './git.js';
 import { FOLDER, problem } from './google.js';
-import { ARCHIVE, archiveLink, GIT_STATE, gitTag, joined, look, nameOf, parentOf, watchTree, within, WORK } from './tree.js';
+import { ARCHIVE, archiveLink, GIT_STATE, gitTag, GONE, joined, look, nameOf, parentOf, watchTree, within, WORK } from './tree.js';
 
-const POLL_MS = 300_000;
+const DEFAULTS = { pollMs: 300_000, quietMs: 1000, mostMs: 30_000, gitQuietMs: 5000, retryMs: 2000, fullMs: 300_000, secondLookMs: 600_000, least: 1024 ** 2 };
 const AGAIN_MS = 30_000;
 const FRESH_MS = 3000;
-const QUIET_MS = 1000;
-const MOST_MS = 30_000;
-const GIT_QUIET_MS = 5000;
 const HOT = 5;
 const HOT_MS = 300_000;
 const SLOTS = 6;
 const LARGE = 32 * 1024 ** 2;
 const LARGE_SLOTS = 3;
-const RETRY_MS = 2000;
 const CHANGED_MS = 200;
 const RETRY_MOST_MS = 600_000;
 const HISTORY = 200;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
-const ARCHIVE_LEAST = 1024 ** 2;
 const LOW_ROOM = 0.1;
 const ARCHIVE_DAYS = 30;
 const TIDY_MS = 600_000;
 const TRASH_MS = 7 * DAY;
-const FULL_MS = 300_000;
 const PLAN_MS = 50;
 const PLAN_SHARE = 3;
-const SESSIONS = 20;
+const TICK_MS = 20;
+const FORGET_MS = 8 * DAY;
+const NAME_MOST = 255;
+const PATIENCE = 5;
 const ASKED = 40;
 const NO_ROOM = 'the disk of this machine is full';
-const GONE = new Set(['ENOENT', 'ENOTDIR', 'ESTALE']);
 const LINK = 'inode/symlink';
+const PLAIN = 'application/octet-stream';
 const GIT = 'application/x-thebird-git';
 export const HOME = 'application/x-thebird-home';
 const SERVICE = 'application/vnd.google-apps.';
 const GIT_PACK = /^(.*)\/objects\/pack\/pack-[^/]+$/;
 const GIT_INSIDE = /(^|\/)\.git\/(?!state\.tgz$|objects(\/pack(\/pack-[^/]*)?)?$)/;
 
-const localName = (name) => name.replaceAll('/', '\uff0f').replaceAll('\0', '');
-const usable = (name) => name !== '' && name !== '.' && name !== '..' && Buffer.byteLength(name) < 256;
+const NOTED = /( \((?:from (?:this sandbox|Google Drive), \d{4}-\d\d-\d\d \d\d\.\d\d|other|moving)(?: \d+)?\))+(\.\w{1,12})?$/;
+const PASSING = new Set(['changed', 'missing', 'taken', 'busy']);
+const QUIET = new Set(['work', 'temporary', 'special', 'reproducible', 'ignored']);
+
+const clock = () => performance.now();
+const fitting = (name, note = '') => {
+  const end = `${note}${/(?<=.)\.\w{1,12}$/.exec(name)?.[0] ?? ''}`;
+  const letters = [...name.slice(0, name.length - end.length + note.length)].slice(0, NAME_MOST);
+  while (Buffer.byteLength(letters.join('') + end) > NAME_MOST) letters.pop();
+  return letters.join('') + end;
+};
+const localName = (name) => fitting(name.replace(/^\.{0,2}$/, '_$&').replaceAll('/', '\uff0f').replaceAll('\0', ''));
 const stamp = (at = new Date()) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')} ${String(at.getHours()).padStart(2, '0')}.${String(at.getMinutes()).padStart(2, '0')}`;
 const beside = (path, note, taken) => {
-  const cut = path.length - (/(?<=[^/])\.\w{1,12}$/.exec(path)?.[0].length ?? 0);
+  const name = nameOf(path).replace(NOTED, '$2');
   for (let count = 1; ; count += 1) {
-    const made = `${path.slice(0, cut)} (${note}${count > 1 ? ` ${count}` : ''})${path.slice(cut)}`;
+    const made = joined(parentOf(path), fitting(name, ` (${note}${count > 1 ? ` ${count}` : ''})`));
     if (!taken(made)) return made;
   }
 };
+const openPaths = () => new Set(readdirSync('/proc').filter((name) => /^\d+$/.test(name)).flatMap((id) => {
+  try {
+    return readdirSync(`/proc/${id}/fd`).map((number) => readlinkSync(`/proc/${id}/fd/${number}`));
+  } catch {
+    return [];
+  }
+}));
 
 const factsOf = (file) => ({
   id: file.id,
@@ -73,10 +87,17 @@ const factsOf = (file) => ({
 
 const older = (a, b) => a.made < b.made || (a.made === b.made && a.id < b.id);
 
+const cutOff = (error) => { throw error.code === 'ENOSPC' ? error : problem('offline', error.message); };
+
 const openQuietly = (file) => open(file, constants.O_RDONLY | constants.O_NOATIME).catch((error) => {
   if (error.code !== 'EPERM') throw error;
   return open(file);
 });
+
+const keep = async (file) => {
+  const handle = await open(file);
+  await handle.sync().finally(() => handle.close());
+};
 
 const hashOf = async (file) => {
   const hash = createHash('md5');
@@ -85,16 +106,20 @@ const hashOf = async (file) => {
   return hash.digest('hex');
 };
 
-export const createEngine = ({ root, google, store, changed, log, room, pollMs = POLL_MS, quietMs = QUIET_MS, mostMs = MOST_MS, gitQuietMs = GIT_QUIET_MS }) => {
-  const { items, settings, together } = store;
+export const createEngine = ({ root, google, store, changed, log, room, ...options }) => {
+  const { pollMs, quietMs, mostMs, gitQuietMs, retryMs, fullMs, secondLookMs, least: worth } = { ...DEFAULTS, ...options };
+  const { items, settings, sending, together } = store;
   const work = join(root, WORK);
   const busy = new Map();
   const retries = new Map();
   const hot = new Map();
   const due = new Map();
   const history = settings.get('history') ?? [];
-  const state = { online: null, stopped: false, waiting: 0, waitingBytes: 0, coming: 0, comingBytes: 0, planned: false, working: Boolean(settings.get('root')), blocked: settings.get('root')?.gone ? 'folder-gone' : null, polledAt: 0, savedAt: settings.get('savedAt') ?? null };
+  const state = { online: null, stopped: false, waiting: 0, waitingBytes: 0, coming: 0, comingBytes: 0, planned: false, settling: false, full: false, working: Boolean(settings.get('root')), blocked: settings.get('root')?.gone ? 'folder-gone' : null, polledAt: -Infinity, savedAt: settings.get('savedAt') ?? null };
   let noted = false;
+  let leaving = false;
+  let fullUntil = 0;
+  let lookAt = clock() + secondLookMs;
   let planMs = 0;
   let timer = null;
   let polling = null;
@@ -121,7 +146,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       const above = items.get(item.parent);
       const folder = item.parent === top() ? '' : above && !climbing.has(item.id) ? pathOf(above, climbing.add(item.id)) : null;
       const name = localName(item.name);
-      const path = item.gone || folder === null || !usable(name) || item.mime === HOME ? null : joined(folder, name);
+      const path = item.gone || folder === null || item.mime === HOME ? null : joined(folder, name);
       paths.set(item.id, path);
       return path;
     };
@@ -129,15 +154,18 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     return paths;
   };
 
-  const settle = (item, path, entry, { md5 = item.md5, ...place } = {}) => {
+  const marksOf = ({ tag, ino, ctime, size }) => ({ tag, ino, ctime, size });
+  const settle = (item, path, entry) => {
     const now = items.get(item.id) ?? { ...item, gone: 'trashed' };
-    const { parent, name } = { ...(now.base?.path === path ? now.base : item), ...place };
-    return items.set(item.id, { ...now, base: { path, parent, name, md5, tag: entry.tag, ino: entry.ino, size: entry.size } });
+    const { parent, name } = now.base?.path === path ? now.base : item;
+    return items.set(item.id, { ...now, base: { path, parent, name, md5: item.md5, revision: item.revision, ...marksOf(entry) } });
   };
   const basePath = (item) => item.base?.path;
   const placeOf = (parent, name) => (parent === top() ? name : items.get(parent)?.base ? joined(items.get(parent).base.path, name) : null);
+  const onDisk = (path) => look(tree.full(path));
   const without = (item, left) => Object.fromEntries(Object.entries(item).filter(([key]) => key !== left));
   const loose = (item) => without(item, 'base');
+  const isArchived = ({ id, base }) => Boolean(base?.tag.startsWith(`link ${ARCHIVE}/${id}/`));
 
   const rebase = (from, to) => together(() => {
     for (const item of [...items.values()]) {
@@ -155,33 +183,68 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     }
   });
 
+  const arrived = (item, { trashed }) => {
+    const tried = sending.get(item.id);
+    if (!tried || !(item.folder || tried.sent.includes(item.md5))) return item;
+    const { base, check } = item;
+    const { parent, name, sent } = tried;
+    const path = base?.path ?? placeOf(parent, name) ?? tried.path;
+    const now = item.md5 === (sent.at(-1) ?? null);
+    if (!busy.has(item.id)) sending.delete(item.id);
+    if ([...items.values()].some((other) => other.id !== item.id && basePath(other) === path)) return item;
+    return {
+      ...item,
+      base: { parent, name, ...base, path, md5: item.md5, revision: item.revision, ...marksOf(tried), ...(now ? {} : { tag: '' }) },
+      ...(trashed || base?.md5 ? { check: { ...check, ...(trashed ? { dead: true } : {}), ...(base?.md5 ? overwrote(item, sent, true) : {}) } } : {}),
+    };
+  };
+  const overwrote = ({ base, check }, sent, sure) => ({ from: check?.sent ? check.from : base.revision, md5: base.md5, sent: [...(check?.sent ?? []), ...sent], sure });
+
+  const doubt = (id, why) => items.has(id) && items.set(id, { ...items.get(id), check: { ...items.get(id).check, [why]: true } });
+  const vanished = (id) => {
+    sending.delete(id);
+    items.set(id, { ...without(items.get(id), 'check'), gone: 'missing' });
+  };
+  const prune = (id) => {
+    const { gone, base, merged, check } = items.get(id) ?? {};
+    if (gone && !base && !merged && !check) items.delete(id);
+  };
+
   const learn = (file) => {
     const facts = factsOf(file);
     const { base, check, version = 0 } = items.get(file.id) ?? {};
-    return facts.version < version ? items.get(file.id) : items.set(file.id, { ...facts, ...(base ? { base } : {}), ...(check ? { check } : {}) });
+    return facts.version < version ? items.get(file.id) : together(() => items.set(file.id, arrived({ ...facts, ...(base ? { base } : {}), ...(check ? { check } : {}) }, file)));
   };
 
-  const took = (file, check) => {
+  const took = (file) => {
     const item = learn(file);
-    return check || file.trashed ? items.set(item.id, { ...item, check: { ...check, dead: file.trashed } }) : item;
+    return file.trashed ? doubt(item.id, 'dead') : item;
   };
 
-  const same = (entry, base) => entry.tag === base.tag && (entry.kind !== 'file' || entry.ino === base.ino);
+  const same = (entry, base) => entry.tag === base.tag && (entry.kind !== 'file' || (entry.ino === base.ino && entry.ctime === base.ctime));
   const byPath = () => new Map([...items.values()].filter(basePath).map((item) => [basePath(item), item]));
   const altered = (path, known = byPath()) => [...tree.entries].some(([below, entry]) => entry.kind !== 'folder' && (below === path || within(below, path)) && !(known.has(below) && same(entry, known.get(below).base)));
 
+  const fits = ({ kind }, { mime }) => (kind === 'link') === (mime === LINK);
+
   const partOf = (item) => join(work, `${item.id}-${item.md5 ?? 'x'}`);
-  const matches = (path, tag) => (look(tree.full(path))?.tag ?? null) === tag;
+  const matches = (path, marks) => {
+    const now = onDisk(path);
+    return now && marks ? same(now, marks) : !now && !marks;
+  };
 
   const read = async (path, entry, mime, copied) => {
-    if (entry.kind === 'link') return { size: Buffer.byteLength(entry.target), read: (from, length) => Buffer.from(entry.target).subarray(from, from + length), close() {}, tag: entry.tag, mtime: entry.mtime, ino: entry.ino };
+    if (entry.kind === 'link') return { size: Buffer.byteLength(entry.target), read: (from, length) => Buffer.from(entry.target).subarray(from, from + length), close() {}, ...entry };
     const git = mime === GIT;
     const file = tree.full(git ? parentOf(path) : path);
     const now = git ? { tag: gitTag(file), mtime: Date.now(), ino: entry.ino } : look(file);
+    if (!git && now?.kind !== 'file') throw problem('changed', 'it was replaced');
     const steady = () => {
-      if ((git ? gitTag(file) : look(file)?.tag) !== now?.tag) throw problem('changed', 'it is being written');
+      if (leaving) throw problem('changed', 'it was stopped');
+      if (git ? gitTag(file) !== now.tag : !matches(path, now)) throw problem('changed', 'it is being written');
     };
-    const taken = git || copied ? join(work, `copy-${String(entry.ino).replace(' ', '-')}`) : null;
+    const racy = !git && Math.abs(Date.now() - now.ctime) < TICK_MS;
+    const taken = git || (copied && room().free > entry.size) ? join(work, `copy-${String(entry.ino).replace(' ', '-')}`) : null;
     if (taken) {
       mkdirSync(work, { recursive: true });
       await (git ? packGit(file, taken) : copyFile(file, taken));
@@ -190,8 +253,10 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     const handle = await openQuietly(taken ?? file);
     return {
       ...now,
+      ...(racy ? { ctime: null } : {}),
       size: (await handle.stat()).size,
       async read(from, length) {
+        if (leaving) steady();
         const bytes = Buffer.allocUnsafe(length);
         const { bytesRead } = await handle.read(bytes, 0, length, from);
         if (!taken) steady();
@@ -204,42 +269,57 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     };
   };
 
-  const rescue = async (item, path, { id }) => {
+  const rescue = async (item, path, { id, mime, md5 }) => {
     mkdirSync(work, { recursive: true });
     const part = `${partOf(item)}-${id}`;
-    await pipeline((await google.downloadRevision(item.id, id)).body, createWriteStream(part));
-    if (item.mime === GIT && existsSync(tree.full(parentOf(path)))) return keepBranches(path, part);
-    const copy = beside(path, `from Google Drive, ${stamp()}`, (made) => look(tree.full(made)) !== null);
+    await pipeline((await google.downloadRevision(item.id, id)).body, createWriteStream(part, { flush: true })).catch(cutOff);
+    if (await hashOf(part) !== md5) throw problem('changed', 'the older version did not arrive whole');
+    if (mime === GIT && existsSync(tree.full(parentOf(path)))) return keepBranches(path, part);
+    const copy = beside(path, `from Google Drive, ${stamp()}`, onDisk);
     mkdirSync(tree.full(parentOf(copy)), { recursive: true });
-    renameSync(part, tree.full(copy));
+    if (mime === LINK) symlinkSync(readFileSync(part, 'utf8'), tree.full(copy));
+    else renameSync(part, tree.full(copy));
     return keptBoth(path, copy);
+  };
+
+  const parentIdOf = (path) => (parentOf(path) ? folderAt(parentOf(path)).id : top());
+
+  const idFor = async (entry, path) => {
+    const [id] = [...sending.entries()].find(([one, tried]) => !tried.known && !items.has(one) && tried.ino === entry.ino && (tried.path === path || !tree.entries.has(tried.path))) ?? [];
+    if (!id) return google.newId();
+    const file = await google.find(id);
+    if (!file) return id;
+    took(file);
+    throw problem('changed', 'it is on Google Drive already');
   };
 
   const send = async (path, entry, item, job) => {
     const mime = entry.kind === 'git' ? GIT : entry.kind === 'link' ? LINK : undefined;
-    const parent = item?.parent ?? (parentOf(path) ? folderAt(parentOf(path)).id : top());
-    const source = await read(path, entry, mime, job.again);
-    const began = Date.now();
+    const parent = item?.parent ?? parentIdOf(path);
+    const source = await read(path, entry, mime, job.tries > 0);
+    const began = clock();
     try {
-      if (item && item.md5 && source.size === item.size && entry.kind === 'file' && await hashOf(tree.full(path)) === item.md5) {
+      if (item?.md5 && source.size === item.size && entry.kind === 'file' && fits(entry, item) && await hashOf(tree.full(path)) === item.md5) {
         if (item.exec !== entry.exec) learn(await google.update(item.id, { appProperties: { mode: entry.exec ? 'x' : null } }));
         settle(item, path, source);
         return;
       }
       job.size = source.size;
-      const info = { modifiedTime: new Date(source.mtime).toISOString(), ...(mime ? { mimeType: mime } : {}), ...(entry.exec || item?.exec ? { appProperties: { mode: entry.exec ? 'x' : null } } : {}), ...(item ? {} : { name: nameOf(path), parents: [parent] }) };
-      const key = `${item?.id ?? path} ${source.tag}`;
-      const { file, md5 } = await google.upload({ id: item?.id, info, size: source.size, read: source.read, progress: (done) => { job.done = done; changed(); }, session: { get: () => (settings.get('session')?.[key]), set: (url) => setting('session', Object.fromEntries([...Object.entries(settings.get('session') ?? {}).filter(([other]) => other !== key), ...(url ? [[key, url]] : [])].slice(-SESSIONS))) } });
-      if (file.md5Checksum !== md5) {
-        learn(file);
-        throw problem('changed', 'the copy on Google Drive differs, it is sent again');
-      }
-      const learned = took(file, item?.md5 && { revision: file.headRevisionId, md5: item.md5, sent: md5 });
-      settle(learned, (item && basePath(items.get(item.id))) || placeOf(parent, nameOf(path)) || path, source, { md5, ...(item ? {} : { parent, name: nameOf(path) }) });
+      const id = item?.id ?? await idFor(entry, path);
+      const info = { modifiedTime: new Date(source.mtime).toISOString(), ...(mime || item ? { mimeType: mime ?? (fits(entry, item) ? item.mime : PLAIN) } : {}), ...(entry.exec || item?.exec ? { appProperties: { mode: entry.exec ? 'x' : null } } : {}), ...(item ? {} : { name: nameOf(path), parents: [parent] }) };
+      const marks = { path, parent, name: nameOf(path), ...marksOf(source), known: Boolean(item), at: Date.now() };
+      const of = JSON.stringify([info, marksOf(source)]);
+      const tried = () => sending.get(id) ?? { sent: [], ...marks };
+      const session = { get: () => (tried().of === of ? tried().url : null), set: (url) => sending.set(id, { ...tried(), url, of }) };
+      const file = await google.upload({ id, known: Boolean(item), info, size: source.size, read: source.read, session, sending: (md5) => sending.set(id, { ...tried(), ...marks, sent: [...tried().sent, md5] }), progress: (done) => { job.done = done; changed(); } });
+      const whole = !sending.has(id) || sending.get(id).sent.includes(file.md5Checksum);
+      took(file);
+      if (!whole) throw problem('changed', 'the copy on Google Drive differs');
+      sending.delete(id);
       note(item ? 'updated' : 'saved', path, { size: source.size });
       setting('savedAt', state.savedAt = Date.now());
       due.delete(path);
-      hot.set(path, Date.now() + Math.min(HOT_MS, HOT * (Date.now() - began)));
+      hot.set(path, clock() + Math.min(HOT_MS, HOT * (clock() - began)));
     } finally {
       await source.close();
     }
@@ -260,19 +340,18 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     job.done = have;
     if (item.size - have > room().free) throw Object.assign(new Error(NO_ROOM), { code: 'ENOSPC' });
     if (have < item.size) {
-      const archived = item.md5 === item.base?.md5 && item.base.tag.startsWith(`link ${ARCHIVE}/${item.id}/`);
-      const source = archived ? createReadStream(join(root, item.base.path), { start: have }) : (await google.download(item.id, have)).body;
+      const source = item.md5 === item.base?.md5 && isArchived(item) ? createReadStream(join(root, item.base.path), { start: have }) : (await google.download(item.id, have)).body;
       await pipeline(source, async function* (chunks) {
         for await (const bytes of chunks) {
+          if (leaving) throw new Error('it was stopped');
           hash.update(bytes);
           job.done += bytes.length;
           changed();
           yield bytes;
         }
-      }, createWriteStream(part, { flags: 'a' })).catch((error) => {
-        if (error.code !== 'ENOSPC') throw problem('offline', error.message);
-        rmSync(part, { force: true });
-        throw error;
+      }, createWriteStream(part, { flags: 'a', flush: true })).catch((error) => {
+        if (error.code === 'ENOSPC') rmSync(part, { force: true });
+        cutOff(error);
       });
     } else if (item.size === 0) await (await open(part, 'w')).close();
     if (hash.digest('hex') === item.md5) return part;
@@ -281,39 +360,46 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     throw problem('changed', 'it changed on Google Drive while it was fetched');
   };
 
-  const install = (item, path, part, tag) => {
-    if (!matches(path, tag)) throw problem('changed', 'it changed here while it was fetched');
+  const install = (item, path, part, marks) => {
+    if (!matches(path, marks) || (byPath().get(path) ?? item).id !== item.id) throw problem('changed', 'it changed here while it was fetched');
     renameSync(part, tree.full(path));
-    settle(item, path, tree.refresh(path));
+    return tree.refresh(path);
   };
 
-  const linked = (item, path, target, tag) => {
+  const linked = (item, path, target, marks) => {
     mkdirSync(work, { recursive: true });
     const made = `${partOf(item)}.link`;
     rmSync(made, { force: true });
     symlinkSync(target, made);
-    install(item, path, made, tag);
+    settle(item, path, install(item, path, made, marks));
   };
 
-  const receive = async (item, path, tag, job) => {
+  const receive = async (item, path, marks, job) => {
     const part = await fill(item, job);
     if (item.mime === GIT) {
       const folder = tree.full(parentOf(path));
-      if (tag !== null && tag !== gitTag(folder)) throw problem('changed', 'it changed here while it was fetched');
-      await unpackGit(part, folder);
+      await unpackGit(part, folder, marks && marks.tag);
       rmSync(part);
-      settle(item, path, { kind: 'git', tag: gitTag(folder), ino: `git ${statSync(folder).ino}`, size: 0 });
+      settle(item, path, { tag: gitTag(folder), ino: `git ${statSync(folder).ino}`, size: 0 });
       await tree.rescan(parentOf(path));
     } else if (item.mime === LINK) {
       const target = readFileSync(part, 'utf8');
       rmSync(part);
-      linked(item, path, target, tag);
+      linked(item, path, target, marks);
     } else {
-      chmodSync(part, item.exec ? 0o755 : 0o644);
+      const { mode = 0o644 } = onDisk(path)?.kind === 'file' ? onDisk(path) : {};
+      chmodSync(part, item.exec ? mode | 0o111 : mode & 0o666);
       utimesSync(part, new Date(), new Date(item.mtime));
-      install(item, path, part, tag);
+      const entry = install(item, path, part, marks);
+      await keep(tree.full(path));
+      settle(item, path, entry);
     }
-    note(tag === null ? 'fetched' : 'changed on Drive', path, { size: item.size });
+    note(marks === null ? 'fetched' : 'changed on Drive', path, { size: item.size });
+  };
+
+  const trashPlace = (unsaved = false) => {
+    mkdirSync(join(work, 'trash'), { recursive: true });
+    return mkdtempSync(join(work, 'trash', `${Date.now()} ${unsaved ? 'unsaved ' : ''}`));
   };
 
   const keptBoth = (path, copy) => {
@@ -329,7 +415,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   };
 
   const keepBoth = (path) => {
-    const copy = beside(path, `from this sandbox, ${stamp()}`, (made) => look(tree.full(made)) !== null);
+    const copy = beside(path, `from this sandbox, ${stamp()}`, onDisk);
     renameSync(tree.full(path), tree.full(copy));
     if (tree.entries.get(path)?.kind === 'folder') rebase(path, copy);
     tree.remove(path);
@@ -338,24 +424,33 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   };
 
   const compare = async (item, path, entry, job) => {
+    const { sent = [] } = sending.get(item.id) ?? {};
+    if (item.base?.md5 && sent.length) items.set(item.id, { ...items.get(item.id), check: { ...items.get(item.id).check, ...overwrote(item, sent, false) } });
+    sending.delete(item.id);
     if (entry.kind === 'git') {
       await keepBranches(path, await fill(item, job));
       return settle(item, path, { ...entry, tag: 'joined' });
     }
-    const same = entry.kind === 'link' ? createHash('md5').update(entry.target).digest('hex') === item.md5 : entry.kind === 'file' && entry.size === item.size && await hashOf(tree.full(path)) === item.md5;
-    if (!matches(path, entry.tag)) throw problem('changed', 'it changed here');
-    if (!same) return keepBoth(path);
-    if (item.base?.md5 && item.revision) items.set(item.id, { ...items.get(item.id), check: { revision: item.revision, md5: item.base.md5, sent: item.md5 } });
-    return settle(item, path, entry);
+    const md5 = entry.kind === 'link' ? createHash('md5').update(entry.target).digest('hex') : entry.kind === 'file' ? await hashOf(tree.full(path)) : null;
+    if (!matches(path, entry)) throw problem('changed', 'it changed here');
+    if (md5 === item.md5 && fits(entry, item)) return settle(item, path, entry);
+    if (md5 === null || md5 !== item.base?.md5) {
+      items.set(item.id, loose(items.get(item.id)));
+      return keepBoth(path);
+    }
+    return items.set(item.id, { ...items.get(item.id), base: { ...items.get(item.id).base, ...marksOf(entry) } });
   };
 
   const makeFolder = async (path, entry) => {
-    const parent = parentOf(path) ? folderAt(parentOf(path)).id : top();
-    settle(took(await google.create({ name: nameOf(path), mimeType: FOLDER, parents: [parent] })), placeOf(parent, nameOf(path)) ?? path, entry, { parent, name: nameOf(path) });
+    const parent = parentIdOf(path);
+    const place = { path, parent, name: nameOf(path) };
+    const id = await idFor(entry, path);
+    sending.set(id, { ...place, ...marksOf(entry), sent: [], at: Date.now() });
+    took(await google.create({ id, name: place.name, mimeType: FOLDER, parents: [parent] }));
   };
 
   const moveThere = async (item, path) => {
-    const parent = parentOf(path) ? folderAt(parentOf(path)).id : top();
+    const parent = parentIdOf(path);
     const from = basePath(item);
     took(await google.update(item.id, { name: nameOf(path) }, parent === item.parent ? {} : { add: parent, remove: item.parent }));
     rebase(from, path);
@@ -401,18 +496,21 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
 
   const moveHere = async (item, path) => {
     const from = basePath(item);
+    if (onDisk(path)) throw problem('changed', 'something else came to its place');
     renameSync(tree.full(from), tree.full(path));
     rebase(from, path);
     await tree.rescan(...new Set([parentOf(from), parentOf(path)]));
     note('moved on Drive', path, { from });
   };
 
+  const discarded = () => settings.get('discarded') ?? {};
   const discard = async (item, path) => {
-    if (Date.now() - state.polledAt > FRESH_MS) await poll();
+    if (clock() - state.polledAt > FRESH_MS) await poll();
     if (items.get(item.id)?.version !== item.version || (item.folder && await newsAt(item, path))) throw problem('changed', 'it changed on Google Drive');
     items.set(item.id, { ...items.get(item.id), check: { trashed: true } });
+    if (item.folder) setting('discarded', { ...Object.fromEntries(Object.entries(discarded()).filter(([, at]) => Date.now() - at < DAY)), [item.id]: Date.now() });
     await google.update(item.id, { trashed: true });
-    await recheck(items.get(item.id));
+    if (items.get(item.id)?.check) await recheck(items.get(item.id));
   };
 
   const unseen = async (file, { id, folder, base }) => (file.md5Checksum ?? null) !== base.md5 || (folder && await newsAt({ id }, base.path));
@@ -431,9 +529,26 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     items.set(id, loose(items.get(id)));
   };
 
-  const recheck = async (item) => {
+  const inspect = async (item, path, { from, md5, sent, sure }, tries) => {
+    const list = await google.revisions(item.id);
+    const start = list.findIndex(({ id }) => id === from);
+    const ours = (at) => sent.includes(list[at]?.md5);
+    const news = list.map((_, at) => at).filter((at) => at > start && ours(at)).slice(start < 0 ? -1 : 0);
+    if (sure && news.length === 0 && tries < PATIENCE) throw problem('changed', 'Google Drive does not list the new version yet');
+    for (const at of news) if (at - 1 > start && !ours(at - 1) && list[at - 1].md5 !== md5) await rescue(item, path, list[at - 1]).catch((error) => {
+      if (tries < PATIENCE || !['missing', 'refused'].includes(error.kind)) throw error;
+      note('lost the other version of', path);
+    });
+  };
+
+  const recheck = async (item, { tries } = { tries: 0 }) => {
     const { id, base, name, check } = item;
     const path = base?.path ?? name;
+    if (check.lost) {
+      const file = await google.find(id);
+      if (!file) return vanished(id);
+      learn(file);
+    }
     if (check.trashed) {
       const file = await google.get(id);
       const news = base && await unseen(file, item);
@@ -443,28 +558,24 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         note('deleted', path);
       }
     }
-    if (check.revision) {
-      const before = await google.overwritten(id, check.revision);
-      if (before && ![check.md5, check.sent].includes(before.md5Checksum)) await rescue(items.get(id), path, before);
-      items.set(id, { ...items.get(id), check: { dead: check.dead } });
-    }
+    if (check.sent) await inspect(items.get(id), path, check, tries);
     if (check.dead) await alive(id);
     if (items.has(id)) items.set(id, without(items.get(id), 'check'));
+    return undefined;
   };
 
   const erase = (path) => {
     if (!tree.settled(path) || altered(path)) throw problem('changed', 'it changed here');
-    mkdirSync(join(work, 'trash'), { recursive: true });
-    renameSync(tree.full(path), join(work, 'trash', `${Date.now()} ${nameOf(path)}`));
+    const unsaved = [...tree.left].some(([at, why]) => within(at, path) && !['reproducible', 'temporary'].includes(why));
+    renameSync(tree.full(path), join(trashPlace(unsaved), nameOf(path)));
     tree.remove(path);
     forget(path);
     note('deleted on Drive', path);
   };
 
   const duplicate = async (entry, path) => {
-    const parent = parentOf(path) ? folderAt(parentOf(path)).id : top();
-    const item = took(await google.copy(entry.id, { name: nameOf(path), parents: [parent] }));
-    linked(item, path, archiveLink(item, path), entry.tag);
+    const item = took(await google.copy(entry.id, { name: nameOf(path), parents: [parentIdOf(path)] }));
+    linked(item, path, archiveLink(item, path), entry);
   };
 
   const wanted = new Map();
@@ -475,7 +586,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   const days = () => settings.get('archiveDays') ?? ARCHIVE_DAYS;
   const canArchive = () => existsSync(ARCHIVE);
   const old = (used) => days() > 0 && Date.now() - used > days() * DAY;
-  const worthArchiving = (path, size) => size >= ARCHIVE_LEAST && !/(^|\/)\.git\//.test(path);
+  const worthArchiving = (path, size) => size >= worth && !/(^|\/)\.git\//.test(path);
 
   const stranded = ({ gone, parent }) => {
     const above = items.get(parent);
@@ -484,13 +595,13 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   };
 
   const plan = () => {
-    const { entries } = tree;
-    const now = Date.now();
+    const { entries, isLeft } = tree;
+    const now = clock();
     for (const { id, gone, merged, parent, name, base } of [...items.values()]) {
       const into = gone && base && items.get(merged);
       if (!into || into.base || (into.gone && !into.merged)) continue;
-      items.set(into.id, { ...into, base: { ...base, parent, name } });
       items.set(id, loose(items.get(id)));
+      items.set(into.id, { ...into, base: { ...base, parent, name } });
     }
     const late = [...items.values()].filter(stranded);
     for (const item of [...items.values()].filter(({ id }) => late.some((folder) => folder.id === id || inside(items.get(id), folder.id)))) items.set(item.id, { ...item, gone: 'missing' });
@@ -505,6 +616,8 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     let waitingBytes = 0;
     let coming = 0;
     let comingBytes = 0;
+    let settling = [...busy.values()].some(({ what }) => !['upload', 'download'].includes(what));
+    const touched = new Set(busy.keys());
 
     for (const { what, size, done } of busy.values()) {
       if (what === 'upload') [waiting, waitingBytes] = [waiting + 1, waitingBytes + size - done];
@@ -521,11 +634,28 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     const mayStay = (path, item) => item.md5 && worthArchiving(path, item.size) && canArchive() && !inRepository(path);
 
     const later = (at) => (wake = Math.min(wake, at));
-    const act = (key, what, path, work, { size = 0, alone = false } = {}) => {
-      if (busy.has(key)) return;
+    const soonAgain = () => {
+      settling = true;
+      later(now + 1000);
+    };
+    const held = new Set();
+    const mayAct = (key, what) => {
+      touched.add(key);
+      settling ||= !['upload', 'download'].includes(what);
       const { until = 0 } = retries.get(key) ?? {};
       if (until > now) later(until);
-      else actions.push({ key, what, path, size, alone, work });
+      return !busy.has(key) && until <= now;
+    };
+    const act = (key, what, path, work, { size = 0, alone = false } = {}) => mayAct(key, what) && actions.push({ key, what, path, size, alone, work });
+    const atOnce = (key, what, path, work) => {
+      if (!mayAct(key, what)) return;
+      try {
+        work();
+        retries.delete(key);
+      } catch (error) {
+        failed({ key, what, path }, error);
+        later(retries.get(key)?.until ?? now + retryMs);
+      }
     };
     const packsSaved = (git) => tree.childrenOf(`${git}/objects/pack`).every((path) => known.get(path)?.base.tag === entries.get(path).tag);
     const packsHere = (git) => ![...items.values()].some((item) => !item.base && GIT_PACK.exec(paths.get(item.id))?.[1] === git);
@@ -537,18 +667,20 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     const upload = (key, path, entry, item) => {
       waiting += 1;
       waitingBytes += entry.size;
+      touched.add(key);
       if (entry.kind === 'git' && !packsSaved(parentOf(path))) return;
       if (!due.has(path)) due.set(path, now + mostMs);
       const ready = Math.max(Math.min(entry.seen + (entry.kind === 'git' ? gitQuietMs : quietMs), due.get(path)), hot.get(path) ?? 0);
       if (ready > now) later(ready);
       else act(key, 'upload', path, (job) => send(path, entry, item, job), { size: entry.size });
     };
-    const download = (item, path, tag) => {
+    const download = (item, path, marks) => {
       coming += 1;
       comingBytes += item.size;
       spare -= item.size;
+      touched.add(item.id);
       if (item.mime === GIT && !packsHere(parentOf(path))) return;
-      act(item.id, 'download', path, (job) => receive(item, path, tag, job), { size: item.size });
+      act(item.id, 'download', path, (job) => receive(item, path, marks, job), { size: item.size });
     };
     const hasFolder = (path) => path === '' || entries.get(path)?.kind === 'folder';
     const isKnown = (path) => path === '' || known.get(path)?.folder;
@@ -564,27 +696,38 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       return 'trashed';
     };
 
+    const dropped = (item, path) => {
+      if (item.folder ? newsIn(item, path) : item.md5 !== item.base.md5) {
+        items.set(item.id, loose(item));
+        known.delete(path);
+      } else if (gitSettled(path)) {
+        covered.push(path);
+        act(item.id, 'delete', path, () => discard(item, path));
+      } else soonAgain();
+    };
+
     const folderHere = (item, path) => {
-      if ((look(tree.full(path))?.kind ?? 'folder') !== 'folder') return later(now + CHANGED_MS);
+      if ((onDisk(path)?.kind ?? 'folder') !== 'folder') return later(now + CHANGED_MS);
       mkdirSync(tree.full(path), { recursive: true });
       known.set(path, settle(item, path, tree.refresh(path)));
     };
 
-    if (entries.size === 0 && known.size > 0) {
+    if (entries.size === 0 && known.size > 0 && ![...tree.left.values()].some((why) => why !== 'work')) {
       note('bringing everything back', '');
-      forget('');
-      for (const item of [...known.values()]) if (items.has(item.id)) items.set(item.id, loose(item));
+      for (const item of known.values()) {
+        items.set(item.id, loose(item));
+        prune(item.id);
+      }
       return plan();
     }
 
-    const held = new Set();
     for (const item of items.values()) {
       const above = items.get(item.parent);
       const orphan = !item.gone && above?.gone && items.has(above.merged);
       if (!item.check && !orphan) continue;
       held.add(item.id);
       if (item.folder && item.base) covered.push(basePath(item));
-      if (item.check) act(item.id, 'check', basePath(item) ?? item.name, () => recheck(item));
+      if (item.check) act(item.id, 'check', basePath(item) ?? item.name, (job) => recheck(item, job));
       else act(item.id, 'move', above.name, () => adopt(item.id, above.id, above.merged), { alone: true });
     }
 
@@ -594,6 +737,11 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       const there = paths.get(item.id);
       const { base } = item;
       if (busy.has(item.id) || held.has(item.id) || isCovered(path)) continue;
+      if (!entry && isLeft(path)) {
+        if (there === null) forget(path);
+        covered.push(path);
+        continue;
+      }
       if (!entry) {
         const moved = strangers.get(base.ino);
         const found = item.folder ? entries.get(moved)?.kind === 'folder' : entries.get(moved)?.tag === base.tag;
@@ -603,13 +751,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
           covered.push(path, moved);
           if (isKnown(parentOf(moved))) act(item.id, 'move', moved, () => moveThere(item, moved), { alone: true });
         } else if (there === null) forget(path);
-        else if (item.folder ? newsIn(item, path) : item.md5 !== base.md5) {
-          items.set(item.id, loose(item));
-          known.delete(path);
-        } else if (gitSettled(path)) {
-          covered.push(path);
-          act(item.id, 'delete', path, () => discard(item, path));
-        } else later(now + 1000);
+        else dropped(item, path);
         continue;
       }
       if (there === null) {
@@ -619,25 +761,23 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         } else items.delete(item.id);
         known.delete(path);
         if (item.folder) covered.push(path);
-        later(now + 1000);
+        soonAgain();
         continue;
       }
       if (item.folder !== (entry.kind === 'folder')) {
-        act(item.id, 'delete', path, () => discard(item, path));
-        covered.push(path);
-        claimed.add(path);
+        dropped(item, path);
         continue;
       }
       if (item.parent !== base.parent || item.name !== base.name || (there !== path && inPlace(item, there))) {
         const holder = known.get(there);
         if (there === path) items.set(item.id, { ...item, base: { ...base, parent: item.parent, name: item.name } });
-        else if (entry.kind === 'git' || !inPlace(item, there)) later(now + 1000);
+        else if (entry.kind === 'git' || !inPlace(item, there)) soonAgain();
         else if (holder && holder.parent === holder.base.parent && holder.name === holder.base.name && paths.get(holder.id) !== null) apart(item, holder, there, { alone: true });
-        else if (look(tree.full(there)) === null && (holder || claimed.has(there))) later(now + 1000);
-        else if (look(tree.full(there)) === null) act(item.id, 'move', there, () => moveHere(item, there), { alone: true });
-        else if (!holder) keepBoth(there);
-        else if (!path.includes(' (moving')) act(item.id, 'move', there, () => moveHere(item, beside(there, 'moving', (made) => look(tree.full(made)) !== null)), { alone: true });
-        if (actions.at(-1)?.alone) return { actions, wake, waiting, waitingBytes, coming, comingBytes };
+        else if (!onDisk(there) && (holder || claimed.has(there))) soonAgain();
+        else if (!onDisk(there)) act(item.id, 'move', there, () => moveHere(item, there), { alone: true });
+        else if (!holder) atOnce(item.id, 'move', there, () => keepBoth(there));
+        else if (!path.includes(' (moving')) act(item.id, 'move', there, () => moveHere(item, beside(there, 'moving', onDisk)), { alone: true });
+        if (actions.at(-1)?.alone) return { actions, wake, waiting, waitingBytes, coming, comingBytes, settling: true };
         continue;
       }
       if (item.folder) {
@@ -645,16 +785,16 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         continue;
       }
       if (entry.kind === 'archived' && entry.id === item.id) {
-        if (wanted.has(item.id)) download(item, path, entry.tag);
-        else if (item.md5 !== base.md5) linked(item, path, archiveLink(item, path), entry.tag);
+        if (wanted.has(item.id) || (item.md5 !== base.md5 && !mayStay(path, item))) download(item, path, entry);
+        else if (item.md5 !== base.md5) atOnce(item.id, 'link', path, () => linked(item, path, archiveLink(item, path), entry));
         else if (entry.tag !== base.tag) settle(item, path, entry);
         continue;
       }
       const here = !same(entry, base);
       const away = item.md5 !== base.md5;
       if (here && away) act(item.id, 'compare', path, (job) => compare(item, path, entry, job), { alone: true });
-      else if (away && item.size > spare && mayStay(path, item)) act(item.id, 'link', path, () => linked(item, path, archiveLink(item, path), base.tag));
-      else if (away) download(item, path, base.tag);
+      else if (away && item.size > spare && mayStay(path, item)) atOnce(item.id, 'link', path, () => linked(item, path, archiveLink(item, path), entry));
+      else if (away) download(item, path, entry);
       else if (here) upload(item.id, path, entry, item);
       else if (base.ino !== entry.ino) settle(item, path, entry);
     }
@@ -667,6 +807,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         documents += 1;
         continue;
       }
+      if (isLeft(path)) continue;
       if (GIT_INSIDE.test(path) || busy.has(item.id) || held.has(item.id)) {
         claimed.add(path);
         continue;
@@ -674,7 +815,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       const twin = known.get(path) ?? news.find((other) => other !== item && claimed.has(path) && paths.get(other.id) === path);
       const at = twin && paths.get(twin.id);
       if (twin && at !== path && (at === null || !entries.has(path) || inPlace(twin, at))) {
-        later(now + 1000);
+        soonAgain();
         continue;
       }
       if (twin && at === path && item.folder && twin.folder) {
@@ -693,12 +834,14 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       }
       const entry = entries.get(path);
       if (item.folder) {
-        if (entry && entry.kind !== 'folder') keepBoth(path);
-        folderHere(item, path);
+        atOnce(item.id, 'folder', path, () => {
+          if (entry && entry.kind !== 'folder') keepBoth(path);
+          folderHere(item, path);
+        });
       } else if (entry?.kind === 'archived' && entry.id === item.id) settle(item, path, entry);
       else if (entry) act(item.id, 'compare', path, (job) => compare(item, path, entry, job));
-      else if (look(tree.full(path)) !== null) continue;
-      else if ((old(item.mtime) || item.size > spare) && mayStay(path, item)) linked(item, path, archiveLink(item, path), null);
+      else if (onDisk(path)) continue;
+      else if ((old(item.mtime) || item.size > spare) && mayStay(path, item)) atOnce(item.id, 'link', path, () => linked(item, path, archiveLink(item, path), null));
       else download(item, path, null);
     }
 
@@ -712,28 +855,31 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       else if (entry.kind === 'archived') act(key, 'copy', path, () => duplicate(entry, path));
       else upload(key, path, entry, null);
     }
-    return { actions, wake, waiting, waitingBytes, coming, comingBytes, documents };
+    for (const key of [...retries.keys()]) if (!touched.has(key)) retries.delete(key);
+    for (const id of [...wanted.keys()]) if (!touched.has(id)) answered(id, ({ resolve }) => resolve());
+    return { actions, wake, waiting, waitingBytes, coming, comingBytes, settling, documents };
   };
 
-  const failed = (action, error) => {
-    if (GONE.has(error.code)) error.kind = 'changed';
-    const asked = error.kind !== 'changed' && wanted.has(action.key);
-    if (asked) answered(action.key, ({ reject }) => reject(error));
-    const { count = 0 } = retries.get(action.key) ?? {};
-    if (error.kind === 'offline') state.online = false;
-    else if (error.kind === 'signed-out') state.blocked = 'signed-out';
-    else if (error.kind === 'drive-full') state.fullUntil = Date.now() + FULL_MS;
-    else {
-      if (error.kind === 'missing' && items.has(action.key)) items.set(action.key, { ...without(items.get(action.key), 'check'), gone: 'missing' });
-      if (error.code === 'ENOSPC') state.tidy = true;
-      if (asked) return;
-      retries.set(action.key, { until: Date.now() + Math.min(RETRY_MOST_MS, (error.kind === 'changed' ? CHANGED_MS : RETRY_MS) * 2 ** count), count: count + 1, path: action.path, full: error.code === 'ENOSPC', message: error.code === 'ENOSPC' ? NO_ROOM : error.message, minor: ['changed', 'missing'].includes(error.kind) && count < 5 });
-      if (error.kind !== 'changed') log(`${action.what} ${action.path}: ${error.stack}`);
+  const failed = ({ key, what, path }, error) => {
+    const kind = GONE.has(error.code) ? 'changed' : error.kind;
+    const full = error.code === 'ENOSPC';
+    const asked = kind !== 'changed' && wanted.has(key);
+    const { count = 0 } = retries.get(key) ?? {};
+    if (asked) answered(key, ({ reject }) => reject(error));
+    if (full) state.tidy = true;
+    if (kind === 'offline') state.online = false;
+    else if (kind === 'signed-out') state.blocked = 'signed-out';
+    else if (kind === 'drive-full') fullUntil = clock() + fullMs;
+    else if (!asked) {
+      if (kind === 'missing') [key, [...items.values()].find((item) => item.folder && basePath(item) === parentOf(path))?.id].forEach((id) => doubt(id, 'lost'));
+      if (kind === 'taken') for (const [id, tried] of [...sending.entries()]) if (tried.path === path && !items.has(id)) sending.delete(id);
+      retries.set(key, { until: clock() + Math.min(RETRY_MOST_MS, (kind === 'changed' ? CHANGED_MS : retryMs) * 2 ** count), count: count + 1, what, path, full, message: full ? NO_ROOM : error.message, minor: PASSING.has(kind) && count < PATIENCE });
+      if (!PASSING.has(kind)) log(`${what} ${path}: ${error.stack}`);
     }
   };
 
   const start = (action) => {
-    const job = { what: action.what, path: action.path, size: action.size, done: 0, began: Date.now(), alone: action.alone, again: retries.has(action.key) };
+    const job = { what: action.what, path: action.path, size: action.size, done: 0, began: clock(), alone: action.alone, tries: retries.get(action.key)?.count ?? 0 };
     busy.set(action.key, job);
     Promise.resolve().then(() => action.work(job)).then(() => {
       retries.delete(action.key);
@@ -750,20 +896,22 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   const pump = () => {
     planned = null;
     clearTimeout(timer);
-    if (state.stopped || !tree || tree.scanning || !top() || state.blocked === 'folder-gone') return changed();
+    store.save();
+    if (state.stopped || leaving || !tree || tree.scanning || !top() || state.blocked === 'folder-gone') return changed();
     if ([...busy.values()].some(({ alone }) => alone)) return changed();
     let next;
     try {
-      const began = performance.now();
+      const began = clock();
       next = plan();
-      planMs = performance.now() - began;
+      planMs = clock() - began;
     } catch (error) {
       log(error.stack);
-      timer = setTimeout(pump, RETRY_MS);
+      timer = setTimeout(pump, retryMs);
       return changed();
     }
-    const { actions, wake, ...counts } = next;
-    Object.assign(state, counts, { planned: true, working: actions.length + busy.size > 0 || wake <= Date.now() + HOT_MS });
+    const { actions, wake: first, ...counts } = next;
+    Object.assign(state, counts, { planned: true, full: fullUntil > clock(), working: actions.length + busy.size > 0 || first <= clock() + HOT_MS });
+    const wake = state.full ? Math.min(first, fullUntil) : first;
     const alone = actions.find((action) => action.alone);
     if (!state.online || state.blocked) return changed();
     if (settings.get('paused')) actions.filter(({ key }) => wanted.has(key)).forEach(start);
@@ -773,11 +921,11 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       for (const action of actions.sort((a, b) => a.size - b.size)) {
         if (busy.size >= SLOTS) break;
         if (action.size > LARGE && large() >= LARGE_SLOTS) continue;
-        if (action.what === 'upload' && (state.fullUntil ?? 0) > Date.now()) continue;
+        if (action.what === 'upload' && state.full) continue;
         start(action);
       }
     }
-    if (wake < Infinity) timer = setTimeout(pump, Math.max(PLAN_MS, wake - Date.now()));
+    if (wake < Infinity) timer = setTimeout(pump, Math.max(PLAN_MS, wake - clock()));
     if (noted && busy.size === 0) {
       noted = false;
       setting('history', history);
@@ -790,59 +938,109 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   };
 
   const below = async (id) => {
-    for (const file of await google.list(`'${id}' in parents`)) if (!file.explicitlyTrashed && learn(file).folder) await below(file.id);
+    const files = await google.list(`'${id}' in parents`).catch((error) => {
+      if (error.kind !== 'missing') throw error;
+      return [];
+    });
+    for (const file of files) if (!file.explicitlyTrashed && learn(file).folder) await below(file.id);
   };
 
-  const poll = () => (polling ??= (async () => {
-    try {
-      const news = await google.changes(settings.get('token')).catch((error) => {
-        if (error.kind !== 'refused') throw error;
-        return null;
-      });
-      if (news === null) return await engine.open(top());
-      const { changes, token } = news;
-      let lost;
-      for (const { fileId, file } of changes) if (file?.mimeType === FOLDER && !file.trashed && (!items.has(fileId) || items.get(fileId).gone)) await below(fileId);
-      together(() => {
-        for (const { fileId, removed, file } of changes) {
-          if (fileId === top()) lost = removed || file.trashed;
-          if (!removed && file) learn(file);
-          else if (items.has(fileId)) items.set(fileId, { ...items.get(fileId), gone: 'missing' });
-          const item = items.get(fileId);
-          if (item?.gone && !item.base && !item.merged && !item.check) items.delete(fileId);
-        }
-        if (token !== settings.get('token')) setting('token', token);
-        if (lost) {
-          setting('root', { ...settings.get('root'), gone: true });
-          state.blocked = 'folder-gone';
-        }
-      });
-      if (lost === false && state.blocked) await engine.open(top());
-      state.online = true;
-      state.polledAt = Date.now();
-    } catch (error) {
-      if (error.kind === 'signed-out') state.blocked = 'signed-out';
-      else state.online = false;
-      state.why = error.message;
-      throw error;
+  const climb = async (id) => {
+    if (!id || id === top() || items.has(id)) return;
+    const file = await google.find(id);
+    if (file) await climb(learn(file).parent);
+  };
+
+  const revive = async (files) => {
+    const back = new Set();
+    for (const file of files) if (file && !file.explicitlyTrashed && !items.has(file.id)) for (let id = file.parents?.[0]; id; id = items.get(id)?.parent) if (discarded()[id]) back.add(id);
+    for (const id of back) {
+      if (await google.find(id)) learn(await google.update(id, { trashed: false }));
+      await below(id);
+      setting('discarded', without(discarded(), id));
     }
-  })().finally(() => (polling = null)));
+  };
+
+  const rooted = (id, name, gone) => {
+    setting('root', { id, name, gone });
+    state.blocked = gone ? 'folder-gone' : null;
+  };
+
+  const lookAtAll = async (id) => {
+    const root = await google.find(id) ?? { trashed: true };
+    const files = await google.list();
+    await revive(files);
+    const merged = new Set(files.filter(({ appProperties }) => appProperties?.merged).map((file) => file.id));
+    const seen = new Set(files.map((file) => file.id));
+    together(() => {
+      for (const file of files) if (items.has(file.id) || !file.trashed || merged.has(file.id) || merged.has(file.parents?.[0])) {
+        const { gone } = items.get(file.id) ?? {};
+        learn(file);
+        if (gone === 'missing') doubt(file.id, 'lost');
+      }
+      for (const item of [...items.values()]) if (!seen.has(item.id) && !item.gone) doubt(item.id, 'lost');
+      else prune(item.id);
+      for (const [one, { at }] of [...sending.entries()]) if (Date.now() - at > FORGET_MS) sending.delete(one);
+      rooted(id, root.name ?? settings.get('root')?.name, root.trashed);
+    });
+  };
+
+  const openAll = async (id) => {
+    const token = await google.now();
+    await lookAtAll(id);
+    setting('token', token);
+    lookAt = clock() + secondLookMs;
+  };
+
+  const readNews = async () => {
+    const { changes, token } = await google.changes(settings.get('token'));
+    for (const { fileId, file } of changes) if (file?.mimeType === FOLDER && !file.trashed && (!items.has(fileId) || items.get(fileId).gone)) await below(fileId);
+    for (const { fileId, file } of changes) if (basePath(items.get(fileId) ?? {}) && file && !file.trashed && !changes.some((other) => other.fileId === file.parents?.[0])) await climb(file.parents?.[0]);
+    await revive(changes.map(({ file }) => file));
+    const { gone } = settings.get('root');
+    together(() => {
+      for (const { fileId, removed, file } of changes) {
+        if (fileId === top()) rooted(fileId, file?.name ?? settings.get('root').name, removed || file.trashed);
+        if (!removed && file) learn(file);
+        else if (items.has(fileId)) vanished(fileId);
+        prune(fileId);
+      }
+      if (token !== settings.get('token')) setting('token', token);
+    });
+    if (gone && !settings.get('root').gone) await openAll(top());
+    else if (clock() >= lookAt) {
+      await lookAtAll(top());
+      lookAt = clock() + DAY;
+    }
+  };
+
+  const reached = () => Object.assign(state, { online: true, polledAt: clock() });
+
+  const poll = () => (polling ??= readNews().catch((error) => {
+    if (error.kind !== 'refused') throw error;
+    return openAll(top());
+  }).then(reached, (error) => {
+    if (error.kind === 'signed-out') state.blocked = 'signed-out';
+    else state.online = false;
+    state.why = error.message;
+    throw error;
+  }).finally(() => (polling = null)));
 
   const tick = async () => {
-    if (state.stopped || !top() || state.blocked === 'signed-out') return;
+    if (state.stopped || leaving || !top() || state.blocked === 'signed-out') return;
     await poll().catch((error) => log(`Google Drive was not reached: ${error.message}`));
     pump();
   };
   const ticking = setInterval(() => {
-    if (!state.online || Date.now() - state.polledAt >= pollMs) tick();
+    if (!state.online || clock() - state.polledAt >= pollMs) tick();
   }, Math.min(pollMs, AGAIN_MS));
 
   const archive = async (item, path) => {
     const entry = tree.refresh(path);
-    if (entry?.kind !== 'file' || entry.tag !== item.base.tag || busy.has(item.id)) return 0;
+    if (entry?.kind !== 'file' || !same(entry, item.base) || busy.has(item.id)) return 0;
     const there = learn(await google.get(item.id));
-    if (there.gone || there.md5 !== item.base.md5 || await hashOf(tree.full(path)) !== there.md5 || busy.has(item.id)) return 0;
-    linked(items.get(item.id), path, archiveLink(there, path), entry.tag);
+    if (there.gone || there.md5 !== item.base.md5 || await hashOf(tree.full(path)) !== there.md5 || busy.has(item.id) || openPaths().has(realpathSync(tree.full(path)))) return 0;
+    linked(items.get(item.id), path, archiveLink(there, path), entry);
     note('archived', path, { size: entry.size });
     return entry.blocks * 512;
   };
@@ -852,7 +1050,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     if (!canArchive() || !top() || state.blocked || !state.online) return 0;
     const { free, size } = room();
     const low = free < size * LOW_ROOM;
-    if (existsSync(join(work, 'trash'))) for (const name of readdirSync(join(work, 'trash'))) if (low || Date.now() - parseInt(name) > TRASH_MS) rmSync(join(work, 'trash', name), { recursive: true });
+    if (existsSync(join(work, 'trash'))) for (const name of readdirSync(join(work, 'trash'))) if ((low && !name.includes(' unsaved ')) || Date.now() - parseInt(name) > TRASH_MS) rmSync(join(work, 'trash', name), { recursive: true });
     let need = Math.max(least, low ? size * LOW_ROOM * 2 - room().free : 0);
     let freed = 0;
     const files = [...items.values()].filter((item) => item.base && !item.gone && worthArchiving(item.base.path, item.size)).map((item) => ({ item, path: item.base.path, entry: look(tree.full(item.base.path)) })).filter(({ path, entry }) => entry?.kind === 'file' && !tree.entries.get(path)?.repository).sort((a, b) => a.entry.used - b.entry.used);
@@ -880,35 +1078,32 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     history,
     settings,
     left: () => [...(tree?.left ?? [])].filter(([, why]) => why === 'ignored').map(([path]) => path),
-    problems: () => [...retries].filter(([, { minor }]) => !minor).map(([key, { path, message, full }]) => ({ key, path, message, full })),
+    problems: () => [...[...retries].filter(([, { minor }]) => !minor).map(([key, { what, path, message, full }]) => ({ key, what, path, message, full })), ...[...(tree?.left ?? [])].filter(([, why]) => !QUIET.has(why)).map(([path, message]) => ({ key: path, what: 'upload', path, message, full: false }))],
     conflicts: () => conflicts().filter(({ copy }) => look(join(root, copy)) !== null),
     dismiss: (copy) => setting('conflicts', conflicts().filter((conflict) => conflict.copy !== copy)),
-    archived: () => [...items.values()].filter((item) => item.base?.tag.startsWith(`link ${ARCHIVE}/${item.id}/`)).map((item) => ({ id: item.id, path: item.base.path, size: item.size })),
+    archived: () => [...items.values()].filter(isArchived).map((item) => ({ id: item.id, path: item.base.path, size: item.size })),
     saved: () => [...items.values()].filter((item) => item.base && !item.folder && !item.gone).length,
     async open(id) {
       await watching();
-      setting('token', await google.now());
-      const files = await google.list('trashed=false');
-      together(() => {
-        const seen = new Set(files.map((file) => learn(file).id));
-        for (const item of [...items.values()]) if (!seen.has(item.id)) items.set(item.id, { ...item, gone: item.gone ?? 'missing' });
-        setting('root', files.map(factsOf).filter((file) => file.id === id).map(({ id, name }) => ({ id, name }))[0]);
-      });
-      state.blocked = null;
-      Object.assign(state, { planned: false, working: true });
-      state.online = true;
-      state.polledAt = Date.now();
+      await openAll(id);
+      Object.assign(reached(), { planned: false, working: true });
       pump();
     },
-    close() {
-      items.clear();
-      for (const key of ['root', 'token', 'conflicts', 'session']) settings.delete(key);
-      retries.clear();
-      Object.assign(state, { working: false, blocked: null });
+    async close() {
+      leaving = true;
+      google.stop();
+      while (busy.size || polling) await new Promise((resolve) => setTimeout(resolve, TICK_MS));
+      together(() => {
+        for (const held of [items, sending]) held.clear();
+        for (const key of ['root', 'token', 'conflicts', 'home']) settings.delete(key);
+      });
+      for (const held of [retries, hot, due]) held.clear();
+      Object.assign(state, { planned: false, working: false, blocked: null });
+      leaving = false;
     },
     async resume() {
       if (state.blocked === 'signed-out') state.blocked = null;
-      state.fullUntil = 0;
+      fullUntil = 0;
       retries.clear();
       await tick();
     },
@@ -916,7 +1111,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       for (const id of ids) {
         const file = await google.get(id);
         learn(file);
-        if (!pathsOf().get(id)) learn(await google.copy(id, { name: file.name, parents: [top()] }));
+        if (!pathsOf().get(id)) learn(await google.copy(id, { name: file.name, parents: [top()] }, Boolean(file.md5Checksum)));
       }
       soon();
     },
@@ -938,12 +1133,13 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       await tick();
     },
     async stop() {
-      state.stopped = true;
+      state.stopped = leaving = true;
+      google.stop();
       for (const timing of [ticking, tidies]) clearInterval(timing);
       clearTimeout(timer);
       clearTimeout(planned);
       tree?.stop();
-      while (busy.size) await new Promise((resolve) => setTimeout(resolve, 20));
+      while (busy.size || polling) await new Promise((resolve) => setTimeout(resolve, TICK_MS));
     },
   };
   return engine;

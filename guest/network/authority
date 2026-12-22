@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+kept=/var/lib/thebird
+trusted=/usr/local/share/ca-certificates/thebird.crt
+
+install -d -m 700 "$kept"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout "$kept/ca.key" -out "$kept/ca.crt.new" -days 36500 -subj '/CN=thebird page network' -addext 'keyUsage=critical,keyCertSign,cRLSign'
+ln -sf "$trusted" "/etc/ssl/certs/$(openssl x509 -hash -noout -in "$kept/ca.crt.new").0"
+cat "$kept/ca.crt.new" >> "$trusted"
+mv "$kept/ca.crt.new" "$kept/ca.crt"

@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sirv from 'sirv';
 import { serveWisp, WISP_PATH } from '../src/wisp.js';
-import { driveEdits } from './drive/edits.js';
+import { appletEdits } from './applets.js';
 
 const desktop = import.meta.dirname;
 const root = join(desktop, '..');
@@ -16,8 +17,10 @@ const DROPPED_PAGES = ['llms.txt', 'og.png', 'reset.html'];
 const ABSOLUTE = /(["'`(])\/(vm\/|vm-sw\.js|vm-ws\.js|licenses\.md|distros\/|icon-|apple-touch-icon)/g;
 const TITLES = [[/<title>unkernel<\/title>/, '<title>thebird</title>'], [/(name="apple-mobile-web-app-title" content=)"unkernel"/, '$1"thebird"'], [/^<(meta property="og:|meta name="twitter:|link rel="alternate").*\n/gm, '']];
 const apps = ['thebird.js', 'craft.js'];
+const nestedWorker = JSON.stringify(join(desktop, 'nested-worker.js'));
+const nested = [[/^/, `import { Worker } from ${nestedWorker};\n`]];
 const EDITS = {
-  ...driveEdits,
+  ...appletEdits,
   'web/src/apps/index.ts': [
     [/^/, apps.map((name, at) => `import thebird${at} from ${JSON.stringify(join(desktop, 'apps', name))};\n`).join('')],
     ['export const GROUPS: Group[] = [', `export const GROUPS: Group[] = [${apps.map((_, at) => `thebird${at}, `).join('')}`],
@@ -31,15 +34,28 @@ const EDITS = {
 	async function boot() {
 		await claimDisk();
 		if (cfg.data && !otherTab) seed = await seeded({ config: cfg, kernelUrl, distro: distroRef, devices: sessionDevices(), progress: ui.download }).catch((e: Error) => (ui.hostLog(\`[thebird] no started machine: \${e.message}\`), null));`],
+    ['\t\tdropLegacyScope();', '\t\t'],
     ['const session = sessionInfo();', 'const session = seed ? Promise.resolve(seed.meta) : sessionInfo();'],
     ['const snap = await loadSession();', 'const snap = seed?.snapshot ?? await loadSession();'],
     ['sayResumed(resumed.saved);\n\t\t}\n\t\tconst res', 'if (!seed) sayResumed(resumed.saved);\n\t\t}\n\t\tconst res'],
   ],
+  'web/src/main.tsx': [['"No JSPI (WebAssembly stack switching)"', '"This browser cannot run thebird"']],
+  'web/src/ui.ts': [
+    ['It is on by default in Chrome and Edge 137+ (desktop and Android) and in Safari 27+ (macOS, iOS and iPadOS 27).', 'Chrome and Edge have it from version 137, Firefox from 153, Safari from 27 (macOS, iOS and iPadOS 27).'],
+    ['" Firefox only has it behind about:config javascript.options.wasm_js_promise_integration (Nightly)."', '` This is Firefox ${B.v}: update it.`'],
+  ],
   'web/src/config.ts': [['Math.floor(hc / 2)', '2 * Math.floor(hc / 4)']],
+  'web/src/wayland.ts': [
+    [/^/, 'export const texts = new Set<number>();\n'],
+    ['copyOut(ev);\n', 'copyOut(ev);\n\t\t\t\t\tif (ev.type === "text-input" || ev.type === "disconnect") texts[ev.active ? "add" : "delete"](ev.conn);\n'],
+  ],
   'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
   'js/core/block.ts': [['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);']],
+  'js/core/http.ts': [['if (req.body) {', 'if (req.body ?? init?.body) {']],
   'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
-  'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX']],
+  'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX'], [/^/, `import { hostNested } from ${nestedWorker};\n`], ['w.addEventListener("message", revoke, { once: true });', 'hostNested(w);\n\tw.addEventListener("message", revoke, { once: true });']],
+  'js/web/cpu.ts': nested,
+  'js/web/wasi.ts': nested,
   'web/src/data.ts': [['name: "unkernel-data"', 'name: globalThis.THEBIRD_SANDBOX']],
   'web/src/session.ts': [['const DB = `${DB_PREFIX}${DB_VERSION}`;', 'export const sessionOf = (sandbox: string) => `${DB_PREFIX}${DB_VERSION}-${sandbox}`;\nconst DB = sessionOf(globalThis.THEBIRD_SANDBOX);']],
   'web/src/tailscale.ts': [['export const TAILSCALE_KEY = "kw.tailscale";', 'export const tailscaleOf = (sandbox: string) => `kw.tailscale.${sandbox}`;\nexport const TAILSCALE_KEY = tailscaleOf(globalThis.THEBIRD_SANDBOX);']],
@@ -56,9 +72,9 @@ const filesOf = (name) => SERVED[name].filter((folder) => existsSync(folder)).fl
   .map((file) => ({ file, path: relative(folder, file).split(sep).join('/') }))
   .filter(({ path }) => !/(^|\/)\./.test(path)));
 
-const guestIndex = () => JSON.stringify(filesOf('opt').map(({ file, path }) => {
+const guestIndex = (nameOf) => JSON.stringify(filesOf('opt').map(({ file, path }) => {
   const { mode, size } = statSync(file);
-  return [path, mode & 0o777, size];
+  return [path, mode & 0o777, size, nameOf(file, path)];
 }));
 
 const based = (base) => {
@@ -97,7 +113,7 @@ const extended = ({ page }) => {
     transformIndexHtml: { order: 'pre', handler: (html) => replaced(html, [...TITLES, ['src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`]]) },
     configureServer(server) {
       serveWisp(server.httpServer);
-      server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex()));
+      server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex((file, path) => path)));
       for (const [name, folders] of Object.entries(SERVED)) for (const folder of folders) server.middlewares.use(`/${name}`, sirv(folder, { dev: true }));
       const pages = sirv(desktop, { dev: true });
       for (const [name, file] of Object.entries(PAGES)) server.middlewares.use(`/${name}`, (request, ...rest) => pages(Object.assign(request, { url: `/${file}` }), ...rest));
@@ -146,6 +162,11 @@ export const buildPage = async ({ source, image, base, out }) => {
   cpSync(loaded.distro.file, join(out, 'distros', loaded.served));
   for (const name of IMAGE_NOTES) cpSync(join(image, name), join(out, 'distros', name));
 
-  for (const name of Object.keys(SERVED)) for (const { file, path } of filesOf(name)) cpSync(file, join(out, name, path));
-  writeFileSync(join(out, 'opt', 'index.json'), guestIndex());
+  for (const { file, path } of filesOf('craft')) cpSync(file, join(out, 'craft', path));
+  const byContent = (file) => {
+    const name = `${createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 20)}${extname(file)}`;
+    cpSync(file, join(out, 'opt', name));
+    return name;
+  };
+  writeFileSync(join(out, 'opt', 'index.json'), guestIndex(byContent));
 };

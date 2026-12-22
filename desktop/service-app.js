@@ -2,21 +2,21 @@ import { createElement as h, useEffect, useRef, useState } from 'react';
 import { hideDisplay } from 'unkernel-page/display.ts';
 import { KW } from 'unkernel-page/kw.ts';
 import { waitPort } from 'unkernel-page/launcher.ts';
-import { previewUrl } from 'unkernel-page/preview.ts';
+import { previewReady, previewUrl } from 'unkernel-page/preview.ts';
 import { useWm, wm } from 'unkernel-page/wm.ts';
 
 const START_MS = 600_000;
 const LOG_LINES = '12';
 
-const run = async (program, args) => {
-  const { exitCode, stdout, stderr } = await KW.vm.exec(program, args, { user: 'root' });
+const run = async (program, args, signal) => {
+  const { exitCode, stdout, stderr } = await KW.vm.exec(program, args, { user: 'root', signal });
   if (exitCode !== 0) throw new Error(stderr.trim());
   return stdout.trim();
 };
 
-const ended = (program) => {
+const ended = (program, signal) => {
   const state = `/run/thebird/${program.split('/').at(-2)}`;
-  return run('flock', [`${state}.lock`, 'tail', '-n', LOG_LINES, `${state}.log`]);
+  return run('flock', [`${state}.lock`, 'tail', '-n', LOG_LINES, `${state}.log`], signal);
 };
 
 const Service = ({ id, title, port, path, start }) => {
@@ -31,10 +31,13 @@ const Service = ({ id, title, port, path, start }) => {
     const failed = (note) => show({ note, retry: true });
     const serve = async () => {
       if (!KW.vm) throw new Error('the Linux machine is not running');
+      await previewReady().catch(({ message }) => {
+        throw new Error(`allow this site to save data in the browser.\n\n${message}`);
+      });
       show({ note: `Starting ${title}` });
       const answers = waitPort(KW.vm, port, START_MS, stop.signal);
       const started = start === undefined ? answers : run('bash', ['/opt/thebird/boot/start.sh', start]);
-      if (start !== undefined) started.then(() => ended(start)).then((log) => failed(`${title} stopped.\n\n${log}`), () => {});
+      if (start !== undefined) started.then(() => ended(start, stop.signal)).then((log) => failed(`${title} stopped.\n\n${log}`), () => {});
       await Promise.race([answers, started.then(() => answers)]);
       show({ src: previewUrl(port, path) });
     };

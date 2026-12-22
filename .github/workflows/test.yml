@@ -19,10 +19,9 @@ jobs:
     permissions:
       contents: write
 
-  test:
-    needs: image
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -31,4 +30,22 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run lint:comments
+
+  test:
+    needs: image
+    name: test ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
       - run: npm test
+        env:
+          SHARD: ${{ matrix.shard }}

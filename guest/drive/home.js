@@ -11,7 +11,7 @@ import { REPRODUCIBLE } from './tree.js';
 
 const run = promisify(execFile);
 const NAME = 'Settings and history of the programs.tgz';
-const LEFT_OUT = [...REPRODUCIBLE, '.npm', './.local/state/thebird', './.local/share/Trash', './workspace'].map((name) => `--exclude=${name}`);
+const LEFT_OUT = [...REPRODUCIBLE, '.npm', './.conda', './.local/state/thebird', './.local/share/Trash', './workspace'].map((name) => `--exclude=${name}`);
 const OUTPUT = { maxBuffer: 256 * 1024 ** 2 };
 
 export const createHome = ({ folder, work, google, settings, top }) => {
@@ -35,14 +35,14 @@ export const createHome = ({ folder, work, google, settings, top }) => {
           const bytes = Buffer.allocUnsafe(length);
           return bytes.subarray(0, (await handle.read(bytes, 0, length, from)).bytesRead);
         };
+        const { id: last, md5 } = settings.get('home') ?? {};
+        const there = last && await google.find(last);
+        const known = Boolean(there) && !there.trashed && there.md5Checksum === md5;
+        const id = known ? last : await google.newId();
         let url = null;
-        const id = settings.get('home')?.id;
-        const { file } = await google.upload({ id, info: { mimeType: HOME, ...(id ? {} : { name: NAME, parents: [top()] }) }, size, read, progress() {}, session: { get: () => url, set: (value) => (url = value) } });
-        settings.set('home', { id: file.id, tag, at: Date.now(), size });
+        const file = await google.upload({ id, known, info: { mimeType: HOME, ...(known ? {} : { name: NAME, parents: [top()] }) }, size, read, progress() {}, session: { get: () => url, set: (value) => (url = value) } });
+        settings.set('home', { id, tag, md5: file.md5Checksum, at: Date.now(), size });
         return true;
-      } catch (error) {
-        if (error.kind === 'missing') settings.delete('home');
-        throw error;
       } finally {
         await handle.close();
         rmSync(packed, { force: true });
@@ -59,7 +59,7 @@ export const createHome = ({ folder, work, google, settings, top }) => {
       await run('tar', ['-xzf', packed, '-C', staged], OUTPUT);
       await run('cp', ['-a', '--update=older', `${staged}/.`, folder]);
       rmSync(staged, { recursive: true });
-      settings.set('home', { id, tag: await tagOf(), at: Date.now(), size: statSync(packed).size });
+      settings.set('home', { id, md5, tag: await tagOf(), at: Date.now(), size: statSync(packed).size });
       rmSync(packed, { force: true });
     },
   };

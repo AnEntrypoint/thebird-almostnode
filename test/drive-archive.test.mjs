@@ -47,6 +47,7 @@ test('only old, large, saved files outside repositories leave the disk, and come
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, old);
   await box.engine.want(id);
+  await box.engine.want(id);
   assert.equal(await isLink(box, 'renamed.bin'), false);
   assert.deepEqual(await readFile(box.path('renamed.bin')), old);
   assert.equal(drive.find('thebird/box/renamed.bin').bytes.equals(old), true);

@@ -30,18 +30,18 @@ export const guestFs = async () => {
     folder(path.slice(0, at) || '/').names.set(path.slice(at + 1), node.type);
     tree.set(path, node);
   };
-  for (const [path, mode, size] of JSON.parse(new TextDecoder().decode(await downloaded('index.json', { cache: 'no-cache' })))) add(`/${path}`, { type: 'file', mode, size, uid: 0, gid: 0 });
+  for (const [path, mode, size, name] of JSON.parse(new TextDecoder().decode(await downloaded('index.json', { cache: 'no-cache' })))) add(`/${path}`, { type: 'file', mode, size, uid: 0, gid: 0, from: name });
 
   const nodeOf = (path) => {
     if (!tree.has(path)) throw fail('ENOENT');
     return tree.get(path);
   };
 
-  const chunkOf = (path, size, number) => {
-    const key = `${number} ${path}`;
+  const chunkOf = (name, size, number) => {
+    const key = `${number} ${name}`;
     if (!chunks.has(key)) {
       const range = size > CHUNK ? { headers: { range: `bytes=${number * CHUNK}-${Math.min(size, (number + 1) * CHUNK) - 1}` } } : {};
-      const bytes = downloaded(path.slice(1), range);
+      const bytes = downloaded(name, range);
       bytes.catch(() => chunks.delete(key));
       chunks.set(key, bytes);
       if (chunks.size > CHUNKS_KEPT) chunks.delete(chunks.keys().next().value);
@@ -51,17 +51,17 @@ export const guestFs = async () => {
 
   return {
     getattr: (path) => {
-      const { names, ...attributes } = nodeOf(path);
+      const { names, from, ...attributes } = nodeOf(path);
       return attributes;
     },
     readdir: (path) => [...nodeOf(path).names].map(([name, type]) => ({ name, type })),
     open(path) {
-      const { size } = nodeOf(path);
+      const { size, from: name } = nodeOf(path);
       return {
         async read(offset, length) {
           const number = Math.floor(offset / CHUNK);
-          const from = offset - number * CHUNK;
-          return offset >= size ? new Uint8Array(0) : (await chunkOf(path, size, number)).subarray(from, from + length);
+          const start = offset - number * CHUNK;
+          return offset >= size ? new Uint8Array(0) : (await chunkOf(name, size, number)).subarray(start, start + length);
         },
       };
     },

@@ -7,7 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createKernel, nodeFs } from 'unkernel/node';
-import { serveNetwork } from '../desktop/network/serve.js';
+import { pageNetwork } from '../desktop/network/serve.js';
 import { IMAGE, imageDir } from '../src/linux-image.js';
 
 const distro = join(imageDir(), IMAGE);
@@ -38,11 +38,12 @@ const answers = {
   },
 };
 
+const start = (restore) => createKernel({ distro, restore, memoryMiB: 1024, commands: { 'page-network': pageNetwork(() => {}) }, mounts: { '/opt/thebird': guest } });
+const begin = (vm) => vm.exec('bash', ['/opt/thebird/boot/boot.sh'], { user: 'root', env: { NETWORK: 'page', SANDBOX: 'box' } });
 const boot = async (restore) => {
-  const vm = await createKernel({ distro, restore, memoryMiB: 1024, mounts: { '/opt/thebird': guest } });
-  const { exitCode, stderr } = await vm.exec('bash', ['/opt/thebird/boot/boot.sh'], { user: 'root', env: { NETWORK: 'page', SANDBOX: 'box' } });
+  const vm = await start(restore);
+  const { exitCode, stderr } = await begin(vm);
   assert.equal(exitCode, 0, stderr);
-  serveNetwork(vm, '/opt/thebird/network/network.js', () => {});
   return vm;
 };
 
@@ -51,7 +52,7 @@ const sh = async (command, user = 'user') => {
   return exitCode === 0 ? stdout.trim() : `${exitCode} ${stderr.trim()}`;
 };
 const site = (path) => `http://host.internal:${context.server.address().port}${path}`;
-const connected = () => sh(`curl -sS --retry 60 --retry-delay 1 --retry-all-errors ${site('/large')} | wc -c`);
+const connected = () => sh(`curl -sS ${site('/large')} | wc -c`);
 
 before(async () => {
   if (skip) return;
@@ -120,4 +121,14 @@ test('after a suspend the mount, the services and the page network work again', 
   await sh('/opt/thebird/boot/start.sh /tmp/probe/serve', 'root');
   await wait(2000);
   assert.equal(await sh('wc -l < /tmp/probe/pids'), String(Number(pids) + 1));
+});
+
+test('a machine that is suspended in the middle of its start gets its network when it goes on', { skip, timeout: 300_000 }, async () => {
+  context.vm.stop();
+  const vm = await start();
+  begin(vm).catch(() => {});
+  await vm.exec('bash', ['-c', 'until [ -e /run/netns/page ]; do :; done'], { user: 'root' });
+  const snapshot = await vm.snapshot({ stop: true });
+  context.vm = await boot(snapshot);
+  assert.equal(await connected(), String(context.large.length));
 });

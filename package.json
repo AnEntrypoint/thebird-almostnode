@@ -17,10 +17,10 @@
     "serve": "node bin/thebird-relay.js",
     "craft": "node scripts/mirror-craft.mjs",
     "image": "node scripts/linux-image/build.mjs",
-    "check": "git ls-files -z '*.js' '*.mjs' | xargs -0 -n1 -P4 node --check",
+    "check": "git ls-files -z '*.js' '*.mjs' '*.cjs' | xargs -0 -n1 -P4 node --check",
     "lint:comments": "node scripts/lint-comments.mjs",
     "pretest": "node scripts/prepare.mjs",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "node --test --test-concurrency=1 --test-shard=${SHARD:-1/1} test/*.test.mjs"
   },
   "repository": "https://github.com/AnEntrypoint/thebird-almostnode.git",
   "devDependencies": {

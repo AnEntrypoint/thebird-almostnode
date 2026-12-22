@@ -4,6 +4,7 @@ import { KW } from 'unkernel-page/kw.ts';
 import { wm } from 'unkernel-page/wm.ts';
 import { APPS, appFor } from './apps.js';
 import { bridge } from './bridge.js';
+import { CONVERTS } from './convert.js';
 import { accepts, list, read, stampOf, write } from './files.js';
 
 const HOME = '/workspace';
@@ -14,7 +15,10 @@ export const craftUrl = (path) => new URL(`${import.meta.env.BASE_URL}craft/${pa
 
 const nameOf = (path) => path.slice(path.lastIndexOf('/') + 1);
 const folderOf = (path) => path.slice(0, path.lastIndexOf('/'));
+const endingOf = (path) => /\.([^./]+)$/.exec(path.toLowerCase())?.[1] ?? '';
+const savedAs = ({ app }, name) => (CONVERTS[app]?.[endingOf(name)] ? `${name.slice(0, name.lastIndexOf('.'))}.${CONVERTS[app].native}` : name);
 const say = (error) => KW.ui.toast(error.message);
+const download = ({ name, bytes }) => Object.assign(document.createElement('a'), { download: name, href: URL.createObjectURL(new Blob([bytes])) }).click();
 
 let serving;
 const served = () => (serving ??= (async () => {
@@ -25,9 +29,10 @@ const served = () => (serving ??= (async () => {
 
 const post = (seat, type, fields, transfer = []) => (seat.bridge ? seat.bridge[type]?.(fields) : seat.frame.contentWindow.postMessage({ type: `${seat.app}:${type}`, ...fields }, location.origin, transfer));
 
+const dirty = ({ edited, unsaved }) => edited || unsaved;
+
 const entitle = (seat) => {
-  const { title } = APPS[seat.app];
-  wm.update(seat.id, { title: seat.path ? `${seat.dirty ? '\u2022 ' : ''}${nameOf(seat.path)} \u2013 ${title}` : title });
+  wm.update(seat.id, { title: `${dirty(seat) ? '\u2022 ' : ''}${seat.path ? `${nameOf(seat.path)} \u2013 ` : ''}${APPS[seat.app].title}` });
 };
 
 const enter = ({ frame }) => {
@@ -42,9 +47,9 @@ const fileAt = async (seat, path) => {
 };
 
 const keep = (seat, name, path, stamp, opened) => {
-  const known = seat.files.get(name);
+  const known = seat.files.get(savedAs(seat, name));
   const unsure = known && (!known.path || (opened && known.path !== path));
-  seat.files.set(name, unsure ? {} : { path, stamp });
+  seat.files.set(savedAs(seat, name), unsure ? {} : { path, stamp });
   Object.assign(seat, { path, stamp, folder: folderOf(path) });
   entitle(seat);
 };
@@ -62,42 +67,55 @@ const bringLinked = async (seat, bytes) => {
 const load = async (seat) => {
   const { bytes, stamp } = await (seat.reading ?? read(seat.path));
   const name = nameOf(seat.path);
-  Object.assign(seat, { dirty: false, reading: undefined });
+  Object.assign(seat, { edited: false, unsaved: false, reading: undefined });
   keep(seat, name, seat.path, stamp, true);
   if (APPS[seat.app].linked) await bringLinked(seat, bytes);
   post(seat, 'open', { name, bytes }, [bytes.buffer]);
 };
 
 const reload = async (seat) => {
-  if (seat.ready && seat.path && !seat.dirty && await stampOf(seat.path) !== seat.stamp) await load(seat);
+  if (seat.ready && seat.path && !dirty(seat) && await stampOf(seat.path) !== seat.stamp) await load(seat);
 };
 
 const store = async (path, bytes, stamp) => {
-  if (!path) return undefined;
   const kept = await write(path, bytes, stamp);
   if (kept) return kept;
   const sure = await KW.ui.ask({ title: `Replace ${nameOf(path)}?`, msg: stamp ? 'Another program changed this file after it was opened here.' : `${path} exists already.`, ok: 'Replace', danger: true });
   return sure ? write(path, bytes) : undefined;
 };
 
-const save = async (seat, { name, bytes, id, saveAs, export: copy }) => {
-  const known = saveAs || copy ? undefined : seat.files.get(name);
-  const own = known?.path !== undefined;
-  const [path] = own ? [known.path] : await seat.ask({ path: `${seat.folder}/${name}` });
-  const stamp = await store(path, new Uint8Array(bytes), own ? known.stamp : '');
-  const adopted = !copy && (own || saveAs || copy === false || appFor(name) === seat.app);
-  if (adopted && stamp) keep(seat, name, path, stamp);
-  if (adopted && !stamp) receive.dirty(seat, { dirty: true });
+const convert = (seat, bytes, from, to) => {
+  if (from === to) return bytes;
+  const { [to]: make, native } = CONVERTS[seat.app] ?? {};
+  if (make && from === native) return make(seat.frame.contentWindow, bytes);
+  throw new Error(`${APPS[seat.app].title} gave a .${from} file. Its own export makes other kinds.`);
+};
+
+const save = async (seat, message) => {
+  const { name, bytes, id, saveAs, ask, export: copy } = message;
+  const known = saveAs || copy ? undefined : seat.files.get(savedAs(seat, name));
+  const adopted = !copy && (known?.path || saveAs || copy === false || (APPS[seat.app].saves?.test(name) ?? appFor(name) === seat.app));
+  if (adopted) seat.unsaved = true;
+  entitle(seat);
+  const [path] = known?.path && !ask ? [known.path] : await seat.ask({ path: known?.path ?? `${seat.folder}/${name}` });
+  if (!path) return;
+  const [from, to] = [name, path].map(endingOf);
+  const stamp = await store(path, new Uint8Array(await convert(seat, bytes, from, to)), path === known?.path ? known.stamp : '');
   if (!stamp) return;
+  if (adopted) {
+    seat.unsaved = false;
+    keep(seat, name, path, stamp);
+  }
   if (id !== undefined || !copy) post(seat, 'saved', { id });
-  if (!own) KW.ui.toast(`Saved ${path}`);
+  if (from !== to) KW.ui.toast(`Saved ${path}. Only a .${from} file keeps everything.`, { action: `Save as .${from}`, run: () => receive.save(seat, { ...message, saveAs: true }) });
+  else if (path !== known?.path) KW.ui.toast(`Saved ${path}`);
 };
 
 const pick = async (seat, input) => {
   const { DataTransfer, Event } = seat.frame.contentWindow;
   const chosen = new DataTransfer();
   try {
-    const paths = await seat.ask({ files: (await list(HOME)).filter((path) => accepts(input, path)), multiple: input.multiple });
+    const paths = await seat.ask({ files: (await list(HOME)).filter((path) => accepts(input, path)), kinds: input.accept, multiple: input.multiple });
     for (const { path, stamp, file } of await Promise.all(paths.map((path) => fileAt(seat, path)))) {
       chosen.items.add(file);
       if (appFor(path) === seat.app) keep(seat, file.name, path, stamp, true);
@@ -111,13 +129,14 @@ const pick = async (seat, input) => {
 
 const prepare = (seat) => {
   const page = seat.frame.contentWindow;
+  for (const picker of ['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker']) delete page[picker];
   const { click } = page.HTMLInputElement.prototype;
   page.HTMLInputElement.prototype.click = function () {
     if (this.type !== 'file' || this.webkitdirectory) return click.call(this);
     pick(seat, this);
   };
-  const { saves } = APPS[seat.app];
-  if (saves) seat.bridge = bridge(page, saves, (type, message) => receive[type](seat, message));
+  const { query, saves } = APPS[seat.app];
+  if (query !== undefined) seat.bridge = bridge(page, saves, (type, message) => receive[type](seat, message));
 };
 
 const receive = {
@@ -127,13 +146,13 @@ const receive = {
     if (wm.focused() === seat.id) enter(seat);
     (seat.path ? load(seat) : Promise.resolve()).catch(say).then(seat.show);
   },
-  dirty(seat, { dirty }) {
-    if (seat.dirty === dirty) return;
-    seat.dirty = dirty;
+  dirty(seat, { dirty: edited }) {
+    if (seat.edited === edited) return;
+    seat.edited = edited;
     entitle(seat);
   },
   save(seat, message) {
-    seat.saving = seat.saving.then(() => save(seat, message)).catch(say);
+    seat.saving = seat.saving.then(() => save(seat, message)).catch((error) => KW.ui.toast(`${message.name} was not saved: ${error.message}`, { action: 'Download', run: () => download(message) }));
   },
   failed(seat, { error }) {
     seat.show();
@@ -149,18 +168,19 @@ addEventListener('blur', () => setTimeout(() => {
   const seat = [...seats.values()].find(({ frame }) => frame === document.activeElement);
   if (seat) wm.focus(seat.id);
 }));
+addEventListener('beforeunload', (event) => [...seats.values()].some(dirty) && event.preventDefault());
 
 const FIELD = 'min-w-0 flex-1 rounded-md border border-line bg-bg px-2 py-1 text-fg outline-none';
-const Choose = ({ path, files, multiple, done }) => h('form', {
+const Choose = ({ path, files, kinds, multiple, done }) => h('form', {
   className: 'order-first flex gap-2 border-b border-line bg-surface p-3 text-[13px]',
   onSubmit: (event) => {
     event.preventDefault();
     done(new FormData(event.target).getAll('path'));
   },
-}, files
+}, files?.length === 0 ? h('p', { className: 'flex-1 self-center' }, `There is no ${kinds.replaceAll(',', ' ')} file in ${HOME}.`) : files
   ? h('select', { name: 'path', 'aria-label': `Files in ${HOME}`, size: 8, multiple, autoFocus: true, className: FIELD, onDoubleClick: ({ currentTarget }) => currentTarget.form.requestSubmit() }, files.map((file) => h('option', { key: file, value: file }, file.slice(HOME.length + 1))))
   : h('input', { name: 'path', 'aria-label': 'Save as', defaultValue: path, autoFocus: true, className: FIELD }),
-h('button', { type: 'submit', className: 'self-start rounded-md bg-accent px-3 py-1 text-bg' }, files ? 'Open' : 'Save'),
+files?.length !== 0 && h('button', { type: 'submit', className: 'self-start rounded-md bg-accent px-3 py-1 text-bg' }, files ? 'Open' : 'Save'),
 h('button', { type: 'button', className: 'self-start rounded-md border border-line px-3 py-1 text-fg', onClick: () => done([]) }, 'Cancel'));
 
 const Craft = ({ seat }) => {
@@ -197,10 +217,10 @@ const Craft = ({ seat }) => {
 };
 
 const close = (seat) => {
-  if (!seat.dirty) return true;
+  if (!dirty(seat)) return true;
   KW.ui.ask({ title: `Close ${seat.path ? nameOf(seat.path) : APPS[seat.app].title}?`, msg: 'Changes that are not saved will be lost.', ok: 'Close', danger: true }).then((sure) => {
     if (!sure) return;
-    seat.dirty = false;
+    Object.assign(seat, { edited: false, unsaved: false });
     wm.close(seat.id);
   });
   return false;
@@ -209,7 +229,7 @@ const close = (seat) => {
 export const openCraft = (app, path) => {
   hideDisplay();
   const own = [...seats.values()].filter((seat) => seat.app === app);
-  const open = path ? own.find((seat) => seat.path === path) ?? own.find((seat) => !seat.path && !seat.dirty) : own.at(-1);
+  const open = path ? own.find((seat) => seat.path === path) ?? own.find((seat) => !seat.path && !dirty(seat)) : own.at(-1);
   if (open) {
     wm.focus(open.id);
     if (!path) return;
@@ -219,7 +239,7 @@ export const openCraft = (app, path) => {
     return;
   }
   const number = Array.from({ length: own.length + 1 }, (_, at) => at + 1).find((at) => !seats.has(`${idOf(app)}-${at}`));
-  const seat = { id: `${idOf(app)}-${number}`, app, path, files: new Map(), folder: HOME, reading: path && read(path), ready: false, dirty: false, saving: Promise.resolve() };
+  const seat = { id: `${idOf(app)}-${number}`, app, path, files: new Map(), folder: HOME, reading: path && read(path), ready: false, edited: false, unsaved: false, saving: Promise.resolve() };
   seats.set(seat.id, seat);
   wm.open({ id: seat.id, meta: metaOf(app), dockId: `dock-${idOf(app)}`, ...SIZE, content: h(Craft, { seat }), onClose: () => close(seat), onFocus: () => {
     if (seat.ready) enter(seat);

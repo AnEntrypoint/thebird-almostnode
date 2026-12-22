@@ -21,13 +21,14 @@ const bottomLine = ({ phase, state, waiting, coming, problems, conflicts, paused
   if (blocked === 'folder-gone') return ['The folder of this sandbox was deleted on Google Drive. Nothing is saved now.', 'error'];
   if (paused) return [`Saving is paused. ${rest}.`, 'attention'];
   if (state.online === false) return [waiting.files ? `${files} ${wait} waiting: you are offline.` : 'You are offline. Everything was saved before.', 'attention'];
-  if (state.fullUntil > Date.now()) return [`Your Google Drive is full. ${rest}.`, 'error'];
-  const kept = problems.filter(({ full }) => full).length;
-  if (kept) return [`The disk of this machine is full: ${count(kept, 'file')} could not be fetched from Google Drive.`, 'error'];
+  if (state.full) return [`Your Google Drive is full. ${rest}.`, 'error'];
+  const kept = problems.filter(({ full }) => full);
+  if (kept.length) return [`The disk of this machine is full: ${count(kept.length, 'file')} could not be ${kept.some(({ what }) => what === 'upload') ? 'saved to' : 'fetched from'} Google Drive.`, 'error'];
   if (problems.length) return [`${count(problems.length, 'file')} could not be saved. Everything else is safe.`, 'error'];
   if (waiting.files && coming.files) return [`Saving ${files} and fetching ${count(coming.files, 'file')}.`, 'busy'];
   if (waiting.files) return [`Saving ${files} to Google Drive.`, 'busy'];
   if (coming.files) return [`Fetching ${count(coming.files, 'file')} from Google Drive.`, 'busy'];
+  if (state.settling) return ['Bringing this machine and Google Drive in line.', 'busy'];
   if (state.online === null) return ['Connecting to Google Drive.', 'busy'];
   if (conflicts.length) return [`Everything is saved. ${count(conflicts.length, 'file')} changed in two places, and both versions are kept.`, 'attention'];
   return ['Everything is saved to Google Drive.', 'ok'];
@@ -39,7 +40,7 @@ const syncAction = ({ phase, blocked, state, paused, problems }) => {
   if (phase === 'signed-out' || blocked === 'signed-out') return { label: 'Connect Google Drive', do: 'connect' };
   if (blocked === 'folder-gone') return { label: 'Choose another', do: 'leave-folder' };
   if (paused) return { label: 'Go on', do: 'go-on' };
-  if (state.fullUntil > Date.now()) return { label: 'Get more room', href: 'https://drive.google.com/drive/quota' };
+  if (state.full) return { label: 'Get more room', href: 'https://drive.google.com/drive/quota' };
   if (problems.some(({ full }) => full)) return { label: 'Free up space', do: 'tidy' };
   return state.online === false || problems.length ? retry : undefined;
 };

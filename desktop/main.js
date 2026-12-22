@@ -13,6 +13,5 @@ const isolate = async () => {
 
 globalThis.THEBIRD_SANDBOX = sandboxIn(location.search);
 if (THEBIRD_SANDBOX !== DEFAULT) document.title = `${THEBIRD_SANDBOX} (thebird)`;
-await isolate().catch((error) => console.warn(`one processor only: ${error.message}`));
-sessionStorage.removeItem(RELOADED);
+await isolate().finally(() => sessionStorage.removeItem(RELOADED)).catch((error) => console.warn(`one processor only: ${error.message}`));
 await import('unkernel-page/main.tsx');

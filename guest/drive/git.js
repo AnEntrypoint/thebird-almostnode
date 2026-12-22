@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { problem } from './google.js';
+import { gitTag } from './tree.js';
 
 const run = promisify(execFile);
 const LEFT_OUT = ['./objects/pack', '*.lock', './fsmonitor--daemon*'].map((name) => `--exclude=${name}`);
@@ -23,27 +24,39 @@ const opened = async (file, folder) => {
   return made;
 };
 
-export const unpackGit = async (file, folder) => {
-  const made = await opened(file, folder);
-  const old = join(made, 'objects', 'old');
-  mkdirSync(old);
-  const names = readdirSync(made).filter((name) => name !== 'objects');
-  for (const name of readdirSync(folder)) if (name !== 'objects' && !names.includes(name)) rmSync(join(folder, name), { recursive: true, force: true });
-  for (const name of names) {
-    try {
-      renameSync(join(folder, name), join(old, name));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    renameSync(join(made, name), join(folder, name));
+const swap = (folder, made, old) => {
+  for (const name of new Set([folder, made].flatMap((at) => readdirSync(at)))) {
+    if (name === 'objects') continue;
+    if (existsSync(join(folder, name))) renameSync(join(folder, name), join(old, name));
+    if (existsSync(join(made, name))) renameSync(join(made, name), join(folder, name));
   }
+};
+
+export const unpackGit = async (file, folder, tag) => {
+  const made = await opened(file, folder);
+  const tagOf = (at) => (existsSync(join(at, 'HEAD')) ? gitTag(at) : null);
+  const [old, back] = ['old', 'back'].map((name) => join(made, 'objects', name));
+  [old, back].forEach((at) => mkdirSync(at));
+  const steady = !existsSync(join(folder, 'index.lock')) && tagOf(folder) === tag;
+  if (steady) swap(folder, made, old);
+  const whole = steady && tagOf(old) === tag;
+  if (steady && !whole) swap(folder, old, back);
   rmSync(made, { recursive: true });
+  if (!whole) throw problem('changed', 'it changed here while it was fetched');
+};
+
+const refsOf = async (folder) => {
+  const ask = async (...args) => (await run('git', ['--git-dir', folder, ...args])).stdout.split('\n').filter(Boolean);
+  const stashes = await ask('reflog', 'show', '--format=%H', 'refs/stash', '--').catch(() => []);
+  const alone = await ask('symbolic-ref', '-q', 'HEAD').then(() => [], () => ask('rev-parse', '--verify', 'HEAD').catch(() => []));
+  return [...await ask('for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'), ...(await ask('for-each-ref', '--format=%(objectname) %(refname:lstrip=1)', 'refs/tags')), ...stashes.map((id, at) => `${id} stash-${at + 1}`), ...alone.map((id) => `${id} detached`)];
 };
 
 export const joinGit = async (file, folder, remote) => {
   const made = await opened(file, folder);
-  const [theirs, ours] = await Promise.all([made, folder].map(async (at) => (await run('git', ['--git-dir', at, 'for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'])).stdout.split('\n')));
-  for (const line of theirs.filter((one) => one && !ours.includes(one))) {
+  const [theirs, ours] = await Promise.all([made, folder].map(refsOf));
+  const known = new Set(ours.map((line) => line.replace(/ stash-\d+$/, ' stash')));
+  for (const line of theirs.filter((one) => !known.has(one.replace(/ stash-\d+$/, ' stash')))) {
     const at = line.indexOf(' ');
     await run('git', ['--git-dir', folder, 'update-ref', `refs/remotes/${remote}/${line.slice(at + 1)}`, line.slice(0, at)]).catch(({ stderr }) => {
       throw problem('changed', `its other half has not arrived yet: ${stderr.trim()}`);

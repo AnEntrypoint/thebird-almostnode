@@ -42,7 +42,7 @@ export const importOldWorkspace = async (vm) => {
   const names = await Array.fromAsync(storage.keys());
   if (!names.includes(STORE) || (await vm.exec('test', ['-e', COPIED], { user: 'root' })).exitCode === 0) return;
   const mount = await vm.mount(MOUNT, await read(await storage.getDirectoryHandle(STORE)), { readOnly: true });
-  const { exitCode, stderr } = await vm.exec('sh', ['-c', `cp -a --update=none ${MOUNT}/workspace/. /workspace/ && install -D /dev/null ${COPIED}`], { user: 'root' });
+  const { exitCode, stderr } = await vm.exec('sh', ['-c', `rsync -a --ignore-existing ${MOUNT}/workspace/ /workspace/ && install -D /dev/null ${COPIED}`], { user: 'root' });
   await mount.unmount();
   if (exitCode !== 0) throw new Error(stderr.trim());
 };

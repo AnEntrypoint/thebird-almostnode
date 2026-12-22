@@ -95,15 +95,15 @@ test('the files of the earlier thebird are copied into the workspace once, and n
 test('a file of the tools is asked for again when the network drops', async () => {
   const { browser, page } = context;
   let asked = 0;
-  await browser.route('**/opt/agent-desktop/skill/SKILL.md', (route) => (++asked < 3 ? route.abort() : route.continue()));
-  assert.equal(await run(page, 'head -n 2 /opt/thebird/agent-desktop/skill/SKILL.md'), '---\nname: agent-desktop');
+  await browser.route('**/opt/*.md', (route) => (++asked < 3 ? route.abort() : route.continue()));
+  assert.equal(await run(page, 'head -n 2 /opt/thebird/freefall/skill/SKILL.md'), '---\nname: desktop');
   assert.equal(asked, 3);
 });
 
 test('a program in the machine reaches another site through the page', async () => {
   const { browser, page } = context;
   await browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
-  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/a`), 'GET answered');
+  assert.equal(await run(page, `curl -sS ${OTHER_SITE}/a`), 'GET answered');
 });
 
 test('a suspended machine goes on with its programs, its tools and its network', async () => {
@@ -120,7 +120,7 @@ test('the machine also runs on the thread of the page', async () => {
   const { browser } = context;
   const page = await browser.newPage();
   await visit(page, '?worker=0&sandbox=inline');
-  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/inline`), 'GET answered');
+  assert.equal(await run(page, `curl -sS ${OTHER_SITE}/inline`), 'GET answered');
   await page.close();
 });
 
@@ -139,6 +139,12 @@ test('a named sandbox has files of its own until it is deleted', async () => {
   const row = page.locator('#sandboxes li', { hasText: 'work-a1b2' });
   await row.getByText('open in another tab').waitFor();
   await other.close();
+  await row.getByRole('button', { name: 'Delete' }).waitFor();
+  await page.evaluate(async () => {
+    const disk = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).getDirectoryHandle('thebird-work-a1b2-v1');
+    const held = await (await disk.getFileHandle('meta')).createWritable();
+    setTimeout(() => held.abort(), 3000);
+  });
   await row.getByRole('button', { name: 'Delete' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
   await row.waitFor({ state: 'detached' });
@@ -152,4 +158,43 @@ test('a program in the machine opens an app of the launcher, and a service shows
   await run(page, 'open-app freddie');
   await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
   assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
+});
+
+test('an agent works in a window: it types, asks before it presses Enter, does a whole task and stops when told', async () => {
+  const { page } = context;
+  const desktop = (command) => run(page, `gm desktop ${command}`).then(JSON.parse);
+  const act = async (...lines) => (await desktop(`act ${lines.map((line) => `'${line}'`).join(' ')}`)).lines;
+  const note = () => run(page, 'cat /workspace/note.txt');
+  const answer = (name) => page.locator('dialog[open]', { hasText: 'An agent asks' }).getByRole('button', { name, exact: true }).click();
+  const PLAN = 'press ctrl+a\nwait 1500\n---\ntype "by the planner"\npress ctrl+s\nwait 500\n---\ndone "saved"\n';
+
+  await page.bringToFront();
+  assert.match(await run(page, 'until [ -e ~/.claude/skills/desktop ]; do sleep 0.2; done; cat ~/.claude/skills/desktop/SKILL.md ~/.agents/skills/desktop/SKILL.md'), /^name: desktop$/m);
+  assert.match(await run(page, 'agent-browser skills get core'), /agent-browser snapshot/);
+  await run(page, `echo first > /workspace/note.txt; printf '%s' '${PLAN}' > /tmp/plan; FREEFALL_FAKE_SCRIPT_FILE=/tmp/plan setsid -f freefall serve --host 127.0.0.1 --port 8765 --provider fake:plan > /tmp/freefall.log 2>&1 < /dev/null`);
+
+  await act('open "/workspace/note.txt"', 'wait 1000', 'press ctrl+end', 'wait 1500');
+  await act('type "Größe: ñ € 😀"', 'press ctrl+s', 'wait 500');
+  assert.equal(await note(), 'first\nGröße: ñ € 😀');
+
+  const [refused] = await Promise.all([act('type "one\\ntwo"', 'press ctrl+s', 'wait 500'), answer('Do not allow')]);
+  assert.match(refused[0], /denied/);
+  assert.equal(await note(), 'first\nGröße: ñ € 😀');
+  await Promise.all([act('type "one\\ntwo"', 'press ctrl+s', 'wait 500'), answer('Allow')]);
+  assert.equal(await note(), 'first\nGröße: ñ € 😀one\ntwo');
+
+  const { x, y, width, height } = await page.locator('canvas[data-wland]').first().boundingBox();
+  await act(`drag ${[x + width / 2, y + height / 2, x, y].map(Math.round).join(' ')}`, 'press ctrl+x', 'press ctrl+s', 'wait 500');
+  assert.equal(await note(), '');
+
+  const { task_id: id } = await desktop('run_task "write it again"');
+  assert.equal((await desktop(`task_status ${id}`)).state, 'done');
+  assert.equal(await note(), 'by the planner');
+
+  const working = run(page, `gm desktop act 'wait 9000' 'press ctrl+a' 'press Delete' 'press ctrl+s' 2>&1 || true`);
+  await page.getByTitle('Desktop agent: Working').waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.match(await working, /interrupted/);
+  assert.equal(await note(), 'by the planner');
 });

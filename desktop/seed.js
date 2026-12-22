@@ -3,12 +3,13 @@ import { decodeSnapshot, opfsAvailable } from 'unkernel-page/sdk.ts';
 import { sessionInfo, sessionMismatch } from 'unkernel-page/session.ts';
 import { DATA_DISK_NAME, dataDiskStore } from 'unkernel-page/../../js/web/disk.ts';
 import { DEFAULT } from './sandbox.js';
+import { relayReached } from './sdk.js';
 
 const BLOCK = 4096;
 const PUT_AT_ONCE = 512;
 const folder = new URL(`${import.meta.env.BASE_URL}seed/`, location.href);
 
-const unpack = async (file, bytes, { progress, arrived }) => {
+const unpack = async (file, bytes, progress) => {
   const response = await fetch(new URL(file, folder));
   if (!response.ok) throw new Error(`${response.url} answered ${response.status}`);
   const total = Number(response.headers.get('content-length'));
@@ -25,7 +26,6 @@ const unpack = async (file, bytes, { progress, arrived }) => {
     write(part) {
       bytes.set(part, at);
       at += part.length;
-      arrived(at);
     },
   }));
   if (at !== bytes.length) throw new Error(`${file} holds ${at} bytes, not ${bytes.length}`);
@@ -40,9 +40,9 @@ const keepDisk = async ({ identity: saved, gen }, blocks, bytes, inFiles) => {
 };
 
 export const seeded = async ({ config, kernelUrl, distro, devices, progress }) => {
-  if (!devices.net) return null;
-  const [{ idb, opfs }, session, inFiles] = await Promise.all([dataStores(), sessionInfo(), config.datastore === 'opfs' && opfsAvailable()]);
-  if (idb.exists || opfs.exists || session) return null;
+  if (!devices.net || config.tailscaleParam) return null;
+  const [{ idb, opfs }, session, inFiles, relay] = await Promise.all([dataStores(), sessionInfo(), config.datastore === 'opfs' && opfsAvailable(), relayReached()]);
+  if (idb.exists || opfs.exists || session || relay) return null;
   const answer = await fetch(new URL(`${config.cpus}.json`, folder), { cache: 'no-cache' });
   if (!answer.ok) return null;
   const { file, blocks, meta } = await answer.json();
@@ -51,11 +51,8 @@ export const seeded = async ({ config, kernelUrl, distro, devices, progress }) =
   const disks = JSON.parse(JSON.stringify(meta.disks).replaceAll(`thebird-${DEFAULT}-`, `${DATA_DISK_NAME}-`));
   const start = blocks.length * BLOCK;
   const bytes = new Uint8Array(start + meta.bytes);
-  const disk = Promise.withResolvers();
-  await Promise.all([
-    unpack(file, bytes, { progress, arrived: (at) => at >= start && disk.resolve() }),
-    disk.promise.then(() => keepDisk(disks.at(-1), blocks, bytes, inFiles)),
-  ]);
+  await unpack(file, bytes, progress);
+  await keepDisk(disks.at(-1), blocks, bytes, inFiles);
   const snapshot = { ...decodeSnapshot(bytes.subarray(start)), disks };
   return { snapshot, meta: { ...meta, disks, saved: Date.now() } };
 };

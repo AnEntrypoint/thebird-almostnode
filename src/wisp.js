@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { connect, isIP } from 'node:net';
+import { BlockList, connect, isIP } from 'node:net';
 
 export const WISP_PATH = '/__thebird/wisp';
 
@@ -12,29 +12,24 @@ const PACKET = { connect: 1, data: 2, continue: 3, close: 4 };
 const REASON = { voluntary: 0x02, networkError: 0x03, invalid: 0x41, unreachable: 0x42, refused: 0x44, blocked: 0x48 };
 const OPCODE = { continuation: 0, text: 1, binary: 2, close: 8, ping: 9, pong: 10 };
 
-const dotted = (address) => address.split('.').map(Number);
+const RANGES = {
+  loopback: ['127.0.0.0/8', '::1/128'],
+  unspecified: ['0.0.0.0/8', '::/128'],
+  'link-local': ['169.254.0.0/16', 'fe80::/10'],
+  private: ['10.0.0.0/8', '100.64.0.0/10', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'],
+  reserved: ['192.0.0.0/24', '198.18.0.0/15', '224.0.0.0/3', '::/96', '::ffff:0:0:0/96', '64:ff9b:1::/48', '100::/64', '2002::/16', 'fec0::/10', 'ff00::/8'],
+};
+const KINDS = Object.entries(RANGES).map(([kind, ranges]) => {
+  const list = new BlockList();
+  for (const range of ranges) {
+    const [net, bits] = range.split('/');
+    list.addSubnet(net, Number(bits), `ipv${isIP(net)}`);
+    if (isIP(net) === 4) list.addSubnet(`64:ff9b::${net}`, 96 + Number(bits), 'ipv6');
+  }
+  return [kind, list];
+});
 
-export function classify(address) {
-  if (isIP(address) === 4) {
-    const [first, second] = dotted(address);
-    if (first === 0) return 'unspecified';
-    if (first === 127) return 'loopback';
-    if (first === 169 && second === 254) return 'link-local';
-    if (first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168) || (first === 100 && second >= 64 && second <= 127)) return 'private';
-    return 'public';
-  }
-  const lower = new URL(`http://[${address.split('%')[0]}]/`).hostname.slice(1, -1);
-  if (lower === '::1') return 'loopback';
-  if (lower === '::') return 'unspecified';
-  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (mapped) {
-    const [high, low] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
-    return classify(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
-  }
-  if (/^fe[89ab]/.test(lower)) return 'link-local';
-  if (/^f[cd]/.test(lower)) return 'private';
-  return 'public';
-}
+export const classify = (address) => KINDS.find(([, list]) => list.check(address.split('%')[0], `ipv${isIP(address)}`))?.[0] ?? 'public';
 
 const parsePortRanges = (text = '') => text.split(',').map((part) => part.trim()).filter(Boolean).map((part) => {
   const [low, high = low] = part.split('-').map(Number);
@@ -45,6 +40,7 @@ export const defaultPolicy = (env = process.env) => ({
   loopback: env.THEBIRD_WISP_ALLOW_LOOPBACK === '1',
   localPorts: parsePortRanges(env.THEBIRD_WISP_ALLOW_LOCAL_PORTS),
   private: env.THEBIRD_WISP_ALLOW_PRIVATE === '1',
+  hosts: (env.THEBIRD_WISP_HOSTS ?? '').split(',').filter(Boolean),
 });
 
 const onLocalPort = (policy, port) => (policy.localPorts ?? []).some(([low, high]) => port >= low && port <= high);
@@ -70,17 +66,17 @@ const packet = (type, stream, payload = Buffer.alloc(0)) => {
 const CONTINUE_PAYLOAD = Buffer.alloc(4);
 CONTINUE_PAYLOAD.writeUInt32LE(BUFFER_PACKETS);
 
-const sameOrigin = (req) => {
-  const origin = req.headers.origin;
-  return origin === undefined || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`;
+const allowed = ({ headers: { host = '', origin } }, hosts) => {
+  const name = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  return (isIP(name) !== 0 || /(^|\.)localhost$/.test(name) || hosts.includes(name)) && (origin === undefined || origin === `http://${host}` || origin === `https://${host}`);
 };
 
-export const serveWisp = (server) => server.on('upgrade', (request, socket, head) => new URL(request.url, 'http://localhost').pathname === WISP_PATH && handleWispUpgrade(request, socket, head));
+export const serveWisp = (server) => server.on('upgrade', (request, socket, head) => request.url.split('?')[0] === WISP_PATH && handleWispUpgrade(request, socket, head));
 
 export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(), resolve = (host) => lookup(host).then((entry) => entry.address) } = {}) {
   const key = req.headers['sec-websocket-key'];
   if (req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') return socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n');
-  if (!sameOrigin(req)) return socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n');
+  if (!allowed(req, policy.hosts ?? [])) return socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n');
   const accept = createHash('sha1').update(key + GUID).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);
   const streams = new Map();
@@ -89,7 +85,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
   let messageBytes = 0;
   let messageOpcode = 0;
   let open = true;
-  const send = (opcode, payload) => { if (open && !socket.destroyed) socket.write(frame(opcode, payload)); };
+  const send = (opcode, payload) => open && !socket.destroyed && socket.write(frame(opcode, payload));
   const sendPacket = (type, stream, payload) => send(OPCODE.binary, packet(type, stream, payload));
   const closeStream = (id, reason) => {
     const entry = streams.get(id);
@@ -98,12 +94,17 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     entry.target?.destroy();
     sendPacket(PACKET.close, id, Buffer.from([reason]));
   };
+  const forward = (id, entry, payload) => {
+    entry.received += 1;
+    if (!entry.target.write(payload)) entry.blocked = true;
+    else if (entry.received % CONTINUE_EVERY === 0) sendPacket(PACKET.continue, id, CONTINUE_PAYLOAD);
+  };
   const openStream = async (id, payload) => {
     if (streams.has(id)) return closeStream(id, REASON.invalid);
     if (payload.length < 3 || payload[0] !== 1) return sendPacket(PACKET.close, id, Buffer.from([REASON.invalid]));
     const port = payload.readUInt16LE(1);
     const host = payload.subarray(3).toString('utf8');
-    const entry = { target: null, received: 0, blocked: false };
+    const entry = { target: null, held: [], received: 0, blocked: false };
     streams.set(id, entry);
     let address;
     try {
@@ -114,10 +115,11 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     if (streams.get(id) !== entry) return;
     if (port === 0 || !permitted(classify(address), policy, port)) return closeStream(id, REASON.blocked);
     entry.target = connect({ host: address, port });
-    entry.target.on('data', (chunk) => sendPacket(PACKET.data, id, chunk));
+    entry.target.on('data', (chunk) => sendPacket(PACKET.data, id, chunk) || entry.target.pause());
     entry.target.on('end', () => closeStream(id, REASON.voluntary));
     entry.target.on('error', (error) => closeStream(id, error.code === 'ECONNREFUSED' ? REASON.refused : REASON.networkError));
     entry.target.on('drain', () => { if (entry.blocked) { entry.blocked = false; sendPacket(PACKET.continue, id, CONTINUE_PAYLOAD); } });
+    for (const early of entry.held.splice(0)) forward(id, entry, early);
   };
   const onPacket = (bytes) => {
     if (bytes.length < 5) return;
@@ -131,11 +133,9 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
       streams.delete(id);
       return void entry.target?.destroy();
     }
-    if (type !== PACKET.data || !entry.target) return;
-    entry.received += 1;
-    const flushed = entry.target.write(payload);
-    if (!flushed) entry.blocked = true;
-    else if (entry.received % CONTINUE_EVERY === 0) sendPacket(PACKET.continue, id, CONTINUE_PAYLOAD);
+    if (type !== PACKET.data) return;
+    if (entry.target) forward(id, entry, payload);
+    else entry.held.push(payload);
   };
   const end = () => {
     if (!open) return;
@@ -193,6 +193,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
     }
   };
   socket.on('data', (chunk) => { pending = pending.length ? Buffer.concat([pending, chunk]) : chunk; drain(); });
+  socket.on('drain', () => { for (const { target } of streams.values()) target?.resume(); });
   socket.on('close', end);
   socket.on('error', end);
   sendPacket(PACKET.continue, 0, CONTINUE_PAYLOAD);
