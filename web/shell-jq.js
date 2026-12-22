@@ -11,7 +11,7 @@ const LONGEST_PATH = 4096;
 const ABORTED = 134;
 const PIPE_CLOSED = 141;
 const MUSL_REASONS = { 'Filename too long': 'File name too long', 'Symbolic link loop': 'Too many levels of symbolic links' };
-const worded = (errors) => decodeBytes(errors).replace(/(?<=^jq: error: Could not open .*: )(?:Filename too long|Symbolic link loop)$/gm, (reason) => MUSL_REASONS[reason]);
+const worded = (text) => text.replace(/(?<=^jq: error: Could not open .*: )(?:Filename too long|Symbolic link loop)$/gm, (reason) => MUSL_REASONS[reason]);
 const STREAMS = new Set(['/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/null']);
 
 const pageOnly = async (args, ctx) => {
@@ -37,14 +37,14 @@ export const jqCommand = async (args, ctx) => {
     return failed(`jq: ${error.message}\n`, 2);
   }
   const { status, failure, taken, output, errors } = ran;
-  if (failure instanceof ReaderLeft) return { stdout: asStdin(output), stdoutKind: 'bytes', stderr: worded(errors), exitCode: PIPE_CLOSED, internalStdinConsumed: taken };
+  if (failure instanceof ReaderLeft) return { stdout: asStdin(output), stdoutKind: 'bytes', stderr: worded(decodeBytes(errors)), exitCode: PIPE_CLOSED, internalStdinConsumed: taken };
   const why = failure === null || /^Aborted/.test(failure.message) ? '' : `jq: error: ${failure instanceof OutputLimit ? failure.message : 'the values are nested too deeply for the in-page jq'}\n`;
   const extra = asStdin(encodeText(why));
-  const stdout = asStdin(output) + (merged ? extra : '');
+  const stdout = merged ? worded(asStdin(output)) + extra : asStdin(output);
   return {
     stdout,
     stdoutKind: 'bytes',
-    stderr: worded(errors) + (merged ? '' : why),
+    stderr: worded(decodeBytes(errors)) + (merged ? '' : why),
     exitCode: status ?? (failure instanceof OutputLimit ? 2 : ABORTED),
     internalStdinConsumed: taken,
   };
