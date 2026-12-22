@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -66,6 +66,11 @@ test('a file is still there after a reload', async () => {
   await run(page, 'sync');
   await visit(page);
   assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
+});
+
+test('the machine reads its whole disk from a site whose version tags differ from answer to answer', async () => {
+  const [, digest] = /-(\w{16})\.erofs/.exec(readdirSync(join(site, 'distros')).join());
+  assert.equal((await run(context.page, 'sudo sha256sum /dev/wda')).slice(0, 16), digest);
 });
 
 test('the files of the earlier thebird are copied into the workspace once, and none is replaced', async () => {
