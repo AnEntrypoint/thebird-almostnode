@@ -1,12 +1,14 @@
 import { posix } from 'gm-lib';
 import { MERGED_VARIABLE } from './shell-order.js';
 import { gnuQuote } from './shell-errors.js';
+import { MISSING, look } from './shell-paths.js';
+import { clockOf } from './zoned-date.js';
 
 const BLOCK = 4096;
 const FILE_DEVICE = [0, 40];
 const DEVICE_DEVICE = [0, 6];
 const CHAR_DEVICES = { '/dev/null': [1, 3], '/dev/zero': [1, 5], '/dev/random': [1, 8], '/dev/urandom': [1, 9] };
-const USER = { id: 1000, name: 'user' };
+export const USER = { id: 1000, name: 'user' };
 const TERSE = '%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o\n';
 const FS_TERSE = '%n %i %l %t %s %S %b %f %a %c %d\n';
 const FS_DEFAULT = '  File: "%n"\n    ID: %-8i Namelen: %-7l Type: %T\nBlock size: %-10s Fundamental block size: %S\nBlocks: Total: %-10b Free: %-10f Available: %a\nInodes: Total: %-10c Free: %d\n';
@@ -25,8 +27,8 @@ export const zoneOf = (date) => {
   return `${offset < 0 ? '-' : '+'}${pad(Math.floor(size / 60))}${pad(size % 60)}`;
 };
 
-export const isoTime = (ms) => {
-  const date = new Date(ms);
+export const isoTime = (ms, Clock = Date) => {
+  const date = new Clock(ms);
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${fraction(ms)} ${zoneOf(date)}`;
 };
 
@@ -39,7 +41,7 @@ const printfEscapes = (text) => text.replace(/\\([0-7]{1,3}|x[0-9a-fA-F]{1,2}|.)
 const typeLetter = (info) => (info.isSymbolicLink ? 'l' : info.isDirectory ? 'd' : info.isCharacterDevice ? 'c' : '-');
 const typeBits = (info) => (info.isSymbolicLink ? 0o120000 : info.isDirectory ? 0o40000 : info.isCharacterDevice ? 0o20000 : 0o100000);
 
-const modeText = (info) => {
+export const modeText = (info) => {
   const mode = info.mode & 0o7777;
   const bits = [...'rwxrwxrwx'].map((letter, at) => (mode & (0o400 >> at) ? letter : '-'));
   const special = (at, flag, on, off) => {
@@ -60,7 +62,7 @@ const kindName = (info) => {
 
 const deviceNumber = ([major, minor]) => major * 256 + minor;
 
-const describe = async (ctx, path, operand, follow) => {
+export const describe = async (ctx, path, operand, follow) => {
   const link = await ctx.fs.lstat(path).catch(() => null);
   if (!link) return null;
   const info = follow && link.isSymbolicLink ? await ctx.fs.stat(path).catch(() => null) : link;
@@ -145,7 +147,7 @@ const fileDirective = (entry, code, flags, width, precision, half, terse) => {
     case 'U': return shown(USER.name, flags, width, precision);
     case 'w': return shown('-', flags, width, precision);
     case 'W': return seconds(0, flags, width, precision);
-    case 'x': case 'y': case 'z': return shown(isoTime(times[code]), flags, width, precision);
+    case 'x': case 'y': case 'z': return shown(isoTime(times[code], entry.clock), flags, width, precision);
     case 'X': case 'Y': case 'Z': return seconds(times[code.toLowerCase()], flags, width, precision);
     default: return null;
   }
@@ -228,12 +230,14 @@ export const statCommand = async (args, ctx) => {
       result.stdout += render(custom ?? (options.terse ? FS_TERSE : FS_DEFAULT), { operand }, fsDirective);
       continue;
     }
-    const entry = await describe(ctx, path, operand, options.follow);
+    const { info, reason } = await look(ctx, operand, { follow: options.follow });
+    const entry = info && (await describe(ctx, path, operand, options.follow || /.\/$/.test(operand)));
     if (!entry) {
-      fail(`stat: cannot statx ${gnuQuote(operand)}: No such file or directory\n`);
+      fail(`stat: cannot statx ${gnuQuote(operand)}: ${reason ?? MISSING}\n`);
       continue;
     }
     if (options.follow) entry.target = null;
+    entry.clock = clockOf(ctx.env);
     const terse = options.terse && custom === null;
     const directive = (one, code, flags, width, precision, half) => fileDirective(one, code, flags, width, precision, half, terse);
     result.stdout += custom !== null ? render(custom, entry, directive) : terse ? render(TERSE, entry, directive) : render(defaultFormat(entry), entry, directive, true);

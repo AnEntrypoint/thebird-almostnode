@@ -1,7 +1,10 @@
 export const MERGED_VARIABLE = '__thebird_merged';
+export const FILE_INPUT_VARIABLE = '__thebird_file_input';
 
-const ORDERED = new Set(['node', 'npm', 'npx', 'bash', 'sh', 'make', 'ls', 'wc', 'realpath', 'readlink', 'timeout', 'source', '.', '__thebird_path']);
-const ordered = (name, functions) => name !== null && (ORDERED.has(name) || functions.has(name) || name.includes('/'));
+const ORDERED = new Set(['node', 'npm', 'npx', 'bash', 'sh', 'make', 'ls', 'dir', 'vdir', 'wc', 'find', 'tar', 'nohup', 'env', 'xargs', 'nice', 'setsid', 'stdbuf', 'md5sum', 'sha1sum', 'sha224sum', 'sha256sum', 'sha384sum', 'sha512sum', 'b2sum', 'sort', 'truncate', 'install', 'chown', 'chgrp', 'df', 'ionice', 'flock', 'getopt', 'fmt', 'tsort', 'csplit', 'iconv', 'gzip', 'gunzip', 'zcat', 'zgrep', 'grep', 'egrep', 'fgrep', 'factor', 'numfmt', 'realpath', 'readlink', 'printf', 'sed', 'cat', 'cut', 'paste', 'comm', 'join', 'nl', 'fold', 'expand', 'unexpand', 'rev', 'tee', 'strings', 'mkdir', 'rmdir', 'awk', 'gawk', 'mawk', 'jq', 'cp', 'diff', 'du', 'mv', 'rm', 'chmod', 'timeout', 'source', '.', '__thebird_path']);
+const SIZED = new Set(['wc', 'cmp']);
+const BUILTINS = new Set([':', 'true', 'false', 'cd', 'export', 'unset', 'exit', 'local', 'set', 'break', 'continue', 'return', 'eval', 'shift', 'getopts', 'compgen', 'complete', 'compopt', 'pushd', 'popd', 'dirs', 'read', 'mapfile', 'readarray', 'declare', 'typeset', 'readonly', 'let', 'command', 'shopt', 'exec', 'test', '[', 'echo', 'printf', 'pwd', 'alias', 'unalias', 'type', 'hash', 'ulimit', 'umask', 'trap', 'times', 'wait', 'kill', 'jobs', 'fg', 'bg', 'disown', 'suspend', 'fc', 'history', 'help', 'enable', 'builtin', 'caller']);
+const ordered = (name, functions, commands) => name !== null && (ORDERED.has(name) || functions.has(name) || name.includes('/') || !(BUILTINS.has(name) || name.startsWith('__') || commands.has(name)));
 const LISTING_FLAGS = /^-[pxaAfFgilnrtu]+$/;
 const LISTINGS = {
   set: (args) => args.length === 0,
@@ -23,15 +26,48 @@ const isDup = (redirection) => isDynamic(redirection) || (redirection.operator =
 const isMerge = (redirection) => !isDynamic(redirection) && isDup(redirection) && outputFd(redirection) === 2 && literalText(redirection.target) === '1';
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const enclosing = (redirections) => clone(redirections).map((redirection) => ({ ...redirection, enclosing: true }));
-const statementOf = (command) => ({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [command], negated: false, timed: false, timePosix: false }], operators: [], background: false });
+const statementOf = (command, line) => ({ type: 'Statement', ...(line === undefined ? {} : { line }), pipelines: [{ type: 'Pipeline', commands: [command], negated: false, timed: false, timePosix: false }], operators: [], background: false });
 
-export const dynamicMerge = (statement) => statementOf({ type: 'Group', body: [statement], redirections: [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2'), enclosing: true }] });
+const shellMerge = (target) => ({ type: 'Redirection', fd: 2, operator: '>&', target, enclosing: true, whole: true });
+const startLine = (node) => {
+  if (node === null || typeof node !== 'object') return undefined;
+  if (typeof node.line === 'number') return node.line;
+  for (const value of Object.values(node)) {
+    const line = startLine(value);
+    if (line !== undefined) return line;
+  }
+  return undefined;
+};
+const onlyCommand = (statement) => (statement.pipelines?.length === 1 && statement.pipelines[0].commands?.length === 1 ? statement.pipelines[0].commands[0] : null);
+
+const withMerge = (target) => (statement) => {
+  const only = onlyCommand(statement);
+  if (statement.background || statement.deferredError || only?.type === 'FunctionDef') return statement;
+  if (only?.type === 'SimpleCommand' && literalText(only.name) === 'exec' && only.args.length === 0) {
+    if (only.redirections.length) only.redirections = [shellMerge(target()), ...only.redirections];
+    return statement;
+  }
+  return statementOf({ type: 'Group', body: [statement], redirections: [shellMerge(target())] }, startLine(statement));
+};
+
+export const dynamicMerge = withMerge(() => mergedWord('2'));
+export const terminalMerge = withMerge(() => literal('1'));
 
 const bodiesOf = (node) => {
   if (node.type === 'If') return [...node.clauses.flatMap((clause) => [clause.condition, clause.body]), ...(node.elseBody ? [node.elseBody] : [])];
   if (node.type === 'While' || node.type === 'Until') return [node.condition, node.body];
   if (node.type === 'Case') return node.items.map((item) => item.body);
   return node.body ? [node.body] : [];
+};
+
+const redirecting = new WeakMap();
+const redirectsShell = (node) => {
+  if (node === null || typeof node !== 'object') return false;
+  if (!redirecting.has(node)) {
+    const own = node.type === 'SimpleCommand' && node.args.length === 0 && node.redirections.length > 0 && literalText(node.name) === 'exec';
+    redirecting.set(node, own || Object.values(node).some(redirectsShell));
+  }
+  return redirecting.get(node);
 };
 
 const pushInto = (statements, dups) => {
@@ -96,9 +132,9 @@ const withoutOwnVariables = (pipeline) => {
   pipeline.commands.splice(1, 0, { type: 'SimpleCommand', name: literal('sed'), args: [literal('-e'), quoted('/^__thebird_/d'), literal('-e'), quoted('/^declare -[-a-zA-Z]* __thebird_/d')], assignments: [], redirections: [] });
 };
 
-const order = (node, functions) => {
+const order = (node, functions, commands) => {
   if (Array.isArray(node)) {
-    node.forEach((item) => order(item, functions));
+    node.forEach((item) => order(item, functions, commands));
     return;
   }
   if (node === null || typeof node !== 'object') return;
@@ -106,16 +142,17 @@ const order = (node, functions) => {
     node.commands = node.commands.map((command) => (COMPOUND.has(command.type) ? splitFileMerge(command) : command));
     withoutOwnVariables(node);
   }
-  if (COMPOUND.has(node.type) && node.redirections.length && node.redirections.every(isDup)) for (const body of bodiesOf(node)) pushInto(body, node.redirections);
+  if (COMPOUND.has(node.type) && node.redirections.length && node.redirections.every(isDup) && (node.redirections.every((redirection) => redirection.whole) || !bodiesOf(node).some(redirectsShell))) for (const body of bodiesOf(node)) pushInto(body, node.redirections);
   if (node.type === 'FunctionDef' && !node.ordered) {
     node.ordered = true;
-    node.body.redirections = [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2'), enclosing: true }, ...(node.body.redirections ?? [])];
+    node.body.redirections = [shellMerge(mergedWord('2')), ...(node.body.redirections ?? [])];
   }
-  if (node.type === 'SimpleCommand' && ordered(literalText(node.name), functions)) {
+  if (node.type === 'SimpleCommand' && ordered(literalText(node.name), functions, commands)) {
     node.assignments = node.assignments.filter((assignment) => assignment.name !== MERGED_VARIABLE);
     node.assignments.push({ type: 'Assignment', name: MERGED_VARIABLE, value: mergedValue(node.redirections), append: false, array: null });
+    if (SIZED.has(literalText(node.name)) && node.redirections.some((redirection) => redirection.operator === '<' && !redirection.fd)) node.assignments.push({ type: 'Assignment', name: FILE_INPUT_VARIABLE, value: literal('1'), append: false, array: null });
   }
-  for (const value of Object.values(node)) order(value, functions);
+  for (const value of Object.values(node)) order(value, functions, commands);
 };
 
 const functionNames = (node, found = new Set()) => {
@@ -127,8 +164,8 @@ const functionNames = (node, found = new Set()) => {
   return found;
 };
 
-export const orderStreams = (ast) => {
-  order(ast, functionNames(ast));
+export const orderStreams = (ast, commands) => {
+  order(ast, functionNames(ast), commands);
   return ast;
 };
 

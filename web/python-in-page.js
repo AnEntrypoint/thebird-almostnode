@@ -3,6 +3,8 @@ import { posix } from 'gm-lib';
 import { pythonBundle } from './python-bundle.js';
 import { link } from './rpc.js';
 import { fetchLocalServer } from './engine/shims/http.js';
+import { stdinBytes } from './shell-bytes.js';
+import { inputText, isInputPath } from './shell-stdin.js';
 
 const WORKSPACE = '/workspace';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
@@ -196,8 +198,9 @@ function exited({ stdout, stderr, status, error }) {
 
 const PYTHON_USAGE = 'usage: python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\n-c cmd : run the program text cmd\n-m mod : run library module as a script (-m pip runs the in-page pip)\nfile   : run the program in a file under /workspace or /tmp\n-V, --version : print the Python version and exit\n-h, --help : print this help and exit\nnot available in the page: -i\n- : run the program piped on stdin; sys.stdin and input() read piped input and see end of input otherwise\narg ...: arguments passed to the program in sys.argv[1:]';
 
-export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, shell = null) {
+export async function pythonBuiltin(argv, signal, stdin = () => '', cwd = WORKSPACE, shell = null) {
   const [first, ...rest] = argv;
+  let input = stdin;
   let source;
   let filename;
   let args;
@@ -217,12 +220,12 @@ export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, s
     args = ['-m', ...moduleArgs];
   } else if (first?.startsWith('-') && first !== '-') {
     throw new UsageError(`Unknown option: ${first}\n${PYTHON_USAGE}`);
-  } else if (first === '-') {
-    if (stdin === '') throw new UsageError(`python3: - reads the program from stdin, and nothing was piped in\n${PYTHON_USAGE}`);
-    source = stdin;
+  } else if (first === '-' || isInputPath(first)) {
+    source = inputText(stdin());
+    if (source === '') throw new UsageError(`python3: - reads the program from stdin, and nothing was piped in\n${PYTHON_USAGE}`);
     filename = '<stdin>';
-    args = ['-', ...rest];
-    stdin = '';
+    args = [first, ...rest];
+    input = null;
   } else if (first) {
     filename = posix.resolve(cwd, first);
     source = fs.readFileSync(filename, 'utf8');
@@ -230,7 +233,10 @@ export async function pythonBuiltin(argv, signal, stdin = '', cwd = WORKSPACE, s
   } else {
     throw new UsageError(PYTHON_USAGE);
   }
-  return exited(await runPython({ source, filename, argv: args, stdin, cwd, env: shell?.env ?? null }, signal, shell));
+  const piped = input === null ? '' : input();
+  const reply = await runPython({ source, filename, argv: args, stdin: stdinBytes(piped), cwd, env: shell?.env ?? null }, signal, shell);
+  const outcome = exited(reply);
+  return typeof outcome === 'string' ? outcome : { ...outcome, internalStdinConsumed: input === null ? undefined : reply.stdinRead ? piped.length : 0 };
 }
 
 export async function pipBuiltin(argv, signal) {

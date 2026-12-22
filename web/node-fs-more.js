@@ -1,4 +1,5 @@
 import { posix } from 'gm-lib';
+import { ioCallback } from './node-activity.js';
 import { installFsStreams } from './node-fs-streams.js';
 
 export const pathString = (path) => {
@@ -178,7 +179,7 @@ export const installMoreFs = (shim, where) => {
     }
     read(callback) {
       const entry = this.readSync();
-      if (callback) queueMicrotask(() => callback(null, entry));
+      if (callback) ioCallback(() => callback(null, entry));
       else return Promise.resolve(entry);
     }
     closeSync() {
@@ -186,7 +187,7 @@ export const installMoreFs = (shim, where) => {
     }
     close(callback) {
       this.closeSync();
-      if (callback) queueMicrotask(() => callback(null));
+      if (callback) ioCallback(() => callback(null));
       else return Promise.resolve();
     }
     async *[Symbol.asyncIterator]() {
@@ -291,17 +292,17 @@ export const installMoreFs = (shim, where) => {
 };
 
 export const CALLBACK_SHAPES = {
-  exists: (sync) => (path, callback) => queueMicrotask(() => callback(sync(path))),
+  exists: (sync) => (path, callback) => ioCallback(() => callback(sync(path))),
   read: (sync) => (fd, buffer, ...rest) => {
     const callback = rest.pop();
     let read;
     try {
       read = sync(fd, buffer, ...rest);
     } catch (error) {
-      queueMicrotask(() => callback(error));
+      ioCallback(() => callback(error));
       return;
     }
-    queueMicrotask(() => callback(null, read, buffer));
+    ioCallback(() => callback(null, read, buffer));
   },
   write: (sync) => (fd, data, ...rest) => {
     const callback = rest.pop();
@@ -309,9 +310,9 @@ export const CALLBACK_SHAPES = {
     try {
       written = sync(fd, data, ...rest);
     } catch (error) {
-      queueMicrotask(() => callback(error));
+      ioCallback(() => callback(error));
       return;
     }
-    queueMicrotask(() => callback(null, written, data));
+    ioCallback(() => callback(null, written, data));
   },
 };

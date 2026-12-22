@@ -1,22 +1,19 @@
 import { PROCESS_GROUP, nextPid, signalProcess } from './shell-live.js';
 import { signalNumber, signalTitle } from './shell-trap.js';
 import { gnuQuote } from './shell-errors.js';
+import { refusalOf } from './shell-run.js';
+import { durationMs } from './shell-options.js';
+import { PATH_COMMAND } from './shell-scripts.js';
+import { childInput } from './shell-stdin.js';
 
-const DURATION = /^(\d+\.?\d*|\.\d+)([smhd]?)$/;
-const UNIT_MS = { '': 1000, s: 1000, m: 60000, h: 3600000, d: 86400000 };
 const KILL = 9;
-const ABORTED = /^bash: (?:\S+: )?execution aborted\n/gm;
+const ABORTED = /^\S+: (?:line \d+: )?(?:\S+: )?execution aborted\n/gm;
 const CANCELLED = /cancelled\n$/;
 const SAFE = /^[\w./:=@%+,-]+$/;
 
 export const BOUNDED_VARIABLE = '__thebird_bounded';
 
 const quote = (text) => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
-
-const durationMs = (text) => {
-  const match = DURATION.exec(text);
-  return match ? Number(match[1]) * UNIT_MS[match[2]] : null;
-};
 
 const fail = (message, exitCode = 125) => ({ stdout: '', stderr: `timeout: ${message}\nTry 'timeout --help' for more information.\n`, exitCode });
 
@@ -57,13 +54,9 @@ const parseTimeoutArgs = (args) => {
   return { options, ms, command: rest[1], args: rest.slice(2) };
 };
 
-const UNRUN = { 126: /^bash: (.+): Permission denied\n$/, 127: /^bash: (.+): (?:command not found|No such file or directory)\n$/ };
-
-const unrun = (result) => {
-  const stream = result.stderr ? 'stderr' : 'stdout';
-  const match = UNRUN[result.exitCode]?.exec(result[stream]);
-  if (!match) return result;
-  return { ...result, [stream]: `timeout: failed to run command ${gnuQuote(match[1])}: ${result.exitCode === 126 ? 'Permission denied' : 'No such file or directory'}\n` };
+const unrun = (result, word) => {
+  const refusal = refusalOf(result, word);
+  return refusal ? { ...result, [refusal.stream]: `timeout: failed to run command ${gnuQuote(word)}: ${refusal.reason}\n` } : result;
 };
 
 const after = (ms) => {
@@ -84,7 +77,7 @@ export const timeoutFront = (name, execute) => {
     const group = `g${nextPid()}`;
     const controller = new AbortController();
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal;
-    const running = ctx.exec(`${PROCESS_GROUP}=${group.slice(1)} ${BOUNDED_VARIABLE}=1 ${quote(command)}`, { cwd: ctx.cwd, signal, stdin: ctx.stdin, stdinKind: 'bytes', args: parsed.args })
+    const running = ctx.exec(`${PROCESS_GROUP}=${group.slice(1)} ${BOUNDED_VARIABLE}=1 ${quote(command)}`, { cwd: ctx.cwd, signal, ...childInput(ctx), args: parsed.args })
       .then((result) => ({ result }), (error) => ({ error }));
     let timedOut = false;
     let killed = false;
@@ -119,10 +112,10 @@ export const timeoutFront = (name, execute) => {
     const settled = await running;
     if (settled.error && !(timedOut && controller.signal.aborted)) throw settled.error;
     const result = settled.result ?? { stdout: '', stderr: '', exitCode: 128 + (killed ? KILL : options.signal) };
-    if (!timedOut) return unrun(result);
+    if (!timedOut) return unrun(result, command === PATH_COMMAND ? parsed.args[0] : command);
     const status = controller.signal.aborted ? 128 + (killed ? KILL : options.signal) : result.exitCode;
     const exitCode = killed && !options.preserve ? 137 : options.preserve ? status : 124;
     const quiet = (text) => (controller.signal.aborted ? text.replace(ABORTED, '').replace(CANCELLED, '') : text);
-    return { stdout: quiet(result.stdout ?? ''), stderr: `${quiet(result.stderr ?? '')}${verbose}`, exitCode };
+    return { stdout: quiet(result.stdout ?? ''), stderr: `${quiet(result.stderr ?? '')}${verbose}`, exitCode, internalStdinConsumed: result.internalStdinConsumed };
   };
 };

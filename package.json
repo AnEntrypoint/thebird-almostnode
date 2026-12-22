@@ -32,6 +32,7 @@
     "vendor:floosie": "node scripts/vendor.mjs floosie",
     "vendor:engine-deps": "node scripts/vendor.mjs engine-deps",
     "vendor:sqlite": "node scripts/vendor.mjs sqlite",
+    "vendor:jq": "node scripts/vendor.mjs jq",
     "vendor:verify": "node scripts/vendor.mjs --verify",
     "vendor:freddie": "node scripts/vendor-freddie.mjs",
     "vendor:freddie-fresh": "node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json",

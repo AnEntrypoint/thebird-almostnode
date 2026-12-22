@@ -1,0 +1,26 @@
+{
+  "generator": "scripts/vendor-jq.mjs",
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "bundle": {
+    "name": "jq.js",
+    "bytes": 47044,
+    "sha256": "f6fafccdcd469c75fc9e00e3d42f256cf387098b848691de842eb9dca8eb9ca0"
+  },
+  "assets": [
+    {
+      "name": "jq.wasm",
+      "bytes": 928824,
+      "sha256": "6b999e8a15d60ce2852901a8a6b5b15208a2d67d20ce4cf5e6d810fa0a2e30f1"
+    }
+  ],
+  "packages": [
+    {
+      "name": "jq-wasm",
+      "version": "3.0.0-jq-1.8.2",
+      "integrity": "sha512-jgWSEBJSd0lYR4Q5Fw8333MxQS5jCRI+g9KwAGL7yK1spwzTJy8C5uOS08wbpKE0Gz8oQYLlRpNLE/W70Ksp2g==",
+      "license": "MIT"
+    }
+  ]
+}

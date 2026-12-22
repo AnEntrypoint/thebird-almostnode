@@ -15,7 +15,7 @@ const CONTROL_KEYS = {
 const CLEAR_SCREEN = '\x1b[H\x1b[2J';
 const up = (rows) => (rows > 0 ? `\x1b[${rows}A` : '');
 const isSpace = (char) => /\s/.test(char);
-const PASTE_BREAKS = /\r\n|\r|\n|\t/g;
+const PASTE_BREAKS = /\r\n|\r|\n/;
 const isPrintable = (char) => char >= ' ' && char !== '\x7f';
 const WIDE_RANGES = [[0x1100, 0x115f], [0x2e80, 0x303e], [0x3041, 0x33ff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xa000, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe4f], [0xff00, 0xff60], [0xffe0, 0xffe6], [0x1f300, 0x1f64f], [0x1f680, 0x1f6ff], [0x1f900, 0x1f9ff], [0x1fa70, 0x1faff], [0x20000, 0x3fffd]];
 const ZERO_WIDTH_RANGES = [[0x0300, 0x036f], [0x200b, 0x200f], [0xfe00, 0xfe0f], [0x20d0, 0x20ff]];
@@ -55,6 +55,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
   let drawnRow = 0;
   let atLineStart = true;
   let busy = false;
+  let continuing = false;
   let idle = Promise.resolve();
   let turns = Promise.resolve();
 
@@ -123,6 +124,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
     const began = performance.now();
     try {
       const result = await client.run(command);
+      continuing = result.unfinished === true;
       if (result.output) writeOutput(result.output);
     } catch (err) {
       writeOutput('error: ' + err.message + '\n');
@@ -149,7 +151,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
 
   async function refreshPrompt() {
     try {
-      promptText = `thebird ${await client.cwd()}> `;
+      promptText = continuing ? '> ' : `thebird ${await client.cwd()}> `;
     } catch {}
     showPrompt = true;
     refresh();
@@ -167,7 +169,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
     remember(command);
     position = history.length;
     draft = [];
-    if (command.trim()) pending.push(command);
+    if (command.trim() || continuing || busy) pending.push(command);
     if (!busy && pending.length) idle = drain();
     else if (!busy) refreshPrompt();
     else refresh();
@@ -181,8 +183,9 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
       writeOutput('^C\n');
     } else {
       writeOutput('^C\n');
-      showPrompt = true;
-      refresh();
+      if (continuing) client.cancel();
+      continuing = false;
+      refreshPrompt();
     }
   }
 
@@ -252,6 +255,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
     },
     eof() {
       if (chars.length) actions.delete();
+      else if (continuing) interrupt();
     },
     left() {
       cursor = Math.max(0, cursor - 1);
@@ -312,11 +316,14 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
       idle = turns;
     },
     paste(text) {
-      const codes = Array.from(text.replace(PASTE_BREAKS, ' ')).filter(isPrintable);
-      if (codes.length === 0) return;
-      chars.splice(cursor, 0, ...codes);
-      cursor += codes.length;
-      render();
+      const lines = text.split(PASTE_BREAKS);
+      lines.forEach((line, at) => {
+        const codes = Array.from(line.replaceAll('\t', ' ')).filter(isPrintable);
+        chars.splice(cursor, 0, ...codes);
+        cursor += codes.length;
+        render();
+        if (at < lines.length - 1) submit();
+      });
     },
     whenIdle: () => idle,
     timings: () => timings.map((entry) => ({ ...entry })),

@@ -1,3 +1,7 @@
+import { textBytes, asStdin, stdinBytes } from './shell-bytes.js';
+import { parseOptions } from './shell-options.js';
+import { bytesResult } from './shell-sort.js';
+
 const CLASSES = new Map([
   ['alnum', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'],
   ['alpha', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'],
@@ -13,9 +17,6 @@ const CLASSES = new Map([
   ['xdigit', '0123456789ABCDEFabcdef'],
 ]);
 const ESCAPES = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\' };
-const LETTERS = { c: 'complement', C: 'complement', d: 'delete', s: 'squeeze', t: 'truncate' };
-const LONG = { '--complement': 'complement', '--delete': 'delete', '--squeeze-repeats': 'squeeze', '--truncate-set1': 'truncate' };
-const HINT = "Try 'tr --help' for more information.\n";
 const FILL = Symbol('fill');
 
 const failure = (message, hint = '') => ({ stdout: '', stderr: `tr: ${message}\n${hint}`, exitCode: 1 });
@@ -54,9 +55,9 @@ const expand = (text, second) => {
         const { char, next } = charAt(text, at + 1);
         const repeat = /^\*([0-9]*)\]/.exec(text.slice(next));
         if (repeat) {
-          if (!second) return { error: 'the [c*] repeat construct may not appear in string1' };
           const count = repeat[1] === '' ? 0 : parseInt(repeat[1], repeat[1].startsWith('0') ? 8 : 10);
           if (count === 0) {
+            if (!second) return { error: 'the [c*] repeat construct may not appear in string1' };
             if (out.includes(FILL)) return { error: 'only one [c*] repeat construct may appear in string2' };
             out.push(FILL, char);
           } else out.push(...Array.from({ length: count }, () => char));
@@ -81,70 +82,58 @@ const expand = (text, second) => {
   return { chars: out };
 };
 
-const literal = (chars) => chars.map((char) => (char === '\\' || char === '-' || char === '[' ? `\\${char}` : char)).join('');
+const HINT = "Try 'tr --help' for more information.\n";
 
-const parseTrArgs = (args) => {
-  const flags = { complement: false, delete: false, squeeze: false, truncate: false };
-  const operands = [];
-  let at = 0;
-  for (; at < args.length; at++) {
-    const arg = args[at];
-    if (arg === '--') {
-      at++;
-      break;
-    }
-    if (Object.hasOwn(LONG, arg)) flags[LONG[arg]] = true;
-    else if (/^-[cCdst]+$/.test(arg)) for (const letter of arg.slice(1)) flags[LETTERS[letter]] = true;
-    else if (arg.startsWith('-') && arg.length > 1) return { passThrough: true };
-    else operands.push(arg);
-  }
-  operands.push(...args.slice(at));
-  return { flags, operands };
-};
-
-const operandError = ({ flags, operands }) => {
-  const translating = !flags.delete && !flags.squeeze;
-  const most = flags.delete === flags.squeeze ? 2 : (flags.delete ? 1 : 2);
+const operandError = (operands, has) => {
+  const translating = !has('d') && !has('s');
+  const both = has('d') && has('s');
+  const most = has('d') && !both ? 1 : 2;
   if (operands.length === 0) return failure('missing operand', HINT);
-  if (operands.length === 1 && (translating || (flags.delete && flags.squeeze))) {
+  if (operands.length === 1 && (translating || both)) {
     const why = translating ? 'Two strings must be given when translating.' : 'Two strings must be given when both deleting and squeezing repeats.';
     return failure(`missing operand after '${operands[0]}'\n${why}`, HINT);
   }
-  if (operands.length > most) {
-    const why = flags.delete && !flags.squeeze ? '\nOnly one string may be given when deleting without squeezing repeats.' : '';
-    return failure(`extra operand '${operands[most]}'${why}`, HINT);
-  }
+  if (operands.length > most) return failure(`extra operand '${operands[most]}'${most === 1 ? '\nOnly one string may be given when deleting without squeezing repeats.' : ''}`, HINT);
   return null;
 };
 
-export const trFront = (name, execute) => {
-  if (name !== 'tr') return execute;
-  return async (args, ctx) => {
-    const parsed = parseTrArgs(args);
-    if (parsed.passThrough) return execute(args, ctx);
-    const refused = operandError(parsed);
-    if (refused) return refused;
-    const { flags, operands } = parsed;
-    const sets = [];
-    for (const [index, operand] of operands.entries()) {
-      const expanded = expand(operand, index === 1);
-      if (expanded.error) return failure(expanded.error);
-      sets.push(expanded.chars);
-    }
-    const [first, second] = sets;
-    if (second) {
-      const fill = second.indexOf(FILL);
-      if (fill >= 0) {
-        const others = second.length - 2;
-        const target = flags.complement ? 256 - new Set(first).size : first.length;
-        second.splice(fill, 2, ...Array.from({ length: Math.max(0, target - others) }, () => second[fill + 1]));
-      }
-      if (!flags.delete) {
-        if (second.length === 0 && !flags.truncate) return failure('when not truncating set1, string2 must be non-empty');
-        if (flags.truncate && !flags.complement) first.splice(second.length);
-      }
-    }
-    const letters = `${flags.complement ? 'c' : ''}${flags.delete ? 'd' : ''}${flags.squeeze ? 's' : ''}`;
-    return execute([...(letters ? [`-${letters}`] : []), ...sets.map(literal)], ctx);
-  };
+const squeezed = (text, chars) => text.replace(/([\s\S])\1+/g, (run, char) => (chars.has(char) ? char : run));
+
+export const trCommand = async (args, ctx) => {
+  const parsed = parseOptions('tr', args, { short: 'cCdst', long: { complement: 'c', delete: 'd', 'squeeze-repeats': 's', 'truncate-set1': 't' }, stop: true, usage: 'tr [OPTION]... STRING1 [STRING2]' });
+  if (parsed.help ?? parsed.failure) return parsed.help ?? parsed.failure;
+  const { operands, has } = parsed;
+  const refused = operandError(operands, has);
+  if (refused) return refused;
+  const complement = has('c') || has('C');
+  const sets = [];
+  let stderr = '';
+  for (const [index, operand] of operands.entries()) {
+    if (/(?<!\\)(?:\\\\)*\\$/.test(operand)) stderr += 'tr: warning: an unescaped backslash at end of string is not portable\n';
+    const expanded = expand(textBytes(operand), index === 1);
+    if (expanded.error) return failure(expanded.error);
+    sets.push(expanded.chars);
+  }
+  let [first, second] = sets;
+  if (complement) {
+    const listed = new Set(first);
+    first = Array.from({ length: 256 }, (_, code) => String.fromCharCode(code)).filter((char) => !listed.has(char));
+  }
+  const fill = second?.indexOf(FILL) ?? -1;
+  if (fill >= 0) second.splice(fill, 2, ...Array.from({ length: Math.max(0, first.length - second.length + 2) }, () => second[fill + 1]));
+  let text = asStdin(stdinBytes(ctx.stdin ?? ''));
+  if (has('d')) {
+    const dropped = new Set(first);
+    text = text.replace(/[\s\S]/g, (char) => (dropped.has(char) ? '' : char));
+    return bytesResult(second ? squeezed(text, new Set(second)) : text, { stderr });
+  }
+  if (!second) return bytesResult(squeezed(text, new Set(first)), { stderr });
+  if (has('t')) first = first.slice(0, second.length);
+  else if (!second.length) return failure('when not truncating set1, string2 must be non-empty');
+  const classes = [...operands[1].matchAll(/\[:([a-z]+):\]/g)].map(([, name]) => name);
+  if (classes.some((name) => name !== 'upper' && name !== 'lower')) return failure("when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'");
+  const map = new Map();
+  first.forEach((char, at) => map.set(char, second[Math.min(at, second.length - 1)]));
+  text = text.replace(/[\s\S]/g, (char) => map.get(char) ?? char);
+  return bytesResult(has('s') ? squeezed(text, new Set(second)) : text, { stderr });
 };

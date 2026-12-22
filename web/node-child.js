@@ -4,6 +4,7 @@ import { adopt, nativeSetTimeout } from './node-activity.js';
 import { PARENT_PID, nextPid, openSink } from './shell-live.js';
 import { JOB_PID_VARIABLE } from './shell-jobs.js';
 import { MERGED_VARIABLE } from './shell-order.js';
+import { decodeBytes, encodeText, wholeText } from './byte-text.js';
 
 const PROMISIFY = Symbol.for('nodejs.util.promisify.custom');
 const SAFE = /^[\w./:=@%+,-]+$/;
@@ -21,6 +22,13 @@ const splitArgs = (args, options, callback) => {
 };
 
 const failure = (line, { stdout, stderr, exitCode }) => Object.assign(new Error(`Command failed: ${line}\n${stderr}`), { code: exitCode, killed: false, signal: null, cmd: line, stdout, stderr });
+
+const bufferOf = (text) => globalThis.Buffer.from(encodeText(text));
+
+const outputIn = (text, encoding) => {
+  if (encoding === null || encoding === 'buffer') return bufferOf(text);
+  return bufferOf(text).toString(encoding ?? 'utf8');
+};
 
 const NODE_COMMAND = /^(?:.*\/)?node$/;
 const SIGNAL_NAMES = { 1: 'SIGHUP', 2: 'SIGINT', 3: 'SIGQUIT', 9: 'SIGKILL', 10: 'SIGUSR1', 12: 'SIGUSR2', 15: 'SIGTERM' };
@@ -43,7 +51,7 @@ export const createChildProcess = ({ run, cwd, env, pid }) => {
     const flush = () => {
       for (const [stream, text] of queued.splice(0)) {
         streamed[stream] += text;
-        child[stream].push(globalThis.Buffer.from(text));
+        child[stream].push(bufferOf(text));
       }
     };
     const sink = openSink(live ? (stream, text) => {
@@ -62,7 +70,10 @@ export const createChildProcess = ({ run, cwd, env, pid }) => {
       if (outcome === 'terminated') terminatedBy = signalName;
       return true;
     };
-    const rest = (stream, text) => (streamed[stream] && text.startsWith(streamed[stream]) ? text.slice(streamed[stream].length) : streamed[stream] ? '' : text);
+    const rest = (stream, text) => {
+      const seen = wholeText(streamed[stream]);
+      return seen === '' ? text : text.startsWith(seen) ? text.slice(seen.length) : '';
+    };
     child.stdout = new Readable({ read() {} });
     child.stderr = new Readable({ read() {} });
     const input = [];
@@ -81,7 +92,7 @@ export const createChildProcess = ({ run, cwd, env, pid }) => {
       try {
         await later();
         if (input.length > 0 && !child.stdin.writableFinished) await ended;
-        const stdin = globalThis.Buffer.concat(input).toString('utf8');
+        const stdin = decodeBytes(globalThis.Buffer.concat(input));
         result = await run(line, { cwd: options.cwd ?? cwd(), env: { ...(options.env ?? env()), ...sink.env, [JOB_PID_VARIABLE]: String(childPid), [PARENT_PID]: String(pid()), [MERGED_VARIABLE]: '' }, stdin });
       } catch (error) {
         inScope(() => {
@@ -95,15 +106,15 @@ export const createChildProcess = ({ run, cwd, env, pid }) => {
         inScope(flush);
         running -= 1;
       }
-      const stdout = result.stdout ?? '';
-      const stderr = result.stderr ?? '';
+      const stdout = wholeText(result.stdout ?? '');
+      const stderr = wholeText(result.stderr ?? '');
       const code = terminatedBy ? null : result.exitCode;
       inScope(() => {
         const stdoutRest = rest('stdout', stdout);
         const stderrRest = rest('stderr', stderr);
-        if (stdoutRest) child.stdout.push(globalThis.Buffer.from(stdoutRest));
+        if (stdoutRest) child.stdout.push(bufferOf(stdoutRest));
         child.stdout.push(null);
-        if (stderrRest) child.stderr.push(globalThis.Buffer.from(stderrRest));
+        if (stderrRest) child.stderr.push(bufferOf(stderrRest));
         child.stderr.push(null);
         child.exitCode = code;
         child.signalCode = terminatedBy;
@@ -112,7 +123,8 @@ export const createChildProcess = ({ run, cwd, env, pid }) => {
       await later();
       inScope(() => {
         child.emit('close', code, terminatedBy);
-        done?.(code === 0 ? null : Object.assign(failure(line, { stdout, stderr, exitCode: code }), { killed: terminatedBy !== null, signal: terminatedBy }), stdout, stderr);
+        const shown = { stdout: outputIn(stdout, options.encoding), stderr: outputIn(stderr, options.encoding) };
+        done?.(code === 0 ? null : Object.assign(failure(line, { ...shown, exitCode: code }), { killed: terminatedBy !== null, signal: terminatedBy }), shown.stdout, shown.stderr);
       });
     })();
     return child;

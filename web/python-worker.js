@@ -394,16 +394,19 @@ function ensureMicropip(py) {
   return micropipLoaded;
 }
 
-function feedStdin(py, text) {
-  let pending = text === '' ? null : new TextEncoder().encode(text);
+function feedStdin(py, bytes) {
+  let pending = bytes.length === 0 ? null : bytes;
+  const seen = { read: false };
   py.setStdin({
     stdin: () => {
+      seen.read = true;
       const chunk = pending ?? undefined;
       pending = null;
       return chunk;
     },
     isatty: false,
   });
+  return seen;
 }
 
 const handlers = {
@@ -420,7 +423,7 @@ const handlers = {
     bundledNames = new Set(Object.keys(JSON.parse(lock).packages));
     return null;
   },
-  async run({ put, drops, dirs, keep, source, filename, argv = [filename], stdin = '', cwd = WORKSPACE, env = null, run = null }) {
+  async run({ put, drops, dirs, keep, source, filename, argv = [filename], stdin = new Uint8Array(0), cwd = WORKSPACE, env = null, run = null }) {
     const py = await pythonRuntime();
     const outer = { active, cwd: py.FS.cwd() };
     py.FS.mkdirTree(WORKSPACE);
@@ -430,7 +433,7 @@ const handlers = {
     py.FS.mkdirTree(home);
     py.FS.chdir(home);
     drainJournal(py);
-    feedStdin(py, stdin);
+    const seen = feedStdin(py, stdin);
     const result = await capture(async () => {
       await py.loadPackagesFromImports(source, { messageCallback: () => {}, errorCallback: (text) => captured && (captured.stderr += `${text}\n`) });
       const runner = py.globals.get('_thebird_run');
@@ -445,7 +448,7 @@ const handlers = {
       }
     });
     py.FS.chdir(outer.cwd);
-    return { ...result, ...collect(py, drainJournal(py)) };
+    return { ...result, stdinRead: seen.read, ...collect(py, drainJournal(py)) };
   },
   async install({ names }) {
     const py = await pythonRuntime();

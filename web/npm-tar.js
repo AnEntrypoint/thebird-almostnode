@@ -53,7 +53,9 @@ const KINDS = { 0: 'file', 5: 'directory', 1: 'link', 2: 'symlink' };
 
 export function* tarEntries(data) {
   let offset = 0;
+  let start = 0;
   let longName = null;
+  let longLink = null;
   let pax = {};
   while (offset + BLOCK <= data.length) {
     const header = data.subarray(offset, offset + BLOCK);
@@ -67,6 +69,10 @@ export function* tarEntries(data) {
       longName = decoder.decode(body).replace(/\0+$/, '');
       continue;
     }
+    if (flag === 'K') {
+      longLink = decoder.decode(body).replace(/\0+$/, '');
+      continue;
+    }
     if (flag === 'x') {
       pax = { ...pax, ...paxFields(body) };
       continue;
@@ -75,11 +81,14 @@ export function* tarEntries(data) {
     const prefix = field(header, 345, 155);
     const baseName = field(header, 0, 100);
     const path = pax.path ?? longName ?? (prefix ? `${prefix}/${baseName}` : baseName);
-    const linkpath = pax.linkpath ?? field(header, 157, 100);
+    const linkpath = pax.linkpath ?? longLink ?? field(header, 157, 100);
     const mtime = Math.floor(Number(pax.mtime ?? octal(header, 136, 12)));
+    const from = start;
+    start = offset;
     longName = null;
+    longLink = null;
     pax = {};
-    yield { path, kind: KINDS[flag] ?? 'other', mode: octal(header, 100, 8), data: body, linkpath, mtime, uid: octal(header, 108, 8), gid: octal(header, 116, 8), uname: field(header, 265, 32), gname: field(header, 297, 32) };
+    yield { start: from, end: offset, truncated: offset > data.length, path, kind: KINDS[flag] ?? 'other', mode: octal(header, 100, 8), data: body, linkpath, mtime, uid: octal(header, 108, 8), gid: octal(header, 116, 8), uname: field(header, 265, 32), gname: field(header, 297, 32) };
   }
 }
 

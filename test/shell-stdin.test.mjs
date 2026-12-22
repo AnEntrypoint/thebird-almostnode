@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 globalThis.self ??= globalThis;
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (url) => (String(url).startsWith('file:') ? { ok: true, text: async () => readFileSync(new URL(url), 'utf8') } : realFetch(url));
+globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url))) : realFetch(url));
 
 const { createShell } = await import('../web/bash-shell.js');
 const { mkdirSync } = await import('../web/shims/fs.js');

@@ -51,7 +51,7 @@ try {
     if (changes.length) page.post.files(changes);
   });
   const limit = windowFromUrl(self.location.search);
-  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit, lasting: true });
   let toolShell = null;
   let toolBoot = null;
   const toolReady = () => {

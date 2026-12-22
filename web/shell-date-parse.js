@@ -35,6 +35,8 @@ const fromLocal = (zone, { year, month, day, hour, minute, second }) => {
   return guess - offsetAt(zone, first);
 };
 
+const nanosOf = (digits) => (digits ?? '').padEnd(9, '0').slice(0, 9);
+
 const fullYear = (text) => (text.length <= 2 ? (Number(text) < 69 ? 2000 : 1900) + Number(text) : Number(text));
 
 function readDate(words, at, found) {
@@ -45,10 +47,10 @@ function readDate(words, at, found) {
   if (match) return { date: { year: Number(match[1]), month: Number(match[2]) - 1, day: Number(match[3]) }, used: 1 };
   match = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(word);
   if (match) return { date: { year: match[3] ? fullYear(match[3]) : null, month: Number(match[1]) - 1, day: Number(match[2]) }, used: 1 };
-  match = /^(\d{4})-(\d{1,2})-(\d{1,2})t(\d{1,2}):(\d\d)(?::(\d\d)(?:\.\d+)?)?(z|[+-]\d\d:?\d\d)?$/.exec(word);
+  match = /^(\d{4})-(\d{1,2})-(\d{1,2})t(\d{1,2}):(\d\d)(?::(\d\d)(?:[.,](\d+))?)?(z|[+-]\d\d:?\d\d)?$/.exec(word);
   if (match) {
-    found.time = { hour: Number(match[4]), minute: Number(match[5]), second: Number(match[6] ?? 0) };
-    if (match[7]) found.zone = zoneMinutes(match[7]);
+    found.time = { hour: Number(match[4]), minute: Number(match[5]), second: Number(match[6] ?? 0), nanos: nanosOf(match[7]) };
+    if (match[8]) found.zone = zoneMinutes(match[8]);
     return { date: { year: Number(match[1]), month: Number(match[2]) - 1, day: Number(match[3]) }, used: 1 };
   }
   const month = monthOf(word.replace(/[.,]$/, ''));
@@ -71,14 +73,14 @@ const zoneMinutes = (text) => {
 
 function readTime(words, at) {
   const word = words[at];
-  let match = /^(\d{1,2}):(\d\d)(?::(\d\d)(?:\.\d+)?)?(am|pm)?$/.exec(word);
+  let match = /^(\d{1,2}):(\d\d)(?::(\d\d)(?:[.,](\d+))?)?(am|pm)?$/.exec(word);
   let used = 1;
   if (!match) {
     match = /^(\d{1,2})(am|pm)$/.exec(word);
     if (!match) return null;
-    match = [match[0], match[1], '0', '0', match[2]];
+    match = [match[0], match[1], '0', '0', undefined, match[2]];
   }
-  let meridiem = match[4];
+  let meridiem = match[5];
   if (!meridiem && /^(am|pm)$/.test(words[at + 1] ?? '')) {
     meridiem = words[at + 1];
     used = 2;
@@ -89,19 +91,22 @@ function readTime(words, at) {
     hour = (hour % 12) + (meridiem === 'pm' ? 12 : 0);
   }
   if (hour > 23 || Number(match[2]) > 59 || Number(match[3] ?? 0) > 60) return { time: null, used };
-  return { time: { hour, minute: Number(match[2]), second: Number(match[3] ?? 0) }, used };
+  return { time: { hour, minute: Number(match[2]), second: Number(match[3] ?? 0), nanos: nanosOf(match[4]) }, used };
 }
 
-export function gnuDateSeconds(text, { zone, nowMs }) {
+export function gnuDateStamp(text, { zone, nowMs }) {
   const words = text.trim().toLowerCase().replace(/,(?=\s|$)/g, '').split(/\s+/).filter(Boolean);
   const found = { date: null, time: null, zone: null, epoch: null, months: 0, days: 0, seconds: 0, weekday: null, relative: false };
   if (words.length === 0) found.time = { hour: 0, minute: 0, second: 0 };
   let last = null;
   for (let at = 0; at < words.length;) {
     const word = words[at];
-    const epoch = /^@(-?\d+)(?:\.\d+)?$/.exec(word);
+    const epoch = /^@(-?\d+)(?:[.,](\d+))?$/.exec(word);
     if (epoch && at === 0 && words.length === 1) {
-      found.epoch = Number(epoch[1]);
+      const part = Number(nanosOf(epoch[2]));
+      const negative = epoch[1].startsWith('-') && part > 0;
+      found.epoch = Number(epoch[1]) - (negative ? 1 : 0);
+      found.nanos = negative ? String(1e9 - part).padStart(9, '0') : nanosOf(epoch[2]);
       at++;
       continue;
     }
@@ -197,5 +202,10 @@ export function gnuDateSeconds(text, { zone, nowMs }) {
     const local = zoneParts(frame, ms);
     ms = fromLocal(frame, { ...local, month: local.month + found.months, day: local.day + found.days }) + (ms % 1000);
   }
-  return Math.floor((ms + found.seconds * 1000) / 1000);
+  return { seconds: Math.floor((ms + found.seconds * 1000) / 1000), nanos: found.nanos ?? found.time?.nanos ?? '000000000' };
+}
+
+export function gnuDateSeconds(text, options) {
+  const stamp = gnuDateStamp(text, options);
+  return stamp === null || Number.isNaN(stamp) ? stamp : stamp.seconds;
 }

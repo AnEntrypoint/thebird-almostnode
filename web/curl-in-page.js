@@ -1,6 +1,9 @@
 import * as fs from './shims/fs.js';
 import { fetchLocalServer } from './engine/shims/http.js';
 import { posix } from 'gm-lib';
+import { decodeBytes } from './byte-text.js';
+import { asStdin, stdinBytes, textBytes } from './shell-bytes.js';
+import { inputText, isInputPath } from './shell-stdin.js';
 
 const CORS_NOTE = 'the in-page shell reaches hosts that send CORS headers to this page, and localhost ports through the /__thebird/port/ proxy of this page';
 
@@ -116,13 +119,13 @@ const curlFailure = (opts, message, exitCode, facts) => Object.assign(new Error(
 const formEncode = (text) => encodeURIComponent(text).replace(/%20/g, '+');
 
 const readData = (cwd, kind, value, stdin) => {
-  const file = (path) => (path === '-' ? String(stdin ?? '') : fs.readFileSync(posix.resolve(cwd, path), 'utf8'));
+  const file = (path) => (path === '-' || isInputPath(path) ? stdin?.() ?? '' : asStdin(new Uint8Array(fs.readFileSync(posix.resolve(cwd, path)))));
   if (kind === 'dataUrlencode') {
     const at = value.indexOf('=');
-    if (at === -1) return formEncode(value.startsWith('@') ? file(value.slice(1)) : value);
-    return `${value.slice(0, at)}=${formEncode(value.slice(at + 1))}`;
+    if (at === -1) return formEncode(value.startsWith('@') ? inputText(file(value.slice(1))) : value);
+    return `${textBytes(value.slice(0, at))}=${formEncode(value.slice(at + 1))}`;
   }
-  if (kind === 'dataRaw' || !value.startsWith('@')) return value;
+  if (kind === 'dataRaw' || !value.startsWith('@')) return textBytes(value);
   const text = file(value.slice(1));
   return kind === 'dataBinary' || kind === 'json' ? text : text.replace(/[\r\n]/g, '');
 };
@@ -143,8 +146,8 @@ const requestOf = (opts, cwd, stdin) => {
   const json = opts.data.some(([kind]) => kind === 'json');
   const body = opts.data.length ? opts.data.map(([kind, value]) => readData(cwd, kind, value, stdin)).join(json ? '' : '&') : null;
   const query = body !== null && opts.get;
-  const url = query ? `${opts.url}${opts.url.includes('?') ? '&' : '?'}${body}` : opts.url;
-  const sent = query ? null : body;
+  const url = query ? `${opts.url}${opts.url.includes('?') ? '&' : '?'}${inputText(body)}` : opts.url;
+  const sent = query || body === null ? null : stdinBytes(body);
   const method = (opts.method ?? (opts.head ? 'HEAD' : sent !== null ? 'POST' : 'GET')).toUpperCase();
   if (sent !== null && !headers.has('content-type')) headers.set('content-type', json ? 'application/json' : 'application/x-www-form-urlencoded');
   if (json && !headers.has('accept')) headers.set('accept', 'application/json');
@@ -216,7 +219,7 @@ export async function curlBuiltin(name, argv, cwd, signal, stdin) {
   const tail = opts.writeOut === undefined ? '' : writeOut(opts.writeOut, { response, bytes, url, method: init.method });
   const toStdout = opts.output === undefined || opts.output === '-';
   if (!toStdout && opts.output !== '/dev/null') fs.writeFileSync(posix.resolve(cwd, opts.output), opts.include ? new Uint8Array([...new TextEncoder().encode(headers), ...body]) : body);
-  const stdout = toStdout ? shown + new TextDecoder().decode(body) + tail : (opts.dumpHeader === '-' ? headers : '') + tail;
+  const stdout = toStdout ? shown + decodeBytes(body) + tail : (opts.dumpHeader === '-' ? headers : '') + tail;
   if (failed) return { stdout, stderr: opts.silent && !opts.showError ? '' : `${failNote}\n`, exitCode: 22 };
   return stdout;
 }

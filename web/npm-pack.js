@@ -115,7 +115,7 @@ const paxRecord = (key, value) => {
   return encoder.encode(`${length}${body}`);
 };
 
-const header = ({ name, prefix = '', size, mode, type = '0', mtime = MTIME, owner = PORTABLE }) => {
+const header = ({ name, prefix = '', size, mode, type = '0', mtime = MTIME, owner = PORTABLE, linkpath = '' }) => {
   const block = new Uint8Array(BLOCK);
   writeField(block, 0, 100, name);
   writeField(block, 100, 8, octal(mode, 8));
@@ -125,6 +125,7 @@ const header = ({ name, prefix = '', size, mode, type = '0', mtime = MTIME, owne
   writeField(block, 136, 12, octal(mtime, 12));
   block.fill(32, 148, 156);
   writeField(block, 156, 1, type);
+  writeField(block, 157, 100, linkpath);
   writeField(block, 257, 8, 'ustar\x0000');
   writeField(block, 265, 32, owner.uname);
   writeField(block, 297, 32, owner.gname);
@@ -142,13 +143,14 @@ const padded = (bytes) => {
 
 export const tarOf = (entries, owner = PORTABLE) => {
   const chunks = [];
-  for (const { path, data, mode, type, mtime } of entries) {
+  for (const { path, data, mode, type, mtime, linkpath = '', owner: own = owner } of entries) {
     const split = splitName(path);
-    if (!split) {
-      const pax = paxRecord('path', path);
+    const records = [...(split ? [] : [paxRecord('path', path)]), ...(encoder.encode(linkpath).length > 100 ? [paxRecord('linkpath', linkpath)] : [])];
+    if (records.length) {
+      const pax = Uint8Array.from(records.flatMap((record) => [...record]));
       chunks.push(header({ name: 'PaxHeader', size: pax.length, mode: 0o644, type: 'x' }), padded(pax));
     }
-    chunks.push(header({ ...(split ?? { name: path.slice(-100) }), size: data.length, mode, type, mtime, owner }), padded(data));
+    chunks.push(header({ ...(split ?? { name: path.slice(-100) }), size: data.length, mode, type, mtime, owner: own, linkpath }), padded(data));
   }
   chunks.push(new Uint8Array(BLOCK * 2));
   const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));

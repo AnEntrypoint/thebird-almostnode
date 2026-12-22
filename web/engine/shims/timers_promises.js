@@ -4,12 +4,12 @@ function abortError(signal) {
   error.code = "ABORT_ERR";
   return error;
 }
-function delayed(schedule, value, options = {}) {
+function delayed(schedule, value, options = {}, cancel = globalThis.clearTimeout) {
   const { signal } = options;
   if (signal?.aborted) return Promise.reject(abortError(signal));
   return new Promise((resolve, reject) => {
     const onAbort = () => {
-      globalThis.clearTimeout(handle);
+      cancel(handle);
       reject(abortError(signal));
     };
     const handle = schedule(() => {
@@ -24,7 +24,7 @@ function setTimeout(delay, value, options) {
   return delayed((run) => globalThis.setTimeout(run, delay), value, options);
 }
 function setImmediate(value, options) {
-  return delayed((run) => globalThis.setTimeout(run, 0), value, options);
+  return delayed((run) => globalThis.setImmediate(run), value, options, globalThis.clearImmediate);
 }
 async function* setInterval(delay, value, options = {}) {
   const { signal } = options;

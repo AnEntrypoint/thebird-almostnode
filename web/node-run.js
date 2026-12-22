@@ -1,9 +1,10 @@
 import { Runtime, moduleStack } from './engine/index.js';
 import { extendFsShim } from './node-fs.js';
-import { createScope, nativeSetTimeout } from './node-activity.js';
+import { createScope, nativeSetTimeout, nextTick } from './node-activity.js';
+import { consoleWriter, installStdio } from './node-stdio.js';
 import { rmSync } from './shims/fs.js';
 import { installBuiltins, patchProcess } from './node-builtins.js';
-import { format, resetInspectDefaults } from './engine/shims/util.js';
+import { format, inspect, resetInspectDefaults } from './engine/shims/util.js';
 import * as osShim from './engine/shims/os.js';
 import { createTestModule, createTotals, findTestFiles, reportTests } from './node-test.js';
 import { createChildProcess } from './node-child.js';
@@ -64,104 +65,22 @@ export const parseNodeArgs = (argv) => {
   return flags;
 };
 
-const encodingOf = (options) => (typeof options === 'string' ? options : options?.encoding) ?? null;
-
-const installStdin = (proc, fsShim, raw) => {
-  const stream = proc.stdin;
-  const bytes = globalThis.Buffer.from(stdinBytes(raw));
-  let encoding = null;
-  let scheduled = false;
-  const payload = () => (encoding ? bytes.toString(encoding) : globalThis.Buffer.from(bytes));
-  const deliver = () => {
-    if (bytes.length > 0) stream.emit('data', payload());
-    stream.emit('end');
-    stream.emit('close');
-  };
-  const arm = () => {
-    if (scheduled) return;
-    scheduled = true;
-    setTimeout(deliver, 0);
-  };
-  const on = stream.on.bind(stream);
-  const FLOWING = new Set(['data', 'readable', 'end', 'close']);
-  const listen = (event, listener) => {
-    on(event, listener);
-    if (FLOWING.has(event)) arm();
-    return stream;
-  };
-  stream.on = listen;
-  stream.addListener = listen;
-  stream.once = (event, listener) => {
-    const wrapped = (...args) => {
-      stream.removeListener(event, wrapped);
-      listener(...args);
-    };
-    return listen(event, wrapped);
-  };
-  stream.setEncoding = (name) => {
-    encoding = name ?? 'utf8';
-    return stream;
-  };
-  stream.resume = () => {
-    arm();
-    return stream;
-  };
-  stream[Symbol.asyncIterator] = async function* () {
-    if (bytes.length > 0) yield payload();
-  };
-  const read = fsShim.readFileSync.bind(fsShim);
-  fsShim.readFileSync = (target, options) => {
-    if (target !== 0 && target !== '/dev/stdin') return read(target, options);
-    const named = encodingOf(options);
-    return named ? bytes.toString(named) : globalThis.Buffer.from(bytes);
-  };
-  let consumed = 0;
-  const readSync = fsShim.readSync.bind(fsShim);
-  fsShim.readSync = (fd, buffer, offset, length, position) => {
-    if (fd !== 0) return readSync(fd, buffer, offset, length, position);
-    if (offset !== null && typeof offset === 'object' && !ArrayBuffer.isView(offset)) ({ offset, length } = offset);
-    const start = offset ?? 0;
-    const count = Math.max(0, Math.min(length ?? buffer.byteLength - start, bytes.length - consumed));
-    buffer.set(bytes.subarray(consumed, consumed + count), start);
-    consumed += count;
-    return count;
-  };
+const rejectionText = (reason) => {
+  if (reason instanceof Error) return formatError(reason);
+  const shown = typeof reason === 'string' ? reason : inspect(reason);
+  return `[UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason "${shown}".] {\n  code: 'ERR_UNHANDLED_REJECTION'\n}`;
 };
 
-const STD_PATHS = { '/dev/stdout': 1, '/dev/stderr': 2, '/dev/fd/1': 1, '/dev/fd/2': 2 };
-const STD_STAT = () => {
-  const now = new Date();
-  const no = () => false;
-  return { dev: 0, ino: 0, mode: 0o10600, nlink: 1, uid: 0, gid: 0, rdev: 0, size: 0, blksize: 4096, blocks: 0, atimeMs: now.getTime(), mtimeMs: now.getTime(), ctimeMs: now.getTime(), birthtimeMs: now.getTime(), atime: now, mtime: now, ctime: now, birthtime: now, isFile: no, isDirectory: no, isSymbolicLink: no, isBlockDevice: no, isCharacterDevice: no, isSocket: no, isFIFO: () => true };
-};
-
-const installStdout = (fsShim, streams) => {
-  const target = (where) => (where === 1 || where === 2 ? where : typeof where === 'string' ? STD_PATHS[where] ?? null : null);
-  const emit = (fd, data, encoding) => {
-    const view = typeof data === 'string' ? globalThis.Buffer.from(data, encoding ?? 'utf8') : globalThis.Buffer.from(data.buffer ?? data, data.byteOffset ?? 0, data.byteLength ?? data.length);
-    (fd === 1 ? streams.out : streams.err)(view.toString('utf8'));
-    return view.byteLength;
-  };
-  const writeSync = fsShim.writeSync.bind(fsShim);
-  fsShim.writeSync = (fd, data, offset, length, position) => {
-    if (fd !== 1 && fd !== 2) return writeSync(fd, data, offset, length, position);
-    if (typeof data === 'string') return emit(fd, data, typeof length === 'string' ? length : typeof position === 'string' ? position : undefined);
-    const from = offset ?? 0;
-    return emit(fd, globalThis.Buffer.from(data.buffer ?? data, (data.byteOffset ?? 0) + from, length ?? (data.byteLength ?? data.length) - from));
-  };
-  for (const name of ['writeFileSync', 'appendFileSync']) {
-    const write = fsShim[name].bind(fsShim);
-    fsShim[name] = (where, data, options) => {
-      const fd = target(where);
-      if (fd === null) return write(where, data, options);
-      emit(fd, data, encodingOf(options) ?? undefined);
-      return undefined;
-    };
+const isModuleEntry = (vfs, file, source, execArgv) => {
+  if (file.endsWith('.mjs') || execArgv.includes('--input-type=module')) return true;
+  if (file.endsWith('.cjs')) return false;
+  let text = source;
+  try {
+    text ??= vfs.readFileSync(file, 'utf8');
+  } catch {
+    return false;
   }
-  const fstatSync = fsShim.fstatSync.bind(fsShim);
-  fsShim.fstatSync = (fd, options) => (fd === 0 || fd === 1 || fd === 2 ? STD_STAT() : fstatSync(fd, options));
-  const closeSync = fsShim.closeSync.bind(fsShim);
-  fsShim.closeSync = (fd) => (fd === 0 || fd === 1 || fd === 2 ? undefined : closeSync(fd));
+  return /^\s*(import\s*[\w{*'"]|export\s+[\w{*])/m.test(text);
 };
 
 const checkedChdir = (proc, fsShim) => {
@@ -206,6 +125,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   let stdout = '';
   let stderr = '';
   let exitCode = null;
+  let exiting = false;
   let exited = false;
   const out = (text) => {
     if (exited) return;
@@ -232,9 +152,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     env,
     modules: { test: tests.module, os: osFor(() => proc.env), worker_threads: workers.module, ...(children ? { child_process: children.module } : {}) },
     onConsole: (method, values) => {
-      const line = `${format(...values)}\n`;
-      if (method === 'error' || method === 'warn') err(line);
-      else out(line);
+      print(method === 'error' || method === 'warn' ? 'stderr' : 'stdout', `${format(...values)}\n`);
     },
     onStdout: out,
     onStderr: err,
@@ -242,24 +160,45 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   installBuiltins();
   const proc = runtime.getProcess();
   patchProcess(proc);
+  proc.nextTick = nextTick;
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
-  installStdout(runtime.fsShim, { out, err });
+  installStdio(proc, runtime.fsShim, { stdin, out, err });
+  const print = consoleWriter(proc, { out, err });
   checkedChdir(proc, runtime.fsShim);
   let finish = () => {};
   let settling = false;
   const finished = new Promise((resolve) => {
     finish = resolve;
   });
+  const codeNow = () => Number(proc.exitCode) & 255;
+  const end = () => {
+    if (exited) return;
+    exitCode = codeNow();
+    exited = true;
+    finish();
+  };
+  const leave = () => {
+    if (!exiting) {
+      exiting = true;
+      proc.emit('exit', Number(proc.exitCode) || 0);
+    }
+    end();
+  };
+  const crash = (text) => {
+    if (exited) return;
+    err(text);
+    proc.exitCode = 1;
+    try {
+      leave();
+    } catch (error) {
+      if (!isExit(error)) err(`${formatError(error)}\n`);
+      end();
+    }
+  };
   proc.exit = (code) => {
-    if (exitCode === null) {
-      exitCode = Number(code ?? proc.exitCode) || 0;
-      try {
-        proc.emit('exit', exitCode);
-      } finally {
-        exited = true;
-        finish();
-      }
-    } else if (exited) return;
+    if (exited) throw new Error(`${EXIT_PREFIX} ${exitCode}`);
+    if (code !== undefined) proc.exitCode = code;
+    leave();
     throw new Error(`${EXIT_PREFIX} ${exitCode}`);
   };
   proc.execPath = NODE_PATH;
@@ -268,27 +207,24 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   resetInspectDefaults();
   proc.pid = pid ?? 1;
   proc.ppid = ppid ?? 1;
-  installStdin(proc, runtime.fsShim, stdin);
   const uncaught = (error) => {
     if (isExit(error)) return;
     if (proc.listenerCount('uncaughtException') > 0) {
       proc.emit('uncaughtException', error, 'uncaughtException');
       return;
     }
-    err(`${formatError(error)}\n`);
-    if (exitCode === null) exitCode = 1;
-    finish();
+    crash(`${formatError(error)}\n`);
   };
   const rejected = (event) => {
-    const reason = event.reason;
-    if (isExit(reason)) {
-      event.preventDefault();
-      return;
-    }
+    const { reason, promise } = event;
+    if (!isExit(reason) && !scope.owning()) return;
     event.preventDefault();
-    err(`Uncaught ${formatError(reason)}\n`);
-    if (exitCode === null) exitCode = 1;
-    finish();
+    if (isExit(reason) || exited) return;
+    enterScope(() => {
+      if (proc.listenerCount('unhandledRejection') > 0) proc.emit('unhandledRejection', reason, promise);
+      else if (proc.listenerCount('uncaughtException') > 0) proc.emit('uncaughtException', reason, 'unhandledRejection');
+      else crash(`${rejectionText(reason)}\n`);
+    });
   };
   globalThis.addEventListener?.('unhandledrejection', rejected);
   signal.addEventListener('abort', scope.dispose, { once: true });
@@ -319,7 +255,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   };
   const detach = control?.({ kill: deliver });
   try {
-    scope.run(() => {
+    scope.start(() => {
       try {
         const ran = source !== undefined ? runtime.execute(source, file) : runtime.runFile(file);
         if (ran.done) {
@@ -328,19 +264,13 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
             settling = false;
           }, (error) => {
             settling = false;
-            if (isExit(error)) return;
-            err(`${formatError(error)}\n`);
-            if (exitCode === null) exitCode = 1;
-            finish();
+            uncaught(error);
           });
         }
       } catch (error) {
-        if (isExit(error)) return;
-        err(`${formatError(error)}\n`);
-        if (exitCode === null) exitCode = 1;
-        finish();
+        uncaught(error);
       }
-    });
+    }, { module: isModuleEntry(vfs, file, source, execArgv) });
     let quiet = 0;
     const stopped = new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
     const idle = () => scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children?.busy() && !workers.busy() && !settling;
@@ -358,11 +288,11 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     }
     if (exitCode === null && !signal?.aborted) {
       if (tests.used() && tests.finish() && !Number(proc.exitCode)) proc.exitCode = 1;
-      exitCode = Number(proc.exitCode) || 0;
       try {
-        proc.emit('exit', exitCode);
+        leave();
       } catch (error) {
-        if (!isExit(error)) err(`${formatError(error)}\n`);
+        uncaught(error);
+        end();
       }
     }
   } finally {
@@ -398,9 +328,7 @@ const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv,
     env,
     modules: { os: osFor(() => proc.env), worker_threads: nested.module, ...(children ? { child_process: children.module } : {}) },
     onConsole: (method, values) => {
-      const line = `${format(...values)}\n`;
-      if (method === 'error' || method === 'warn') err(line);
-      else out(line);
+      print(method === 'error' || method === 'warn' ? 'stderr' : 'stdout', `${format(...values)}\n`);
     },
     onStdout: out,
     onStderr: err,
@@ -408,14 +336,15 @@ const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv,
   installBuiltins();
   const proc = runtime.getProcess();
   patchProcess(proc);
+  proc.nextTick = nextTick;
   extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
-  installStdout(runtime.fsShim, { out, err });
+  installStdio(proc, runtime.fsShim, { stdin: '', out, err });
+  const print = consoleWriter(proc, { out, err });
   checkedChdir(proc, runtime.fsShim);
   proc.execPath = NODE_PATH;
   proc.argv = [NODE_PATH, file, ...argv];
   proc.pid = pid ?? 1;
   proc.ppid = ppid ?? 1;
-  installStdin(proc, runtime.fsShim, '');
   const finish = (code) => {
     if (done) return;
     done = true;
@@ -425,6 +354,7 @@ const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv,
       if (!isExit(problem)) err(`${formatError(problem)}\n`);
     }
     nested.stopAll();
+    globalThis.removeEventListener?.('unhandledrejection', rejected);
     scope.dispose();
     exit(code);
   };
@@ -437,6 +367,12 @@ const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv,
     failed(problem);
     finish(1);
   };
+  const rejected = (event) => {
+    if (done || isExit(event.reason) || !scope.owning()) return;
+    event.preventDefault();
+    fail(event.reason);
+  };
+  globalThis.addEventListener?.('unhandledrejection', rejected);
   proc.exit = (code) => {
     const value = Number(code ?? proc.exitCode) || 0;
     finish(value);
@@ -496,10 +432,11 @@ export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, kee
     if (flags.check) return checkSyntax(vfs, path, cwd);
     return runNodeProgram({ vfs, file: path, argv: [path, ...flags.rest], execArgv: flags.execArgv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, ppid, control });
   }
-  if (stdin) {
+  const program = typeof stdin === 'function' ? stdin() : stdin;
+  if (program) {
     const file = `${cwd}/.thebird-stdin-${evalCount++}.js`;
     try {
-      return await runNodeProgram({ vfs, file, source: new TextDecoder().decode(stdinBytes(stdin)), argv: [], execArgv: flags.execArgv, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, control });
+      return await runNodeProgram({ vfs, file, source: new TextDecoder().decode(stdinBytes(program)), argv: [], execArgv: flags.execArgv, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, control });
     } finally {
       rmSync(file, { force: true });
     }

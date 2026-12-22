@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESBUILD_VERSION, loadEsbuild } from './esbuild-pin.mjs';
 import { engineResolve } from './engine-pin/engine-resolve.mjs';
+import { jqGlue, roomyMemory } from './engine-pin/jq-glue.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pinDir = join(root, 'scripts', 'engine-pin');
@@ -59,10 +60,10 @@ const KINDS = {
           legalComments: 'none',
           sourcemap: false,
           alias: { 'node:zlib': join(work, 'zlib-shim.js') },
-          plugins: row.resolve ? [engineResolve(work)] : [],
+          plugins: row.plugin ? [row.plugin(work)] : [],
           logLevel: 'error',
         });
-        const assets = Object.fromEntries((row.assets ?? []).map(({ from, name: asset }) => [asset, readFileSync(join(work, from))]));
+        const assets = Object.fromEntries((row.assets ?? []).map(({ from, name: asset, change = (bytes) => bytes }) => [asset, change(readFileSync(join(work, from)))]));
         return { files: { [row.file]: contents, ...assets }, head: { builder }, tail: { packages: lockedPackages(row.packages) } };
       } finally {
         rmSync(work, { recursive: true, force: true });
@@ -83,7 +84,7 @@ const KINDS = {
 export const ROWS = {
   birdman: { source: 'git', repo: 'AnEntrypoint/birdman', env: 'BIRDMAN_REPO', entry: 'client/birdman.js', file: 'client.js', key: 'client', verbatim: true },
   floosie: { source: 'git', repo: 'AnEntrypoint/floosie', env: 'FLOOSIE_REPO', entry: 'src/browser.ts', file: 'browser.js', key: 'browser' },
-  'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, resolve: true, keepNames: true, packages: ['just-bash', 'readable-stream', 'pako', '@noble/hashes', 'node-inspect-extracted'] },
+  'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, plugin: engineResolve, keepNames: true, packages: ['just-bash', 'readable-stream', 'pako', '@noble/hashes', 'node-inspect-extracted'] },
   sqlite: {
     source: 'npm',
     entry: 'sqlite-entry.js',
@@ -92,6 +93,16 @@ export const ROWS = {
     bytes: true,
     packages: ['sql.js'],
     assets: [{ from: 'node_modules/sql.js/dist/sql-wasm.wasm', name: 'sql-wasm.wasm' }],
+  },
+  jq: {
+    source: 'npm',
+    entry: 'jq-entry.js',
+    file: 'jq.js',
+    key: 'bundle',
+    bytes: true,
+    plugin: jqGlue,
+    packages: ['jq-wasm'],
+    assets: [{ from: 'node_modules/jq-wasm/dist/build/jq.wasm', name: 'jq.wasm', change: roomyMemory }],
   },
 };
 

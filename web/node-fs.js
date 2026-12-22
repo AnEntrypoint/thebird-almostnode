@@ -1,10 +1,12 @@
 import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
 import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
-import { guard } from './node-activity.js';
+import { ioCallback } from './node-activity.js';
 import { installWatch } from './node-watch.js';
 import { CALLBACK_SHAPES, installMoreFs, pathString } from './node-fs-more.js';
 import { posix } from 'gm-lib';
+import { decodeBytes, encodeText } from './byte-text.js';
+import { SYSTEM_FILES } from './system-info.js';
 
 const NO = () => false;
 
@@ -22,15 +24,14 @@ const statOf = (info) => (info === undefined ? undefined : {
 });
 
 const callback = (work, done) => {
-  const reply = guard(done);
   let result;
   try {
     result = work();
   } catch (error) {
-    queueMicrotask(() => reply(error));
+    ioCallback(() => done(error));
     return;
   }
-  queueMicrotask(() => reply(null, result));
+  ioCallback(() => done(null, result));
 };
 
 const toMs = (value) => (value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : Number(value) * 1000);
@@ -121,6 +122,11 @@ export class WorkspaceFS extends VirtualFS {
     fs.setAttrSync(path, true, 'mtime', toMs(mtime));
   }
 
+  lutimesSync(path, atime, mtime) {
+    fs.setAttrSync(path, false, 'atime', toMs(atime));
+    fs.setAttrSync(path, false, 'mtime', toMs(mtime));
+  }
+
   appendFileSync(path, data) {
     if (path !== DEV_NULL) fs.appendFileSync(path, bytesOf(data));
   }
@@ -165,7 +171,7 @@ const fsStat = (info, path) => ({
   isDirectory: info.isDirectory(),
   isSymbolicLink: info.isSymbolicLink(),
   mode: info.isFile() && path.includes('/node_modules/.bin/') ? info.mode | 0o111 : info.mode & 0o7777,
-  size: info.size,
+  size: info.isDirectory() ? 4096 : info.size,
   mtime: info.mtime,
   atime: info.atime,
   ctime: info.ctime,
@@ -191,10 +197,13 @@ const DEVICES = new Map([
 export const isDevice = (path) => DEVICES.has(path);
 const DEVICE_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, isCharacterDevice: true, mode: 0o666, size: 0, mtime: new Date(0) };
 const COMMAND_DIRS = new Set(['/usr/bin', '/bin']);
-const SYNTHETIC_DIRS = new Map([['/', ['usr', 'bin', 'dev']], ['/usr', ['bin']], ['/dev', [...DEVICES.keys()].map((path) => posix.basename(path))]]);
+const systemNames = (directory) => [...SYSTEM_FILES.keys()].filter((path) => posix.dirname(path) === directory).map((path) => posix.basename(path));
+const SYNTHETIC_DIRS = new Map([['/', ['usr', 'bin', 'dev', 'etc', 'proc']], ['/etc', systemNames('/etc')], ['/proc', systemNames('/proc')], ['/usr', ['bin']], ['/dev', [...DEVICES.keys()].map((path) => posix.basename(path))]]);
 const stubOf = (name) => `#!/bin/bash\n# Built-in command: ${name}\n`;
 const directoryStat = { isFile: false, isDirectory: true, isSymbolicLink: false, mode: 0o755, size: 0, mtime: new Date(0) };
 const commandStat = (name) => ({ isFile: true, isDirectory: false, isSymbolicLink: false, mode: 0o755, size: stubOf(name).length, mtime: new Date(0) });
+
+const wellFormed = (content) => (typeof content === 'string' && !content.isWellFormed() ? encodeText(content) : content);
 
 export class WorkspaceAdapter extends VirtualFSAdapter {
   constructor(vfs, commands = () => [], internal = []) {
@@ -206,6 +215,7 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   synthetic(path) {
     const clean = posix.normalize(path).replace(/(.)\/$/, '$1');
     if (SYNTHETIC_DIRS.has(clean) || COMMAND_DIRS.has(clean)) return { directory: true, path: clean };
+    if (SYSTEM_FILES.has(clean)) return { directory: false, text: SYSTEM_FILES.get(clean) };
     const name = posix.basename(clean);
     return COMMAND_DIRS.has(posix.dirname(clean)) && (this.commands().includes(name) || this.internal.includes(name)) ? { directory: false, name } : null;
   }
@@ -218,23 +228,24 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 
   async readFile(path, options) {
-    if (DEVICES.has(path)) return new TextDecoder().decode(DEVICES.get(path)());
+    const encoding = typeof options === 'string' ? options : options?.encoding ?? 'utf8';
+    if (/^utf-?8$/i.test(encoding)) return decodeBytes(new Uint8Array(await this.readFileBuffer(path)));
     const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
-    return entry && !entry.directory ? stubOf(entry.name) : super.readFile(path, options);
+    return entry && !entry.directory ? entry.text?.() ?? stubOf(entry.name) : super.readFile(path, options);
   }
 
   async readFileBuffer(path) {
     if (DEVICES.has(path)) return DEVICES.get(path)();
     const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
-    return entry && !entry.directory ? new TextEncoder().encode(stubOf(entry.name)) : super.readFileBuffer(path);
+    return entry && !entry.directory ? new TextEncoder().encode(entry.text?.() ?? stubOf(entry.name)) : super.readFileBuffer(path);
   }
 
   async writeFile(path, content, options) {
-    if (!DEVICES.has(path)) await super.writeFile(path, content, options);
+    if (!DEVICES.has(path)) await super.writeFile(path, wellFormed(encodedContent(content, options)), options);
   }
 
   async exists(path) {
-    return DEVICES.has(path) || (await super.exists(path)) || this.synthetic(path) !== null;
+    return DEVICES.has(path) || (await super.exists(path).catch(() => false)) || this.synthetic(path) !== null;
   }
 
   async stat(path) {
@@ -243,6 +254,7 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
     if (real) return fsStat(real, path);
     const entry = this.synthetic(path);
     if (!entry) return fsStat(fs.statSync(path), path);
+    if (entry.text) return { ...commandStat(''), mode: 0o444, size: path.startsWith('/proc/') ? 0 : new TextEncoder().encode(entry.text()).length };
     return entry.directory ? directoryStat : commandStat(entry.name);
   }
 
@@ -273,7 +285,7 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 
   async appendFile(path, content, options) {
-    if (!DEVICES.has(path)) fs.appendFileSync(path, bytesOf(encodedContent(content, options)));
+    if (!DEVICES.has(path)) fs.appendFileSync(path, bytesOf(wellFormed(encodedContent(content, options))));
   }
 
   async chmod(path, mode) {
@@ -283,6 +295,11 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   async utimes(path, atime, mtime) {
     if (fs.setAttrSync(path, true, 'atime', atime.getTime()) < 0) throw Object.assign(new Error(`ENOENT: no such file or directory, utimes '${path}'`), { code: 'ENOENT' });
     fs.setAttrSync(path, true, 'mtime', mtime.getTime());
+  }
+
+  async lutimes(path, atime, mtime) {
+    fs.setAttrSync(path, false, 'atime', atime.getTime());
+    fs.setAttrSync(path, false, 'mtime', mtime.getTime());
   }
 
   async symlink(target, path) {
@@ -311,7 +328,7 @@ export const extendFsShim = (shim, vfs, cwd) => {
     chownSync: () => undefined,
     lchownSync: () => undefined,
     utimesSync: (path, atime, mtime) => vfs.utimesSync(where(path), atime, mtime),
-    lutimesSync: (path, atime, mtime) => vfs.utimesSync(where(path), atime, mtime),
+    lutimesSync: (path, atime, mtime) => vfs.lutimesSync(where(path), atime, mtime),
     symlinkSync: (target, path) => vfs.symlinkSync(target, where(path)),
     linkSync: (existing, path) => vfs.linkSync(where(existing), where(path)),
     readlinkSync: (path) => vfs.readlinkSync(where(path)),

@@ -1,82 +1,49 @@
-const VALUED = new Set(['-f', '--from-file', '--indent', '--tab-size', '-L']);
-const PAIRED = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile']);
-const REST = new Set(['--args', '--jsonargs']);
+import { decodeBytes, encodeText } from './byte-text.js';
+import { OutputLimit, ReaderLeft, runJq } from './jq-engine.js';
+import { asStdin, fileBytes, stdinBytes } from './shell-bytes.js';
+import { failed } from './shell-options.js';
+import { MERGED_VARIABLE } from './shell-order.js';
+import { infoOf, pathOf } from './shell-paths.js';
+import { readerOf } from './shell-reader.js';
 
-const stringEnd = (text, at) => {
-  let depth = 0;
-  for (let i = at + 1; i < text.length; i++) {
-    if (text[i] === '\\' && text[i + 1] === '(') {
-      depth += 1;
-      i += 1;
-    } else if (text[i] === '\\') i += 1;
-    else if (text[i] === ')' && depth > 0) depth -= 1;
-    else if (text[i] === '"' && depth === 0) return i + 1;
+const MOST_OUTPUT = 64 * 1024 * 1024;
+const LONGEST_PATH = 4096;
+const ABORTED = 134;
+const PIPE_CLOSED = 141;
+const STREAMS = new Set(['/dev/stdin', '/dev/stdout', '/dev/stderr', '/dev/null']);
+
+const pageOnly = async (args, ctx) => {
+  const extras = [];
+  for (const arg of args) {
+    if (!arg.startsWith('/') || arg.length > LONGEST_PATH) continue;
+    const path = pathOf(ctx, arg);
+    if (STREAMS.has(path) || infoOf(path)) continue;
+    const { bytes } = await fileBytes(path, ctx);
+    if (bytes) extras.push([path, bytes]);
   }
-  return text.length;
+  return extras;
 };
 
-const closing = (text, open) => {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if (text[i] === '"') i = stringEnd(text, i) - 1;
-    else if (text[i] === '(') depth += 1;
-    else if (text[i] === ')' && --depth === 0) return i;
+export const jqCommand = async (args, ctx) => {
+  const merged = ctx.env.get(MERGED_VARIABLE) === '1';
+  const environment = Object.fromEntries(Object.entries(ctx.exportedEnv ?? {}).filter(([name]) => !name.startsWith('__thebird_')));
+  const limit = Math.min(ctx.limits?.maxOutputSize ?? MOST_OUTPUT, MOST_OUTPUT);
+  let ran;
+  try {
+    ran = await runJq({ args, input: stdinBytes(ctx.stdin ?? ''), extras: await pageOnly(args, ctx), cwd: ctx.cwd, environment, merged, limit, reader: readerOf(ctx) });
+  } catch (error) {
+    return failed(`jq: ${error.message}\n`, 2);
   }
-  return -1;
-};
-
-export const sortedGroups = (filter) => {
-  let out = '';
-  for (let at = 0; at < filter.length;) {
-    if (filter[at] === '"') {
-      const end = stringEnd(filter, at);
-      out += filter.slice(at, end);
-      at = end;
-      continue;
-    }
-    const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(filter.slice(at))?.[0];
-    if (!word) {
-      out += filter[at++];
-      continue;
-    }
-    const prefixed = at > 0 && /[.$A-Za-z0-9_]/.test(filter[at - 1]);
-    const after = at + word.length;
-    if (!prefixed && word === 'group_by' && filter[after] === '(') {
-      const end = closing(filter, after);
-      if (end !== -1) {
-        const inner = sortedGroups(filter.slice(after + 1, end));
-        out += `(sort_by(${inner}) | group_by(${inner}))`;
-        at = end + 1;
-        continue;
-      }
-    }
-    if (!prefixed && word === 'unique' && !/^\s*\(/.test(filter.slice(after))) out += '(unique | sort)';
-    else out += word;
-    at = after;
-  }
-  return out;
-};
-
-export const jqOrdering = (name, execute) => {
-  if (name !== 'jq') return execute;
-  return (args, ctx) => {
-    const next = [...args];
-    for (let at = 0; at < next.length; at++) {
-      const arg = next[at];
-      if (arg === '--') {
-        if (at + 1 < next.length) next[at + 1] = sortedGroups(next[at + 1]);
-        break;
-      }
-      if (REST.has(arg)) break;
-      if (VALUED.has(arg)) {
-        if (arg === '-f' || arg === '--from-file') return execute(args, ctx);
-        at += 1;
-      } else if (PAIRED.has(arg)) at += 2;
-      else if (!arg.startsWith('-') || arg === '-') {
-        next[at] = sortedGroups(arg);
-        break;
-      }
-    }
-    return execute(next, ctx);
+  const { status, failure, taken, output, errors } = ran;
+  if (failure instanceof ReaderLeft) return { stdout: asStdin(output), stdoutKind: 'bytes', stderr: decodeBytes(errors), exitCode: PIPE_CLOSED, internalStdinConsumed: taken };
+  const why = failure === null || /^Aborted/.test(failure.message) ? '' : `jq: error: ${failure instanceof OutputLimit ? failure.message : 'the values are nested too deeply for the in-page jq'}\n`;
+  const extra = asStdin(encodeText(why));
+  const stdout = asStdin(output) + (merged ? extra : '');
+  return {
+    stdout,
+    stdoutKind: 'bytes',
+    stderr: decodeBytes(errors) + (merged ? '' : why),
+    exitCode: status ?? (failure instanceof OutputLimit ? 2 : ABORTED),
+    internalStdinConsumed: taken,
   };
 };

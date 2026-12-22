@@ -22,9 +22,9 @@ const RUNNERS = {
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
   uname: ({ argv }) => unameCommand(argv),
   id: ({ argv }) => idCommand(argv),
-  mktemp: ({ argv, cwd }) => mktempCommand(argv, cwd),
-  nproc: () => nprocCommand(),
-  tar: ({ argv, cwd }) => tarCommand(argv, cwd),
+  mktemp: ({ argv, cwd, env }) => mktempCommand(argv, cwd, env),
+  nproc: ({ argv }) => nprocCommand(argv),
+  tar: ({ argv, cwd, stdin, env, merged }) => tarCommand(argv, cwd, { stdin, env, merged }),
   make: ({ argv, cwd, env, exec, signal, merged }) => makeCommand(argv, { cwd, env, exec, signal, merged }),
 };
 

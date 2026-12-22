@@ -133,7 +133,9 @@ function createProcess(options) {
       throw new Error(`Process exited with code ${code}`);
     },
     nextTick(callback, ...args) {
-      queueMicrotask(() => callback(...args));
+      const tick = globalThis[Symbol.for("thebird.nextTick")];
+      if (tick) tick(callback, ...args);
+      else queueMicrotask(() => callback(...args));
     },
     stdout: createProcessStream(true, (data) => {
       if (options?.onStdout) {

@@ -1,9 +1,11 @@
 import { posix } from 'gm-lib';
 import { shellQuote } from './node-child.js';
+import { childInput } from './shell-stdin.js';
+import { MISSING, look } from './shell-paths.js';
 
 export const PATH_COMMAND = '__thebird_path';
 
-export const untraced = (text) => text.replace(/^\++ __thebird_(?:state|status|exit_env) \S*\n/gm, '').replace(/^\++ __thebird_merged=\S*\n/gm, '').replace(/^(\++ .*?)__thebird_merged=\S* /gm, '$1').replace(/^\++ __thebird_bg .*\n/gm, '').replace(/^\++ .*$/gm, (line) => line.replaceAll('__thebird_path ', '').replace(/__thebird_(wait|kill|jobs) \S+/g, '$1'));
+export const untraced = (text) => text.replace(/^__thebird_(?:state|status) \S*\n/gm, '').replace(/^\++ __thebird_(?:state|status|exit_env) \S*\n/gm, '').replace(/^\++ __thebird_merged=\S*\n/gm, '').replace(/^(\++ .*?)__thebird_merged=\S* /gm, '$1').replace(/^\++ __thebird_start .*\n/gm, '').replace(/^\++ .*$/gm, (line) => line.replaceAll('__thebird_path ', ''));
 
 const literalSlash = (word) => word?.type === 'Word' && word.parts.some((part) => part.type === 'Literal' && part.value.includes('/'));
 
@@ -65,26 +67,60 @@ export const scriptPaths = {
   },
 };
 
+const STUBS = /^\/(?:usr\/)?bin\/[^/]+$/;
+const MISSING_INTERPRETER = 'cannot execute: required file not found';
+export const EXEC_FORMAT = 'cannot execute binary file: Exec format error';
+const NESTED_INTERPRETERS = 4;
+const HEAD_BYTES = 4096;
+
+const refused = (file, reason, exitCode) => ({ stdout: '', stderr: `bash: ${file}: ${reason}\n`, exitCode });
+const decoder = new TextDecoder();
+
+export const isBinary = (bytes) => {
+  if (bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) return true;
+  for (const byte of bytes.subarray(0, 80)) {
+    if (byte === 10) return false;
+    if (byte === 0) return true;
+  }
+  return false;
+};
+
 export const interpreterOf = (text) => {
   if (!text.startsWith('#!')) return null;
   const end = text.indexOf('\n');
-  const words = text.slice(2, end === -1 ? undefined : end).trim().split(/\s+/).filter(Boolean);
-  if (words.length > 0 && posix.basename(words[0]) === 'env') {
-    words.shift();
-    if (words[0] === '-S') words.shift();
-  }
-  return words.length === 0 ? null : { name: posix.basename(words[0]), flags: words.slice(1) };
+  const [, path, argument] = /^[ \t]*([^ \t]*)[ \t]*(.*?)[ \t]*$/s.exec(text.slice(2, end === -1 ? undefined : end));
+  return path ? { path, args: argument ? [argument] : [] } : null;
 };
 
-const firstLine = async (ctx, path) => {
-  const info = await ctx.fs.stat(path).catch(() => null);
-  if (!info || info.isDirectory || (info.mode & 0o111) === 0) return null;
-  return interpreterOf(String(await ctx.fs.readFile(path)).slice(0, 4096)) ?? { name: 'bash', flags: [] };
-};
-
-export const pathCommand = (commands) => async ([file, ...args], ctx) => {
-  const interpreter = commands.has(posix.basename(file)) ? null : await firstLine(ctx, posix.resolve(ctx.cwd, file));
-  const runner = interpreter && commands.get(interpreter.name);
-  if (runner) return runner.execute([...interpreter.flags, file, ...args], ctx);
-  return ctx.exec(['builtin', 'command', file, ...args].map(shellQuote).join(' '), { cwd: ctx.cwd, env: Object.fromEntries(ctx.env), stdin: ctx.stdin });
+export const pathCommand = (commands) => {
+  const commandAt = (path) => (STUBS.test(path) ? commands.get(posix.basename(path)) : undefined);
+  const runWith = async ({ path, args }, file, rest, ctx, depth) => {
+    const command = commandAt(posix.resolve(ctx.cwd, path));
+    if (command?.name === 'env' && args.length) {
+      const direct = /^[\w.+-]+$/.test(args[0]) && !args[0].startsWith('-') ? commands.get(args[0]) : undefined;
+      if (direct) return direct.execute([file, ...rest], ctx);
+      const outcome = await command.execute([...args, file, ...rest], ctx);
+      const stream = outcome.stderr ? 'stderr' : 'stdout';
+      return outcome.unrun ? { ...outcome, [stream]: outcome[stream].replace(/^env: /gm, `${path}: `) } : outcome;
+    }
+    if (command) return command.execute([...args, file, ...rest], ctx);
+    if (depth >= NESTED_INTERPRETERS) return refused(file, 'Too many levels of symbolic links', 126);
+    const info = await ctx.fs.stat(posix.resolve(ctx.cwd, path)).catch(() => null);
+    if (!info) return refused(file, MISSING_INTERPRETER, 127);
+    if (info.isDirectory || (info.mode & 0o111) === 0) return refused(file, `${path}: bad interpreter: Permission denied`, 126);
+    return execute([path, ...args, file, ...rest], ctx, depth + 1);
+  };
+  const execute = async ([file, ...args], ctx, depth = 0) => {
+    const path = posix.resolve(ctx.cwd, file);
+    if (commandAt(path)) return ctx.exec(['builtin', 'command', file, ...args].map(shellQuote).join(' '), { cwd: ctx.cwd, env: Object.fromEntries(ctx.env), ...childInput(ctx) });
+    const { info, reason } = await look(ctx, file);
+    if (!info) return refused(file, reason, reason === MISSING ? 127 : 126);
+    if (info.isDirectory) return refused(file, 'Is a directory', 126);
+    if ((info.mode & 0o111) === 0) return refused(file, 'Permission denied', 126);
+    const head = (await ctx.fs.readFileBuffer(path)).subarray(0, HEAD_BYTES);
+    if (isBinary(head)) return refused(file, EXEC_FORMAT, 126);
+    const interpreter = interpreterOf(decoder.decode(head));
+    return interpreter ? runWith(interpreter, file, args, ctx, depth) : commands.get('bash').execute([file, ...args], ctx);
+  };
+  return (args, ctx) => execute(args, ctx);
 };

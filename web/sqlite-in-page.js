@@ -1,5 +1,6 @@
 import * as fs from './shims/fs.js';
 import { posix } from 'gm-lib';
+import { inputText } from './shell-stdin.js';
 
 const WASM_URL = new URL('./vendor/sqlite/sql-wasm.wasm', import.meta.url);
 const MODES = ['list', 'csv', 'json', 'line', 'column', 'tabs'];
@@ -507,7 +508,7 @@ export async function sqliteBuiltin(argv, { cwd = '/workspace', stdin, signal } 
   }
   const memory = parsed.file === null || parsed.file === '' || parsed.file === ':memory:';
   const path = memory ? null : posix.resolve(cwd, parsed.file);
-  const input = parsed.sql.length ? null : typeof stdin === 'string' ? stdin : stdin ? new TextDecoder().decode(stdin) : '';
+  const input = parsed.sql.length ? null : inputText(stdin?.());
   if (input !== null && !input.trim() && !parsed.cmds.length) throw failure(USAGE);
   let original = null;
   if (path) {

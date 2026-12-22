@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 
 globalThis.self ??= globalThis;
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (url) => (String(url).startsWith('file:') ? { ok: true, text: async () => readFileSync(new URL(url), 'utf8') } : realFetch(url));
+globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url))) : realFetch(url));
 
 const { createShell } = await import('../web/bash-shell.js');
 const { JUST_BASH_VERSION } = await import('../web/shell-wrap.js');
@@ -26,14 +26,15 @@ test('the version the probes print is the just-bash the engine bundle was built 
   assert.equal(manifest.packages.find((entry) => entry.name === 'just-bash').version, JUST_BASH_VERSION);
 });
 
-test('--version prints one line and exits 0 for every shim, and bash itself answers it', async () => {
+test('--version names the GNU release a command follows, then the in-page shell, and exits 0', async () => {
   const shell = await createShell();
   for (const name of ['ls', 'cp', 'rm', 'tree', 'timeout', 'rg', 'jq', 'curl', 'wget', 'bash', 'sh', 'cat', 'sed', 'awk', 'find']) {
     const result = await shell.run(`${name} --version`);
     assert.equal(result.exitCode, 0, name);
-    assert.match(result.output, new RegExp(`^${name} \\(in-page shell, just-bash ${JUST_BASH_VERSION.replaceAll('.', '\\.')}\\)\\n$`), name);
+    assert.match(result.output, new RegExp(`^(?:.*GNU.*\\n)?${name} \\(in-page shell, just-bash ${JUST_BASH_VERSION.replaceAll('.', '\\.')}\\)\\n$`), name);
   }
   assert.equal((await shell.run('rg -V')).exitCode, 0);
+  assert.equal((await shell.run('sed --version | grep -q GNU && ls --version | grep -q coreutils && echo gnu')).output, 'gnu\n');
 });
 
 test('an unsupported option exits non-zero with the message on stderr only', async () => {
@@ -101,8 +102,8 @@ test('set takes -o inside a cluster of short options, as bash does, so set -euo 
   assert.equal(await run(`bash -c 'set -euo pipefail; false | true; echo unreachable'; echo rc=$?`), 'rc=1\n');
   assert.equal(await run(`bash -c 'set -ue -o pipefail; set +euo pipefail; false | true; echo rc=$?'`), 'rc=0\n');
   assert.equal(await run(`bash -c 'set -euo pipefail a b; echo "$#:$1:$2"'`), '2:a:b\n');
-  assert.equal(await run(`bash -c 'set -oe pipefail; set -o | grep -E "^(errexit|pipefail) "'`), 'errexit         on\npipefail        on\n');
-  assert.match(await run(`bash -c 'set -euo bogus' 2>&1; echo rc=$?`), /^bash: set: bogus: invalid option name\n[\s\S]*rc=1\n$/);
+  assert.equal(await run(`bash -c 'set -oe pipefail; set -o | grep -E "^(errexit|pipefail) "'`), 'errexit        \ton\npipefail       \ton\n');
+  assert.match(await run(`bash -c 'set -euo bogus' 2>&1; echo rc=$?`), /^bash: line 1: set: bogus: invalid option name\nrc=2\n$/);
   assert.equal(await run(`mkdir -p /workspace/setclusters && printf 'set -euo pipefail\\necho file-ok\\n' > /workspace/setclusters/a.sh && bash /workspace/setclusters/a.sh && chmod +x /workspace/setclusters/a.sh && /workspace/setclusters/a.sh`), 'file-ok\nfile-ok\n');
   assert.equal(await run(`set -euo pipefail; echo "set -euo pipefail"; set +euo pipefail`), 'set -euo pipefail\n');
 });
@@ -134,7 +135,7 @@ test('bash and sh take options before a script file, -c or -s, as bash does: -x,
   assert.equal(await run('bash -euo pipefail s.sh a b; echo rc=$?'), '0=s.sh 1=a n=2\nrc=1\n');
   assert.equal(await run('bash -- s.sh z; echo rc=$?'), '0=s.sh 1=z n=1\nafter\nrc=0\n');
   assert.equal(await run('bash -n s.sh; echo rc=$?'), 'rc=0\n');
-  assert.match(await run('bash -n bad.sh 2>&1; echo rc=$?'), /^bash: syntax error: [^\n]*\nrc=2\n$/);
+  assert.match(await run('bash -n bad.sh 2>&1; echo rc=$?'), /^bad\.sh: line 2: syntax error: unexpected end of file\nrc=2\n$/);
   assert.equal(await run(`bash -lc 'echo hi $0'`), 'hi bash\n');
   assert.equal(await run(`bash -ec 'false; echo no'; echo rc=$?`), 'rc=1\n');
   assert.equal(await run(`sh -e -c 'false; echo no'; echo rc=$?`), 'rc=1\n');
@@ -260,14 +261,14 @@ test('a cancelled call leaves a background job of an earlier call running', asyn
 test('hash -t prints the path of a known command and exits 0, and errors with exit 1 for an unknown one', async () => {
   const shell = await createShell();
   const run = async (command) => (await shell.run(`${command}; echo rc=$?`)).output;
-  assert.equal(await run('hash -t ls'), '/usr/bin/ls\nrc=0\n');
-  assert.equal(await run('hash -t ls cat git'), 'ls\t/usr/bin/ls\ncat\t/usr/bin/cat\ngit\t/usr/bin/git\nrc=0\n');
+  assert.equal(await run('hash ls; hash -t ls'), '/usr/bin/ls\nrc=0\n');
+  assert.equal(await run('hash ls cat git; hash -t ls cat git'), 'ls\t/usr/bin/ls\ncat\t/usr/bin/cat\ngit\t/usr/bin/git\nrc=0\n');
   assert.equal(await run('hash -t nosuchcmd 2>&1'), 'bash: hash: nosuchcmd: not found\nrc=1\n');
   assert.equal(await run('hash -t 2>&1'), 'bash: hash: -t: option requires an argument\nrc=1\n');
-  assert.equal(await run('hash -t ls nosuchcmd 2>/dev/null'), 'ls\t/usr/bin/ls\nrc=1\n');
-  assert.equal(await run('hash -p /opt/custom/tool tool; hash -t tool ls'), 'tool\t/opt/custom/tool\nls\t/usr/bin/ls\nrc=0\n');
+  assert.equal(await run('hash ls; hash -t ls nosuchcmd 2>/dev/null'), 'ls\t/usr/bin/ls\nrc=1\n');
+  assert.equal(await run('hash ls; hash -p /opt/custom/tool tool; hash -t tool ls'), 'tool\t/opt/custom/tool\nls\t/usr/bin/ls\nrc=0\n');
   assert.equal(await run('type hash'), 'hash is a shell builtin\nrc=0\n');
-  assert.equal(await run('hash ls; hash -r; hash -t ls'), '/usr/bin/ls\nrc=0\n');
+  assert.equal(await run('hash ls; hash -r; hash -t ls 2>&1'), 'bash: hash: ls: not found\nrc=1\n');
 });
 
 test('sleep takes bash durations, rejects bad ones, and ends the moment its call is cancelled', async () => {
@@ -527,7 +528,7 @@ test('uname, id, nproc and mktemp exist in the page shell, and mktemp makes a fi
   assert.match((await shell.run('nproc')).output, /^\d+\n$/);
   const file = (await shell.run('mktemp')).output.trim();
   const directory = (await shell.run('mktemp -d')).output.trim();
-  assert.match(file, /^\/tmp\/tmp\.[a-z0-9]{10}$/);
+  assert.match(file, /^\/tmp\/tmp\.[a-zA-Z0-9]{10}$/);
   assert.equal(existsSync(file), true);
   assert.equal(existsSync(directory), true);
   assert.equal((await shell.run('mktemp nox')).exitCode, 1);
@@ -1292,8 +1293,8 @@ test('what a second real agent found in the built page: Buffer encodings, $VAR j
   assert.equal(await run(`node -e 'const b = Buffer.alloc(12); console.log(b.write("DIRC", 0, "ascii"), b.write("ff", 4, "hex"), b.write("zz", "latin1"), b.write("abcdef", 6, 2), b.toString("hex")); console.log(b, Buffer.from("hi"), new Uint8Array([1, 2]), Buffer.from("hello world").indexOf("world"), Buffer.from("abc").includes("bc"), Buffer.alloc(5).fill("ab").toString())'`), '4 1 2 2 7a7a5243ff00616200000000\n<Buffer 7a 7a 52 43 ff 00 61 62 00 00 00 00> <Buffer 68 69> Uint8Array(2) [ 1, 2 ] 6 true ababa\n');
   assert.equal(await run('LOG=server.log; PORT=4781 node s.js > "$LOG" 2>&1 &'), '[1] started\n');
   await settle(300);
-  assert.match(await run("printf '{\"b\":2}' | curl -s -X POST --data-binary @- localhost:4781/echo; curl -s -d @- localhost:4781/form <<'X'\nhi\nX\ncat server.log"), /^\{"b":2\}\nhi\nup [1-9]\d* 1\nreq \/echo \{"b":2\}\nreq \/form hi\n$/);
-  assert.match(await run("node -e 'console.log(process.pid, process.ppid)'"), /^[1-9]\d* 1\n$/);
+  assert.match(await run("printf '{\"b\":2}' | curl -s -X POST --data-binary @- localhost:4781/echo; curl -s -d @- localhost:4781/form <<'X'\nhi\nX\ncat server.log"), /^\{"b":2\}\nhi\nup [1-9]\d* [1-9]\d+\nreq \/echo \{"b":2\}\nreq \/form hi\n$/);
+  assert.match(await run("node -e 'console.log(process.pid, process.ppid)'"), /^[1-9]\d* [1-9]\d+\n$/);
   assert.equal(await run('tail -f t.log > follow.out & sleep 0.3; echo three >> t.log; sleep 0.4; kill %2; wait %2; cat follow.out; timeout 0.3 tail -f t.log; echo rc=$?'), '[2] started\none\ntwo\nthree\nrc=124\n');
   assert.equal(await run('kill %1; wait; tail -n 1 server.log'), 'req /form hi\n');
   const { fetchLocalServer } = await import('../web/engine/shims/http.js');
@@ -1842,4 +1843,18 @@ test("diff compares directories as GNU diff does with -r, -q and -N, compares a 
     ["printf 'a b\\n\\nc\\n' > p; printf 'a  b\\nc\\n' > q; diff -w p q; echo rc=$?; diff -b p q; echo rc=$?; diff -wB p q; echo rc=$?; diff -B p q; echo rc=$?; printf 'a\\nb\\nc\\nd\\ne\\n' > r; printf 'a\\nb\\nX\\nd\\ne\\n' > s; diff -U1 --label r --label s r s; diff --unified=0 --color=never --label r --label s r s; diff -i <(echo ABC) <(echo abc); echo rc=$?", "2d1\n< \nrc=1\n2d1\n< \nrc=1\nrc=0\n1,2c1\n< a b\n< \n---\n> a  b\nrc=1\n--- r\n+++ s\n@@ -2,3 +2,3 @@\n b\n-c\n+X\n d\n--- r\n+++ s\n@@ -3 +3 @@\n-c\n+X\nrc=0\n"],
   ];
   for (const [command, expected] of cases) assert.equal((await shell.run(`cd /workspace/diffdirs && { ${command}\n} 2>&1`)).output, expected, command);
+});
+
+test("select prints bash's menu (in columns to $COLUMNS) and $PS3 on standard error, reads $REPLY from its own standard input, reprints the menu for an empty line, sets the variable to the chosen word or to nothing, takes break, continue and return, prints a newline and fails at end of input, and loops over \"$@\" without in", async () => {
+  const shell = await createShell();
+  await shell.run('rm -rf /workspace/selecting && mkdir -p /workspace/selecting');
+  const cases = [
+    ["( select x in a b c; do echo \"got $x [$REPLY]\"; done <<< $'2\\n\\n9\\nfoo\\n 1 \\n' )", "1) a\n2) b\n3) c\n#? got b [2]\n#? 1) a\n2) b\n3) c\n#? got  [9]\n#? got  [foo]\n#? got a [ 1 ]\n#? 1) a\n2) b\n3) c\n#? \n"],
+    ["( select x in $(seq 1 30); do break; done </dev/null )", "1) 1\t 4) 4\t 7) 7\t10) 10\t13) 13\t16) 16\t19) 19\t22) 22\t25) 25\t28) 28\n2) 2\t 5) 5\t 8) 8\t11) 11\t14) 14\t17) 17\t20) 20\t23) 23\t26) 26\t29) 29\n3) 3\t 6) 6\t 9) 9\t12) 12\t15) 15\t18) 18\t21) 21\t24) 24\t27) 27\t30) 30\n#? \n"],
+    ["( PS3='pick: '; select x in 'a b' c; do echo \"$x\"; break; done <<< 1; echo rc=$? )", "1) a b\n2) c\npick: a b\nrc=0\n"],
+    ["( set -- p q; select x; do echo $x; break; done <<< 2; echo rc=$?; select x in a; do echo in; done <<< 1; echo rc=$?; select x in; do :; done; echo rc=$? )", "1) p\n2) q\n#? q\nrc=0\n1) a\n#? in\n#? \nrc=1\nrc=0\n"],
+    ["( printf '1\\n2\\n3\\n' > in; select x in one two three; do case $x in one) continue;; two) echo two;; three) break;; esac; done < in; echo rc=$?; f() { select o in yes no; do echo \"o=$o\"; return 4; done; }; f <<< 2; echo rc=$? )", "1) one\n2) two\n3) three\n#? #? two\n#? rc=0\n1) yes\n2) no\n#? o=no\nrc=4\n"],
+    ["( COLUMNS=20; select x in alpha beta gamma delta epsilon zeta; do break; done </dev/null; select x in a b; do echo $x; done 2>err.txt <<< 1; cat err.txt; select y in c; do echo $y; break; done <<< 1 2>&1 | tr a-z A-Z )", "1) alpha\n2) beta\n3) gamma\n4) delta\n5) epsilon\n6) zeta\n#? \na\n\n1) a\n2) b\n#? #? 1) C\n#? C\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal((await shell.run(`cd /workspace/selecting && { ${command}\n} 2>&1`)).output, expected, command);
 });

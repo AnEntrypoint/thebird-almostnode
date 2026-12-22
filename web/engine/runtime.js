@@ -206,14 +206,11 @@ function createStringDecoderModule() {
   return { StringDecoder };
 }
 function createTimersModule() {
-  return {
-    setTimeout: globalThis.setTimeout,
-    setInterval: globalThis.setInterval,
-    setImmediate: (fn2) => setTimeout(fn2, 0),
-    clearTimeout: globalThis.clearTimeout,
-    clearInterval: globalThis.clearInterval,
-    clearImmediate: globalThis.clearTimeout
-  };
+  const timers = { promises: timersPromisesShim };
+  for (const name of ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "clearImmediate"]) {
+    Object.defineProperty(timers, name, { enumerable: true, get: () => globalThis[name] });
+  }
+  return timers;
 }
 const prettierShim = {
   format: (source, _options) => Promise.resolve(source),
@@ -715,7 +712,7 @@ class Runtime {
         } };
         return t;
       };
-      globalThis.setTimeout = Object.assign((...args) => wrapTimer(origSetTimeout(...args)), { __patched: true });
+      globalThis.setTimeout = Object.assign((...args) => wrapTimer(origSetTimeout(...args)), { __patched: true, [Symbol.for("nodejs.util.promisify.custom")]: timersPromisesShim.setTimeout });
       globalThis.setInterval = Object.assign((...args) => wrapTimer(origSetInterval(...args)), { __patched: true });
       globalThis.clearTimeout = (t) => origClearTimeout(t?._id ?? t);
       globalThis.clearInterval = (t) => origClearInterval(t?._id ?? t);
@@ -1044,8 +1041,12 @@ function compileModule(code, filename) {
   try {
     return { fn: eval(wrapModuleCode(code, filename)), async: false };
   } catch (error) {
-    if (!(error instanceof SyntaxError) || !/await is only valid/.test(error.message)) throw error;
-    return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
+    if (!(error instanceof SyntaxError) || !/await is only valid|Unexpected reserved word|missing \) after argument list|Unexpected identifier/.test(error.message) || !/\bawait\b/.test(code)) throw error;
+    try {
+      return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
+    } catch {
+      throw error;
+    }
   }
 }
 function notFound(id, fromDir) {

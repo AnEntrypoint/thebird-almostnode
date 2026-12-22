@@ -41,20 +41,18 @@ function deprecate(fn, msg, code) {
   return deprecated;
 }
 function promisify(fn) {
-  if (typeof fn?.[promisify.custom] === "function") {
+  if (typeof fn !== "function") throw Object.assign(new TypeError(`The "original" argument must be of type function. Received ${fn === null || fn === undefined ? String(fn) : typeof fn === "object" ? `an instance of ${fn.constructor?.name ?? "Object"}` : `type ${typeof fn} (${inspect(fn)})`}`), { code: "ERR_INVALID_ARG_TYPE" });
+  if (typeof fn[promisify.custom] === "function") {
     return fn[promisify.custom];
   }
-  return (...args) => {
+  function promisified(...args) {
     return new Promise((resolve, reject) => {
-      fn(...args, (err, result) => {
-        if (err) {
-          reject(err);
-        } else {
-          resolve(result);
-        }
-      });
+      Reflect.apply(fn, this, [...args, (err, result) => (err ? reject(err) : resolve(result))]);
     });
-  };
+  }
+  Object.setPrototypeOf(promisified, Object.getPrototypeOf(fn));
+  Object.defineProperty(promisified, promisify.custom, { value: promisified, enumerable: false, writable: false, configurable: true });
+  return Object.defineProperties(promisified, Object.getOwnPropertyDescriptors(fn));
 }
 promisify.custom = Symbol.for("nodejs.util.promisify.custom");
 function callbackify(fn) {

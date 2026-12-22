@@ -112,8 +112,11 @@ export const ddCommand = async (args, ctx) => {
   const skipBytes = options.iflag.has('skip_bytes') ? options.skip : options.skip * options.ibs;
   const limit = options.count === null ? null : options.iflag.has('count_bytes') ? options.count : options.count * options.ibs;
   let input;
-  if (options.if === undefined || options.if === '-') input = stdinBytes(ctx.stdin);
-  else {
+  let taken;
+  if (options.if === undefined || options.if === '-') {
+    input = stdinBytes(ctx.stdin);
+    taken = Math.min(input.length, skipBytes + (limit ?? input.length));
+  } else {
     const path = ctx.fs.resolvePath(ctx.cwd, options.if);
     if (GENERATED.has(path) && limit !== null) input = generated(path, skipBytes + limit);
     else {
@@ -158,5 +161,5 @@ export const ddCommand = async (args, ctx) => {
     const sizes = data.length >= 1000 ? ` (${human(data.length, 1000, SI)}, ${human(data.length, 1024, IEC)})` : '';
     lines.push(`${data.length} byte${data.length === 1 ? '' : 's'}${sizes} copied, ${seconds(elapsed)} s, ${data.length ? human(data.length / elapsed, 1000, SI) : '0.0 kB'}/s\n`);
   }
-  return { stdout, stderr: warning + lines.join(''), exitCode: 0, ...(options.of === undefined ? { stdoutKind: 'bytes' } : {}) };
+  return { stdout, stderr: warning + lines.join(''), exitCode: 0, internalStdinConsumed: taken, ...(options.of === undefined ? { stdoutKind: 'bytes' } : {}) };
 };

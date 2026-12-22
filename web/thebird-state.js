@@ -17,7 +17,7 @@ export function observeRuns(client, { now = () => Date.now(), onFinish = () => {
       return client.run(command).then((result) => {
         current.exitCode = result?.exitCode ?? null;
         finish();
-        onFinish(command, result);
+        if (!result?.unfinished) onFinish(command, result);
         return result;
       }, (error) => {
         current.exitCode = null;

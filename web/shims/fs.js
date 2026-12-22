@@ -19,7 +19,16 @@ const fds = new Map();
 let nextFd = 3;
 let root = null;
 
+function insideFile(path) {
+  for (let parent = posix.dirname(resolvePath(path)); parent !== '/'; parent = posix.dirname(parent)) {
+    if (files.has(parent)) return true;
+    if (dirs.has(parent)) return false;
+  }
+  return false;
+}
+
 function fail(code, syscall, path, message) {
+  if (code === 'ENOENT' && insideFile(path)) return fail('ENOTDIR', syscall, path, 'not a directory');
   const err = new Error(`${code}: ${message}, ${syscall} '${path}'`);
   err.code = code;
   err.syscall = syscall;

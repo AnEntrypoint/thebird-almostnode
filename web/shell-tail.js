@@ -1,7 +1,9 @@
 import { posix } from 'gm-lib';
 import { liveWriter } from './shell-live.js';
+import { readerOf } from './shell-reader.js';
 
 const POLL_MS = 200;
+const PIPE_CLOSED = 141;
 const VALUED = new Set(['-n', '-c', '--lines', '--bytes']);
 const DROPPED_VALUED = new Set(['-s', '--sleep-interval', '--pid', '--max-unchanged-stats']);
 const DROPPED = new Set(['--retry']);
@@ -41,7 +43,10 @@ export const tailFollow = (run) => (name, execute) => {
     let stdout = first.stdout;
     let last = paths.at(-1);
     const signal = ctx.signal;
+    const reader = readerOf(ctx);
+    reader?.read(stdout);
     while (!signal?.aborted && !run.aborted) {
+      if (reader?.satisfied()) return { ...first, stdout, exitCode: PIPE_CLOSED };
       await run.sleep(POLL_MS, signal);
       for (const path of paths) {
         const text = await ctx.fs.readFile(path).catch(() => null);
@@ -54,6 +59,7 @@ export const tailFollow = (run) => (name, execute) => {
         last = path;
         live?.onChunk('stdout', shown);
         stdout += shown;
+        reader?.read(shown);
       }
     }
     return live ? live.settle({ ...first, stdout }) : { ...first, stdout };

@@ -6,7 +6,7 @@ import { start } from '../web/vendor/freddie/host.js';
 
 globalThis.self ??= globalThis;
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? { ok: true, text: async () => readFileSync(new URL(url), 'utf8') } : realFetch(url, ...rest));
+globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url))) : realFetch(url, ...rest));
 
 const { createShell } = await import('../web/bash-shell.js');
 const { abortGate, createRun } = await import('../web/shell-wrap.js');
