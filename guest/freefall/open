@@ -1,5 +1,9 @@
 #!/bin/bash
 set -eu
+if [ $# = 0 ]; then
+  grep -LE '^(NoDisplay=true|Terminal=true|Categories=.*Settings)' /usr/share/applications/*.desktop /usr/local/share/applications/*.desktop 2> /dev/null | xargs -r grep -hm1 '^Name=' | cut -d= -f2- | sort -u
+  exit
+fi
 name=$1
 start() { setsid -f "$@" > /dev/null 2>&1 < /dev/null; }
 case $name in

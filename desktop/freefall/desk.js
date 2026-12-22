@@ -15,6 +15,9 @@ const BUTTONS = { left: 0x110, right: 0x111, middle: 0x112 };
 const NOTCH = 120;
 const STEPS = 12;
 const STEP_MS = 16;
+const TAKEN_MS = 250;
+const POINTER = 7001;
+const WINDOW = 'section[id^="win-wl-"]';
 const OPEN_MS = 25_000;
 const SPARE_KEY = /key <I([2-7]\d\d)>\s*\{[^}]*\};/g;
 const MAX_LENT = 400;
@@ -103,8 +106,8 @@ export const createDesk = () => {
     const { engine } = wland() ?? {};
     const target = down.buttons.size > 0 && over ? over : under(at);
     if (over && (!target || keyOf(target) !== keyOf(over))) engine.pointerLeave(over.conn);
-    if (target && over && keyOf(target) === keyOf(over)) engine.pointerMotion(target.conn, now(), ...inside(target, at));
-    else if (target) engine.pointerEnter(target.conn, target.surface, ...inside(target, at));
+    if (target && (!over || keyOf(target) !== keyOf(over))) engine.pointerEnter(target.conn, target.surface, ...inside(target, at));
+    if (target) engine.pointerMotion(target.conn, now(), ...inside(target, at));
     over = target;
     return target;
   };
@@ -164,6 +167,8 @@ export const createDesk = () => {
     giveBack(conn);
   };
 
+  const opener = (...words) => KW.vm.exec('bash', ['-lc', '/opt/thebird/freefall/open "$@"', 'open', ...words], { user: 'user' });
+
   const act = {
     none: () => 'noop',
     wait: ({ ms }) => pause(ms),
@@ -187,13 +192,29 @@ export const createDesk = () => {
     },
     async drag({ at, to }) {
       const [from, until] = [onPage(at), onPage(to)];
-      goTo(from);
-      button('left', true);
+      const target = under(from);
+      const element = target ? wland().view.canvas(target.conn, target.surface) : document.elementsFromPoint(from.x, from.y).find((each) => each.closest(WINDOW));
+      if (!element) return;
+      const key = target ? rootOf(target) : element.closest(WINDOW).id.slice('win-wl-'.length);
+      if (over) wland().engine.pointerLeave(over.conn);
+      over = null;
+      const front = wm.focused();
+      const point = (type, buttons, { x: clientX, y: clientY }) => element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, pointerId: POINTER, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 0, buttons, clientX, clientY }));
+      wm.focus(`wl-${key}`);
+      raise(key);
+      point('pointerover', 0, from);
+      point('pointermove', 0, from);
+      point('pointerdown', 1, from);
       for (let step = 1; step <= STEPS; step += 1) {
         await pause(STEP_MS);
-        goTo({ x: from.x + ((until.x - from.x) * step) / STEPS, y: from.y + ((until.y - from.y) * step) / STEPS });
+        point('pointermove', 1, { x: from.x + ((until.x - from.x) * step) / STEPS, y: from.y + ((until.y - from.y) * step) / STEPS });
       }
-      button('left', false);
+      await pause(TAKEN_MS);
+      point('pointermove', 1, until);
+      await pause(TAKEN_MS);
+      point('pointerup', 0, until);
+      point('pointerout', 0, until);
+      if (front) wm.focus(front);
     },
     async scroll({ at, by }) {
       const target = goTo(onPage(at));
@@ -243,7 +264,7 @@ export const createDesk = () => {
       let kind = 'app';
       if (app) await KW.openApp(app.id);
       else {
-        const { exitCode, stdout } = await KW.vm.exec('bash', ['-lc', '/opt/thebird/freefall/open "$0"', name], { user: 'user' });
+        const { exitCode, stdout } = await opener(name);
         if (exitCode !== 0) throw new Error('open_not_found');
         kind = stdout.trim();
       }
@@ -268,6 +289,11 @@ export const createDesk = () => {
   return {
     shot,
     letGo,
+    async openable() {
+      const { stdout } = await opener();
+      return { how_to_open: 'open "..." with a name of programs or windows, a path of a file or folder, or a web address. It is the only way: this computer has no start menu, no search key and no taskbar.', programs: stdout.split('\n').filter(Boolean) };
+    },
+    windows: () => (wland()?.view.windows() ?? []).map(({ title }) => title),
     held: () => [...down.keys.keys(), ...[...down.buttons].map((name) => `mouse_${name}`)],
     field: () => (typing && texts.has(typing.conn) ? wland()?.view.window(typing.conn, typing.surface)?.title : undefined),
     async perform(line) {

@@ -171,7 +171,8 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   await page.bringToFront();
   assert.match(await run(page, 'until [ -e ~/.claude/skills/desktop ]; do sleep 0.2; done; cat ~/.claude/skills/desktop/SKILL.md ~/.agents/skills/desktop/SKILL.md'), /^name: desktop$/m);
   assert.match(await run(page, 'agent-browser skills get core'), /agent-browser snapshot/);
-  await run(page, `echo first > /workspace/note.txt; printf '%s' '${PLAN}' > /tmp/plan; FREEFALL_FAKE_SCRIPT_FILE=/tmp/plan setsid -f freefall serve --host 127.0.0.1 --port 8765 --provider fake:plan > /tmp/freefall.log 2>&1 < /dev/null`);
+  assert.match(await run(page, '/opt/thebird/freefall/open'), /^Mousepad$/m);
+  await run(page, `echo first > /workspace/note.txt; printf '%s' '${PLAN}' > /tmp/plan; FREEFALL_FAKE_SCRIPT_FILE=/tmp/plan setsid -f freefall serve --host 127.0.0.1 --port 8765 --provider fake:plan > /tmp/freefall.log 2>&1 < /dev/null; until [ -S ~/.freefall/control-8765.sock ]; do sleep 0.2; done`);
 
   await act('open "/workspace/note.txt"', 'wait 1000', 'press ctrl+end', 'wait 1500');
   await act('type "Größe: ñ € 😀"', 'press ctrl+s', 'wait 500');
@@ -183,8 +184,17 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   await Promise.all([act('type "one\\ntwo"', 'press ctrl+s', 'wait 500'), answer('Allow')]);
   assert.equal(await note(), 'first\nGröße: ñ € 😀one\ntwo');
 
-  const { x, y, width, height } = await page.locator('canvas[data-wland]').first().boundingBox();
-  await act(`drag ${[x + width / 2, y + height / 2, x, y].map(Math.round).join(' ')}`, 'press ctrl+x', 'press ctrl+s', 'wait 500');
+  const place = () => page.locator('canvas[data-wland]').first().boundingBox();
+  const drag = (...at) => `drag ${at.map(Math.round).join(' ')}`;
+  const before = await place();
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await act(`click ${Math.round(before.x + 60)} ${Math.round(before.y + 98)}`, 'wait 1500', 'press home', 'type "0"', 'press ctrl+s', 'wait 500');
+  assert.equal(await note(), '0first\nGröße: ñ € 😀one\ntwo');
+  const title = [before.x + before.width / 2, before.y + 41];
+  await act(drag(...title, title[0] + 60, title[1] + 30), 'wait 500');
+  const { x, y, width, height } = await place();
+  assert.deepEqual([x - before.x, y - before.y], [60, 30]);
+  await act(drag(x + width / 2, y + height / 2, x, y), 'press ctrl+x', 'press ctrl+s', 'wait 500');
   assert.equal(await note(), '');
 
   const { task_id: id } = await desktop('run_task "write it again"');
