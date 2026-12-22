@@ -92,6 +92,14 @@ test('the files of the earlier thebird are copied into the workspace once, and n
   assert.equal(await run(page, `${copied}; sleep 3; ls /workspace`), 'kept');
 });
 
+test('a file of the tools is asked for again when the network drops', async () => {
+  const { browser, page } = context;
+  let asked = 0;
+  await browser.route('**/opt/agent-desktop/skill/SKILL.md', (route) => (++asked < 3 ? route.abort() : route.continue()));
+  assert.equal(await run(page, 'head -n 2 /opt/thebird/agent-desktop/skill/SKILL.md'), '---\nname: agent-desktop');
+  assert.equal(asked, 3);
+});
+
 test('a program in the machine reaches another site through the page', async () => {
   const { browser, page } = context;
   await browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
