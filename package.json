@@ -1,7 +1,7 @@
 {
   "name": "thebird",
   "version": "0.2.0",
-  "description": "A bash terminal that runs in the browser: bash on almostnode and just-bash, with a gm agent, in-page git, sqlite3, python3 and curl",
+  "description": "A Linux machine in the browser: real terminals, a gm agent and craft apps in tiles, on unkernel",
   "type": "module",
   "bin": {
     "thebird-relay": "./bin/thebird-relay.js",
@@ -14,7 +14,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/freddie/*.js web/freddie/stubs/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js",
+    "check": "git ls-files -z '*.js' '*.mjs' ':!web/vendor' | xargs -0 -n1 -P4 node --check",
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
     "lint:comments": "node scripts/lint-comments.mjs",
     "start": "node scripts/start-thebird.mjs",
@@ -27,13 +27,9 @@
     "craft:ensure": "node bin/thebird-craft.js ensure",
     "craft:samples": "node bin/thebird-craft.js sample",
     "craft:status": "node bin/thebird-craft.js status",
-    "vendor": "node scripts/vendor.mjs",
-    "vendor:birdman": "node scripts/vendor.mjs birdman",
-    "vendor:floosie": "node scripts/vendor.mjs floosie",
-    "vendor:engine-deps": "node scripts/vendor.mjs engine-deps",
-    "vendor:sqlite": "node scripts/vendor.mjs sqlite",
-    "vendor:jq": "node scripts/vendor.mjs jq",
-    "vendor:verify": "node scripts/vendor.mjs --verify",
+    "image": "node scripts/linux-image/build.mjs",
+    "build": "node scripts/build-pages.mjs",
+    "vendor:birdman": "node scripts/vendor-birdman.mjs",
     "vendor:freddie": "node scripts/vendor-freddie.mjs",
     "vendor:freddie-fresh": "node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json",
     "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
@@ -41,9 +37,18 @@
   },
   "repository": "https://github.com/AnEntrypoint/thebird.git",
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "@noble/hashes": "2.5.1",
+    "acorn": "8.19.2",
+    "buffer": "6.0.3",
+    "esbuild": "0.28.2",
+    "object-inspect": "1.14.0"
   },
   "dependencies": {
-    "gm-lib": "github:AnEntrypoint/gm-lib#4b53249f928e438d83e27f998cf75aa38d2cbd24"
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-unicode11": "0.9.0",
+    "@xterm/xterm": "6.0.0",
+    "gm-lib": "github:AnEntrypoint/gm-lib#4b53249f928e438d83e27f998cf75aa38d2cbd24",
+    "unkernel": "0.3.0-261211-8c60aa6",
+    "wland": "0.1.0-261208-e72f4c9"
   }
 }

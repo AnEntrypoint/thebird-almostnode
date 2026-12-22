@@ -56,17 +56,17 @@ const relocated = (value, port) => {
   return local ? previewPath(local[2] ?? 80, local[3] ?? '/') : value;
 };
 
-const holderOf = async (port) => {
+const holderOf = async (holds) => {
   const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter((client) => previewedFrom(client.url) === null);
-  const peers = windows.map((client) => {
+  const asked = windows.map((client) => {
     const channel = new MessageChannel();
     const peer = link(channel.port1);
-    client.postMessage({ bridge: port }, [channel.port2]);
-    return peer;
+    client.postMessage({}, [channel.port2]);
+    return { client, peer };
   });
-  const holding = peers.map(async (peer) => {
-    if (!(await peer.serves(port))) throw new Error('not this page');
-    return peer;
+  const holding = asked.map(async (one) => {
+    if (!(await holds(one.peer))) throw new Error('not this page');
+    return one;
   });
   let timer;
   const late = new Promise((resolve) => {
@@ -74,8 +74,15 @@ const holderOf = async (port) => {
   });
   const holder = await Promise.race([Promise.any(holding).catch(() => null), late]);
   clearTimeout(timer);
-  for (const peer of peers) if (peer !== holder) peer.close();
+  for (const one of asked) if (one !== holder) one.peer.close();
   return holder;
+};
+
+export const joinMachine = async (sandbox, port) => {
+  const holder = await holderOf((peer) => peer.owns(sandbox));
+  if (!holder) return link(port).post.ready({ error: 'another tab holds this Linux machine but does not answer: close that tab and reload this one' });
+  holder.peer.close();
+  return holder.client.postMessage({ join: sandbox }, [port]);
 };
 
 const bodyOf = (peer, id) => new ReadableStream({
@@ -94,7 +101,7 @@ const bodyOf = (peer, id) => new ReadableStream({
 export const servePort = async (port, request, path) => {
   const sending = request.method !== 'GET' && request.method !== 'HEAD';
   const body = sending ? new Uint8Array(await request.arrayBuffer()) : null;
-  const peer = await holderOf(port);
+  const peer = (await holderOf((candidate) => candidate.serves(port)))?.peer;
   if (!peer) return json({ error: `no open page has a server listening on port ${port}` }, 502);
   const from = sitePath(request.referrer);
   const headers = [...[...request.headers].filter(([name]) => !['host', 'origin', 'referer'].includes(name)), ['host', `localhost:${port}`]];
@@ -126,6 +133,11 @@ export const serveLocal = async (event, url) => {
   return reply.status === 502 ? fetch(spare) : reply;
 };
 
+const elsewhere = async (request, otherwise) => {
+  const reply = await fetch(request).catch(() => null);
+  return reply?.ok ? reply : otherwise;
+};
+
 const mirror = (url, method, text) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: text }).catch(() => {});
 
 export async function serveThebird(event, path, mirrored) {
@@ -136,7 +148,9 @@ export async function serveThebird(event, path, mirrored) {
     const rest = path.replace(/^port\/\d+/, '');
     if (rest === '') return Response.redirect(new URL(previewPath(port, `/${search}`), self.location.origin).href, 307);
     markPreview(event.resultingClientId, port);
-    return servePort(port, request, rest + search);
+    const spare = request.clone();
+    const reply = await servePort(port, request, rest + search);
+    return reply.status === 502 ? elsewhere(spare, reply) : reply;
   }
   const write = request.method !== 'GET' && request.method !== 'HEAD';
   const text = write ? await request.text() : '';
@@ -155,5 +169,5 @@ export async function serveThebird(event, path, mirrored) {
       return reply === null ? new Response(null, { status: 202, headers: NO_STORE }) : json(reply);
     }
   }
-  return json({ error: `not available in the Pages build: ${path}` }, 501);
+  return elsewhere(new Request(request.url, { method: request.method, headers: request.headers, ...(write ? { body: text } : {}) }), json({ error: `not available in the Pages build: ${path}` }, 501));
 }

@@ -1,5 +1,5 @@
 import init, { decompress } from './vendor/brotli/brotli_dec_wasm.js';
-import { isLocalServer, knownPreview, markPreview, previewOf, previewPath, previewedFrom, serveLocal, servePort, serveThebird } from './thebird-sw-routes.js';
+import { isLocalServer, joinMachine, knownPreview, markPreview, previewOf, previewPath, previewedFrom, serveLocal, servePort, serveThebird } from './thebird-sw-routes.js';
 
 const MANIFEST = 'thebird-package.json';
 const CACHE_PREFIX = 'thebird-site-';
@@ -14,7 +14,7 @@ const MIME = {
   png: 'image/png',
   txt: 'text/plain; charset=utf-8',
 };
-const NOT_PACKED = new Set([MANIFEST, 'thebird-package.tar.br']);
+const NOT_PACKED = new Set([MANIFEST, 'thebird-package.tar.br', 'linux/debian.erofs']);
 const MANIFEST_ATTEMPTS = 3;
 
 let loaded = null;
@@ -136,6 +136,9 @@ self.addEventListener('install', (event) => event.waitUntil(precache().catch(() 
 self.addEventListener('activate', (event) => {
   packageFiles().catch(() => {});
   event.waitUntil(self.clients.claim());
+});
+self.addEventListener('message', (event) => {
+  if (event.data?.join) event.waitUntil(joinMachine(event.data.join, event.ports[0]));
 });
 const CRAFT_CACHE = 'thebird-craft-v1';
 const SNIPPET_BELOW_ROOT = /^(.*\/craft-live\/[^/]+\/[^/]+\/)(?:.+\/)(snippets\/.+)$/;

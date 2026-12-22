@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_SANDBOX, SANDBOX_PARAM, freddieMount, sandboxId, validSandboxId, workspaceMount } from '../web/shims/sandbox.js';
+import { DEFAULT_SANDBOX, SANDBOX_PARAM, freddieMount, sandboxId, validSandboxId, workspaceMount } from '../web/sandbox.js';
 
 const desktopFile = resolve(process.env.WEB_XFCE_DIR ?? new URL('../../web-xfce', import.meta.url).pathname, 'web', 'js', 'sandbox.mjs');
 const desktop = existsSync(desktopFile) ? await import(pathToFileURL(desktopFile).href) : null;

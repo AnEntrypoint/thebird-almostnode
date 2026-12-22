@@ -1,0 +1,7 @@
+git openssh-client make gcc g++ libc6-dev pkg-config
+python3 python3-pip python3-venv
+jq ripgrep fd-find sqlite3 file patch tree rsync bc gawk psmisc lsof netcat-openbsd zip bzip2 nano
+iproute2 openssl ca-certificates
+xwayland x11-xserver-utils libdecor-0-plugin-1-cairo foot wl-clipboard
+xfce4-session xfwm4 xfce4-panel xfdesktop4 xfce4-settings xfce4-terminal thunar mousepad dbus-x11 librsvg2-common fonts-dejavu-core
+alsa-utils mesa-utils xdotool scrot

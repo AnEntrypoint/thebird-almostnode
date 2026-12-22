@@ -8,7 +8,7 @@ Every interface the page registers carries a `url` a desktop can load in a frame
 
 | Interface id | kind | window `url` | What it shows |
 |---|---|---|---|
-| `term:<key>` | terminal | `<site>/?embed=term` | a terminal with its own new shell session (the shell lives in the page's worker, so a window is a new session, not a view of `term:<key>`) |
+| `term:<key>` | terminal | `<site>/?embed=term` | a terminal with a new shell on the sandbox's Linux machine (a window is a new shell, not a view of `term:<key>`) |
 | `panel:<name>` | panel | `<site>/?embed=panel:<name>` | the generated interface alone, hot-reloading from `/workspace/panels/<name>` |
 | `port:<n>` | webserver | `<site>/__thebird/port/<n>/` | a server listening in any terminal tab, listed on its own as it starts |
 | `craft:<app>` | craft | `<site>/craft-live/<app>/<version>/index.html` | the running craft build (docs/craft-loader.md) |
@@ -17,10 +17,10 @@ A panel's registration also carries `html`, a complete srcdoc, for a desktop tha
 
 ## Rules
 
-- All windows are on the same origin as the main page, so they share the `/workspace` files (OPFS) and the craft cache, and a panel window sees an edit made in any terminal within a couple of seconds.
+- All windows of a sandbox use one Linux machine, so they share files, programs and servers, and the craft cache is shared too. A panel window sees an edit made in any terminal within a couple of seconds.
 - An embedded page does not talk to the desktop: it sends no registrations or notifications (they come from the main page only), so a desktop never sees duplicates.
 - Open a window by loading its `url`. To show the main page's own tile instead (`open`, `focus`, `close` commands in web-xfce-hooks.md), address it by interface id. `close` of the last terminal is refused; closing a window you opened is the desktop's own business.
-- Each `?embed=term` page boots its own shell and engine (about a second warm, longer on a cold cache); keep the count of terminal windows small.
+- A `?embed=term` page joins the machine that runs already (about half a second); the first page of a sandbox boots it.
 - The embed query changes nothing in the main page's state: layout and tabs live in its own storage and are not written by an embedded page.
 
 ## Registration timing

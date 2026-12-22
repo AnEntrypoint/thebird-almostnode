@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGmSession, createSourceRegistry, gmSettings, sourceInstructions } from 'gm-lib';
 import { createGm, createNodeHost } from '../sdk/gm/index.js';
-import { agentEvents, changesOf, createAgentEvents, createWakeQueue, outputTail, sourceDefinitions, terminalRunReporter } from '../web/agent-events.js';
+import { agentEvents, createAgentEvents, createWakeQueue, outputTail, sourceDefinitions, terminalRunReporter } from '../web/agent-events.js';
 import { createPageEventHub, startEventHub } from '../web/gm-host.js';
-import { setSessionServers } from '../web/local-servers.js';
+import { setServers } from '../web/local-servers.js';
+import { isWatchedPath } from '../web/watched-path.js';
 import { requestView, startProviderServer } from 'gm-lib/testing';
 
 const SOURCES = ['terminal', 'files', 'servers', 'craft', 'birdman'];
@@ -48,13 +49,13 @@ test('events fired before a hub exists wait, then reach it in order; a typo in a
   const events = createAgentEvents();
   const { fired, hub } = recorder();
   events.emit('files', 'write', '/workspace/a.txt');
-  events.emit('servers', 'listen', 8080, { tab: 'primary' });
+  events.emit('servers', 'listen', 8080);
   assert.equal(fired.length, 0);
   events.bind(hub);
   events.emit('craft', 'failed', 'wordcraft', { detail: 'HTTP 404' });
   assert.deepEqual(fired, [
     ['files', { type: 'write', value: '/workspace/a.txt' }],
-    ['servers', { type: 'listen', value: 8080, tab: 'primary' }],
+    ['servers', { type: 'listen', value: 8080 }],
     ['craft', { type: 'failed', value: 'wordcraft', detail: 'HTTP 404' }],
   ]);
   assert.throws(() => events.emit('wifi', 'tab', 'x'), /unknown host event source "wifi"/);
@@ -70,21 +71,9 @@ test('a hub that rejects an event reports it through onError and does not throw 
   assert.deepEqual(errors, [['files', 'disk full']]);
 });
 
-test('a flush reports written and removed files under /workspace, and nothing for folders, session state, .git, .thebird or node_modules', () => {
-  const pending = [
-    { path: '/workspace/a.txt', op: 'write', dir: false },
-    { path: '/workspace/notes', op: 'write', dir: true },
-    { path: '/workspace/old.txt', op: 'delete', dir: false },
-    { path: '/workspace/.gm/sessions/events.json', op: 'write', dir: false },
-    { path: '/workspace/.git/index', op: 'write', dir: false },
-    { path: '/workspace/.thebird/servers/x.js', op: 'write', dir: false },
-    { path: '/workspace/app/node_modules/x/index.js', op: 'write', dir: false },
-    { path: '/workspace/.thebird-eval-0.js', op: 'write', dir: false },
-    { path: '/tmp/scratch.txt', op: 'write', dir: false },
-    { path: '/.thebird/links.json', op: 'write', dir: false },
-  ];
-  assert.deepEqual(changesOf(pending), [{ type: 'write', path: '/workspace/a.txt' }, { type: 'remove', path: '/workspace/old.txt' }]);
-  assert.equal(changesOf(Array.from({ length: 80 }, (_, index) => ({ path: `/workspace/f${index}`, op: 'write', dir: false }))).length, 50);
+test('files under /workspace are watched, and session state, .git, .thebird and node_modules are not', () => {
+  for (const path of ['/workspace/a.txt', '/workspace/notes/b.md', '/workspace/app/src/.env']) assert.equal(isWatchedPath(path), true, path);
+  for (const path of ['/workspace/.gm/sessions/events.json', '/workspace/.git/index', '/workspace/.thebird/x.js', '/workspace/app/node_modules/x/index.js', '/tmp/scratch.txt']) assert.equal(isWatchedPath(path), false, path);
 });
 
 test('a finished terminal command fires exit and output; gm itself and empty output do not', () => {
@@ -107,18 +96,20 @@ test('a finished terminal command fires exit and output; gm itself and empty out
   assert.equal(outputTail('x'.repeat(5000)).length, 2000);
 });
 
-test('a server starting or stopping in a tab fires listen and close with the port as the value', () => {
+test('a server that starts or stops fires listen and close with the port as the value, from one tab only', () => {
   const { fired, hub } = recorder();
   agentEvents.bind(hub);
-  setSessionServers('tab-9', [3000]);
-  setSessionServers('tab-9', [3000, 3001]);
-  setSessionServers('tab-9', [3001]);
-  setSessionServers('tab-9', []);
-  assert.deepEqual(fired.map(([source, event]) => [source, event.type, event.value, event.tab]), [
-    ['servers', 'listen', 3000, 'tab-9'],
-    ['servers', 'listen', 3001, 'tab-9'],
-    ['servers', 'close', 3000, 'tab-9'],
-    ['servers', 'close', 3001, 'tab-9'],
+  setServers([3000], true);
+  setServers([3000, 3001], true);
+  setServers([3001], true);
+  setServers([], true);
+  setServers([3002], false);
+  setServers([], false);
+  assert.deepEqual(fired, [
+    ['servers', { type: 'listen', value: 3000 }],
+    ['servers', { type: 'listen', value: 3001 }],
+    ['servers', { type: 'close', value: 3000 }],
+    ['servers', { type: 'close', value: 3001 }],
   ]);
 });
 

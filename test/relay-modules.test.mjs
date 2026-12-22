@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { parse } from '../web/vendor/acorn.mjs';
-import { rewriteGmLibSpecifiers, startRelay } from '../src/relay.js';
+import { parse } from 'acorn';
+import { rewritePackageSpecifiers, startRelay } from '../src/relay.js';
 
-const ENTRIES = ['web/terminal.js', 'web/shell-worker.js', 'web/python-worker.js', 'web/sync-worker.js', 'web/gm-sdk.js'];
+const ENTRIES = ['web/terminal.js', 'web/machine-host.js', 'web/gm-sdk.js'];
 
 const specifiers = (source) => {
   const found = [];
@@ -49,7 +49,8 @@ test('importing the relay or the web host leaves the process handlers for uncaug
   assert.equal(execFileSync(process.execPath, ['--input-type=module', '-e', probe], { cwd: new URL('..', import.meta.url), encoding: 'utf8' }), '[0,0]');
 });
 
-test('the relay maps gm-lib subpaths through the package exports and leaves unknown ones bare', () => {
-  assert.equal(rewriteGmLibSpecifiers(`import { a } from 'gm-lib';\nconst b = import("gm-lib/browser-core");\nimport 'gm-lib/testing';`), `import { a } from '/gm-lib/src/index.js';\nconst b = import("/gm-lib/src/browser/core.js");\nimport '/gm-lib/src/testing/fake-provider.js';`);
-  assert.equal(rewriteGmLibSpecifiers(`import x from 'gm-lib/nope'; const s = 'gm-lib';`), `import x from 'gm-lib/nope'; const s = 'gm-lib';`);
+test('the relay maps package subpaths through the package exports and leaves unknown ones bare', () => {
+  assert.equal(rewritePackageSpecifiers(`import { createKernel } from 'unkernel';`), `import { createKernel } from '/unkernel/dist/web.mjs';`);
+  assert.equal(rewritePackageSpecifiers(`import { a } from 'gm-lib';\nconst b = import("gm-lib/browser-core");\nimport 'gm-lib/testing';`), `import { a } from '/gm-lib/src/index.js';\nconst b = import("/gm-lib/src/browser/core.js");\nimport '/gm-lib/src/testing/fake-provider.js';`);
+  assert.equal(rewritePackageSpecifiers(`import x from 'gm-lib/nope'; const s = 'gm-lib';`), `import x from 'gm-lib/nope'; const s = 'gm-lib';`);
 });

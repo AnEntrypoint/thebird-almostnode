@@ -4,35 +4,23 @@ import { endpoint, serverReady } from './thebird-base.js';
 
 const PUSH_INTERVAL_MS = 2000;
 
-export function observeRuns(client, { now = () => Date.now(), onFinish = () => {} } = {}) {
+export function runRecord({ now = () => Date.now() } = {}) {
   const current = { command: null, startedAt: null, exitCode: null, cwd: null };
-  const finish = () => {
-    current.command = null;
-    current.startedAt = null;
-  };
-  const observed = Object.create(client, {
-    run: { value(command) {
+  return {
+    current,
+    start(command) {
       current.command = command;
       current.startedAt = now();
-      return client.run(command).then((result) => {
-        current.exitCode = result?.exitCode ?? null;
-        finish();
-        if (!result?.unfinished) onFinish(command, result);
-        return result;
-      }, (error) => {
-        current.exitCode = null;
-        finish();
-        throw error;
-      });
-    } },
-    cwd: { value() {
-      return client.cwd().then((cwd) => {
-        current.cwd = cwd;
-        return cwd;
-      });
-    } },
-  });
-  return { client: observed, current };
+    },
+    finish(exitCode) {
+      current.command = null;
+      current.startedAt = null;
+      current.exitCode = exitCode;
+    },
+    moved(cwd) {
+      current.cwd = cwd;
+    },
+  };
 }
 
 const paneOf = (term) => {

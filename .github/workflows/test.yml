@@ -25,8 +25,6 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run lint:comments
-      - name: Check committed engine bundles against their manifests
-        run: |
-          node scripts/vendor-engine-deps.mjs --verify
-          node scripts/vendor-sqlite.mjs --verify
+      - name: Fetch the Linux image the machine test runs on, when this version has one
+        run: node scripts/linux-image/build.mjs --fetch
       - run: npm test

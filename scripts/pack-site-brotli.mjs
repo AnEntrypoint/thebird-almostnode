@@ -18,7 +18,7 @@ function walk(dir, base, out = []) {
   return out;
 }
 
-const packed = (siteAbs) => walk(siteAbs, siteAbs).filter((e) => !['thebird-package.tar.br', 'thebird-package.json'].includes(e.rel) && !e.rel.startsWith('craft/') && !e.rel.startsWith('.craft-tmp/'));
+const packed = (siteAbs) => walk(siteAbs, siteAbs).filter((e) => !['thebird-package.tar.br', 'thebird-package.json'].includes(e.rel) && !['craft/', '.craft-tmp/', 'linux/'].some((dir) => e.rel.startsWith(dir)));
 
 function tarHeader(name, size) {
   const h = Buffer.alloc(512, 0);

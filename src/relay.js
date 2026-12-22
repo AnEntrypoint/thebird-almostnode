@@ -10,16 +10,22 @@ import { buildSite, siteProblem, startManagedHost, stopManagedHost } from './web
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const webRoot = resolve(repoRoot, 'web');
 const sdkRoot = resolve(repoRoot, 'sdk');
-const GM_LIB_PATH = '/gm-lib/';
-const gmLibManifest = createRequire(import.meta.url).resolve('gm-lib/package.json');
-const gmLibRoot = dirname(gmLibManifest);
-const gmLibExports = JSON.parse(readFileSync(gmLibManifest, 'utf8')).exports;
-const BARE_GM_LIB = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"])gm-lib((?:\/[\w.-]+)*)\2/g;
+const PACKAGES = ['gm-lib', 'unkernel', 'wland', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-unicode11'];
+const BARE = new RegExp(`(\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(${PACKAGES.join('|')})((?:\\/[\\w.-]+)*)\\2`, 'g');
+const MACHINE_WASM = '/web/unkernel.wasm';
 
-export function rewriteGmLibSpecifiers(source) {
-  return source.replace(BARE_GM_LIB, (whole, lead, quote, subpath) => {
-    const target = gmLibExports[`.${subpath}`];
-    return typeof target === 'string' ? `${lead}${quote}${GM_LIB_PATH}${target.slice(2)}${quote}` : whole;
+const packages = new Map(PACKAGES.map((name) => {
+  const manifest = createRequire(import.meta.url).resolve(`${name}/package.json`);
+  const { exports, module } = JSON.parse(readFileSync(manifest, 'utf8'));
+  return [name, { root: dirname(manifest), exports: exports ?? { '.': `./${module}` } }];
+}));
+
+const browserTarget = (entry) => (typeof entry === 'object' && entry !== null ? browserTarget(entry.default) : entry);
+
+export function rewritePackageSpecifiers(source) {
+  return source.replace(BARE, (whole, lead, quote, name, subpath) => {
+    const target = browserTarget(packages.get(name).exports[`.${subpath}`]);
+    return typeof target === 'string' ? `${lead}${quote}/${name}/${target.slice(2)}${quote}` : whole;
   });
 }
 const TYPES = {
@@ -38,15 +44,16 @@ function within(root, rel) {
 
 function staticFile(pathname) {
   if (pathname === '/') return join(webRoot, 'terminal.html');
+  if (pathname === MACHINE_WASM) return join(packages.get('unkernel').root, 'dist', 'unkernel.wasm');
   if (pathname.startsWith('/web/')) return within(webRoot, pathname.slice('/web/'.length));
   if (pathname.startsWith('/sdk/')) return within(sdkRoot, pathname.slice('/sdk/'.length));
-  if (pathname.startsWith(GM_LIB_PATH)) return within(gmLibRoot, pathname.slice(GM_LIB_PATH.length));
-  return null;
+  const name = PACKAGES.find((each) => pathname.startsWith(`/${each}/`));
+  return name ? within(packages.get(name).root, pathname.slice(name.length + 2)) : null;
 }
 
 const MODULE_TYPES = new Set(['.js', '.mjs']);
 
-const PASSTHROUGH_WORKER = "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));\n";
+const SERVICE_WORKER = "import './web/package-sw.js';\n";
 
 async function serve(handler, req, res) {
   const pathname = new URL(req.url, 'http://relay').pathname;
@@ -57,7 +64,7 @@ async function serve(handler, req, res) {
   }
   if (pathname === '/sw.js' && !staticFile(pathname)) {
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
-    return res.end(req.method === 'HEAD' ? undefined : PASSTHROUGH_WORKER);
+    return res.end(req.method === 'HEAD' ? undefined : SERVICE_WORKER);
   }
   const file = staticFile(pathname);
   if (!file) {
@@ -66,7 +73,7 @@ async function serve(handler, req, res) {
   }
   try {
     const raw = await readFile(file);
-    const bytes = MODULE_TYPES.has(extname(file)) && raw.includes('gm-lib') ? Buffer.from(rewriteGmLibSpecifiers(raw.toString('utf8'))) : raw;
+    const bytes = MODULE_TYPES.has(extname(file)) && file.startsWith(webRoot) && !req.headers['x-guest'] ? Buffer.from(rewritePackageSpecifiers(raw.toString('utf8'))) : raw;
     const cache = cacheControlFor(file);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', ...(cache === 'no-store' ? {} : { 'cache-control': cache }) });
     res.end(req.method === 'HEAD' ? undefined : bytes);
