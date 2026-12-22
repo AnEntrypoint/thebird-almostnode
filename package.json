@@ -18,7 +18,8 @@
     "image": "node scripts/linux-image/build.mjs",
     "check": "git ls-files -z '*.js' '*.mjs' | xargs -0 -n1 -P4 node --check",
     "lint:comments": "node scripts/lint-comments.mjs",
-    "test": "node --test test/*.test.mjs"
+    "pretest": "node scripts/prepare.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "repository": "https://github.com/AnEntrypoint/thebird-almostnode.git",
   "devDependencies": {

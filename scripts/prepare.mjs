@@ -19,3 +19,5 @@ export const prepare = async () => {
   for (const name of readdirSync(guest).sort()) run(process.execPath, [join(guest, name)]);
   return { source: unkernelPage(), image: await linuxImage() };
 };
+
+if (import.meta.main) await prepare();
