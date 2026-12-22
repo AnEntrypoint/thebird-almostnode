@@ -1,0 +1,11 @@
+[Default Applications]
+application/pdf=ai.storyteller.pdfcraft.desktop
+image/bmp=ai.storyteller.photocraft.desktop
+image/gif=ai.storyteller.photocraft.desktop
+image/jpeg=ai.storyteller.photocraft.desktop
+image/png=ai.storyteller.photocraft.desktop
+image/svg+xml=ai.storyteller.vectorcraft.desktop
+image/tiff=ai.storyteller.photocraft.desktop
+image/vnd.dwg=ai.storyteller.cadcraft.desktop
+image/vnd.dxf=ai.storyteller.cadcraft.desktop
+image/webp=ai.storyteller.photocraft.desktop
