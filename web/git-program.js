@@ -174,7 +174,7 @@ function longStatus(branch, born, rows, merge = null) {
     else if (merge) out.push('All conflicts fixed but you are still merging.', '  (use "git commit" to conclude merge)', '');
     const sections = [
         ['Changes to be committed:', merge ? null : born ? '(use "git restore --staged <file>..." to unstage)' : '(use "git rm --cached <file>..." to unstage)', staged],
-        ['Unmerged paths:', '(use "git add <file>..." to mark resolution)', conflicts],
+        ['Unmerged paths:', [...(merge?.unmerged.values() ?? [])].some((stages) => (stages & 12) !== 12) ? '(use "git add/rm <file>..." as appropriate to mark resolution)' : '(use "git add <file>..." to mark resolution)', conflicts],
         ['Changes not staged for commit:', `(use "git ${unstaged.some((line) => line.startsWith('\tdeleted:')) ? 'add/rm' : 'add'} <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)`, unstaged],
         ['Untracked files:', '(use "git add <file>..." to include in what will be committed)', untracked],
     ].filter(([, , lines]) => lines.length);
@@ -202,7 +202,7 @@ async function gitStatus(dir, args) {
         if (kind !== 'short') withBranch = true;
     }
     const branch = await isomorphic.currentBranch(io(dir));
-    const rows = collapseUntracked(await statusRows(dir), untracked);
+    const rows = collapseUntracked((await statusRows(dir)).flatMap((row) => (row[1] === 1 && row[3] === 0 && row[2] !== 0 ? [[row[0], 1, 0, 0], [row[0], 0, 2, 0]] : [row])), untracked);
     const merge = (await mergeHead(dir)) ? { unmerged: await unmergedPaths(dir) } : null;
     if (!short) {
         const born = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).then(() => true, () => false);
@@ -276,7 +276,7 @@ const formatOf = (spec) => {
     if (spec === 'short') return SHORT;
     const custom = spec.match(/^t?format:([\s\S]*)$/);
     if (custom) return line(custom[1]);
-    if (spec.includes('%')) return line(spec);
+    if (spec.includes('%') || spec === '') return line(spec);
     throw new Error(`git log --format=${spec} is not supported in the in-page shell; use oneline, short, medium or format:<placeholders>`);
 };
 
@@ -682,7 +682,7 @@ const matcherOf = (specs) => (path) => specs.some((spec) => spec === '.' || spec
 
 const checkMatched = (specs, rows) => {
     for (const spec of specs) {
-        if (!rows.some(([path]) => matcherOf([spec])(path))) throw new Error(`pathspec '${spec}' did not match any files`);
+        if (!rows.some(([path]) => matcherOf([spec])(path))) throw new Error(`fatal: pathspec '${spec}' did not match any files`);
     }
 };
 
@@ -713,19 +713,44 @@ async function gitAdd(dir, args) {
     return '';
 }
 
-async function untrack(dir, args) {
-    const { specs } = specOf(args.filter((arg) => arg !== '--cached'));
-    if (specs.length === 0) throw new Error('git rm --cached needs a path');
-    const rows = await statusRows(dir);
+const RM_FLAGS = new Set(['--cached', '-r', '-f', '--force', '-q', '--quiet', '-rf', '-fr']);
+
+async function gitRm(dir, args) {
+    const { flags, specs } = specOf(args);
+    const unknown = [...flags].filter((flag) => !RM_FLAGS.has(flag));
+    if (unknown.length) throw new Error(`git rm ${unknown[0]} is not supported in the in-page shell; use git rm [--cached] [-r] [-f] [-q] [--] <path>...`);
+    if (specs.length === 0) throw new Error('fatal: No pathspec was given. Which files should I remove?');
+    const cached = flags.has('--cached');
+    const recursive = flags.has('-r') || flags.has('-rf') || flags.has('-fr');
+    const force = flags.has('-f') || flags.has('--force') || flags.has('-rf') || flags.has('-fr');
+    const quiet = flags.has('-q') || flags.has('--quiet');
+    const rows = (await statusRows(dir)).filter(([, head, , stage]) => head !== 0 || stage !== 0);
+    const unmerged = await unmergedPaths(dir);
+    for (const path of unmerged.keys()) if (!rows.some(([row]) => row === path)) rows.push([path, 1, 1, 1]);
     checkMatched(specs, rows);
-    const wanted = matcherOf(specs);
-    const removed = [];
-    for (const [path, , , stage] of rows) {
-        if (!wanted(path) || stage === 0) continue;
-        await isomorphic.remove({ ...io(dir), filepath: path });
-        removed.push(`rm '${path}'`);
+    if (!recursive) {
+        const directory = specs.find((spec) => !rows.some(([path]) => path === spec));
+        if (directory !== undefined) throw new Error(`fatal: not removing '${directory}' recursively without -r`);
     }
-    return removed.join('\n');
+    const wanted = matcherOf(specs);
+    const chosen = rows.filter(([path]) => wanted(path)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    if (!force) {
+        const staged = chosen.filter(([path, head, workdir, stage]) => !unmerged.has(path) && stage !== head && workdir === stage && workdir !== 0).map(([path]) => path);
+        const modified = chosen.filter(([path, head, workdir, stage]) => !unmerged.has(path) && workdir !== 0 && workdir !== stage && !cached).map(([path]) => path);
+        const report = (what, paths) => `error: the following file${paths.length === 1 ? ' has' : 's have'} ${what}:\n${paths.map((path) => `    ${path}`).join('\n')}\n(use --cached to keep the file, or -f to force removal)`;
+        if (staged.length && !cached) throw new Error(report('changes staged in the index', staged));
+        if (modified.length) throw new Error(report('local modifications', modified));
+    }
+    for (const [path] of chosen) {
+        await isomorphic.remove({ ...io(dir), filepath: path });
+        if (cached) continue;
+        await fsp.unlink(`${dir}/${path}`).catch(() => null);
+        for (let parent = path.slice(0, path.lastIndexOf('/')); parent; parent = parent.slice(0, Math.max(0, parent.lastIndexOf('/')))) {
+            if ((await fsp.readdir(`${dir}/${parent}`).catch(() => [null])).length) break;
+            await fsp.rmdir(`${dir}/${parent}`);
+        }
+    }
+    return quiet ? '' : chosen.map(([path]) => `rm '${path}'`).join('\n');
 }
 
 async function unstage(dir, args, report) {
@@ -953,8 +978,10 @@ async function conflictedMerge(dir, name, theirs, before, message, author) {
         if (err.code !== 'MergeConflictError') throw err;
         conflict = err.data ?? {};
     }
-    const paths = conflict?.filepaths ?? [];
+    const paths = [...(conflict?.filepaths ?? [])].sort();
     const conflicted = new Set(paths);
+    const [base] = await isomorphic.findMergeBase({ ...io(dir), oids: [before, theirs] });
+    const inBase = base ? await treeFiles(dir, base) : new Map();
     const merged = await treeFiles(dir, theirs);
     for (const [path, head, workdir, stage] of await statusRows(dir)) {
         if (conflicted.has(path) || (head === 0 && stage === 0 && !merged.has(path))) continue;
@@ -970,7 +997,7 @@ async function conflictedMerge(dir, name, theirs, before, message, author) {
     const lines = paths.flatMap((path) => {
         if (deletedByUs.has(path)) return [`CONFLICT (modify/delete): ${path} deleted in HEAD and modified in ${name}.  Version ${name} of ${path} left in tree.`];
         if (deletedByThem.has(path)) return [`CONFLICT (modify/delete): ${path} deleted in ${name} and modified in HEAD.  Version HEAD of ${path} left in tree.`];
-        return [`Auto-merging ${path}`, `CONFLICT (content): Merge conflict in ${path}`];
+        return [`Auto-merging ${path}`, `CONFLICT (${inBase.has(path) ? 'content' : 'add/add'}): Merge conflict in ${path}`];
     });
     return { output: [...lines, 'Automatic merge failed; fix conflicts and then commit the result.'].join('\n'), exitCode: 1 };
 }
@@ -1412,6 +1439,7 @@ async function commitEntry(dir, oid, format, detail) {
     const head = format(oid, commit).replace(/\n$/, '');
     const body = detailOf(changes, detail);
     if (!body) return head;
+    if (!head && !format.block) return body;
     return `${head}\n${format.block ? '\n' : ''}${body}`;
 }
 
@@ -1644,7 +1672,7 @@ async function gitMain(argv, dir, cwd = dir, config = {}) {
         commit: () => gitCommit(dir, rest),
         reset: () => gitReset(dir, rest, cwd),
         restore: () => gitRestore(dir, rest, cwd),
-        rm: () => (rest.includes('--cached') ? untrack(dir, rest.filter((arg) => arg !== '-r')) : Promise.reject(new Error('git rm only supports --cached in the in-page shell; delete the file, then git add it'))),
+        rm: () => gitRm(dir, rest),
         branch: () => gitBranch(dir, rest),
         merge: () => gitMerge(dir, rest),
         blame: () => gitBlame(dir, rest, cwd),

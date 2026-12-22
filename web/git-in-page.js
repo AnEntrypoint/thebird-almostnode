@@ -109,6 +109,7 @@ export async function gitBuiltin(given, start = DIR) {
   } catch (err) {
     const text = failureText(String(err?.message ?? err));
     if (text.startsWith('fatal: ') || (text.startsWith('error: ') && text.includes('\nfatal: '))) return { stdout: out, stderr: `${text}\n`, exitCode: 128 };
+    if (text.startsWith('error: ')) return { stdout: out, stderr: `${text}\n`, exitCode: 1 };
     throw new Error(text.startsWith('git') ? text : `git: ${text}`);
   } finally {
     console.log = capture;
