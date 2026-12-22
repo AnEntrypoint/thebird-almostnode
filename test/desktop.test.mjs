@@ -98,11 +98,14 @@ test('a program in the machine reaches another site through the page', async () 
   assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/a`), 'GET answered');
 });
 
-test('the launcher starts a service and shows its page in a window', async () => {
+test('a suspended machine goes on with its programs, its tools and its network', async () => {
   const { page } = context;
-  await launch(page, 'Freddie');
-  await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
-  assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
+  await run(page, 'setsid sleep 100000 > /dev/null 2>&1 < /dev/null & echo $! > /tmp/sleeper');
+  await page.evaluate(() => KW.suspend());
+  await page.goto(context.pages.url);
+  await page.waitForFunction(() => globalThis.KW?.vm);
+  assert.equal(await run(page, 'ps -o comm= -p $(cat /tmp/sleeper); head -n 1 /opt/thebird/boot/boot.sh'), 'sleep\n#!/bin/bash');
+  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/resumed`), 'GET answered');
 });
 
 test('the machine also runs on the thread of the page', async () => {
@@ -120,6 +123,7 @@ test('a named sandbox has files of its own until it is deleted', async () => {
   const [other] = await Promise.all([browser.waitForEvent('page'), page.locator('#sandboxes').getByRole('button', { name: 'Create' }).click()]);
   await booted(other);
   assert.equal(new URL(other.url()).search, '?sandbox=work-a1b2');
+  assert.equal(await run(other, 'cat /run/thebird/sandbox'), 'work-a1b2');
   assert.equal(await run(other, 'ls /workspace'), '');
   await run(other, 'echo other > /workspace/other');
   assert.ok(!(await run(page, 'ls /workspace')).includes('other'));
@@ -131,4 +135,11 @@ test('a named sandbox has files of its own until it is deleted', async () => {
   await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
   await row.waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(async () => Array.fromAsync((await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).keys())), ['thebird-default-v1']);
+});
+
+test('the launcher starts a service and shows its page in a window', async () => {
+  const { page } = context;
+  await launch(page, 'Freddie');
+  await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
+  assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
 });
