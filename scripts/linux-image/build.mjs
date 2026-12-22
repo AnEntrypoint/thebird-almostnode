@@ -71,7 +71,7 @@ export const buildImage = async ({ work, out }) => {
   const id = `thebird-${imageKey()}`;
   checkout(source);
   await installPackages({ source, share, pool: join(work, 'pool'), id });
-  run('bash', [join(here, 'pack.sh'), join(share, 'root.tar'), id, String(EPOCH)], { cwd: source, env: { ...process.env, KW_BUILD: build, KW_DISTRO_DIR: join(source, 'guest', 'distro', 'debian') } });
+  run('bash', [join(here, 'pack.sh'), join(share, 'root.tar'), id, String(EPOCH)], { cwd: source, env: { ...process.env, KW_BUILD: build, KW_DISTRO_DIR: share } });
   const image = join(build, 'distro', 'debian.erofs');
   mkdirSync(out, { recursive: true });
   copyFileSync(image, join(out, IMAGE));
