@@ -13,6 +13,7 @@
     "start": "node scripts/dev.mjs",
     "dev": "npm start",
     "build": "node scripts/build-pages.mjs",
+    "seed": "node scripts/seed.mjs",
     "serve": "node bin/thebird-relay.js",
     "craft": "node scripts/mirror-craft.mjs",
     "image": "node scripts/linux-image/build.mjs",

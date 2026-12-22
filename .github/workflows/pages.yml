@@ -33,14 +33,17 @@ jobs:
           path: |
             .thebird/craft-web
             .thebird/guest/craft
-          key: craft-${{ github.run_id }}
-          restore-keys: craft-
+          key: craft-${{ hashFiles('scripts/mirror-craft.mjs', 'desktop/craft/apps.js', 'guest/craft/cli') }}-${{ github.run_id }}
+          restore-keys: craft-${{ hashFiles('scripts/mirror-craft.mjs', 'desktop/craft/apps.js', 'guest/craft/cli') }}-
       - run: npm ci
       - name: Take the newest releases of the craft apps
         run: npm run craft
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run build -- --base "/${GITHUB_REPOSITORY#*/}/"
+      - run: npm run seed -- --base "/${GITHUB_REPOSITORY#*/}/"
+      - name: Check that the site fits on GitHub Pages
+        run: test "$(du -sb _site | cut -f1)" -lt $((1024 ** 3))
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
           path: _site

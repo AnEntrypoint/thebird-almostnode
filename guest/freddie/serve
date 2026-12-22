@@ -1,4 +1,4 @@
 #!/bin/bash
 export FREDDIE_PERMISSION_MODE=danger-full-access
 cd /workspace
-exec node /opt/thebird/freddie/freddie.cjs --profile web --port 7272 --no-open --workspace /workspace
+exec node --require /opt/thebird/freddie/restored.cjs /opt/thebird/freddie/freddie.cjs --profile web --port 7272 --no-open --workspace /workspace

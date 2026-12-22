@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sirv from 'sirv';
 import { serveWisp, WISP_PATH } from '../src/wisp.js';
+import { driveEdits } from './drive/edits.js';
 
 const desktop = import.meta.dirname;
 const root = join(desktop, '..');
@@ -14,13 +15,28 @@ const DROPPED = /^(nitro|unkernel:distro-images)/;
 const DROPPED_PAGES = ['llms.txt', 'og.png', 'reset.html'];
 const ABSOLUTE = /(["'`(])\/(vm\/|vm-sw\.js|vm-ws\.js|licenses\.md|distros\/|icon-|apple-touch-icon)/g;
 const TITLES = [[/<title>unkernel<\/title>/, '<title>thebird</title>'], [/(name="apple-mobile-web-app-title" content=)"unkernel"/, '$1"thebird"'], [/^<(meta property="og:|meta name="twitter:|link rel="alternate").*\n/gm, '']];
-const apps = readdirSync(join(desktop, 'apps')).filter((name) => /\.js$/.test(name)).sort();
+const apps = ['thebird.js', 'craft.js'];
 const EDITS = {
+  ...driveEdits,
   'web/src/apps/index.ts': [
     [/^/, apps.map((name, at) => `import thebird${at} from ${JSON.stringify(join(desktop, 'apps', name))};\n`).join('')],
     ['export const GROUPS: Group[] = [', `export const GROUPS: Group[] = [${apps.map((_, at) => `thebird${at}, `).join('')}`],
   ],
+  'web/src/apps/media/index.ts': [['camera, filmcraft, radio', 'camera, radio'], ['mpv, FilmCraft, internet radio and speech', 'mpv, internet radio and speech']],
+  'web/src/autosuspend.ts': [['mobile ? AUTO_SUSPEND_NOW : AUTO_SUSPEND_OFF', 'mobile ? AUTO_SUSPEND_NOW : "30"']],
+  'web/src/boot.ts': [
+    [/^/, `import { atRest } from ${JSON.stringify(join(desktop, 'rest.js'))};\nimport { seeded } from ${JSON.stringify(join(desktop, 'seed.js'))};\n`],
+    ['async suspend() {\n\t\t\t// What', 'async suspend() {\n\t\t\tif (cfg.autosuspend) await atRest(vm!);\n\t\t\t// What'],
+    ['async function boot() {\n\t\tawait claimDisk();', `let seed: Awaited<ReturnType<typeof seeded>> = null;
+	async function boot() {
+		await claimDisk();
+		if (cfg.data && !otherTab) seed = await seeded({ config: cfg, kernelUrl, distro: distroRef, devices: sessionDevices(), progress: ui.download }).catch((e: Error) => (ui.hostLog(\`[thebird] no started machine: \${e.message}\`), null));`],
+    ['const session = sessionInfo();', 'const session = seed ? Promise.resolve(seed.meta) : sessionInfo();'],
+    ['const snap = await loadSession();', 'const snap = seed?.snapshot ?? await loadSession();'],
+    ['sayResumed(resumed.saved);\n\t\t}\n\t\tconst res', 'if (!seed) sayResumed(resumed.saved);\n\t\t}\n\t\tconst res'],
+  ],
   'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
+  'js/core/block.ts': [['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);']],
   'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
   'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX']],
   'web/src/data.ts': [['name: "unkernel-data"', 'name: globalThis.THEBIRD_SANDBOX']],
@@ -88,32 +104,35 @@ const extended = ({ page }) => {
   };
 };
 
-const load = async (source, image) => {
+const load = async ({ source, image, command, base }) => {
   const web = join(source, 'web');
   const kernel = join(root, 'node_modules', 'unkernel', 'dist');
   Object.assign(process.env, { KW_KERNEL: join(kernel, 'unkernel.wasm'), KW_GL: kernel, KW_VK: kernel, KW_DISTROS: image, KW_WISP: WISP_PATH });
-  return { source, web, vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
+  const { pageSource, servedName } = await import(pathToFileURL(join(web, 'scripts', 'kernel.ts')));
+  const { distros: [distro] } = await pageSource(command === 'serve');
+  return { source, web, command, base, distro, served: servedName(distro), vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
 };
 
-const configOf = async ({ source, web, vite, command, base }) => {
+const configOf = async ({ source, web, vite, command, base, distro }) => {
   const { config } = await vite.loadConfigFromFile({ command, mode: command === 'build' ? 'production' : 'development' }, join(web, 'vite.config.ts'), web, undefined, undefined, 'native');
   const plugins = (await Promise.all(config.plugins.flat(Infinity))).flat(Infinity).filter((plugin) => plugin && !DROPPED.test(plugin.name));
   const { pages, ...environments } = config.environments;
   const own = () => edited({ source, base });
-  return { ...config, environments, configFile: false, root: web, base, worker: { ...config.worker, plugins: () => [own()] }, plugins: [extended({ page: join(web, 'src') }), own(), ...plugins] };
+  const define = { ...config.define, 'import.meta.env.THEBIRD_IMAGE': JSON.stringify(distro.sha256) };
+  return { ...config, define, environments, configFile: false, root: web, base, worker: { ...config.worker, plugins: () => [own()] }, plugins: [extended({ page: join(web, 'src') }), own(), ...plugins] };
 };
 
 export const servePage = async ({ source, image, port, host = '127.0.0.1' }) => {
-  const loaded = await load(source, image);
-  const config = await configOf({ ...loaded, command: 'serve', base: '/' });
+  const loaded = await load({ source, image, command: 'serve', base: '/' });
+  const config = await configOf(loaded);
   const server = await loaded.vite.createServer({ ...config, server: { ...config.server, host, port, strictPort: true, fs: { allow: [source, root] } } });
   await server.listen();
   return server;
 };
 
 export const buildPage = async ({ source, image, base, out }) => {
-  const loaded = await load(source, image);
-  const config = await configOf({ ...loaded, command: 'build', base });
+  const loaded = await load({ source, image, command: 'build', base });
+  const config = await configOf(loaded);
   await loaded.vite.build({ ...config, build: { ...config.build, outDir: out, emptyOutDir: true } });
 
   const rebase = based(base);
@@ -123,8 +142,7 @@ export const buildPage = async ({ source, image, base, out }) => {
   for (const name of DROPPED_PAGES) rmSync(join(out, name));
   for (const [name, file] of Object.entries(PAGES)) copyFileSync(join(desktop, file), join(out, name));
 
-  const { pageSource, servedName } = await import(pathToFileURL(join(loaded.web, 'scripts', 'kernel.ts')));
-  for (const distro of (await pageSource(false)).distros) cpSync(distro.file, join(out, 'distros', servedName(distro)));
+  cpSync(loaded.distro.file, join(out, 'distros', loaded.served));
   for (const name of IMAGE_NOTES) cpSync(join(image, name), join(out, 'distros', name));
 
   for (const name of Object.keys(SERVED)) for (const { file, path } of filesOf(name)) cpSync(file, join(out, name, path));

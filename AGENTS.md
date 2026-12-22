@@ -16,9 +16,10 @@ unkernel's desktop page with our apps, as a static site. [README.md](README.md) 
 | Path | What it holds |
 | --- | --- |
 | `desktop/page.mjs` | Builds or serves unkernel's page, from its tag of the installed npm version, with our parts in it |
-| `desktop/apps/*.js` | One launcher group each, found by itself. `unkernel-page/<path>` imports a module of unkernel's `web/src` |
+| `desktop/apps/*.js` | One launcher group each, in the order of `apps` in `page.mjs`. `unkernel-page/<path>` imports a module of unkernel's `web/src` |
 | `desktop/service-app.js` | An app that shows the page of a service in the machine |
 | `desktop/sdk.js`, `desktop/network/` | The machine as the page starts it, and its network through the page |
+| `desktop/seed.js`, `scripts/seed.mjs` | The started machine that a first visit gets from `seed/`, and how the site gets it |
 | `guest/<name>/` | Programs for the machine, read-only at `/opt/thebird/<name>/`. An executable `run` starts at boot |
 | `scripts/guest/<name>.mjs` | Fetches or builds what is not in the repository into `.thebird/guest/<name>/`, which appears in the same folder of the machine. Versions are pinned, with checksums |
 | `scripts/linux-image/` | The recipe of the Debian image |
@@ -39,4 +40,6 @@ A service in the machine listens on `127.0.0.1` with a port of its own: 7270 Dri
 - Files survive a reload, a machine that stopped and an update of the site. The disk of a sandbox is `kwdisk/thebird-<sandbox>-v1` in the browser's storage; a rename loses the files of every visitor.
 - No command or request of the machine has a default time limit. Do not add one.
 - The page network's key never leaves the browser, and its certificate is trusted only inside the machine.
+- The started machine in `seed/` is public. It holds no key, and a program that runs in it takes new random numbers and the new certificate after it is restored (`guest/freddie/restored.cjs`).
+- A tab in the background is held only when nothing works in the machine (`guest/boot/rest`).
 - No key or token is committed.

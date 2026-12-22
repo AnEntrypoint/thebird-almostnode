@@ -1,13 +1,13 @@
 # thebird
 
-A Linux desktop in the browser. Debian runs in the page itself, on [unkernel](https://github.com/pithings/unkernel), with unkernel's desktop, terminal and launcher around it. There is no server behind it: the files are in the browser, and closing the tab stops the machine.
+A Linux desktop in the browser. Debian runs in the page itself, on [unkernel](https://github.com/pithings/unkernel), with unkernel's desktop, terminal and launcher around it. There is no server behind it: the files are in the browser, and the machine runs as long as the tab is open.
 
 What thebird adds to that desktop, as apps in the launcher and programs in the machine:
 
 - **Freddie**, an agent that works in the machine, on your files and with your programs.
-- **Drive & status**, which keeps the files on Google Drive and says at a glance what is saved, whether there is internet and how much room is left.
-- **The craft apps**: documents, spreadsheets, presentations, PDF, photos, drawings, video and sound. `open report.docx` in a terminal opens the file in its app.
-- **agent-desktop**, with which an agent sees and uses the windows of the machine.
+- **Drive & status**, which keeps the files on Google Drive and says at a glance what is saved, whether there is internet and how much room is left: see [docs/google-drive.md](docs/google-drive.md).
+- **The craft apps**: documents, spreadsheets, presentations, PDF, photos, drawings, video and sound. `open report.docx` in a terminal opens the file in its app, and an agent edits it with `wordcraft-cli`.
+- **agent-desktop and agent-browser**, with which an agent sees and uses windows and web pages: see [below](#let-an-agent-use-the-desktop).
 - **Sandboxes**: separate machines in one browser, each with its own files. `?sandbox=<name>` opens one, and the Sandboxes app lists and deletes them.
 - **A network for a page without a server**: see [below](#network).
 
@@ -28,9 +28,16 @@ That serves the page from its source at <http://127.0.0.1:4173/> (`PORT` changes
 | --- | --- |
 | `npm run craft` | fetches the newest craft apps, which the page then offers |
 | `npm run build` | writes the site to `_site`; `-- --base /thebird/` for a site below a path |
+| `npm run seed` | starts the machine of the built site once and adds it to `_site/seed`; with the same `--base` as the build |
 | `npm run serve` | serves `_site` with the network relay; `-- --host`, `--port` and `--site` |
 | `npm test` | builds the site, boots it in Chrome and tests it |
 | `npm run image` | builds the Linux image, in about half an hour |
+
+## Start
+
+- The first visit gets a machine that is already started, with Freddie running, from the `seed/` folder of the site. It is about 50 MB for each number of processors. A device for which there is none, or a site without that folder, boots the machine instead.
+- A tab that is in the background saves the machine as soon as nothing works in it, and the next visit goes on from there, with the same windows and programs. As long as an agent, a download or a program works, the machine keeps running.
+- A tab that is closed while the machine works loses the running programs, not the files.
 
 ## Network
 
@@ -39,6 +46,21 @@ The machine takes the first of these that is there:
 1. The Wisp relay or the Tailscale network named in the settings.
 2. The relay of the server that serves the page: `npm start` and `npm run serve` have one, which reaches public addresses only.
 3. The page. Each HTTP and HTTPS request of the machine becomes a `fetch` of the page, so it reaches the sites that let other origins read them, such as npm, PyPI, GitHub's API and Google's. Any other site answers 502 with that reason.
+
+## Let an agent use the desktop
+
+In the machine, Freddie has the tools `desktop` and `browser`, and any other agent finds the programs `agent-desktop` and `agent-browser` and a skill for each.
+
+An agent on your computer uses the whole page with [agent-browser](https://github.com/vercel-labs/agent-browser):
+
+```bash
+npm i -g agent-browser && agent-browser install
+agent-browser --headed --profile ~/.thebird-browser open https://anentrypoint.github.io/thebird-almostnode/
+agent-browser snapshot -i
+agent-browser eval "KW.vm.exec('bash', ['-lc', 'ls /workspace']).then((r) => r.stdout)"
+```
+
+`--profile` keeps the files of the machine for the next time. `keyboard type` and `press Enter` type into the terminal, `get text .wterm` reads it, and `press Control+Shift+O` opens the launcher.
 
 ## Files
 

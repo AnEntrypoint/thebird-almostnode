@@ -3,7 +3,7 @@ import { hideDisplay } from 'unkernel-page/display.ts';
 import { KW } from 'unkernel-page/kw.ts';
 import { waitPort } from 'unkernel-page/launcher.ts';
 import { previewUrl } from 'unkernel-page/preview.ts';
-import { wm } from 'unkernel-page/wm.ts';
+import { useWm, wm } from 'unkernel-page/wm.ts';
 
 const START_MS = 600_000;
 const LOG_LINES = '12';
@@ -23,6 +23,7 @@ const Service = ({ id, title, port, path, start }) => {
   const [state, setState] = useState({ note: `Starting ${title}` });
   const [attempt, setAttempt] = useState(0);
   const frame = useRef(null);
+  const focused = useWm((desktop) => desktop.focused === id);
 
   useEffect(() => {
     const stop = new AbortController();
@@ -47,6 +48,10 @@ const Service = ({ id, title, port, path, start }) => {
     addEventListener('blur', pressed);
     return () => removeEventListener('blur', pressed);
   }, []);
+
+  useEffect(() => {
+    if (!focused) frame.current?.blur();
+  }, [focused]);
 
   if (state.src !== undefined) return h('iframe', { ref: frame, src: state.src, title, 'data-kw-preview': `${previewUrl(port, '')}/`, allow: 'fullscreen; clipboard-write', className: 'absolute inset-0 h-full w-full border-0' });
   return h('div', { className: 'absolute inset-0 overflow-auto bg-bg p-4 text-[13px] text-muted' },
