@@ -19,6 +19,7 @@ const TAKEN_MS = 250;
 const POINTER = 7001;
 const WINDOW = 'section[id^="win-wl-"]';
 const OPEN_MS = 25_000;
+const SAME_MS = 3000;
 const SPARE_KEY = /key <I([2-7]\d\d)>\s*\{[^}]*\};/g;
 const MAX_LENT = 400;
 const KEYS = {
@@ -167,6 +168,11 @@ export const createDesk = () => {
     giveBack(conn);
   };
 
+  const use = ({ key, conn, surface }) => {
+    wm.focus(`wl-${key}`);
+    raise(key);
+    typing = { conn, surface };
+  };
   const opener = (...words) => KW.vm.exec('bash', ['-lc', '/opt/thebird/freefall/open "$@"', 'open', ...words], { user: 'user' });
 
   const act = {
@@ -255,12 +261,11 @@ export const createDesk = () => {
       const app = APPS.find(({ id, title, needs }) => needs?.wayland && [id, title.toLowerCase()].includes(wanted));
       const shown = windows.findLast((window) => (app && waylandApp(window.appId) === app) || [window.appId, window.title].some((text) => text.toLowerCase() === wanted));
       if (shown) {
-        wm.restore(`wl-${shown.key}`);
-        raise(shown.key);
-        typing = { conn: shown.conn, surface: shown.surface };
+        use(shown);
         return 'app';
       }
-      const before = new Set(windows.map(({ key }) => key));
+      const before = new Map(windows.map(({ key, title }) => [key, title]));
+      const file = name.split('/').findLast(Boolean);
       let kind = 'app';
       if (app) await KW.openApp(app.id);
       else {
@@ -268,10 +273,11 @@ export const createDesk = () => {
         if (exitCode !== 0) throw new Error('open_not_found');
         kind = stdout.trim();
       }
-      for (const end = now() + OPEN_MS; now() < end; await pause(200)) {
-        const fresh = stack().findLast(({ key }) => !before.has(key));
-        if (!fresh) continue;
-        typing = { conn: fresh.conn, surface: fresh.surface };
+      for (const began = now(); now() - began < OPEN_MS; await pause(200)) {
+        const again = ({ key, title }) => kind === 'folder' && title.includes(file) && (title !== before.get(key) || now() - began > SAME_MS);
+        const opened = stack().findLast(({ key }) => !before.has(key)) ?? wland()?.view.windows().findLast(again);
+        if (!opened) continue;
+        use(opened);
         break;
       }
       return kind;

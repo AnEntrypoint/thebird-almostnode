@@ -208,4 +208,13 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   await page.keyboard.press('Escape');
   assert.match(await working, /interrupted/);
   assert.equal(await note(), 'by the planner');
+
+  await run(page, 'seq 400 > /workspace/long.txt');
+  const began = Date.now();
+  await act('open "/workspace/long.txt"', 'wait 1000');
+  assert.ok(Date.now() - began < 20_000, 'a file that opens in a tab is noticed');
+  const view = await place();
+  const middle = `${Math.round(view.x + view.width / 2)} ${Math.round(view.y + view.height / 2)}`;
+  await act(`scroll ${middle} 0 1200`, 'wait 500', `click ${middle}`, 'wait 1000', 'press home', 'hold shift', 'press end', 'release shift', 'press ctrl+x', 'press ctrl+s', 'wait 500');
+  assert.ok(Number(await run(page, `sed -n '/^$/=' /workspace/long.txt`)) > 30, 'the line in the middle after scrolling is cut');
 });
