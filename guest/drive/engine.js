@@ -790,7 +790,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   };
 
   const below = async (id) => {
-    for (const file of await google.list(`'${id}' in parents and trashed=false`)) if (learn(file).folder) await below(file.id);
+    for (const file of await google.list(`'${id}' in parents`)) if (!file.explicitlyTrashed && learn(file).folder) await below(file.id);
   };
 
   const poll = () => (polling ??= (async () => {

@@ -244,27 +244,29 @@ test('two machines that make the same folder at once end up with one folder and 
   assert.equal([...drive.files.values()].filter(({ name, trashed }) => name === 'src' && !trashed).length, 1);
 });
 
-test('a folder deleted here comes back with what came into it on Google Drive in the same moment', async (t) => {
-  const drive = createFakeDrive();
-  const box = await openSandbox(t, drive);
-  await mkdir(box.path('x'));
-  await writeFile(box.path('x/old.txt'), 'old');
-  await writeFile(box.path('kept.txt'), 'kept');
-  await until(() => Object.keys(box.remote()).length === 2, box.describe);
-  await box.same();
-  const { id } = drive.find('thebird/box/x');
-  drive.intercept = (url, { method }) => {
-    if (method !== 'PATCH' || !url.pathname.endsWith(id)) return;
-    drive.intercept = null;
-    drive.write('thebird/box/x/new.txt', 'new');
-    setImmediate(() => (drive.offline = true));
-    setTimeout(() => (drive.offline = false), 500);
-  };
-  await rm(box.path('x'), { recursive: true });
-  await until(async () => (await box.local())['x/new.txt'] === 'new', box.describe);
-  await box.same();
-  assert.deepEqual(await box.local(), { 'kept.txt': 'kept', 'x/new.txt': 'new' });
-});
+for (const place of ['x/new.txt', 'x/deep/new.txt']) {
+  test(`a folder deleted here comes back with ${place}, which came into it on Google Drive in the same moment`, async (t) => {
+    const drive = createFakeDrive();
+    const box = await openSandbox(t, drive);
+    await mkdir(box.path('x'));
+    await writeFile(box.path('x/old.txt'), 'old');
+    await writeFile(box.path('kept.txt'), 'kept');
+    await until(() => Object.keys(box.remote()).length === 2, box.describe);
+    await box.same();
+    const { id } = drive.find('thebird/box/x');
+    drive.intercept = (url, { method }) => {
+      if (method !== 'PATCH' || !url.pathname.endsWith(id)) return;
+      drive.intercept = null;
+      drive.write(`thebird/box/${place}`, 'new');
+      setImmediate(() => (drive.offline = true));
+      setTimeout(() => (drive.offline = false), 500);
+    };
+    await rm(box.path('x'), { recursive: true });
+    await until(async () => (await box.local())[place] === 'new', box.describe);
+    await box.same();
+    assert.deepEqual(await box.local(), { 'kept.txt': 'kept', [place]: 'new' });
+  });
+}
 
 test('a file saved into a folder that was just deleted on Google Drive stays', async (t) => {
   const drive = createFakeDrive();
