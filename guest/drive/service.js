@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { once } from 'node:events';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
+import { lookAtFreddie, openFreddie } from './ai.js';
 import { pageFetch, pageWatch } from './browser.js';
 import { createEngine, HOME } from './engine.js';
 import { createGoogle, FOLDER, problem } from './google.js';
@@ -11,13 +11,10 @@ import { describe } from './status.js';
 import { openStore } from './store.js';
 import { WORK } from './tree.js';
 
-const { get } = process.getBuiltinModule('node:http');
 const SAY_MS = 250;
 const LOOK_MS = 60_000;
 const HOME_MS = 600_000;
-const ANSWER_MS = 2000;
 const SHOWN = 100;
-const NEIGHBOURS = [['AI', 7272], ['Agents', 7271]];
 const HOMES = "appProperties has { key='thebird' and value='home' } and trashed=false";
 const SANDBOXES = "appProperties has { key='thebird' and value='sandbox' } and trashed=false";
 
@@ -32,7 +29,7 @@ const siteClient = () => {
   }
 };
 
-export const createService = ({ root, home, state, fetch, watchPage, neighbours = NEIGHBOURS, site = siteClient(), working, engineOptions, lookMs = LOOK_MS }) => {
+export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = lookAtFreddie, site = siteClient(), working, engineOptions, lookMs = LOOK_MS }) => {
   const store = openStore(join(state, 'drive.db'));
   const connected = join(state, 'connected');
   const { settings, items } = store;
@@ -42,7 +39,7 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
     watch();
   };
   const google = createGoogle({ fetch, client, account: { get: () => settings.get('account'), set: keepAccount } });
-  const facts = { code: null, failed: null, sandboxes: null, opening: false, page: {}, services: [] };
+  const facts = { code: null, failed: null, sandboxes: null, opening: false, page: {}, ai: { label: 'AI', value: 'Checking', level: 'busy' } };
   const listeners = new Set();
   let said = '';
   let saying = null;
@@ -113,20 +110,8 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
     pageNetwork: existsSync('/run/thebird/page-network'),
   });
 
-  const neighbour = async ([label, port]) => {
-    try {
-      const [reply] = await once(get({ host: '127.0.0.1', port, path: '/status.json', signal: AbortSignal.timeout(ANSWER_MS) }), 'response');
-      const said = await text(reply);
-      if (reply.statusCode !== 200) return { label, value: 'Running, but it does not say how it is' };
-      const { line, level } = JSON.parse(said);
-      return { label, value: line, level };
-    } catch {
-      return { label, value: 'Not started' };
-    }
-  };
-
   const look = async () => {
-    facts.services = await Promise.all(neighbours.map(neighbour));
+    facts.ai = await lookAtAi();
     say();
   };
 
@@ -243,6 +228,7 @@ export const createService = ({ root, home, state, fetch, watchPage, neighbours 
     tidy: async () => ({ freed: await engine.tidy({ least: Infinity }) }),
     days: ({ days }) => settings.set('archiveDays', Math.max(0, Math.min(3650, Math.round(Number(days))))),
     look,
+    freddie: openFreddie,
     dismiss: ({ copy }) => engine.dismiss(copy),
     async fetch({ id, needed = true }) {
       if (!engine.state.online || engine.state.blocked) throw problem('offline', 'offline');

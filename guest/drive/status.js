@@ -71,7 +71,7 @@ export const describe = (facts) => {
   const now = { ...facts, phase: phaseOf(facts) };
   now.sentence = bottomLine(now);
   const [line, level] = now.sentence;
-  const items = [syncItem(now), roomItem(now), internetItem(now), ...now.services];
+  const items = [syncItem(now), roomItem(now), internetItem(now), now.ai];
   const { phase, code, sandboxes, transfers, waiting, coming, history, conflicts, problems, archived, paused, days, picker, ownClient, about, link, home, left, documents, state, failed } = now;
   return { line, level, items, phase, code: code && { code: code.code, url: code.url, expires: code.expires }, sandboxes, transfers, waiting, coming, history, conflicts, problems, archived, paused, days, picker, ownClient, about, link, home, left, documents, failed, savedAt: state.savedAt };
 };

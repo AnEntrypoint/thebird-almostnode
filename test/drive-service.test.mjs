@@ -20,7 +20,7 @@ const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' 
     said.page = (more) => heard({ online: true, sandbox: 'default', ...page, ...more });
     said.page();
     return () => {};
-  }, neighbours: [['AI', 9]], site, engineOptions: { pollMs: 100, quietMs: 50, ...engineOptions } });
+  }, lookAtAi: async () => ({ label: 'AI', value: 'Not started', level: 'attention' }), site, engineOptions: { pollMs: 100, quietMs: 50, ...engineOptions } });
   const server = serve(service).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = `http://127.0.0.1:${server.address().port}`;
