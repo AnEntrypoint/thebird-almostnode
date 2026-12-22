@@ -1,7 +1,7 @@
 import { createFileTools } from 'gm-lib';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
-import { freddieMount, sandboxId } from './shims/sandbox.js';
+import { freddieMount, sandboxId } from './sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
 
 const HOST_URL = new URL('./vendor/freddie/host.js', import.meta.url).href;

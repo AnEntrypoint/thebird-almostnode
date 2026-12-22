@@ -2,8 +2,6 @@ import { defineSources } from 'gm-lib/browser-core';
 
 const OUTPUT_TAIL = 2000;
 const MAX_QUEUED = 200;
-const MAX_FILES_PER_FLUSH = 50;
-const UNWATCHED = /\/(?:\.gm|\.git|\.thebird[^/]*|node_modules)(?:\/|$)/;
 const GM_COMMAND = /^\s*gm(?:\s|$)/;
 
 const SOURCE_TABLE = {
@@ -20,8 +18,8 @@ const SOURCE_TABLE = {
     example: { type: 'write', filter: { type: 'write', value: '/workspace/notes/' }, prompt: 'a note changed; read it and update the summary' },
   },
   servers: {
-    about: 'A server in a terminal tab started or stopped listening.',
-    extra: { tab: ['string', 'the terminal tab key'] },
+    about: 'A server on the Linux machine started or stopped listening.',
+    extra: {},
     types: { listen: ['number', 'the port'], close: ['number', 'the port'] },
     example: { type: 'listen', filter: { type: 'listen' }, prompt: 'a server started; open it and check it answers' },
   },
@@ -35,8 +33,6 @@ const SOURCE_TABLE = {
 
 export const sourceDefinitions = defineSources(SOURCE_TABLE).definitions;
 
-export const isWatchedPath = (path) => String(path).startsWith('/workspace/') && !UNWATCHED.test(path);
-
 export const isGmCommand = (command) => GM_COMMAND.test(command);
 
 export const outputTail = (text) => String(text ?? '').slice(-OUTPUT_TAIL);
@@ -47,11 +43,6 @@ export const FS_EVENTS = {
   rename: ({ from, to }) => [['remove', from], ['write', to]],
   copy: ({ to }) => [['write', to]],
 };
-
-export const changesOf = (pending) => pending
-  .filter(({ path, dir }) => !dir && isWatchedPath(path))
-  .slice(0, MAX_FILES_PER_FLUSH)
-  .map(({ path, op }) => ({ type: op === 'delete' ? 'remove' : 'write', path }));
 
 export const createAgentEvents = ({ onError = (error, source) => console.warn(`agent event ${source} was not delivered:`, error) } = {}) => {
   let hub = null;

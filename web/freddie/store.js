@@ -1,4 +1,4 @@
-import { DEFAULT_SANDBOX, freddieMount, sandboxId } from '../shims/sandbox.js';
+import { DEFAULT_SANDBOX, freddieMount, sandboxId } from '../sandbox.js';
 import { memoryDirectory } from './memory-directory.js';
 
 const absent = (error) => {

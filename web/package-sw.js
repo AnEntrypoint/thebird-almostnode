@@ -1,5 +1,5 @@
 import init, { decompress } from './vendor/brotli/brotli_dec_wasm.js';
-import { serveThebird } from './thebird-sw-routes.js';
+import { isLocalServer, joinMachine, knownPreview, markPreview, previewOf, previewPath, previewedFrom, serveLocal, servePort, serveThebird } from './thebird-sw-routes.js';
 
 const MANIFEST = 'thebird-package.json';
 const CACHE_PREFIX = 'thebird-site-';
@@ -14,7 +14,7 @@ const MIME = {
   png: 'image/png',
   txt: 'text/plain; charset=utf-8',
 };
-const NOT_PACKED = new Set([MANIFEST, 'thebird-package.tar.br']);
+const NOT_PACKED = new Set([MANIFEST, 'thebird-package.tar.br', 'linux/debian.erofs']);
 const MANIFEST_ATTEMPTS = 3;
 
 let loaded = null;
@@ -137,6 +137,9 @@ self.addEventListener('activate', (event) => {
   packageFiles().catch(() => {});
   event.waitUntil(self.clients.claim());
 });
+self.addEventListener('message', (event) => {
+  if (event.data?.join) event.waitUntil(joinMachine(event.data.join, event.ports[0]));
+});
 const CRAFT_CACHE = 'thebird-craft-v1';
 const SNIPPET_BELOW_ROOT = /^(.*\/craft-live\/[^/]+\/[^/]+\/)(?:.+\/)(snippets\/.+)$/;
 const craftLive = async (request) => {
@@ -148,24 +151,53 @@ const craftLive = async (request) => {
   return isolated(hit ?? new Response('not mirrored: ' + new URL(request.url).pathname, { status: 404 }));
 };
 
+const previewed = async (event, port, url) => {
+  markPreview(event.resultingClientId, port);
+  return isolated(await servePort(port, event.request, url.pathname + url.search));
+};
+
+const outsideScope = async (event, url) => {
+  const port = await previewOf(event.clientId);
+  return port === null ? fetch(event.request) : previewed(event, port, url);
+};
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   const scope = new URL(self.registration.scope).pathname;
-  if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return;
+  if (url.origin !== self.location.origin) {
+    if (isLocalServer(url) && event.clientId && knownPreview(event.clientId) !== null) event.respondWith(serveLocal(event, url));
+    return;
+  }
+  if (event.request.mode === 'navigate' && !url.pathname.startsWith(`${scope}__thebird/`)) {
+    const port = previewedFrom(event.request.referrer);
+    if (port !== null) {
+      event.respondWith(Response.redirect(new URL(previewPath(port, url.pathname + url.search), url.origin).href, 307));
+      return;
+    }
+  }
+  if (!url.pathname.startsWith(scope)) {
+    if (event.clientId && knownPreview(event.clientId) !== null) event.respondWith(outsideScope(event, url));
+    return;
+  }
   const path = url.pathname.slice(scope.length);
   if (path.startsWith('__thebird/craft/native/')) return;
   if (path === '__thebird' || path.startsWith('__thebird/')) {
-    event.respondWith(serveThebird(event.request, path.slice('__thebird/'.length), scope === '/').then(isolated));
+    event.respondWith(serveThebird(event, path.slice('__thebird/'.length), scope === '/').then(isolated));
     return;
   }
   if (path.startsWith('craft-live/')) {
     event.respondWith(craftLive(event.request));
     return;
   }
-  if (event.request.method !== 'GET') return;
+  if (event.request.method !== 'GET') {
+    if (event.clientId && knownPreview(event.clientId) !== null) event.respondWith(outsideScope(event, url));
+    return;
+  }
   const file = path || 'index.html';
-  if (NOT_PACKED.has(file)) return;
+  if (NOT_PACKED.has(file) && !knownPreview(event.clientId)) return;
   event.respondWith((async () => {
+    const port = await previewOf(event.clientId);
+    if (port !== null) return previewed(event, port, url);
     const precached = await precachedResponse(event.request);
     if (precached) return isolated(precached);
     let files = readyFiles ?? await packageWhileLoading();

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from '../web/vendor/acorn.mjs';
+import { parse } from 'acorn';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const tracked = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n');
@@ -15,16 +15,7 @@ const MARKDOWN = /\.md$/;
 const YAML = /\.ya?ml$/;
 const C_SOURCE = /\.(c|h|cpp|hpp|css)$/;
 const DOTFILE_HASH = '.gitignore';
-const NO_COMMENT_SYNTAX = /\.(json|wasm|tsv)$|(^|\/)(LICENSE|NOTICE)$|(^|\/)fixtures\/.*\.txt$/;
-const PROVENANCE = {
-  'web/vendor/acorn.mjs': 'acorn',
-  'web/vendor/isomorphic-git.mjs': 'isomorphic-git',
-  'web/vendor/xterm/xterm.mjs': 'xterm.js',
-  'web/vendor/xterm/xterm.css': 'xterm.js',
-  'web/vendor/xterm/addon-fit.mjs': 'xterm.js',
-  'web/vendor/xterm/addon-webgl.mjs': 'xterm.js',
-  'web/vendor/xterm/addon-unicode11.mjs': 'xterm.js',
-};
+const NO_COMMENT_SYNTAX = /\.(json|wasm|tsv|txt|cnf)$|(^|\/)(LICENSE|NOTICE)$/;
 
 const lineOf = (text, offset) => text.slice(0, offset).split('\n').length;
 
@@ -82,11 +73,11 @@ function commentsOf(file) {
   return [];
 }
 
-const HOOK = /(^|\/)git-hooks\/[^/.]+$/;
+const HOOK = /(^|\/)git-hooks\/[^/.]+$|\.sh$/;
 
 const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKDOWN.test(file) || C_SOURCE.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
 
-const GENERATED_MANIFESTS = { 'web/vendor/floosie/': 'web/vendor/floosie/manifest.json', 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json', 'web/vendor/almostnode/': 'web/vendor/almostnode/manifest.json', 'web/vendor/sqlite/': 'web/vendor/sqlite/manifest.json' };
+const GENERATED_MANIFESTS = { 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json' };
 const manifestOf = (file) => Object.entries(GENERATED_MANIFESTS).find(([prefix]) => file.startsWith(prefix))?.[1];
 const listedNames = (manifest) => {
   const data = JSON.parse(readFileSync(join(root, manifest), 'utf8'));
@@ -95,11 +86,8 @@ const listedNames = (manifest) => {
 
 function provenanceProblem(file) {
   const manifest = manifestOf(file);
-  if (manifest) return listedNames(manifest).includes(basename(file)) ? null : `not listed in ${manifest}`;
-  const upstream = PROVENANCE[file];
-  if (!upstream) return 'no provenance entry';
-  if (!readFileSync(join(root, file), 'utf8').toLowerCase().includes(upstream)) return `upstream name ${upstream} does not appear in the file`;
-  return null;
+  if (!manifest) return 'no provenance entry';
+  return listedNames(manifest).includes(basename(file)) ? null : `not listed in ${manifest}`;
 }
 
 const findings = [];
@@ -115,7 +103,7 @@ for (const file of tracked) {
   if (isVendored(file)) {
     const problem = provenanceProblem(file);
     vendoredReport.push(file);
-    findings.push(problem ? `FAIL ${file}  ${problem}` : `VENDORED ${file}: ${comments.length} comments kept; ${manifestOf(file) ? `listed in ${manifestOf(file)}` : `upstream ${PROVENANCE[file]} named`} (third-party, not edited)`);
+    findings.push(problem ? `FAIL ${file}  ${problem}` : `VENDORED ${file}: ${comments.length} comments kept; listed in ${manifestOf(file)} (third-party, not edited)`);
     continue;
   }
   const text = readFileSync(join(root, file), 'utf8');

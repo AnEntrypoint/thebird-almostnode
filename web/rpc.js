@@ -2,11 +2,11 @@ const cancelled = () => Object.assign(new Error('cancelled'), { cancelled: true 
 const reason = (error) => String(error?.message ?? error);
 const isSignal = (value) => typeof AbortSignal !== 'undefined' && value instanceof AbortSignal;
 
-export const link = (port, table = {}, { gate = Promise.resolve() } = {}) => {
+export const link = (port, table = {}, { gate = null } = {}) => {
   const pending = new Map();
   const running = new Map();
   let next = 1;
-  const send = (data) => gate.then(() => port.postMessage(data));
+  const send = (data) => (gate ? gate.then(() => port.postMessage(data)) : port.postMessage(data));
   const reply = (data) => {
     try {
       port.postMessage(data);

@@ -1,0 +1,45 @@
+name: refresh-unkernel
+
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-unkernel
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Install the newest unkernel and wland
+        id: newest
+        run: |
+          npm install --save-exact unkernel@latest wland@latest
+          git diff --quiet -- package.json || echo "version=$(node -p "require('./package.json').dependencies.unkernel")" >> "$GITHUB_OUTPUT"
+      - name: Build and release its Linux image
+        if: steps.newest.outputs.version
+        run: bash scripts/linux-image/release.sh
+      - name: Test the page and the machine
+        if: steps.newest.outputs.version
+        run: |
+          node scripts/linux-image/build.mjs --fetch
+          npm test
+      - name: Open or update the refresh pull request
+        if: steps.newest.outputs.version
+        env:
+          VERSION: ${{ steps.newest.outputs.version }}
+        run: bash scripts/open-refresh-pr.sh chore/refresh-unkernel "chore(deps): take unkernel $VERSION" "Scheduled refresh: the newest unkernel and wland, with their Linux image built and released and the test suite run on it." package.json package-lock.json

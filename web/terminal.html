@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>thebird</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="web/vendor/xterm/xterm.css">
+<link rel="stylesheet" href="@xterm/xterm/css/xterm.css">
 <style>
 html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
 #terminal, .term-box { position: absolute; inset: 8px; top: 44px; touch-action: none }
@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
 #tabs .tab-close { margin-left: 8px; color: #8eb5be }
 #tabs #tab-new { color: #edf5f7; font-size: 16px; line-height: 1 }
 html[data-embed] #tabs, html[data-embed] #settings-toggle, html[data-embed] #panels > :not(.thebird-panel) { display: none !important }
-html[data-embed="term"] .thebird-panel { display: none !important }
+html[data-embed="term"] .thebird-panel, html[data-embed="panel"] .thebird-panel > header { display: none !important }
 html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 #tile-area { position: fixed; left: 8px; top: 44px; right: 8px; bottom: 44px; pointer-events: none }
 [data-tile-handle], .thebird-panel > header { user-select: none; -webkit-user-select: none; cursor: grab }
@@ -26,6 +26,18 @@ html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 .thebird-panel header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .thebird-panel header button { border: 0; background: transparent; color: #8eb5be; font: 14px Menlo, Consolas, monospace; cursor: pointer; padding: 0 5px }
 .thebird-panel iframe { display: block; flex: 1; min-height: 0; width: 100%; border: 0; background: #fff }
+.thebird-windows { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #14202b; color: #c9d7db; font: 13px Inter, ui-sans-serif, system-ui, sans-serif }
+.thebird-windows > div { position: relative; flex: 1; min-height: 0; overflow: hidden }
+.thebird-windows > nav { display: flex; gap: 4px; padding: 4px; overflow-x: auto; background: #0b1118 }
+.thebird-windows > p { position: absolute; inset: 0; margin: auto; width: min(24rem, 90%); height: max-content; text-align: center; line-height: 1.5 }
+.thebird-windows > [hidden] { display: none }
+.thebird-windows button { padding: .3rem .7rem; border: 1px solid #31515a; border-radius: 6px; background: #0b1118; color: #c9d7db; font: inherit; white-space: nowrap; cursor: pointer }
+.thebird-windows button[data-active="true"] { background: #183c40; color: #edf5f7 }
+.thebird-windows p button { display: block; margin: 1rem auto 0 }
+.thebird-open { max-width: min(32rem, 90vw); border: 1px solid #31515a; border-radius: 8px; background: #0b1118; color: #c9d7db; font: 13px Inter, ui-sans-serif, system-ui, sans-serif; line-height: 1.5 }
+.thebird-open::backdrop { background: #0009 }
+.thebird-open code { display: block; margin: .5rem 0 1rem; overflow-wrap: anywhere }
+.thebird-open button { margin-right: .5rem; padding: .3rem .9rem; border: 1px solid #31515a; border-radius: 6px; background: #183c40; color: #edf5f7; font: inherit; cursor: pointer }
 .thebird-panel[data-collapsed="true"] { height: auto; resize: none }
 .thebird-panel[data-collapsed="true"] iframe { display: none }
 .thebird-panel[data-expanded="true"] { position: fixed; z-index: 30; inset: 5vh 5vw; height: auto !important; resize: none; box-shadow: 0 0 0 100vmax #000a }
@@ -40,22 +52,4 @@ html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 @media (max-width: 700px) { #terminal, .term-box { inset: 0; top: 40px } }
 </style>
 <div id="terminal"></div>
-<script>
-if (crossOriginIsolated) {
-  const query = new URLSearchParams(location.search);
-  const id = query.get('sandbox') || 'default';
-  const timeout = query.get('commandTimeoutMs');
-  if (/^[A-Za-z0-9-]{1,40}$/.test(id)) {
-    const url = new URL('web/shell-worker.js', location.href);
-    if (timeout) url.searchParams.set('commandTimeoutMs', timeout);
-    if (id !== 'default') url.searchParams.set('sandbox', id);
-    const worker = new Worker(url.href, { type: 'module' });
-    const held = [];
-    const keep = (event) => held.push(event);
-    worker.addEventListener('message', keep);
-    worker.addEventListener('error', keep);
-    globalThis[Symbol.for('thebird.heldShellWorker')] = { target: url.href, worker, held, keep };
-  }
-}
-</script>
 <script type="module" src="web/terminal.js"></script>

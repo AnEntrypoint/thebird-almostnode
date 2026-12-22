@@ -1,0 +1,12 @@
+[req]
+distinguished_name = name
+prompt = no
+x509_extensions = site
+[name]
+CN = thebird page network site
+[site]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid

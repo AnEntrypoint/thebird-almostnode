@@ -1,9 +1,8 @@
-import { Buffer } from '../shims/buffer.js';
-import * as crypto from '../shims/crypto.js';
+import { sha1 } from '@noble/hashes/legacy.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { Buffer } from 'buffer/index.js';
+import inspect from 'object-inspect';
 import { posix } from 'gm-lib';
-import * as os from '../engine/shims/os.js';
-import { inspect, promisify } from '../engine/shims/util.js';
-import { fileURLToPath, pathToFileURL } from '../engine/shims/url.js';
 import { AsyncLocalStorage } from './async-local-storage.js';
 import { WORKSPACE, entriesOf, typeOf } from './host-fs.js';
 
@@ -78,6 +77,46 @@ const fsPromises = {
   },
 };
 
+const HASHES = { sha1, sha256 };
+
+const crypto = {
+  createHash(name) {
+    const hash = HASHES[name].create();
+    return {
+      update(data, encoding) {
+        hash.update(Buffer.from(data, encoding));
+        return this;
+      },
+      digest(encoding) {
+        const bytes = Buffer.from(hash.digest());
+        return encoding ? bytes.toString(encoding) : bytes;
+      },
+    };
+  },
+  randomBytes: (size) => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(size))),
+  randomUUID: () => globalThis.crypto.randomUUID(),
+};
+
+const cores = () => globalThis.navigator?.hardwareConcurrency ?? 1;
+
+const os = {
+  constants: { signals: {} },
+  availableParallelism: cores,
+  cpus: () => Array.from({ length: cores() }, () => ({ model: 'browser', speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } })),
+  freemem: () => 0,
+  homedir: () => WORKSPACE,
+  loadavg: () => [0, 0, 0],
+  networkInterfaces: () => ({}),
+  platform: () => 'browser',
+  release: () => '0.0.0',
+  tmpdir: () => '/tmp',
+  totalmem: () => 0,
+};
+
+const fileURLToPath = (url) => decodeURIComponent(new URL(url).pathname);
+const pathToFileURL = (path) => new URL(`file://${encodeURI(posix.resolve(WORKSPACE, path)).replace(/[?#]/g, encodeURIComponent)}`);
+const promisify = (work) => (...args) => new Promise((resolve, reject) => work(...args, (error, value) => (error ? reject(error) : resolve(value))));
+
 const sleep = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value));
 
 const printer = (level) => ({ write: (text) => console[level](String(text).replace(/\n$/, '')), isTTY: false });
@@ -143,7 +182,7 @@ export const thebirdRuntime = {
   buffer: { Buffer, constants: { MAX_LENGTH: 2 ** 32, MAX_STRING_LENGTH: 2 ** 29 - 24 } },
   path: { ...posix, posix, win32: posix, toNamespacedPath: (path) => path },
   crypto,
-  os: { ...os, homedir: () => WORKSPACE },
+  os,
   url: { fileURLToPath, pathToFileURL },
   util: unavailable('util', { TextDecoder, inspect, promisify, isDeepStrictEqual }),
   utilTypes: { isPromise: (value) => value instanceof Promise },

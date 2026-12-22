@@ -2,7 +2,8 @@ import * as nodeFs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { createEventHub, createFsOps, gmSettings } from 'gm-lib';
-import { createAgentEvents, FS_EVENTS, isWatchedPath, sourceDefinitions } from '../../web/agent-events.js';
+import { createAgentEvents, FS_EVENTS, sourceDefinitions } from '../../web/agent-events.js';
+import { isWatchedPath } from '../../web/watched-path.js';
 
 const WORKSPACE = '/workspace';
 const ONE_PATH = ['existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'rmSync', 'statSync', 'writeFileSync'];

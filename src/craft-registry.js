@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile, stat, readdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 
@@ -35,9 +36,31 @@ export const appForIntent = (text) => {
   return appForFile(value);
 };
 
+const replaceFile = async (path, text) => {
+  const fresh = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(fresh, text);
+    await rename(fresh, path);
+  } catch (error) {
+    await rm(fresh, { force: true });
+    throw error;
+  }
+};
+
+const readConfig = async (path) => {
+  const text = await readFile(path, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return '{}';
+    throw error;
+  });
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${path} is not valid JSON: ${error.message}`);
+  }
+};
+
 export async function readCraftConfig(projectRoot = process.cwd()) {
-  const path = resolve(projectRoot, CRAFT_CONFIG);
-  const configured = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));
+  const configured = await readConfig(resolve(projectRoot, CRAFT_CONFIG));
   return Object.fromEntries(Object.entries(CRAFT_APPS).map(([id, app]) => [id, { ...app, binary: configured.apps?.[id]?.binary ?? app.binary }]));
 }
 
@@ -45,7 +68,7 @@ export async function writeCraftConfig(projectRoot = process.cwd()) {
   const apps = await readCraftConfig(projectRoot);
   const path = resolve(projectRoot, CRAFT_CONFIG);
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify({ version: 1, apps: Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { binary: app.binary, kind: app.kind, extensions: app.extensions }])) }, null, 2) + '\n');
+  await replaceFile(path, JSON.stringify({ version: 1, apps: Object.fromEntries(Object.entries(apps).map(([id, app]) => [id, { binary: app.binary, kind: app.kind, extensions: app.extensions }])) }, null, 2) + '\n');
   return apps;
 }
 
@@ -55,7 +78,7 @@ export async function ensureCraftApps(projectRoot = process.cwd()) {
     const folder = craftFolder(projectRoot, app.id);
     await mkdir(join(folder, 'documents'), { recursive: true });
     await mkdir(join(folder, 'public', 'previews'), { recursive: true });
-    await writeFile(join(folder, 'craft.json'), JSON.stringify({ app: app.id, binary: app.binary, lazy: true }, null, 2) + '\n');
+    await replaceFile(join(folder, 'craft.json'), JSON.stringify({ app: app.id, binary: app.binary, lazy: true }, null, 2) + '\n');
   }
   return apps;
 }

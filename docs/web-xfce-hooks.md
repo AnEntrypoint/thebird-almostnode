@@ -6,11 +6,12 @@ The page posts messages to its embedding window (parent or opener, and a Broadca
 
 - `interface.registered` / `interface.updated` { interface }: an interface that can be a desktop window. `interface` = `{ id, kind, title, url?, html? }`.
   - `panel:<name>`, kind `panel`: a widget the agent wrote under /workspace/panels; `html` is a complete srcdoc to render in a sandboxed iframe (updated on every edit). The srcdoc starts with a no-server guard: a `connect-src 'none'` policy and a `WebSocket` and `EventSource` that throw, because a panel has no server and a generated dev-server client (a hot-reload socket on `/ws`) otherwise retries against the host page's origin forever.
-  - `port:<n>`, kind `webserver`: a server listening in any terminal tab, announced when it starts listening and removed when it stops, with nothing to register; `url` is `<site>/__thebird/port/<n>/` (the service worker serves it from the page that holds the server; the Node relay proxies real local ports there).
+  - `port:<n>`, kind `webserver`: a server listening in any terminal tab, announced when it starts listening and removed when it stops, with nothing to register; `url` is `<site>/__thebird/port/<n>/` (the service worker serves it from the page that holds the server, with every method, binary bodies, streams, cookies and redirects; what the shown page links to, loads or fetches by root-relative path or as `http://localhost:<n>/` goes to the same server; the Node relay proxies real local ports there).
   - `craft:<app>`, kind `craft`: a craft app opened through the loader; `url` is the running build under `craft-live/`.
   - `term:<key>`, kind `terminal`.
 - `interface.removed` { id }.
 - `window.opened` / `window.focused` / `window.closed` { id }: after the page handled an open, focus or close command (from the desktop or from the agent tool).
+- `files.changed` { changes }: files under `/workspace` changed, whoever changed them; `changes` lists `{ type, path }`. A desktop that shows the workspace lists it again with `fs` { op: 'walk' }.
 - `notify` { notification: { title, body, level, at } }: sent when a server starts listening, a craft build fails or has a newer build ready, and when the agent calls `thebird_desktop notify`.
 
 ## desktop to thebird (commands)
@@ -21,7 +22,7 @@ Post `{ thebirdDesktop: 1, replyTo, op, id?, ... }` to the page window; the repl
 - `op: 'open', id` shows the tile (or switches to the terminal tab); `'focus'` shows it and activates its tab; `'close'` hides it, or stops the server of a `port:<n>` interface. The last terminal cannot be closed (error reply).
 - `op: 'notify', title, body, level` echoes a notification event.
 
-- `fs` { request: { op, path, ... } }: one file operation on the page's file system (`/workspace` and the rest of the tree), the same operations as the agent's file tools: write (content or base64), mkdir, remove, rename, copy, stat, readBase64, list. The change is flushed to OPFS (`thebird-workspace/` at the origin, or `thebird-workspace--<id>/` when the page was opened with `?sandbox=<id>`: 1 to 40 letters, digits or dashes, anything else fails the page loudly; the shell worker and the embedded terminal and panel pages carry the param) before the reply, so a desktop on the same origin that reads OPFS sees it at once.
+- `fs` { request: { op, path, ... } }: one file operation on the page's file system (`/workspace` and the rest of the tree), the same operations as the agent's file tools: write (content or base64), mkdir, remove, rename, copy, stat, readBase64, list, walk (every file and folder below a path; `includeStats` adds sizes and times, `closed` names folders to list without their content). The files are on the disk of the Linux machine ([linux.md](linux.md#files)), so a desktop reads them through this operation and not from OPFS. `?sandbox=<id>` (1 to 40 letters, digits or dashes, anything else fails the page) chooses the machine; the embedded terminal and panel pages carry it.
 
 ## Freddie owner state (`freddie-tunnel`)
 

@@ -1,7 +1,8 @@
 import { runEvents } from 'gm-lib';
 import { desktop } from './desktop-bridge.js';
 import { renderCraftPanel } from './craft-loader.js';
-import { withSandbox } from './shims/sandbox.js';
+import { renderWindowsPanel } from './linux-windows.js';
+import { withSandbox } from './sandbox.js';
 export const PANEL_ROOT = '/workspace/panels';
 export const PANEL_INTERVAL_MS = 2000;
 
@@ -147,7 +148,8 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
       entry.section.hidden = false;
     }
     host.dataset.count = String(mounted.size);
-    desktop.syncKind('panel', new Map(Object.entries(panels).map(([name, files]) => ['panel:' + name, { kind: 'panel', title: name, html: panelDocument(files), url: withSandbox('?embed=panel:' + name, doc.baseURI) }])));
+    const urlOf = (name) => withSandbox('?embed=panel:' + name, doc.baseURI);
+    desktop.syncKind('panel', new Map([['panel:windows', { kind: 'panel', title: 'Linux windows', url: urlOf('windows') }], ...Object.entries(panels).map(([name, files]) => ['panel:' + name, { kind: 'panel', title: name, html: panelDocument(files), url: urlOf(name) }])]));
   };
 
   doc.defaultView?.addEventListener('message', ({ source, data }) => {
@@ -156,7 +158,7 @@ export const startPanelHost = ({ doc = document, fsOp, intervalMs = PANEL_INTERV
     if (entry && height > 0) entry.section.style.height = `${Math.min(Math.max(height + 34, 120), doc.defaultView.innerHeight * 0.6)}px`;
   });
 
-  const LAZY = { craft: (doc) => renderCraftPanel(doc) };
+  const LAZY = { craft: (doc) => renderCraftPanel(doc), windows: renderWindowsPanel };
   const open = (name) => {
     if (!LAZY[name]) throw new Error('no built-in panel named ' + name);
     if (!mounted.has(name)) mountBuiltin(name, LAZY[name]);

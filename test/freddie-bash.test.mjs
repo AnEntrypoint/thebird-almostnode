@@ -1,19 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startProviderServer } from 'gm-lib/testing';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createNodeHost } from 'gm-lib/node';
 import { start } from '../web/vendor/freddie/host.js';
 
 globalThis.self ??= globalThis;
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? { ok: true, text: async () => readFileSync(new URL(url), 'utf8') } : realFetch(url, ...rest));
+globalThis.fetch = async (url, ...rest) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url))) : realFetch(url, ...rest));
 
-const { createShell } = await import('../web/bash-shell.js');
-const { existsSync, mkdirSync, statSync } = await import('../web/shims/fs.js');
 const { ThebirdTools } = await import('../web/freddie/plugins-tools.js');
 const { SHELL_FACTS, STATE_NOTE } = await import('../web/freddie/shell-facts.js');
-
-mkdirSync('/workspace/sub', { recursive: true });
 
 const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
 
@@ -26,15 +25,11 @@ const resultTexts = (turn) => turn.events.filter((event) => event.type === 'tool
 test('timeoutMs on a bash call cancels the page shell and reports the timeout instead of waiting for the command', async () => {
   const stub = await scripted([{ name: 'bash', args: { command: 'sleep 30', description: 'sleep', timeoutMs: 200 } }]);
   let cancelled = 0;
-  let release;
   const host = {
-    bash: () => new Promise((resolve) => {
-      release = () => resolve({ ok: false, exitCode: 130, output: 'cancelled\n' });
-    }),
-    cancelBash: () => {
+    bash: (_command, { signal }) => new Promise((resolve) => signal.addEventListener('abort', () => {
       cancelled += 1;
-      release();
-    },
+      resolve({ exitCode: 143, output: '' });
+    })),
   };
   const freddie = await bootWith(stub, host);
   try {
@@ -53,7 +48,10 @@ test('timeoutMs on a bash call cancels the page shell and reports the timeout in
 
 test('a bash call without timeoutMs is never cut short', async () => {
   const stub = await scripted([{ name: 'bash', args: { command: 'echo ok', description: 'echo' } }]);
-  const freddie = await bootWith(stub, { bash: async () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, exitCode: 0, output: 'ok\n' }), 300)), cancelBash: () => assert.fail('cancelled') });
+  const freddie = await bootWith(stub, { bash: (_command, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('cancelled')));
+    setTimeout(() => resolve({ exitCode: 0, output: 'ok\n' }), 300);
+  }) });
   try {
     assert.deepEqual(resultTexts(await freddie.prompt('go')), ['ok\n']);
   } finally {
@@ -116,13 +114,7 @@ test('a host without a background shell refuses run_in_background with a message
 
 test('a timed-out bash call keeps the output the shell produced before it was cancelled', async () => {
   const stub = await scripted([{ name: 'bash', args: { command: 'echo BEFORE; sleep 30', description: 'sleep', timeoutMs: 200 } }]);
-  let release;
-  const host = {
-    bash: () => new Promise((resolve) => {
-      release = () => resolve({ ok: false, exitCode: 130, output: 'BEFORE\ncancelled\n' });
-    }),
-    cancelBash: () => release(),
-  };
+  const host = { bash: (_command, { signal }) => new Promise((resolve) => signal.addEventListener('abort', () => resolve({ exitCode: 143, output: 'BEFORE\n' }))) };
   const freddie = await bootWith(stub, host);
   try {
     const turn = await freddie.prompt('go');
@@ -136,111 +128,85 @@ test('a timed-out bash call keeps the output the shell produced before it was ca
   }
 });
 
-const shellHost = async () => {
-  const shell = await createShell();
+const shellHost = (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'freddie-bash-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'sub'));
+  const machine = createNodeHost({ root });
   const jobs = new Map();
-  return {
-    bash: (command) => shell.run(command),
-    cancelBash: () => shell.cancel(),
+  const host = {
+    fsOp: (request) => machine.fsOp({ ...request, path: request.path.replace(/^\/workspace(?=\/|$)/, root) }),
+    bash: machine.bash,
     bashStart: async (command) => {
-      jobs.set(jobs.size + 1, shell.spawn(command));
+      const stop = new AbortController();
+      jobs.set(jobs.size + 1, { stop, done: machine.bash(command, { signal: stop.signal }) });
       return jobs.size;
     },
-    bashWait: async (id) => jobs.get(id).done,
-    bashKill: async (id) => {
-      const sent = jobs.get(id).kill();
-      return { ...sent, ...(await jobs.get(id).settle()) };
+    bashWait: (id) => jobs.get(id).done,
+    bashKill: (id) => {
+      jobs.get(id).stop.abort();
+      return jobs.get(id).done;
     },
   };
+  return { root, host };
 };
 
-test('on the page shell variables carry over between bash calls and the working directory resets to the workdir', async () => {
+test('each bash call is a fresh shell in its workdir: neither variables nor the working directory carry over', async (t) => {
+  const { root, host } = shellHost(t);
   const stub = await scripted([
-    { name: 'bash', args: { command: 'export FOO=1; PLAIN=2; cd /workspace/sub; pwd', description: 'set' } },
-    { name: 'bash', args: { command: 'echo "FOO=$FOO PLAIN=$PLAIN"; pwd', description: 'read' } },
+    { name: 'bash', args: { command: 'export FOO=1; cd sub; pwd', workdir: root, description: 'set' } },
+    { name: 'bash', args: { command: 'echo "FOO=$FOO"; pwd', workdir: root, description: 'read' } },
   ]);
-  const freddie = await bootWith(stub, await shellHost());
+  const freddie = await bootWith(stub, host);
   try {
-    assert.deepEqual(resultTexts(await freddie.prompt('go')), ['/workspace/sub\n', 'FOO=1 PLAIN=2\n/workspace\n']);
+    assert.deepEqual(resultTexts(await freddie.prompt('go')), [`${root}/sub\n`, `FOO=\n${root}\n`]);
   } finally {
     await freddie.dispose();
     await stub.close();
   }
 });
 
-test('job_kill on a background bash job stops its detached subshell, which never writes its file', async () => {
+test('job_kill on a background bash job stops its detached subshell, which never writes its file', async (t) => {
+  const { root, host } = shellHost(t);
   const stub = await scripted([
-    { name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >sub4.txt) &\nsleep 60', description: 'detach', run_in_background: true } },
+    { name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >sub4.txt) &\nsleep 60', workdir: root, description: 'detach', run_in_background: true } },
     { name: 'job_kill', args: { job_id: 'bash-1' } },
     { name: 'job_output', args: { job_id: 'bash-1', wait: true } },
   ]);
-  const freddie = await bootWith(stub, await shellHost());
+  const freddie = await bootWith(stub, host);
   try {
     const texts = resultTexts(await freddie.prompt('go'));
     assert.match(texts[2], /\[status: killed/);
-    assert.match(texts[2], /\[killed: stopped 1 running command; nothing this job started is still running\]/);
     await new Promise((resolve) => setTimeout(resolve, 2600));
-    assert.equal(existsSync('/workspace/sub4.txt'), false);
+    assert.equal(existsSync(join(root, 'sub4.txt')), false);
   } finally {
     await freddie.dispose();
     await stub.close();
   }
 });
 
-test('a timed-out bash call stops the background subshell it started', async () => {
-  const stub = await scripted([{ name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >timed.txt) &\nsleep 60', description: 'detach', timeoutMs: 400 } }]);
-  const freddie = await bootWith(stub, await shellHost());
+test('a timed-out bash call stops the background subshell it started', async (t) => {
+  const { root, host } = shellHost(t);
+  const stub = await scripted([{ name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >timed.txt) &\nsleep 60', workdir: root, description: 'detach', timeoutMs: 400 } }]);
+  const freddie = await bootWith(stub, host);
   try {
     assert.match(resultTexts(await freddie.prompt('go'))[0], /\[timed out after 400ms\]/);
     await new Promise((resolve) => setTimeout(resolve, 2600));
-    assert.equal(existsSync('/workspace/timed.txt'), false);
+    assert.equal(existsSync(join(root, 'timed.txt')), false);
   } finally {
     await freddie.dispose();
     await stub.close();
   }
 });
 
-test('a timed-out foreground call ends with the killed note that counts the background subshells it started, with exit 124 and without waiting for them', async () => {
-  const stub = await scripted([{ name: 'bash', args: { command: '(sleep 2; echo SUBSURVIVED >timednote.txt) &\nsleep 60', description: 'detach', timeoutMs: 400 } }]);
-  const freddie = await bootWith(stub, await shellHost());
-  try {
-    const started = Date.now();
-    const [text] = resultTexts(await freddie.prompt('go'));
-    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}ms`);
-    assert.match(text, /\[timed out after 400ms\]/);
-    assert.match(text, /\[exit code: 124\]/);
-    assert.match(text, /cancelled\n/);
-    assert.match(text, /\[killed: stopped 2 running commands; nothing this call started is still running\]/);
-    await new Promise((resolve) => setTimeout(resolve, 2600));
-    assert.equal(existsSync('/workspace/timednote.txt'), false);
-  } finally {
-    await freddie.dispose();
-    await stub.close();
-  }
-});
-
-test('a foreground call interrupted through the abort signal ends with the same killed note and exit 130 from the shell', async () => {
-  const shell = await createShell();
-  const running = shell.run('sleep 60');
-  setTimeout(() => shell.cancel(), 200);
-  const result = await running;
-  assert.equal(result.exitCode, 130);
-  assert.match(result.output, /cancelled\n\[killed: stopped 1 running command; nothing this call started is still running\]\n$/);
-});
-
-test('ThebirdTools tells the model this host\'s shell semantics in the thebird:shell prompt section', () => {
+test('ThebirdTools tells the model about the machine in the thebird:shell prompt section, and the bash tool about its state', () => {
   const sections = [];
   new ThebirdTools({ tools: { register: () => {} }, thebirdHost: { tools: [] }, systemPrompt: { section: (section) => sections.push(section) } });
   assert.equal(sections.length, 1);
   assert.equal(sections[0].name, 'thebird:shell');
   assert.equal(sections[0].text(), SHELL_FACTS);
-  assert.match(SHELL_FACTS, /their output ends with a `\[killed: \.\.\.\]` line/);
-  assert.doesNotMatch(SHELL_FACTS, /carry over|`cd`|variables/);
-});
-
-test('ThebirdShell supplies the provider state note the bash tool description carries, and the prompt section does not repeat it', () => {
-  assert.equal(STATE_NOTE, 'Shell variables and exported env persist across calls for the life of the page load (a reload clears them); cwd resets to the session directory on every call: cd within a call or pass workdir. Functions, aliases and shell options last one call.');
-  assert.doesNotMatch(SHELL_FACTS, /persist|resets|Functions/);
+  assert.match(SHELL_FACTS, /__thebird\/port\/<port>\//);
+  assert.match(STATE_NOTE, /fresh bash/);
 });
 
 test('the bash tool definition the model receives carries the provider state note', async () => {
@@ -263,23 +229,24 @@ test('the bash tool definition the model receives carries the provider state not
   assert.doesNotMatch(bash.description, /depends on the host/);
 });
 
-test('a bash call whose workdir does not exist fails without running the command', async () => {
+test('a bash call whose workdir does not exist fails without running the command', async (t) => {
+  const { root, host } = shellHost(t);
   const stub = await scripted([{ name: 'bash', args: { command: 'echo RAN > workdirran.txt', workdir: '/workspace/no-such-dir', description: 'bad workdir' } }]);
-  const host = { ...await shellHost(), fsOp: async ({ path }) => { const info = statSync(path, { throwIfNoEntry: false }); return info ? { exists: true, type: info.isDirectory() ? 'directory' : 'file', size: 0, mtimeMs: 0 } : { exists: false }; } };
   const freddie = await bootWith(stub, host);
   try {
     const [text] = resultTexts(await freddie.prompt('go'));
     assert.match(text, /workdir \/workspace\/no-such-dir: no such directory/);
-    assert.equal(existsSync('/workspace/workdirran.txt'), false);
+    assert.equal(existsSync(join(root, 'workdirran.txt')), false);
   } finally {
     await freddie.dispose();
     await stub.close();
   }
 });
 
-test('a bash result cut to its tail without a saved copy says so and starts on a whole line', async () => {
-  const stub = await scripted([{ name: 'bash', args: { command: 'seq 1 40000', description: 'long output' } }]);
-  const freddie = await bootWith(stub, await shellHost());
+test('a bash result cut to its tail without a saved copy says so and starts on a whole line', async (t) => {
+  const { root, host } = shellHost(t);
+  const stub = await scripted([{ name: 'bash', args: { command: 'seq 1 40000', workdir: root, description: 'long output' } }]);
+  const freddie = await bootWith(stub, host);
   try {
     const [text] = resultTexts(await freddie.prompt('go'));
     assert.match(text, /^\[earlier (?:output|stdout) was cut and is not saved; only (?:the|its) tail is shown/);

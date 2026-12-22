@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DEFAULT_SANDBOX, SANDBOX_PARAM, freddieMount, sandboxId, validSandboxId, workspaceMount } from '../web/shims/sandbox.js';
+import { DEFAULT_SANDBOX, SANDBOX_PARAM, freddieMount, machineDisk, sandboxId, tailscaleKey, validSandboxId, workspaceMount } from '../web/sandbox.js';
 
 const desktopFile = resolve(process.env.WEB_XFCE_DIR ?? new URL('../../web-xfce', import.meta.url).pathname, 'web', 'js', 'sandbox.mjs');
 const desktop = existsSync(desktopFile) ? await import(pathToFileURL(desktopFile).href) : null;
@@ -21,20 +21,14 @@ test('both implementations accept and refuse the same sandbox ids', { skip }, ()
   for (const id of [...INVALID, ...NOT_STRINGS]) assert.equal(validSandboxId(id), false, JSON.stringify(id));
 });
 
-test('both implementations name the workspace OPFS folder thebird-workspace--<id>, with the default unsuffixed', { skip }, () => {
+test('web-xfce deletes with a sandbox every place where thebird keeps its data', { skip }, () => {
   assert.equal(DEFAULT_SANDBOX, desktop.DEFAULT_ID);
   for (const id of VALID) {
-    const expected = id === DEFAULT_SANDBOX ? 'thebird-workspace' : `thebird-workspace--${id}`;
-    assert.equal(workspaceMount(id), expected, id);
-    assert.equal(desktop.opfsName(id), expected, id);
+    assert.deepEqual(desktop.opfsPaths(id), [[workspaceMount(id)], [freddieMount(id)], ['kwdisk', `${machineDisk(id)}-v1`]], id);
+    assert.deepEqual(desktop.thebirdKeys(id), [tailscaleKey(id)], id);
   }
-});
-
-test('web-xfce erases the Freddie folder thebird-freddie--<id> beside the workspace folder', { skip }, () => {
-  for (const id of VALID) {
-    assert.deepEqual(desktop.OPFS_BASES.map((base) => desktop.opfsName(id, base)), [workspaceMount(id), freddieMount(id)], id);
-    assert.equal(freddieMount(id), id === DEFAULT_SANDBOX ? 'thebird-freddie' : `thebird-freddie--${id}`, id);
-  }
+  assert.equal(workspaceMount('a'), 'thebird-workspace--a');
+  assert.equal(workspaceMount(DEFAULT_SANDBOX), 'thebird-workspace');
 });
 
 test('both implementations select the sandbox with the same URL parameter', { skip }, () => {

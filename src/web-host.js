@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { CRAFT_APPS, craftFolder, ensureCraftApps, readCraftConfig, craftDescriptor, callCraft, appForFile, appForIntent, createSamples, craftStatus, craftRuntime, nativeTools, nativeCall } from './craft-registry.js';
 import { proxyHttp, proxyUpgrade } from './port-proxy.js';
 import { WISP_PATH, handleWispUpgrade } from './wisp.js';
 import { createThebirdMcp } from './thebird-mcp.js';
+import { IMAGE_PATH, imageKey, linuxImage } from './linux-image.js';
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 4173;
@@ -28,26 +29,35 @@ async function findFile(siteRoot, pathname) { let target = safePath(siteRoot, pa
 export const cacheControlFor = () => 'no-store';
 export function contentType(file) { const name = file.endsWith('.js.br') || file.endsWith('.mjs.br') ? file.slice(0, -3) : file; return TYPES[extname(name)] ?? 'application/octet-stream'; }
 
+const rangeOf = (header, size) => {
+  const [, first, last] = /^bytes=(\d*)-(\d*)$/.exec(header ?? '') ?? [];
+  if (!first && !last) return null;
+  const start = first ? Number(first) : Math.max(0, size - Number(last));
+  return { start, end: first && last ? Math.min(Number(last), size - 1) : size - 1 };
+};
+
 async function sendResolvedFile(req, res, file, isolated) {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' }); return res.end('method not allowed'); }
-  const info = await stat(file);
-  const headers = { 'content-type': contentType(file), 'content-length': info.size, 'cache-control': cacheControlFor(file), 'x-content-type-options': 'nosniff' };
-  if (isolated) { headers['cross-origin-opener-policy'] = 'same-origin'; headers['cross-origin-embedder-policy'] = 'require-corp'; }
-  res.writeHead(200, headers);
-  if (req.method === 'HEAD') return res.end();
-  res.end(await readFile(file));
+  const { size, mtimeMs } = await stat(file);
+  const headers = { ...isolationHeaders(isolated), 'accept-ranges': 'bytes', 'cache-control': cacheControlFor(file), 'content-type': contentType(file), etag: `"${size.toString(36)}-${Math.round(mtimeMs).toString(36)}"`, 'x-content-type-options': 'nosniff' };
+  const range = rangeOf(req.headers.range, size);
+  if (range && range.start >= size) {
+    res.writeHead(416, { ...headers, 'content-range': `bytes */${size}` });
+    return res.end();
+  }
+  const { start, end } = range ?? { start: 0, end: size - 1 };
+  res.writeHead(range ? 206 : 200, { ...headers, 'content-length': end - start + 1, ...(range ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}) });
+  if (req.method === 'HEAD' || size === 0) return res.end();
+  const stream = createReadStream(file, { start, end });
+  stream.on('error', () => res.destroy());
+  return stream.pipe(res);
 }
 
 async function sendFile(req, res, siteRoot, pathname, isolated) {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' }); return res.end('method not allowed'); }
   const file = await findFile(siteRoot, pathname);
   if (!file) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('not found'); }
-  const info = await stat(file);
-  const headers = { 'content-type': contentType(file), 'content-length': info.size, 'cache-control': cacheControlFor(file), 'x-content-type-options': 'nosniff' };
-  if (isolated) { headers['cross-origin-opener-policy'] = 'same-origin'; headers['cross-origin-embedder-policy'] = 'require-corp'; }
-  res.writeHead(200, headers);
-  if (req.method === 'HEAD') return res.end();
-  const stream = createReadStream(file); stream.on('error', () => res.destroy()); stream.pipe(res);
+  return sendResolvedFile(req, res, file, isolated);
 }
 
 export async function createThebirdHandler({ projectRoot, isolated = true } = {}) {
@@ -99,6 +109,12 @@ export async function createThebirdHandler({ projectRoot, isolated = true } = {}
   const route = async (req, res, pathname) => {
     if (await thebirdMcp.handle(req, res, pathname)) return true;
     if (portProxy(req, res, pathname)) return true;
+    if (pathname === IMAGE_PATH) {
+      const image = await linuxImage(projectRoot);
+      if (image) await sendResolvedFile(req, res, image, isolated);
+      else json(res, { error: `no Linux image ${imageKey()} is built or released: build it with npm run image` }, 404, isolated);
+      return true;
+    }
     return api(req, res, pathname);
   };
   const upgrade = async (req, socket, head) => {

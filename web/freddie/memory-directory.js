@@ -1,4 +1,9 @@
 const missing = (name) => Object.assign(new Error(`${name} not found`), { name: 'NotFoundError' });
+const mismatch = () => Object.assign(new Error('The path supplied exists, but was not an entry of requested type.'), { name: 'TypeMismatchError' });
+const allowed = (name) => {
+  if (name === '' || name === '.' || name === '..' || /[\\/]/.test(name)) throw new TypeError('Name is not allowed.');
+  return name.toWellFormed();
+};
 
 const fileHandle = (name, cell) => ({
   kind: 'file',
@@ -34,18 +39,22 @@ const fileHandle = (name, cell) => ({
 
 export const memoryDirectory = () => {
   const children = new Map();
-  const child = (name, create, make) => {
+  const child = (given, kind, create, make) => {
+    const name = allowed(given);
     if (!children.has(name)) {
       if (!create) throw missing(name);
       children.set(name, make());
     }
-    return children.get(name);
+    const found = children.get(name);
+    if ((found.kind ?? 'file') !== kind) throw mismatch();
+    return found;
   };
   return {
-    getDirectoryHandle: async (name, { create = false } = {}) => child(name, create, memoryDirectory),
-    getFileHandle: async (name, { create = false } = {}) => fileHandle(name, child(name, create, () => ({ bytes: new Uint8Array(), version: 1 }))),
+    getDirectoryHandle: async (name, { create = false } = {}) => child(name, 'directory', create, memoryDirectory),
+    getFileHandle: async (name, { create = false } = {}) => fileHandle(name, child(name, 'file', create, () => ({ bytes: new Uint8Array(), version: 1 }))),
     kind: 'directory',
-    removeEntry: async (name) => {
+    removeEntry: async (given) => {
+      const name = allowed(given);
       if (!children.has(name)) throw missing(name);
       children.delete(name);
     },

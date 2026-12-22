@@ -1,3 +1,6 @@
+import { deviceButtons } from './linux-devices.js';
+import { linuxSettings, saveLinuxSettings } from './linux-settings.js';
+
 const STORE = 'thebird.gm';
 const FIELDS = [
   { name: 'apiKey', label: 'API key', type: 'password' },
@@ -5,6 +8,14 @@ const FIELDS = [
   { name: 'provider', label: 'Provider name (optional label)', type: 'text' },
   { name: 'baseUrl', label: 'Base URL (required, OpenAI-compatible, e.g. https://api.example.com/v1)', type: 'url' },
   { name: 'fallbackModels', label: 'Fallback models (comma separated, optional)', type: 'text' },
+];
+
+const LINUX_FIELDS = [
+  { name: 'wisp', label: 'Network relay for Linux (Wisp server, wss://…, optional)', type: 'url' },
+  { name: 'tailnet', label: 'Tailscale name of this machine (optional; Linux joins your tailnet)', type: 'text' },
+  { name: 'exitNode', label: 'Tailscale exit node (optional; carries all traffic of Linux)', type: 'text' },
+  { name: 'memory', label: 'Memory of Linux in MiB (optional)', type: 'number' },
+  { name: 'cpus', label: 'Processors of Linux (optional)', type: 'number' },
 ];
 
 const URL_LIKE = /^https?:\/\//i;
@@ -61,7 +72,8 @@ export const restoreGm = () => {
 const STYLE = `
 #settings-toggle { position: fixed; right: 8px; z-index: 20; font: 12px monospace; background: #1b1b1b; color: #ddd; border: 1px solid #444; padding: 3px 8px; cursor: pointer; }
 #settings-toggle { bottom: 40px; }
-#settings-panel { position: fixed; bottom: 72px; right: 8px; z-index: 20; display: grid; gap: 6px; padding: 10px; background: #111; color: #ddd; border: 1px solid #444; font: 12px monospace; width: 320px; }
+#settings-panel fieldset { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 6px; border: 1px solid #444; }
+#settings-panel { position: fixed; bottom: 72px; right: 8px; z-index: 20; display: grid; gap: 6px; max-height: calc(100vh - 90px); overflow: auto; padding: 10px; background: #111; color: #ddd; border: 1px solid #444; font: 12px monospace; width: 320px; }
 #settings-panel[hidden] { display: none }
 #settings-panel label { display: grid; gap: 2px; }
 #settings-panel input { font: inherit; background: #000; color: #eee; border: 1px solid #555; padding: 3px; }
@@ -88,7 +100,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   panel.autocomplete = 'off';
   panel.hidden = true;
   const inputs = {};
-  for (const field of FIELDS) {
+  for (const field of [...FIELDS, ...LINUX_FIELDS]) {
     const label = doc.createElement('label');
     label.textContent = field.label;
     const input = doc.createElement('input');
@@ -105,6 +117,8 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   const sync = () => {
     const current = liveGm();
     for (const field of FIELDS) inputs[field.name].value = typeof current[field.name] === 'string' ? current[field.name] : '';
+    const linux = linuxSettings();
+    for (const field of LINUX_FIELDS) inputs[field.name].value = linux[field.name] ?? '';
     status.textContent = `API key: ${maskKey(current.apiKey)}`;
   };
   sync();
@@ -114,7 +128,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   const cancel = doc.createElement('button');
   cancel.type = 'button';
   cancel.textContent = 'Close';
-  panel.append(status, save, cancel);
+  panel.append(deviceButtons(doc, (text) => (status.textContent = text)), status, save, cancel);
 
   const open = () => {
     panel.hidden = false;
@@ -136,7 +150,8 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
     const next = applyGm({ apiKey: inputs.apiKey.value.trim(), model: inputs.model.value.trim(), provider: inputs.provider.value.trim(), baseUrl: inputs.baseUrl.value.trim(), fallbackModels: inputs.fallbackModels.value.trim() });
-    status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next gm call uses it.`;
+    saveLinuxSettings(Object.fromEntries(LINUX_FIELDS.map(({ name }) => [name, inputs[name].value.trim()])));
+    status.textContent = `Saved. API key: ${maskKey(next.apiKey)}. The next gm call uses it; Linux settings apply after a reload.`;
     close();
   });
 

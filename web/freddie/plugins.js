@@ -187,12 +187,13 @@ export class ThebirdShell extends ShellExecutor {
     await this.ensureHome(spec);
     const problem = await this.workdirProblem(spec);
     if (problem !== undefined) return { exitCode: 1, signal: null, timedOut: false, aborted: false, timeoutMs: spec.timeoutMs, stdout: { text: '', truncated: false }, stderr: { text: `${problem}\n`, truncated: false } };
-    const cancel = () => thebirdHost.cancelBash?.();
+    const call = new AbortController();
+    const cancel = () => call.abort();
     spec.signal?.addEventListener('abort', cancel, { once: true });
     let timer;
     let timedOut = false;
     try {
-      const running = Promise.resolve(thebirdHost.bash(this.script(spec)));
+      const running = Promise.resolve(thebirdHost.bash(this.script(spec), { signal: call.signal }));
       running.catch(() => {});
       const expiry = spec.timeoutMs > 0 ? new Promise((resolve) => {
         timer = setTimeout(() => {
@@ -248,9 +249,7 @@ export class ThebirdShell extends ShellExecutor {
       kill: () => {
         if (proc.status !== 'running') return false;
         proc.status = 'killed';
-        id.then((jobId) => thebirdHost.bashKill(jobId)).then((report) => {
-          proc.killReport = report;
-        }, () => {});
+        id.then((jobId) => thebirdHost.bashKill(jobId)).catch(() => {});
         return true;
       },
     };

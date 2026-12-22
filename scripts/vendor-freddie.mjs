@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ESBUILD_VERSION, loadEsbuild } from './esbuild-pin.mjs';
+import { build, version } from 'esbuild';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const freddieRepo = process.env.FREDDIE_REPO ?? join(root, '..', 'freddie');
@@ -94,10 +94,9 @@ export async function vendorFreddie() {
   const { uiRoster, PAGE_PLUGINS, PRESET_PLUGINS } = await import(pathToFileURL(join(pageDir, 'roster.js')).href);
   const roster = uiRoster({ provider: 'page', baseUrl: 'https://example.invalid', model: 'model' });
   const map = workspaces();
-  const esbuild = await loadEsbuild();
   mkdirSync(out, { recursive: true });
   const bundle = join(out, 'host.js');
-  const result = await esbuild.build({
+  const result = await build({
     stdin: { contents: entrySource([...roster.map((entry) => entry.name), ...PRESET_PLUGINS], PAGE_PLUGINS, git('rev-parse', 'HEAD').slice(0, 12)), resolveDir: pageDir, sourcefile: 'freddie-page-host.js' },
     bundle: true,
     format: 'esm',
@@ -122,7 +121,7 @@ export async function vendorFreddie() {
     source: 'freddie',
     commit,
     dirty,
-    builder: { esbuild: ESBUILD_VERSION },
+    builder: { esbuild: version },
     roster: roster.map((entry) => entry.name),
     presetRows: PRESET_PLUGINS,
     runtimeModules,

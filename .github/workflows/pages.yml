@@ -13,20 +13,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Build and release the Linux image unless this version has one
+        run: bash scripts/linux-image/release.sh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build:
+    needs: image
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: AnEntrypoint/floosie
-          ref: main
-          path: floosie
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 22
+          node-version: 24
       - name: Fail when the vendored Freddie host is behind Freddie main
         run: node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json
         env:
@@ -35,7 +47,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: .thebird/pages-cache
-          key: pages-cache-${{ hashFiles('web/**', 'sdk/**', 'scripts/build-pages.mjs', 'scripts/pack-site-brotli.mjs') }}
+          key: pages-cache-${{ hashFiles('web/**', 'sdk/**', 'package-lock.json', 'scripts/build-pages.mjs', 'scripts/pack-site-brotli.mjs') }}
           restore-keys: |
             pages-cache-
       - name: Restore craft zip cache
@@ -45,19 +57,8 @@ jobs:
           key: craft-zips-${{ github.run_id }}
           restore-keys: |
             craft-zips-
-      - name: Check committed engine bundles against their manifests
-        run: |
-          node scripts/vendor-engine-deps.mjs --verify
-          node scripts/vendor-sqlite.mjs --verify
-      - name: Build floosie browser bundle from latest floosie main
-        env:
-          FLOOSIE_REPO: ${{ github.workspace }}/floosie
-        run: |
-          cd "$FLOOSIE_REPO" && npm ci
-          cd ${{ github.workspace }} && node scripts/vendor-floosie.mjs
-          test -s web/vendor/floosie/browser.js
       - run: npm ci
-      - run: node scripts/build-pages.mjs
+      - run: node scripts/build-pages.mjs --linux
       - name: Mirror the 13 craft web builds from their latest releases
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
