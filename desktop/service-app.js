@@ -50,8 +50,9 @@ const Service = ({ id, title, port, path, start }) => {
   }, []);
 
   useEffect(() => {
-    if (!focused) frame.current?.blur();
-  }, [focused]);
+    if (focused) frame.current?.focus();
+    else frame.current?.blur();
+  }, [focused, state.src]);
 
   if (state.src !== undefined) return h('iframe', { ref: frame, src: state.src, title, 'data-kw-preview': `${previewUrl(port, '')}/`, allow: 'fullscreen; clipboard-write', className: 'absolute inset-0 h-full w-full border-0' });
   return h('div', { className: 'absolute inset-0 overflow-auto bg-bg p-4 text-[13px] text-muted' },
