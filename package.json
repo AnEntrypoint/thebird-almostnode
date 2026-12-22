@@ -14,6 +14,7 @@
     "dev": "npm start",
     "build": "node scripts/build-pages.mjs",
     "serve": "node bin/thebird-relay.js",
+    "craft": "node scripts/mirror-craft.mjs",
     "image": "node scripts/linux-image/build.mjs",
     "check": "git ls-files -z '*.js' '*.mjs' | xargs -0 -n1 -P4 node --check",
     "lint:comments": "node scripts/lint-comments.mjs",
