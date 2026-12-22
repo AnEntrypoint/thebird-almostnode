@@ -1,12 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import './support/page-globals.mjs';
+import './support/sync-helper.mjs';
 
 process.env.TZ = 'UTC';
-globalThis.self ??= globalThis;
-globalThis.Buffer = (await import('../web/shims/buffer.js')).Buffer;
-const realFetch = globalThis.fetch;
-globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url))) : realFetch(url));
 
 const { createShell } = await import('../web/bash-shell.js');
 const { mkdirSync, writeFileSync } = await import('../web/shims/fs.js');

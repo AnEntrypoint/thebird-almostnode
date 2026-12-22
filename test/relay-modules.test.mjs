@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { parse } from '../web/vendor/acorn.mjs';
 import { rewriteGmLibSpecifiers, startRelay } from '../src/relay.js';
 
-const ENTRIES = ['web/terminal.js', 'web/shell-worker.js', 'web/python-worker.js', 'web/gm-sdk.js'];
+const ENTRIES = ['web/terminal.js', 'web/shell-worker.js', 'web/python-worker.js', 'web/sync-worker.js', 'web/gm-sdk.js'];
 
 const specifiers = (source) => {
   const found = [];

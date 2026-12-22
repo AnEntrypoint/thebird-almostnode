@@ -87,7 +87,7 @@ Stopping a call (Ctrl-C, `cancelBash`, a tool timeout, `job_kill`) stops everyth
 
 - `bash --version` says 5.1; `${x/pat/&}` therefore does not insert the match.
 - The user is `user` (1000). Modes are recorded and shown, but only the execute bit is enforced.
-- `child_process.execSync` is refused, because a page program cannot wait synchronously. `exec` and `spawn` work.
+- `child_process.execSync`, `spawnSync` and `execFileSync` need a cross-origin isolated page ([node-in-page.md](node-in-page.md#synchronous-commands)).
 - A killed job prints no `Terminated` or `Killed` line, and output it had not yet written is lost.
 - A foreground `node server.js` returns once only its server is left, and the server keeps running; under `timeout` it stays in the foreground.
 - `tar` handles gzip only, and `tar -tv`, `zip` and `git` ignore `$TZ`.

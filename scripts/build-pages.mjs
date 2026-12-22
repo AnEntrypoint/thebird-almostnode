@@ -41,9 +41,12 @@ export async function buildPages(out = join(root, '_site')) {
     legalComments: 'none',
     nodePaths: [join(root, 'node_modules')],
   });
-  const workerPath = join(out, 'web', 'shell-worker.js');
-  const worker = await build({
-    entryPoints: [workerPath],
+  const workers = await build({
+    entryPoints: ['shell-worker.js', 'sync-worker.js'].map((name) => join(out, 'web', name)),
+    outdir: join(out, 'web'),
+    splitting: true,
+    allowOverwrite: true,
+    chunkNames: 'shell-[hash]',
     bundle: true,
     format: 'esm',
     target: 'es2022',
@@ -53,7 +56,7 @@ export async function buildPages(out = join(root, '_site')) {
     legalComments: 'none',
     nodePaths: [join(root, 'node_modules')],
   });
-  writeFileSync(workerPath, worker.outputFiles[0].contents);
+  for (const file of workers.outputFiles) writeFileSync(file.path, file.contents);
   const routesPath = join(out, 'web', 'thebird-sw-routes.js');
   const routes = await build({
     entryPoints: [routesPath],

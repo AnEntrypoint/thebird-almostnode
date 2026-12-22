@@ -52,6 +52,10 @@ export class InputPipe {
     return globalThis.Buffer.concat(taken);
   }
 
+  putBack(left) {
+    this.#chunks.unshift(globalThis.Buffer.from(left));
+  }
+
   wait(callback) {
     this.#waiting.add(callback);
     return () => this.#waiting.delete(callback);
@@ -74,6 +78,10 @@ export const givenInput = (raw) => {
       return chunk;
     },
     rest: async () => input.take(),
+    putBack: (left) => {
+      bytes = globalThis.Buffer.concat([left, bytes.subarray(consumed)]);
+      consumed = 0;
+    },
   };
   return input;
 };

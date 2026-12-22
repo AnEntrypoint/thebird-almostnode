@@ -101,6 +101,8 @@ export const openSink = (receive, { channel = null } = {}) => {
       entry.channel?.close();
     },
     endedBy: () => entry.endedBy,
+    serving: () => [...entry.controls].some((control) => control.serving?.() === true),
+    linger: () => entry.controls.forEach((control) => control.linger?.()),
     kill: (name) => {
       let outcome = false;
       for (const control of entry.controls) {
@@ -140,9 +142,15 @@ export const controlOf = (ctx) => {
 export const PROCESS_GROUP = '__thebird_process_group';
 export const PARENT_PID = '__thebird_parent_pid';
 const processes = new Map();
-let lastPid = 20000;
+let latestPid = 20000;
 
-export const nextPid = () => ++lastPid;
+export const nextPid = () => ++latestPid;
+
+export const lastPid = () => latestPid;
+
+export const reservePids = (upTo) => {
+  latestPid = Math.max(latestPid, upTo);
+};
 
 export const registerProcess = (pid, control, { fallback = false } = {}) => {
   const key = String(pid);

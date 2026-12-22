@@ -395,6 +395,10 @@ export const createScope = (onError, { holds = false } = {}) => {
     attach: (program) => {
       scope.program = program;
     },
+    letGo: () => {
+      scope.holds = false;
+      for (const server of scope.servers) server._held = false;
+    },
     owning: () => (current && !current.dead ? current : scopes.at(-1)) === scope,
     dispose: () => {
       if (scopes.includes(scope)) scopes.splice(scopes.indexOf(scope), 1);

@@ -33,7 +33,7 @@ import { MERGED_VARIABLE, mergedRecorder } from './shell-order.js';
 import { nulFront } from './shell-nul.js';
 import { COMPRESSED_READERS } from './shell-gzip.js';
 import { UTILITIES } from './shell-utilities.js';
-import { BOUNDED_VARIABLE, timeoutFront } from './shell-timeout.js';
+import { BOUNDED_VARIABLE, remainingTime, timeoutFront } from './shell-timeout.js';
 import { gnuMessages } from './shell-errors.js';
 import { abortGate, commandSignal, createRun, envExports, gateVfs, sanitizedAccounting, shellOptions, sleepCommand, versionProbe, wrapCommands, writeGate } from './shell-wrap.js';
 import { sharedInput, streamPaths } from './shell-stdin.js';
@@ -44,6 +44,7 @@ const JOB_LIMITS = { ...LIMITS, maxExecutionTimeMs: 2 ** 31 - 1 };
 const STATE_COMMAND = '__thebird_state';
 const STATUS_COMMAND = '__thebird_status';
 const LIST_COMMAND = '__thebird_commands';
+const WITHIN_COMMAND = '__thebird_within';
 const ENDS_SHELL = new Set(['ExitError', 'ErrexitError']);
 
 const realFolder = (cwd) => {
@@ -60,9 +61,9 @@ const chunkTargets = (...targets) => {
 };
 const programEnv = (ctx) => Object.fromEntries((ctx.exportedEnv ? Object.entries(ctx.exportedEnv) : [...ctx.env]).filter(([name]) => !name.startsWith('__thebird_')));
 const INHERITED = [UMASK_VARIABLE, BOUNDED_VARIABLE, PROCESS_GROUP, SHELL_PID];
-const childShell = (ctx) => (line, { env = programEnv(ctx), detached = false, ...options } = {}) => {
+const childShell = (ctx) => (line, { env = programEnv(ctx), detached = false, bounded = false, ...options } = {}) => {
   const kept = INHERITED.filter((name) => ctx.env.has(name) && !(detached && name === PROCESS_GROUP)).map((name) => [name, ctx.env.get(name)]);
-  return ctx.exec(line, { ...options, newShell: true, env: { ...Object.fromEntries(kept), ...env } });
+  return ctx.exec(line, { ...options, newShell: true, env: { ...Object.fromEntries(kept), ...(bounded ? { [BOUNDED_VARIABLE]: '1' } : {}), ...env } });
 };
 
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
@@ -70,6 +71,7 @@ const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)});
 export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, kept, jobs = noJobs, interactive = true, lasting = false } = {}) => {
   const state = { cwd, env: { ...env }, kept, status: 0, bin: null };
   const servers = new Set();
+  const works = new Map();
   const shellPid = Number(env[SHELL_PID]) || nextPid();
   state.env[SHELL_PID] = String(shellPid);
 
@@ -101,7 +103,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     const appendLive = (path, text) => scoped.appendFileSync(path, text);
     const nodeOptions = (ctx, merged, live = liveWriter(appendLive, ctx)) => {
       const pid = Number(ctx.env.get(JOB_PID_VARIABLE)) || nextPid();
-      return { vfs: scoped, cwd: realFolder(ctx.cwd), env: programEnv(ctx), stdin: borrowedInput(ctx) ?? (() => ctx.stdin), signal: commandSignal(run, ctx), keepAlive: interactive && ctx.env.get(BOUNDED_VARIABLE) !== '1' ? null : (program) => program.serving(), exec: childShell(ctx), channel: claimChannel(ctx), died: reportSignal(ctx), onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID) ?? ctx.env.get(SHELL_PID)) || 1 };
+      return { vfs: scoped, cwd: realFolder(ctx.cwd), env: programEnv(ctx), stdin: borrowedInput(ctx) ?? (() => ctx.stdin), signal: commandSignal(run, ctx), keepAlive: interactive && ctx.env.get(BOUNDED_VARIABLE) !== '1' ? null : (program) => program.serving(), exec: childShell(ctx), channel: claimChannel(ctx), remaining: () => remainingTime(ctx), died: reportSignal(ctx), onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID) ?? ctx.env.get(SHELL_PID)) || 1 };
     };
     const settled = (live, outcome) => result(live?.settle(outcome) ?? outcome);
     const ordered = async (ctx, live, start) => {
@@ -155,6 +157,10 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
         keep(ctx.cwd, ctx.shellState());
         return result({ exitCode: Number(args[0]) || 0 });
       }),
+      defineCommand(WITHIN_COMMAND, async ([key], ctx) => {
+        await works.get(key)({ exec: childShell(ctx), vfs: scoped });
+        return result({});
+      }),
       defineCommand(STATUS_COMMAND, async (args) => result({ exitCode: Number(args[0]) || 0 })),
       defineCommand('which', async (args, ctx) => {
         const registered = new Set(ctx.getRegisteredCommands?.() ?? []);
@@ -169,7 +175,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
 
   const build = (run) => {
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, STATUS_COMMAND, LIST_COMMAND, PATH_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, STATUS_COMMAND, LIST_COMMAND, WITHIN_COMMAND, PATH_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color', [UMASK_VARIABLE]: '0022' },
       customCommands: commandsFor(run),
@@ -237,6 +243,20 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       const { stopped } = opened.shell;
       if (lasting && stopped && !ENDS_SHELL.has(stopped.by)) keep(stopped.cwd, stopped.kept);
       return { exitCode: response.exitCode, stdout: wholeText(untraced(response.stdout)).toWellFormed(), stderr: wholeText(untraced(response.stderr)).toWellFormed(), cwd: state.cwd };
+    },
+    async within(work, env = {}) {
+      const key = String(works.size + 1);
+      let done;
+      const running = new Promise((resolve, reject) => {
+        done = { resolve, reject };
+      });
+      works.set(key, (shell) => work(shell).then(done.resolve, done.reject));
+      try {
+        await build(createRun(new AbortController().signal)).exec(`${WITHIN_COMMAND} ${key}`, { cwd, env });
+      } finally {
+        works.delete(key);
+      }
+      return running;
     },
     unfinished(text) {
       parser ??= new Bash();

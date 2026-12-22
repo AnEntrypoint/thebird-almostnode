@@ -1,4 +1,5 @@
 import { link } from './rpc.js';
+import { helperPool } from './sync-helpers.js';
 import { sandboxId, DEFAULT_SANDBOX, SANDBOX_PARAM } from './shims/sandbox.js';
 
 const CANCEL_GRACE_MS = 1500;
@@ -64,7 +65,10 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
     markFailed = fail;
   });
 
+  const helpers = helperPool();
+
   const table = {
+    ...helpers.table,
     stage: (id, stage, at) => journal({ type: 'bash.stage', stage, id, at }),
     output() {},
     takeover() {
@@ -108,6 +112,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
   };
 
   const replaceWorker = () => {
+    helpers.close();
     const settle = {};
     if (runId !== null) settle[runId] = RUN_CANCELLED;
     if (toolId !== null) settle[toolId] = TOOL_RESTARTED;
@@ -144,6 +149,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
     },
     cancel() {
       peer.post.cancel();
+      helpers.interrupt();
       if (runId !== null && grace === null) grace = setTimeout(replaceWorker, CANCEL_GRACE_MS);
     },
     tool(command) {
@@ -154,6 +160,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
     },
     cancelTool() {
       peer.post.cancelTool();
+      helpers.interrupt();
       if (toolId === null || toolWatch !== null) return;
       toolWatch = watchTool(toolId).finally(() => {
         toolWatch = null;
@@ -163,6 +170,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
     close() {
       clearTimeout(grace);
       stopRelay?.();
+      helpers.close();
       peer.close();
     },
   };

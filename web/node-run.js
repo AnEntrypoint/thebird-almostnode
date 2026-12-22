@@ -53,7 +53,8 @@ const NO_FLAGS = parseNodeArgs([]);
 
 const noShell = async (line) => ({ stdout: '', stderr: `${line}: no shell is available here\n`, exitCode: 127 });
 
-export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], flags = NO_FLAGS, cwd, env, stdin = '', signal: outer, onChunk, keepAlive, testRun, exec, pid = 1, ppid = 1, control, channel = null, died = () => {} }) => {
+export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], flags = NO_FLAGS, cwd, env, stdin = '', signal: outer, onChunk, keepAlive: held, testRun, exec, pid = 1, ppid = 1, control, channel = null, remaining, died = () => {} }) => {
+  let keepAlive = held;
   const killer = new AbortController();
   const signal = killer.signal;
   const forward = () => killer.abort();
@@ -78,7 +79,12 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
     onChunk?.('stderr', text);
   };
   const tests = createTestModule({ out, formatError, run: testRun });
-  const children = createChildProcess({ run: exec ?? noShell, program: () => proc, fs: () => runtime.fsShim, input: () => input, write: { 1: out, 2: err } });
+  const stopped = (name) => {
+    if (deliver(name) !== 'terminated') return;
+    exited = true;
+    throw new Error(`${EXIT_PREFIX} ${name}`);
+  };
+  const children = createChildProcess({ run: exec ?? noShell, program: () => proc, fs: () => runtime.fsShim, input: () => input, write: { 1: out, 2: err }, remaining, stopped });
   const enterScope = (work) => {
     try {
       return scope.run(work);
@@ -86,7 +92,7 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
       uncaught(error);
     }
   };
-  const workers = createWorkers({ enter: enterScope, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, flags, pid, ppid, cwd: proc.cwd(), ...spec }) });
+  const workers = createWorkers({ enter: enterScope, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, remaining, stopped, out, err, flags, pid, ppid, cwd: proc.cwd(), ...spec }) });
   const leaveWith = (code) => {
     called = true;
     if (exited) {
@@ -128,6 +134,7 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
     finish();
   };
   let called = false;
+  let served = () => false;
   const leave = () => {
     if (!exiting) {
       exiting = true;
@@ -226,7 +233,12 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
     if (named !== 0) signalProcess(id, named);
     return true;
   };
-  const detach = control?.({ kill: deliver });
+  const letGo = () => {
+    keepAlive = null;
+    scope.letGo();
+    children.linger();
+  };
+  const detach = control?.({ kill: deliver, serving: () => served(), linger: letGo });
   if (channel) {
     enterScope(() => joinChannel(proc, channel, { advanced: proc.env.NODE_CHANNEL_SERIALIZATION_MODE === 'advanced', fd: Number(proc.env.NODE_CHANNEL_FD) || 3 }));
     delete proc.env.NODE_CHANNEL_FD;
@@ -267,8 +279,10 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
     }, { module: runtime.startsAsModule(program) });
     let quiet = 0;
     const stopped = new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
-    const quietScope = () => scope.idle() && !keepAlive?.(scope) && !tests.busy() && !children.busy() && !workers.busy();
+    const resting = () => scope.idle() && !tests.busy() && !workers.busy();
+    const quietScope = () => resting() && !keepAlive?.(scope) && !(children.busy() && (keepAlive || !children.serving()));
     const idle = () => quietScope() && !settling;
+    served = () => resting() && !settling && (children.busy() ? children.serving() : scope.serving());
     let stalled = 0;
     while (exitCode === null && !signal?.aborted) {
       await Promise.race([finished, tick(GRACE_MS), stopped]);
@@ -285,7 +299,7 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
       if (idle()) quiet += 1;
       else quiet = 0;
       if (quiet < 2) continue;
-      if (scope.serving()) break;
+      if (scope.serving() || children.busy()) break;
       if (proc.listenerCount('beforeExit') === 0) break;
       enterScope(() => proc.emit('beforeExit', Number(proc.exitCode) || 0));
       await tick(0);
@@ -295,8 +309,10 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
     if (exitCode === null && !signal?.aborted) {
       if (tests.used() && tests.finish() && !Number(proc.exitCode)) proc.exitCode = 1;
       try {
-        if (scope.serving()) end();
-        else leave();
+        if (scope.serving() || children.busy()) {
+          end();
+          children.linger();
+        } else leave();
       } catch (error) {
         uncaught(error);
         end();
@@ -324,7 +340,7 @@ export const runNodeProgram = async ({ vfs, file, source, text, argv = [file], f
   return { stdout, stderr, exitCode: exitCode ?? 0 };
 };
 
-const launchWorker = ({ vfs, exec, out, err, flags, pid = 1, ppid = 1, cwd, file, source, argv, env, context, online, error: failed, exit }) => {
+const launchWorker = ({ vfs, exec, remaining, stopped, out, err, flags, pid = 1, ppid = 1, cwd, file, source, argv, env, context, online, error: failed, exit }) => {
   let done = false;
   let settling = false;
   const scope = createScope((problem) => fail(problem));
@@ -336,8 +352,8 @@ const launchWorker = ({ vfs, exec, out, err, flags, pid = 1, ppid = 1, cwd, file
     }
   };
   context.parentPort.enterWith = enter;
-  const children = createChildProcess({ run: exec ?? noShell, program: () => proc, fs: () => runtime.fsShim, input: () => input, write: { 1: out, 2: err } });
-  const nested = createWorkers({ enter, context, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, out, err, flags, pid, ppid, cwd: proc.cwd(), ...spec }) });
+  const children = createChildProcess({ run: exec ?? noShell, program: () => proc, fs: () => runtime.fsShim, input: () => input, write: { 1: out, 2: err }, remaining, stopped });
+  const nested = createWorkers({ enter, context, cwd: () => proc.cwd(), env: () => proc.env, launch: (spec) => launchWorker({ vfs, exec, remaining, stopped, out, err, flags, pid, ppid, cwd: proc.cwd(), ...spec }) });
   const runtime = new Runtime(vfs, {
     process: { cwd, env, argv: ['/usr/bin/node', file, ...argv], execArgv: flags.execArgv, flags: flags.options, pid, ppid, nextTick, exit: function exit(code) {
       const value = Number(code ?? proc.exitCode) || 0;
@@ -456,14 +472,14 @@ const runScript = async ({ vfs, cwd, env, exec, name, rest }) => {
   return exec([scripts[name], ...rest.map(shellQuote)].join(' '), { cwd: folder, env: { ...env, NODE_RUN_SCRIPT_NAME: name, NODE_RUN_PACKAGE_JSON_PATH: path, PATH: `${resolvePath(folder, 'node_modules/.bin')}:${env.PATH ?? ''}` } });
 };
 
-export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, ppid, control, channel, died }) => {
+export const runNode = async ({ vfs, argv, cwd, env, stdin, signal, onChunk, keepAlive, exec, pid, ppid, control, channel, remaining, died }) => {
   const flags = parseNodeArgs(argv, env?.NODE_OPTIONS);
   if (flags.error) return failed(`node: ${flags.error}\n`, 9);
   if (flags.version) return { stdout: `${NODE_VERSION}\n`, stderr: '', exitCode: 0 };
   if (flags.help) return { stdout: HELP, stderr: '', exitCode: 0 };
   if (flags.run !== null) return runScript({ vfs, cwd, env, exec, name: flags.run, rest: flags.rest });
   if (flags.test && flags.eval === null) return runTests({ vfs, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, flags, files: flags.testFiles, patterns: flags.testPatterns });
-  const shared = { vfs, flags, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, control, channel, died };
+  const shared = { vfs, flags, cwd, env, signal, onChunk, keepAlive, exec, pid, ppid, control, channel, remaining, died };
   const inline = { print: flags.print, module: flags.inputType === 'module' ? true : flags.inputType === 'commonjs' ? false : null };
   if (flags.eval !== null) return runNodeProgram({ ...shared, source: flags.eval, text: { ...inline, name: '[eval]' }, argv: flags.rest, stdin });
   if (flags.script !== null) {

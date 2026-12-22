@@ -11,6 +11,7 @@ import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 import { noticed } from './save-notice.js';
 import { createPortBridge } from './port-bridge.js';
+import { useHelpersOfPage } from './page-helper.js';
 
 const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -26,6 +27,7 @@ const windowFromUrl = (search) => {
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 };
 globalThis.Buffer = Buffer;
+useHelpersOfPage();
 
 function completions(prefix, cwd) {
   const slash = prefix.lastIndexOf('/');

@@ -8,6 +8,8 @@ import { encodeText, wholeText } from './byte-text.js';
 import { asStdin } from './shell-bytes.js';
 import { commandLineOf } from './shell-quote.js';
 import { InputPipe, fileInput, lendInput } from './process-input.js';
+import { ERRNO, findProgram } from './child-program.js';
+import { createSyncChildren } from './child-sync.js';
 import { attachChannel, openChannel } from './child-channel.js';
 import { MAX_BUFFER, arrayArg, createSpawnOptions, execArgs, execFileArgs, forkArgs, limitOptions, objectArg, runOptions, stdioPlan, stringArg, validSignal } from './child-options.js';
 import { abortError, argValueError, codedError } from './node-errors.js';
@@ -15,9 +17,7 @@ import { HARMLESS_SIGNALS } from './signals.js';
 import { closeSync, duplicate, writeSync } from './shims/fs.js';
 
 const PROMISIFY = Symbol.for('nodejs.util.promisify.custom');
-const ERRNO = { ENOENT: -2, EACCES: -13 };
 const NAMES = Object.fromEntries(Object.entries(ERRNO).map(([name, errno]) => [errno, name]));
-const DEFAULT_PATH = '/usr/bin:/bin';
 const STUB = /^\/(?:usr\/)?bin\/([^/]+)$/;
 const SHELL = /^(?:.*\/)?(?:sh|bash|dash)$/;
 const NODE_SHEBANG = /^#!.*\bnode\b/;
@@ -27,37 +27,6 @@ const SERIALIZATIONS = [undefined, 'json', 'advanced'];
 
 const bufferOf = (text) => globalThis.Buffer.from(encodeText(text));
 
-const blocking = (name, instead) => {
-  throw new Error(`child_process.${name} is not available in the in-page node: a page program cannot wait for a command synchronously, so use ${instead === 'spawn' ? 'spawn, which runs' : `${instead} or util.promisify(${instead}), which run`} the command in the calling shell`);
-};
-
-const findProgram = (fs, file, path, cwd) => {
-  const { resolve } = builtinModules.path;
-  const problem = (where) => {
-    const info = fs.statSync(where, { throwIfNoEntry: false });
-    if (!info) return 'ENOENT';
-    if (info.isDirectory()) return 'EACCES';
-    try {
-      fs.accessSync(where, fs.constants.X_OK);
-      return null;
-    } catch {
-      return 'EACCES';
-    }
-  };
-  if (file.includes('/')) {
-    const where = resolve(cwd, file);
-    return { where, code: problem(where) };
-  }
-  let code = 'ENOENT';
-  for (const folder of (path ?? DEFAULT_PATH).split(':')) {
-    const where = resolve(cwd, folder || '.', file);
-    const found = problem(where);
-    if (found === null) return { where, code: null };
-    if (found === 'EACCES') code = found;
-  }
-  return { where: null, code };
-};
-
 const remaining = (shown, whole) => {
   if (shown === '') return whole;
   const seen = wholeText(shown);
@@ -66,18 +35,21 @@ const remaining = (shown, whole) => {
   return at === -1 ? '' : whole.slice(0, at) + whole.slice(at + seen.length);
 };
 
-export const createChildProcess = ({ run, program, fs, input, write }) => {
+export const createChildProcess = ({ run, program, fs, input, write, remaining: timeLeft = () => Infinity, stopped = () => {} }) => {
   const { EventEmitter } = builtinModules.events;
   const { Duplex, Readable, Writable } = builtinModules.stream;
   const { spawnOptions } = createSpawnOptions(program);
   const running = new Set();
   const piped = new WeakSet();
+  const isStream = (item) => piped.has(item) || item instanceof builtinModules.net.Socket;
 
   class Handle {
     #child;
     counted = true;
     live = false;
     kill = () => false;
+    serving = () => false;
+    linger = () => {};
 
     constructor(child) {
       this.#child = child;
@@ -205,6 +177,13 @@ export const createChildProcess = ({ run, program, fs, input, write }) => {
     return commandLineOf([stub ?? (file.includes('/') ? file : where), ...words]);
   };
 
+  const shellEnv = (env, cwd) => {
+    const where = (path) => fs().realpathSync(path);
+    const { PWD, ...rest } = env;
+    const kept = PWD?.startsWith('/') && !/\/\.\.?(?:\/|$)/.test(PWD) && fs().existsSync(PWD) && where(PWD) === where(cwd);
+    return kept ? env : rest;
+  };
+
   const start = (child, handle, { options, plan, channel, cwd, env, where, scope, streams }) => {
     const pid = nextPid();
     const targets = [1, 2].map((fd) => outputTo(plan[fd], streams[fd], scope));
@@ -231,6 +210,8 @@ export const createChildProcess = ({ run, program, fs, input, write }) => {
     };
     handle.pid = pid;
     handle.live = true;
+    handle.serving = sink.serving;
+    handle.linger = sink.linger;
     running.add(handle);
     handle.kill = (name) => {
       if (finished || endedBy) return false;
@@ -253,11 +234,12 @@ export const createChildProcess = ({ run, program, fs, input, write }) => {
       const whole = given instanceof InputPipe && given.closed;
       return run(line, {
         cwd,
-        env: { ...env, ...(whole ? {} : loan?.env), ...sink.env, [JOB_PID_VARIABLE]: String(pid), [PARENT_PID]: String(program().pid), [MERGED_VARIABLE]: '' },
+        env: { ...(SHELL.test(where) ? shellEnv(env, cwd) : env), ...(whole ? {} : loan?.env), ...sink.env, [JOB_PID_VARIABLE]: String(pid), [PARENT_PID]: String(program().pid), [MERGED_VARIABLE]: '' },
         stdin: whole ? asStdin(given.take()) : loan?.token ?? '',
         stdinKind: 'bytes',
         signal: aborter.signal,
         detached: options.detached,
+        bounded: true,
       });
     };
     const settle = (result) => {
@@ -303,7 +285,7 @@ export const createChildProcess = ({ run, program, fs, input, write }) => {
   Object.assign(ChildProcess.prototype, {
     spawn: function spawn(options) {
       objectArg(options, 'options');
-      const { plan, channel: channelAt } = stdioPlan(options.stdio || 'pipe', { inspect: builtinModules.util.inspect, isStream: (item) => piped.has(item) || item instanceof builtinModules.net.Socket });
+      const { plan, channel: channelAt } = stdioPlan(options.stdio || 'pipe', { inspect: builtinModules.util.inspect, isStream });
       options.stdio = plan;
       if (!SERIALIZATIONS.includes(options.serialization)) throw argValueError('options.serialization', options.serialization, "must be one of: undefined, 'json', 'advanced'");
       const pairs = options.envPairs === undefined ? Object.entries(program().env).map(([name, value]) => `${name}=${value}`) : arrayArg(options.envPairs, 'options.envPairs');
@@ -479,20 +461,15 @@ export const createChildProcess = ({ run, program, fs, input, write }) => {
   }, 'name', { value: start.name });
   for (const start of [exec, execFile]) Object.defineProperty(start, PROMISIFY, { value: promised(start), enumerable: false });
 
-  function execFileSync(file, args, options) {
-    spawnOptions(file, args, options);
-    blocking('execFileSync', 'execFile');
-  }
-  function execSync(command, options) {
-    execArgs(command, options);
-    blocking('execSync', 'exec');
-  }
-  function spawnSync(file, args, options) {
-    spawnOptions(file, args, options);
-    blocking('spawnSync', 'spawn');
-  }
+  const { spawnSync, execSync, execFileSync } = createSyncChildren({ program, fs, input, write, spawnOptions, isStream, remaining: timeLeft, stopped });
 
   Object.defineProperty(execFile, 'length', { value: 4 });
   const module = { _forkChild: function _forkChild() {}, ChildProcess, exec, execFile, execFileSync, execSync, fork, spawn, spawnSync };
-  return { module, busy: () => [...running].some((handle) => handle.counted) };
+  const counted = () => [...running].filter((handle) => handle.counted);
+  return {
+    module,
+    busy: () => counted().length > 0,
+    serving: () => counted().length > 0 && counted().every((handle) => handle.serving()),
+    linger: () => running.forEach((handle) => handle.linger()),
+  };
 };

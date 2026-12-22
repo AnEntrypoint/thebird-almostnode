@@ -12,6 +12,14 @@ const SAFE = /^[\w./:=@%+,-]+$/;
 
 export const BOUNDED_VARIABLE = '__thebird_bounded';
 
+const deadlines = new Map();
+
+export const remainingTime = (ctx) => {
+  let ends = Infinity;
+  for (let at = deadlines.get(ctx.env.get(PROCESS_GROUP)); at; at = deadlines.get(at.outer)) ends = Math.min(ends, at.ends);
+  return ends - performance.now();
+};
+
 const quote = (text) => (SAFE.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 const fail = (message, exitCode = 125) => ({ stdout: '', stderr: `timeout: ${message}\nTry 'timeout --help' for more information.\n`, exitCode });
@@ -74,6 +82,8 @@ export const timeoutFront = (name, execute) => {
     if (parsed.error) return parsed.error;
     const { options, ms, command } = parsed;
     const group = `g${nextPid()}`;
+    const ends = ms > 0 ? performance.now() + ms : Infinity;
+    deadlines.set(group.slice(1), { ends, outer: ctx.env.get(PROCESS_GROUP) });
     const controller = new AbortController();
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, controller.signal]) : controller.signal;
     const running = ctx.exec(`${PROCESS_GROUP}=${group.slice(1)} ${BOUNDED_VARIABLE}=1 ${quote(command)}`, { cwd: ctx.cwd, signal, ...childInput(ctx), args: parsed.args })
@@ -88,7 +98,8 @@ export const timeoutFront = (name, execute) => {
       const timer = after(ms);
       const first = await Promise.race([running, timer.done]);
       timer.cancel();
-      if (first === 'timer') {
+      if (first !== 'timer') timedOut = performance.now() > ends;
+      else {
         timedOut = true;
         send(options.signal);
         const handled = options.signal !== KILL && signalProcess(group, signalTitle(options.signal)) === 'handled';
@@ -109,6 +120,7 @@ export const timeoutFront = (name, execute) => {
       }
     }
     const settled = await running;
+    deadlines.delete(group.slice(1));
     if (settled.error && !(timedOut && controller.signal.aborted)) throw settled.error;
     const result = settled.result ?? { stdout: '', stderr: '', exitCode: 128 + (killed ? KILL : options.signal) };
     if (!timedOut) return unrun(result, command === PATH_COMMAND ? parsed.args[0] : command);

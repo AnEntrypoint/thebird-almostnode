@@ -191,7 +191,7 @@ const stdioList = (stdio, channel) => {
   throw argValueError('stdio', stdio);
 };
 
-export const stdioPlan = (given, { inspect, isStream }) => {
+export const stdioPlan = (given, { inspect, isStream, sync = false }) => {
   const list = typeof given === 'string' ? stdioList(given) : given;
   if (!Array.isArray(list)) throw argValueError('stdio', list);
   while (list.length < 3) list.push(undefined);
@@ -201,6 +201,7 @@ export const stdioPlan = (given, { inspect, isStream }) => {
     if (entry === 'ignore') return { type: 'ignore' };
     if (entry === 'pipe' || entry === 'overlapped' || (typeof entry === 'number' && entry < 0)) return { type: 'pipe' };
     if (entry === 'ipc') {
+      if (sync) throw codedError(Error, 'ERR_IPC_SYNC_FORK', 'IPC cannot be used with synchronous forks');
       if (channel !== null) throw codedError(Error, 'ERR_IPC_ONE_PIPE', 'Child process can have only one IPC pipe');
       channel = at;
       return { type: 'ipc' };
@@ -209,6 +210,7 @@ export const stdioPlan = (given, { inspect, isStream }) => {
     if (typeof entry === 'number') return { type: 'fd', fd: entry };
     if (typeof entry.fd === 'number') return { type: 'fd', fd: entry.fd };
     if (isStream(entry)) return { type: 'stream', stream: entry };
+    if (sync && (typeof entry === 'string' || ArrayBuffer.isView(entry))) return { type: 'pipe', input: entry };
     if (typeof entry === 'string' || ArrayBuffer.isView(entry)) throw codedError(TypeError, 'ERR_INVALID_SYNC_FORK_INPUT', `Asynchronous forks do not support Buffer, TypedArray, DataView or string input: ${inspect(entry)}`);
     throw argValueError('stdio', entry);
   });

@@ -98,6 +98,62 @@ export function changedSince(since) {
   return changed;
 }
 
+export function takeChanges(paths = null) {
+  const chosen = new Set(paths ?? [...files.keys(), ...dirs, LINKS_FILE, ATTR_FILE]);
+  const changes = { gone: [], dirs: [], files: [], links: null, attrs: null, times: [] };
+  const parents = new Set();
+  for (const path of chosen) {
+    if (path === LINKS_FILE) changes.links = [...links].map(([link, target]) => [link, target, meta.get(link)?.mtimeMs ?? 0]);
+    else if (path === ATTR_FILE) changes.attrs = [...attrs];
+    else {
+      parents.add(posix.dirname(path));
+      if (files.has(path)) changes.files.push([path, new Uint8Array(files.get(path)), meta.get(path)?.mtimeMs ?? 0]);
+      else if (dirs.has(path)) changes.dirs.push([path, meta.get(path)?.mtimeMs ?? 0]);
+      else changes.gone.push(path);
+    }
+  }
+  for (const path of parents) if (dirs.has(path) && meta.has(path)) changes.times.push([path, meta.get(path).mtimeMs]);
+  return changes;
+}
+
+export function putChanges(changes) {
+  for (const path of changes.gone) {
+    if (files.has(path)) detachNodes(path);
+    files.delete(path);
+    dirs.delete(path);
+    meta.delete(path);
+    timed.delete(path);
+    mark(path, 'delete');
+  }
+  for (const [path, mtimeMs] of changes.dirs) {
+    dirs.add(path);
+    meta.set(path, { mtimeMs });
+    mark(path, 'write');
+  }
+  for (const [path, bytes, mtimeMs] of changes.files) {
+    files.set(path, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    meta.set(path, { mtimeMs });
+    mark(path, 'write');
+  }
+  if (changes.links) {
+    links.clear();
+    for (const [link, target, mtimeMs] of changes.links) {
+      links.set(link, target);
+      meta.set(link, { mtimeMs });
+    }
+    saveLinks();
+  }
+  if (changes.attrs) {
+    attrs.clear();
+    for (const [path, attr] of changes.attrs) attrs.set(path, attr);
+    saveAttrs();
+  }
+  for (const [path, mtimeMs] of changes.times) if (dirs.has(path)) {
+    meta.set(path, { mtimeMs });
+    timed.add(path);
+  }
+}
+
 export function listFiles() {
   return [...files.keys()];
 }
