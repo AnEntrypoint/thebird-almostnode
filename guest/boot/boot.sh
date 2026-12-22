@@ -7,6 +7,7 @@ state=/run/thebird
 [ ! -e "$state/booted" ] || exit 0
 install -d -o user -g user "$state" /workspace
 ln -sf "$here/boot/profile.sh" /etc/profile.d/thebird.sh
+ln -sf "$here"/*/bin/* /usr/local/bin/
 
 page_network() {
   if [ ! -s "$kept/ca.crt" ]; then
