@@ -1,5 +1,5 @@
-import { createReplyStreams } from '../reply-streams.js';
-import { utf8 } from './bytes.js';
+import { createReplyStreams } from './reply-streams.js';
+import { utf8 } from '../../guest/network/bytes.js';
 
 const SIMPLE = new Set(['accept', 'accept-language', 'content-language', 'content-type', 'range']);
 const DROPPED = /^(host|connection|keep-alive|te|trailer|transfer-encoding|upgrade|expect|content-length|user-agent|accept-encoding|cookie|origin|referer|dnt|date|via|sec-.*|proxy-.*|npm-.*|pacote-.*|x-stainless-.*)$/;

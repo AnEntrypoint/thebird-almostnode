@@ -1,0 +1,14 @@
+const RELOADED = 'thebird.isolating';
+
+const isolate = async () => {
+  if (crossOriginIsolated || !navigator.serviceWorker || sessionStorage.getItem(RELOADED)) return;
+  sessionStorage.setItem(RELOADED, '1');
+  await navigator.serviceWorker.register(new URL('sw.js', new URL(import.meta.env.BASE_URL, location.href)));
+  await navigator.serviceWorker.ready;
+  location.reload();
+  await new Promise(() => {});
+};
+
+await isolate().catch((error) => console.warn(`one processor only: ${error.message}`));
+sessionStorage.removeItem(RELOADED);
+await import('unkernel-page/main.tsx');

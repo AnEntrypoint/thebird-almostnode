@@ -9,8 +9,8 @@ import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import { createSecureContext, TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
-import { link } from '../../rpc.js';
-import { framePort } from '../frame-port.js';
+import { link } from './rpc.js';
+import { framePort } from './frame-port.js';
 
 const ADDRESS = [198, 18, 0, 1];
 const TYPE_A = 1;
