@@ -32,11 +32,10 @@ const Service = ({ id, title, port, path, start }) => {
     const serve = async () => {
       if (!KW.vm) throw new Error('the Linux machine is not running');
       show({ note: `Starting ${title}` });
-      if (start !== undefined) {
-        await run('bash', ['/opt/thebird/boot/start.sh', start]);
-        ended(start).then((log) => failed(`${title} stopped.\n\n${log}`), () => {});
-      }
-      await waitPort(KW.vm, port, START_MS, stop.signal);
+      const answers = waitPort(KW.vm, port, START_MS, stop.signal);
+      const started = start === undefined ? answers : run('bash', ['/opt/thebird/boot/start.sh', start]);
+      if (start !== undefined) started.then(() => ended(start)).then((log) => failed(`${title} stopped.\n\n${log}`), () => {});
+      await Promise.race([answers, started.then(() => answers)]);
       show({ src: previewUrl(port, path) });
     };
     serve().catch((error) => failed(`${title} did not start: ${error.message}`));

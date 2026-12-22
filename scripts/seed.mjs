@@ -49,12 +49,8 @@ const inMachine = async (page, command) => {
   if (exitCode !== 0) throw new Error(`${command}: ${stderr || stdout}`);
 };
 
-const STARTED = `
-  until [ -e /run/thebird/booted ]; do sleep 0.2; done
-  date -s yesterday
-  bash /opt/thebird/boot/start.sh /opt/thebird/freddie/serve
-  until curl -fsS -o /dev/null http://127.0.0.1:7272/; do sleep 0.5; done
-  sync`;
+const BOOTED = 'until [ -e /run/thebird/booted ]; do sleep 0.2; done; date -s yesterday';
+const AT_REST = 'until /opt/thebird/boot/rest; do :; done; sync';
 
 const sessionOf = async () => {
   const done = (request) => new Promise((ok, fail) => Object.assign(request, { onsuccess: () => ok(request.result), onerror: () => fail(request.error) }));
@@ -76,7 +72,11 @@ try {
     page.on('pageerror', (error) => console.error(error));
     await page.goto(`${address}?net=0&datastore=idb&mem=${MEMORY}&cpus=${count}`);
     await page.waitForFunction(() => globalThis.KW?.vm);
-    await inMachine(page, STARTED);
+    await inMachine(page, BOOTED);
+    await page.evaluate(() => KW.openApp('freddie'));
+    await page.frameLocator('iframe[title="Freddie"]').locator('textarea:not([readonly])').waitFor();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await inMachine(page, AT_REST);
     await page.evaluate(() => KW.suspend());
     const session = await page.evaluate(sessionOf);
     writeFileSync(join(folder, `${count}.json`), JSON.stringify(session));

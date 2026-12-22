@@ -15,6 +15,7 @@ const site = join(work, 'site');
 const context = {};
 
 const FREDDIE = 'pgrep -f freddie/freddie[.]cjs';
+const ASK = `curl -fsS http://127.0.0.1:7272/api/session.list -H 'content-type: application/json' -d '{"type":"client-request","rpcId":"test","method":"session.list","payload":{}}'`;
 const INSIDE = `
   const [, pid, expression] = process.argv;
   process.kill(pid, 'SIGUSR1');
@@ -65,6 +66,7 @@ test('a first visit gets a started machine, and two visitors share no key and no
     const visitor = context[name] = await chromium.launchPersistentContext(join(work, name), { channel: 'chrome', viewport: { width: 1280, height: 800 } });
     const page = await open(visitor);
     assert.match(await run(page, FREDDIE), /^\d+$/);
+    assert.equal(JSON.parse(await run(page, ASK)).result.ok, true);
     assert.equal(await run(page, 'date -u +%F'), new Date().toISOString().slice(0, 10));
     assert.ok(!(await page.locator('body').innerText()).includes('Resumed'));
     const certificate = await run(page, 'until [ -s /var/lib/thebird/ca.crt ]; do sleep 0.2; done; cat /var/lib/thebird/ca.crt');
