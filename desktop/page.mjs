@@ -1,0 +1,151 @@
+import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import sirv from 'sirv';
+import { serveWisp, WISP_PATH } from '../src/wisp.js';
+import { driveEdits } from './drive/edits.js';
+
+const desktop = import.meta.dirname;
+const root = join(desktop, '..');
+const SERVED = { opt: [join(root, 'guest'), join(root, '.thebird', 'guest')], craft: [join(root, '.thebird', 'craft-web')] };
+const PAGES = { 'sw.js': 'isolation-worker.js', 'terminal.html': 'terminal.html' };
+const IMAGE_NOTES = ['image.json', 'packages.list'];
+const DROPPED = /^(nitro|unkernel:distro-images)/;
+const DROPPED_PAGES = ['llms.txt', 'og.png', 'reset.html'];
+const ABSOLUTE = /(["'`(])\/(vm\/|vm-sw\.js|vm-ws\.js|licenses\.md|distros\/|icon-|apple-touch-icon)/g;
+const TITLES = [[/<title>unkernel<\/title>/, '<title>thebird</title>'], [/(name="apple-mobile-web-app-title" content=)"unkernel"/, '$1"thebird"'], [/^<(meta property="og:|meta name="twitter:|link rel="alternate").*\n/gm, '']];
+const apps = ['thebird.js', 'craft.js'];
+const EDITS = {
+  ...driveEdits,
+  'web/src/apps/index.ts': [
+    [/^/, apps.map((name, at) => `import thebird${at} from ${JSON.stringify(join(desktop, 'apps', name))};\n`).join('')],
+    ['export const GROUPS: Group[] = [', `export const GROUPS: Group[] = [${apps.map((_, at) => `thebird${at}, `).join('')}`],
+  ],
+  'web/src/apps/media/index.ts': [['camera, filmcraft, radio', 'camera, radio'], ['mpv, FilmCraft, internet radio and speech', 'mpv, internet radio and speech']],
+  'web/src/autosuspend.ts': [['mobile ? AUTO_SUSPEND_NOW : AUTO_SUSPEND_OFF', 'mobile ? AUTO_SUSPEND_NOW : "30"']],
+  'web/src/boot.ts': [
+    [/^/, `import { atRest } from ${JSON.stringify(join(desktop, 'rest.js'))};\nimport { seeded } from ${JSON.stringify(join(desktop, 'seed.js'))};\n`],
+    ['async suspend() {\n\t\t\t// What', 'async suspend() {\n\t\t\tif (cfg.autosuspend) await atRest(vm!);\n\t\t\t// What'],
+    ['async function boot() {\n\t\tawait claimDisk();', `let seed: Awaited<ReturnType<typeof seeded>> = null;
+	async function boot() {
+		await claimDisk();
+		if (cfg.data && !otherTab) seed = await seeded({ config: cfg, kernelUrl, distro: distroRef, devices: sessionDevices(), progress: ui.download }).catch((e: Error) => (ui.hostLog(\`[thebird] no started machine: \${e.message}\`), null));`],
+    ['const session = sessionInfo();', 'const session = seed ? Promise.resolve(seed.meta) : sessionInfo();'],
+    ['const snap = await loadSession();', 'const snap = seed?.snapshot ?? await loadSession();'],
+    ['sayResumed(resumed.saved);\n\t\t}\n\t\tconst res', 'if (!seed) sayResumed(resumed.saved);\n\t\t}\n\t\tconst res'],
+  ],
+  'web/src/config.ts': [['Math.floor(hc / 2)', '2 * Math.floor(hc / 4)']],
+  'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
+  'js/core/block.ts': [['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);']],
+  'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
+  'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX']],
+  'web/src/data.ts': [['name: "unkernel-data"', 'name: globalThis.THEBIRD_SANDBOX']],
+  'web/src/session.ts': [['const DB = `${DB_PREFIX}${DB_VERSION}`;', 'export const sessionOf = (sandbox: string) => `${DB_PREFIX}${DB_VERSION}-${sandbox}`;\nconst DB = sessionOf(globalThis.THEBIRD_SANDBOX);']],
+  'web/src/tailscale.ts': [['export const TAILSCALE_KEY = "kw.tailscale";', 'export const tailscaleOf = (sandbox: string) => `kw.tailscale.${sandbox}`;\nexport const TAILSCALE_KEY = tailscaleOf(globalThis.THEBIRD_SANDBOX);']],
+};
+
+const replaced = (text, edits) => edits.reduce((whole, [search, replacement]) => {
+  if (!(typeof search === 'string' ? whole.includes(search) : search.test(whole))) throw new Error(`unkernel's page no longer has ${search}: update desktop/page.mjs`);
+  return whole.replace(search, typeof search === 'string' ? () => replacement : replacement);
+}, text);
+
+const filesOf = (name) => SERVED[name].filter((folder) => existsSync(folder)).flatMap((folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => join(entry.parentPath, entry.name))
+  .map((file) => ({ file, path: relative(folder, file).split(sep).join('/') }))
+  .filter(({ path }) => !/(^|\/)\./.test(path)));
+
+const guestIndex = () => JSON.stringify(filesOf('opt').map(({ file, path }) => {
+  const { mode, size } = statSync(file);
+  return [path, mode & 0o777, size];
+}));
+
+const based = (base) => {
+  const escaped = base.replaceAll('/', '\\/');
+  return (text) => text.replace(ABSOLUTE, `$1${base}$2`).replaceAll('^\\/vm\\/', `^${escaped}vm\\/`);
+};
+
+const edited = ({ source, base }) => {
+  const rebase = based(base);
+  return {
+    name: 'thebird:edits',
+    enforce: 'pre',
+    transform(code, id) {
+      const path = relative(source, id.split('?')[0]).split(sep).join('/');
+      const edits = EDITS[path];
+      if (!edits && !path.startsWith('web/src/') && !id.startsWith('\0virtual:unkernel-kernel')) return null;
+      return rebase(edits ? replaced(code, edits) : code);
+    },
+  };
+};
+
+const extended = ({ page }) => {
+  const sdk = join(page, 'sdk.ts');
+  const ours = join(desktop, 'sdk.js');
+
+  return {
+    name: 'thebird',
+    enforce: 'pre',
+    async resolveId(id, importer) {
+      if (id.startsWith('unkernel-page/')) return join(page, id.slice('unkernel-page/'.length));
+      if (importer === undefined || id.startsWith('\0')) return null;
+      if (importer.startsWith(desktop + sep) && /^[@a-z]/.test(id)) return this.resolve(id, join(page, 'main.tsx'), { skipSelf: true });
+      if (importer !== ours && basename(id) === 'sdk.ts' && resolve(dirname(importer), id) === sdk) return ours;
+      return null;
+    },
+    transformIndexHtml: { order: 'pre', handler: (html) => replaced(html, [...TITLES, ['src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`]]) },
+    configureServer(server) {
+      serveWisp(server.httpServer);
+      server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex()));
+      for (const [name, folders] of Object.entries(SERVED)) for (const folder of folders) server.middlewares.use(`/${name}`, sirv(folder, { dev: true }));
+      const pages = sirv(desktop, { dev: true });
+      for (const [name, file] of Object.entries(PAGES)) server.middlewares.use(`/${name}`, (request, ...rest) => pages(Object.assign(request, { url: `/${file}` }), ...rest));
+    },
+  };
+};
+
+const load = async ({ source, image, command, base }) => {
+  const web = join(source, 'web');
+  const kernel = join(root, 'node_modules', 'unkernel', 'dist');
+  Object.assign(process.env, { KW_KERNEL: join(kernel, 'unkernel.wasm'), KW_GL: kernel, KW_VK: kernel, KW_DISTROS: image, KW_WISP: WISP_PATH });
+  const { pageSource, servedName } = await import(pathToFileURL(join(web, 'scripts', 'kernel.ts')));
+  const { distros: [distro] } = await pageSource(command === 'serve');
+  return { source, web, command, base, distro, served: servedName(distro), vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
+};
+
+const configOf = async ({ source, web, vite, command, base, distro }) => {
+  const { config } = await vite.loadConfigFromFile({ command, mode: command === 'build' ? 'production' : 'development' }, join(web, 'vite.config.ts'), web, undefined, undefined, 'native');
+  const plugins = (await Promise.all(config.plugins.flat(Infinity))).flat(Infinity).filter((plugin) => plugin && !DROPPED.test(plugin.name));
+  const { pages, ...environments } = config.environments;
+  const own = () => edited({ source, base });
+  const define = { ...config.define, 'import.meta.env.THEBIRD_IMAGE': JSON.stringify(distro.sha256) };
+  return { ...config, define, environments, configFile: false, root: web, base, worker: { ...config.worker, plugins: () => [own()] }, plugins: [extended({ page: join(web, 'src') }), own(), ...plugins] };
+};
+
+export const servePage = async ({ source, image, port, host = '127.0.0.1' }) => {
+  const loaded = await load({ source, image, command: 'serve', base: '/' });
+  const config = await configOf(loaded);
+  const server = await loaded.vite.createServer({ ...config, server: { ...config.server, host, port, strictPort: true, fs: { allow: [source, root] } } });
+  await server.listen();
+  return server;
+};
+
+export const buildPage = async ({ source, image, base, out }) => {
+  const loaded = await load({ source, image, command: 'build', base });
+  const config = await configOf(loaded);
+  await loaded.vite.build({ ...config, build: { ...config.build, outDir: out, emptyOutDir: true } });
+
+  const rebase = based(base);
+  const change = (name, edit) => writeFileSync(join(out, name), edit(rebase(readFileSync(join(out, name), 'utf8'))));
+  for (const name of ['vm-sw.js', 'vm-ws.js']) change(name, (text) => text);
+  change('manifest.webmanifest', (text) => JSON.stringify({ ...JSON.parse(text), id: base, name: 'thebird', short_name: 'thebird', description: 'A Linux machine in the browser', start_url: base, scope: base }));
+  for (const name of DROPPED_PAGES) rmSync(join(out, name));
+  for (const [name, file] of Object.entries(PAGES)) copyFileSync(join(desktop, file), join(out, name));
+
+  cpSync(loaded.distro.file, join(out, 'distros', loaded.served));
+  for (const name of IMAGE_NOTES) cpSync(join(image, name), join(out, 'distros', name));
+
+  for (const name of Object.keys(SERVED)) for (const { file, path } of filesOf(name)) cpSync(file, join(out, name, path));
+  writeFileSync(join(out, 'opt', 'index.json'), guestIndex());
+};

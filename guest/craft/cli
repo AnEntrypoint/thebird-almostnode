@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+name=$(basename "$0")
+packed=$(echo /opt/thebird/craft/"$name"-*.zst)
+kept=$HOME/.cache/craft
+program=$kept/$(basename "$packed" .zst)
+if [ ! -x "$program" ]; then
+  mkdir -p "$kept"
+  fresh=$(mktemp "$kept/.$name.XXXXXX")
+  trap 'rm -f "$fresh"' EXIT
+  zstd -dcq "$packed" > "$fresh"
+  chmod 755 "$fresh"
+  rm -f "$kept/$name"-*
+  mv "$fresh" "$program"
+fi
+exec "$program" "$@"

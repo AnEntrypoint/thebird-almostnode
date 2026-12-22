@@ -1,18 +1,10 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { startRelay } from '../src/relay.js';
-import { keepServing } from '../src/web-host.js';
 
-const options = {};
-const argv = process.argv.slice(2);
-for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === '--port') options.port = Number(argv[++i]);
-  else if (argv[i] === '--host') options.host = argv[++i];
-}
-
-const relay = await startRelay(options);
-console.log(`thebird terminal listening on ${relay.url}`);
-keepServing('thebird relay');
-process.on('SIGINT', async () => {
-  await relay.close();
-  process.exit(0);
-});
+const { values } = parseArgs({ options: { host: { type: 'string' }, port: { type: 'string', default: '4173' }, site: { type: 'string', default: join(import.meta.dirname, '..', '_site') } } });
+if (!existsSync(join(values.site, 'index.html'))) throw new Error(`no site in ${values.site}: run npm run build`);
+const { url } = await startRelay({ ...values, port: Number(values.port) });
+console.log(`thebird: ${url}`);

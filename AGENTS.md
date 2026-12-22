@@ -1,42 +1,45 @@
 # thebird
 
-A Linux machine that runs in the browser (Debian on [unkernel](docs/linux.md)), with `gm`, a coding agent for the page. Node serves the static files and the MCP endpoints; everything under `web/` runs in the browser.
+unkernel's desktop page with our apps, as a static site. [README.md](README.md) says what it does and how to run it.
 
 ## Policies
 
-- The machine is unkernel's, used as an npm package: do not copy its code here, and do not imitate a program that Debian has. A feature unkernel offers replaces our own version of it (owner, 2026-12-22).
+- The machine and the desktop are unkernel's, used as a dependency: do not copy its code here, and do not imitate a program that Debian has. A feature unkernel offers replaces our own version of it (owner, 2026-12-22).
 - Maximum black magic, minimum code: when two pieces of code do nearly the same thing, they become one parametrised piece. Prefer a table, a derived value or a generic walker over a repeated block.
-- Repo-owned code has no comments. `npm run lint:comments` lists each one and exits non-zero when there are any. Vendored bundles keep their upstream comments and are not edited.
-- Tests and docs are written fresh as the project grows. `npm test` runs `test/*.test.mjs` on Node 24 or later (the cross-tab store tests need `navigator.locks`, which Node 22 lacks, and fail there), and the `test` workflow runs it with `check` and `lint:comments` on every push to main and every pull request; `gm-lib/testing` is a scripted OpenAI-compatible provider for driving `gm` end to end.
-- Use Conventional Commits.
-- Design constraint: Buildless to iterate, built to distribute: source runs as written under plain `node` or the browser (no transpile, bundle or generate step between an edit and a run), while every distributed artifact (Pages site, package, binary) is produced by a separate CI build that bundles, tree-shakes, minifies and precompresses it, and no checkout ever needs that build to run.
+- Buildless to iterate, built to distribute: `npm start` runs the source as written, and only CI needs a build.
+- Repo-owned code has no comments (`npm run lint:comments`).
+- Plain JavaScript modules, Node 24 or later. Conventional Commits.
+- Tests run the real thing. `npm test` builds the site and boots it in Chrome.
+
+## Where things are
+
+| Path | What it holds |
+| --- | --- |
+| `desktop/page.mjs` | Builds or serves unkernel's page, from its tag of the installed npm version, with our parts in it |
+| `desktop/apps/*.js` | One launcher group each, in the order of `apps` in `page.mjs`. `unkernel-page/<path>` imports a module of unkernel's `web/src` |
+| `desktop/service-app.js` | An app that shows the page of a service in the machine |
+| `desktop/sdk.js`, `desktop/network/` | The machine as the page starts it, and its network through the page |
+| `desktop/seed.js`, `scripts/seed.mjs` | The started machine that a first visit gets from `seed/`, and how the site gets it |
+| `guest/<name>/` | Programs for the machine, read-only at `/opt/thebird/<name>/`. An executable `run` starts at boot |
+| `scripts/guest/<name>.mjs` | Fetches or builds what is not in the repository into `.thebird/guest/<name>/`, which appears in the same folder of the machine. Versions are pinned, with checksums |
+| `scripts/linux-image/` | The recipe of the Debian image |
+| `src/`, `bin/` | The relay and the lookup of the image |
+
+A service in the machine listens on `127.0.0.1` with a port of its own: 7270 Drive & status, 7272 Freddie.
 
 ## Boundaries
 
-- Everything under `web/` is browser-only and imports nothing from Node, except `web/linux/guest/`, which runs under Node in the machine and may import `node:` modules.
-- `src/` and `bin/` are Node-only. The relay binds `127.0.0.1` and must keep sending `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. It serves the page unbuilt: a package's files under `/<package>/`, and each package specifier in a module it serves rewritten to that URL through the package's `exports` (`rewritePackageSpecifiers` in `src/relay.js`). An import map would cover only the page: Chromium does not apply one to module workers, and the machine worker imports gm-lib and unkernel (`test/relay-modules.test.mjs`). A request with the header `x-guest` comes from the machine and is not rewritten.
-- Every URL in `web/` is relative to its file: the Pages site sits under `/thebird/`.
+- `EDITS` in `desktop/page.mjs` is the one place that changes text of unkernel's page. The build fails when a text is no longer there. Use a hook of unkernel instead when it has one.
+- The site has to work under any base path, from a server that sends no headers: `desktop/isolation-worker.js` is served as `sw.js` and isolates the page. Keep that file name, because browsers hold older workers under it.
+- The relay binds `127.0.0.1` and must keep sending `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
 - `/__thebird/wisp` is the owner's decision (2026-11-28): public addresses only by default, loopback, private and local-port access only through the `THEBIRD_WISP_ALLOW_*` variables. Do not loosen it without asking.
-
-## Vendored and generated
-
-- `web/vendor/birdman/` and `web/vendor/freddie/` are generated by `scripts/vendor-birdman.mjs` and `scripts/vendor-freddie.mjs`; the second bundles `web/freddie/` with a Freddie checkout (`FREDDIE_REPO`, default `../freddie`) and records its commit in `manifest.json` ([docs/vendoring.md](docs/vendoring.md)).
-- `scripts/build-pages.mjs` bundles the page and the two guest programs for Pages; `--linux` adds the image.
-- `.thebird/linux/<key>/` holds a built or downloaded Linux image. Any edit to `scripts/linux-image/{build.mjs,layer.sh,pack.sh,packages.txt}` changes the key, and a new key means an image build of about half an hour in CI.
-
-## The gm SDK
-
-- `sdk/gm/index.js` (package export `thebird/sdk/gm`) exposes `createGm({ provider, host, extraTools, profiles, store, permissionMode })`, `defineTool` and `createNodeHost({ root, provider })`. `web/gm-sdk.js` is the browser entry and the source of the one-file `gm.min.js` that Pages builds; it wraps gm-lib's `createGm` and offers every tool at top level (`surface: 'all'`).
-- The gm agent is the `gm-lib` package (a pinned git dependency, `github:AnEntrypoint/gm-lib#<commit>`): sessions, provider, engine, permissions, undo, instructions, the file, shell and `run_code` tools, subagents, the run ledger and the TUI all come from it. Its browser adapter is `gm-lib/browser`; its prompt is `THEBIRD_GM_SYSTEM_PROMPT` there. Bump the pin in thebird, Freddie and web-xfce together with `node scripts/pin-gm-lib.mjs [--sha <commit>]` (push gm-lib first); it moves every pin it finds to that commit even when the three disagree, exits 1 if they still disagree after, and refuses an unknown option (exit 2; `--help` prints the usage). `--check` compares the three. It used to read any unknown option as a bump to gm-lib's HEAD, and with pins that disagreed it moved only web-xfce's and then reported the disagreement.
-- thebird keeps only its adapter: `web/gm-host.js` (the page host, `surface: 'all'`), `web/gm-host-tools.js` (the thebird tools `thebird_layout`, `thebird_craft`, `thebird_desktop` and the reading tools), `web/gm-in-page.js` (the `gm` command, a host command of the machine) and `web/gm-sdk.js`. Gaps in gm-lib are recorded in `hyperagent/specs/queue/gm-lib.md`.
-- The in-page Freddie offers the same thebird tools as gm: `web/freddie/plugins-tools.js` registers `thebirdGmTools(host)` (one array per host) with Freddie's tool registry, so tool definitions and the Birdman relay are never copied; see `docs/freddie-page-host.md`. The same page hub is Freddie's bus too: `web/freddie/plugins-events.js` registers gm-lib's event and schedule tools per Freddie session and attaches the session to `host.eventHub`, so an event that fires for it arrives as a logged followup (source `plugin` `@thebird/freddie-events`).
-- A host supplies `fsOp`, `bash`, `ask`: the page host goes through the agent in the machine, the Node host maps `/workspace` onto a directory. Each host also carries one event hub (`host.eventHub`, gm-lib `createEventHub`) whose sources are the table in `web/agent-events.js`; see `docs/agent-events.md`.
+- Any edit to `scripts/linux-image/{build.mjs,layer.sh,pack.sh,packages.txt}`, and each new unkernel, means a new image, which CI builds and releases in about half an hour.
 
 ## Behaviour that must hold
 
-- No command, page request, `gm` tool call or `run_code` body has a default time limit. Do not add one back.
-- Files in `/workspace` survive a reload, a machine that stopped and an update of the site. Read [docs/linux.md](docs/linux.md) before you change the machine, its disk or its network.
+- Files survive a reload, a machine that stopped and an update of the site. The disk of a sandbox is `kwdisk/thebird-<sandbox>-v1` in the browser's storage; a rename loses the files of every visitor.
+- No command or request of the machine has a default time limit. Do not add one.
 - The page network's key never leaves the browser, and its certificate is trusted only inside the machine.
-- The page is a plain terminal with its tabs and the API-key settings. A server a command keeps listening on is announced to the desktop as a `port:<n>` interface by `web/local-servers.js` and served at `__thebird/port/<n>/` by the service worker; nothing is registered.
-- `gm` reads its provider from `window.THEBIRD_GM`; there is no default provider. Its key is never committed or written to OPFS.
-- The panel host mounts `/workspace/panels/<name>/index.html` as a sandboxed panel, reading through the machine's file agent.
+- The started machine in `seed/` is public. It holds no key, and a program that runs in it takes new random numbers and the new certificate after it is restored (`guest/freddie/restored.cjs`).
+- A tab in the background is held only when nothing works in the machine (`guest/boot/rest`).
+- No key or token is committed.

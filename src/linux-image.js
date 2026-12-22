@@ -9,14 +9,13 @@ const recipe = join(root, 'scripts', 'linux-image');
 const PIECES = ['build.mjs', 'layer.sh', 'pack.sh', 'packages.txt'];
 const RELEASES = 'https://github.com/AnEntrypoint/thebird-almostnode/releases/download';
 
-export const IMAGE_PATH = '/linux/debian.erofs';
 export const IMAGE = 'debian.erofs';
 
 export const sdkVersion = JSON.parse(readFileSync(join(root, 'node_modules', 'unkernel', 'package.json'), 'utf8')).version;
 
 export const imageKey = () => PIECES.reduce((hash, name) => hash.update(readFileSync(join(recipe, name))), createHash('sha256').update(sdkVersion)).digest('hex').slice(0, 16);
 
-export const imageDir = (projectRoot = root) => join(projectRoot, '.thebird', 'linux', imageKey());
+export const imageDir = () => join(root, '.thebird', 'linux', imageKey());
 
 export const fetchReleased = async (dir = imageDir()) => {
   for (const name of ['packages.list', 'image.json', IMAGE]) {
@@ -30,13 +29,7 @@ export const fetchReleased = async (dir = imageDir()) => {
   return true;
 };
 
-let fetching = null;
-
-export const linuxImage = async (projectRoot) => {
-  const dir = imageDir(projectRoot);
-  if (!existsSync(join(dir, IMAGE))) {
-    fetching ??= fetchReleased(dir).finally(() => (fetching = null));
-    if (!await fetching) return null;
-  }
-  return join(dir, IMAGE);
+export const linuxImage = async () => {
+  if (!existsSync(join(imageDir(), IMAGE)) && !await fetchReleased()) throw new Error(`no Linux image ${imageKey()} is built or released: run npm run image`);
+  return imageDir();
 };

@@ -1,166 +1,128 @@
-import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, cpSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
-import { pipeline } from 'node:stream/promises';
-import { Readable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
-import { brotliCompressSync, constants } from 'node:zlib';
-import { CRAFT_APPS, CRAFT_ROOT, STORE_BROTLI_OVER } from './craft-apps.mjs';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { constants, zstdCompress } from 'node:zlib';
+import { build } from 'esbuild';
+import { APPS } from '../desktop/craft/apps.js';
 
-const args = process.argv.slice(2);
-const option = (name, fallback) => {
-  const at = args.indexOf(name);
-  return at === -1 ? fallback : args[at + 1];
+const root = join(import.meta.dirname, '..');
+const WORKER = join(root, 'desktop', 'craft', 'worker.js');
+const CLI = join(root, 'guest', 'craft', 'cli');
+const UNUSED = /(^|\/)(\.htaccess|_headers|HOSTING\.md)$/;
+const ATTEMPTS = 3;
+const AGENT = { 'user-agent': 'thebird-craft-mirror' };
+
+export const PLACES = { site: join(root, '.thebird', 'craft-web'), guest: join(root, '.thebird', 'guest', 'craft') };
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const zstd = (bytes) => promisify(zstdCompress)(bytes, { params: { [constants.ZSTD_c_compressionLevel]: 19 } });
+
+const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/'))
+  .sort();
+
+export const packWeb = async (app, folder, { site }) => {
+  const shipped = new Set(filesIn(folder));
+  const paths = [...shipped].filter((path) => !UNUSED.test(path) && !(/\.(br|gz)$/.test(path) && shipped.has(path.slice(0, -3))));
+  const page = readFileSync(join(folder, 'index.html'), 'utf8');
+  const start = paths.filter((path) => path === 'index.html' || page.includes(basename(path)) || APPS[app].start?.test(path));
+  const files = {};
+  mkdirSync(join(site, 'store'), { recursive: true });
+  await Promise.all(paths.map(async (path) => {
+    const bytes = readFileSync(join(folder, path));
+    const name = sha256(bytes);
+    const target = join(site, 'store', name);
+    if (!existsSync(target)) writeFileSync(target, await zstd(bytes));
+    files[path] = [name, bytes.length, readFileSync(target).length];
+  }));
+  return { start, files };
 };
-const site = resolve(args.find((arg) => !arg.startsWith('--') && arg !== option('--zips') && arg !== option('--apps')) ?? '_site');
-const zipDir = resolve(option('--zips', '.thebird/craft-zips'));
-const only = option('--apps', null)?.split(',') ?? CRAFT_APPS;
-const asVersion = option('--as-version', null);
-const CONCURRENCY = Number(option('--concurrency', 4));
-const BROTLI_QUALITY = 5;
-const token = process.env.GITHUB_TOKEN ?? '';
 
-const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
-
-const attempts = async (label, work) => {
-  let last = null;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      return await work();
-    } catch (error) {
-      last = error;
-      console.error(label + ': attempt ' + attempt + ' failed: ' + (error.cause?.message ?? error.message));
-      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 2000 * 2 ** attempt));
-    }
+export const packNative = async (app, version, folder, { site, guest }) => {
+  mkdirSync(join(site, 'icons'), { recursive: true });
+  mkdirSync(guest, { recursive: true });
+  const id = `ai.storyteller.${app}`;
+  const icon = (size) => join('icons', 'hicolor', size, 'apps', `${id}.png`);
+  const share = execFileSync('tar', ['-C', join(folder, 'share'), '-cf', '-', join('applications', `${id}.desktop`), join('mime', 'packages', `${id}.xml`), icon('48x48')].filter((path) => !path.startsWith('mime') || existsSync(join(folder, 'share', path))));
+  for (const old of readdirSync(guest)) if (old.startsWith(`${app}-`)) rmSync(join(guest, old));
+  writeFileSync(join(guest, `${app}-share-${version}.tar.zst`), await zstd(share));
+  if (APPS[app].cli) {
+    const command = join(guest, 'bin', `${app}-cli`);
+    writeFileSync(join(guest, `${app}-cli-${version}.zst`), await zstd(readFileSync(join(folder, 'bin', `${app}-cli`))));
+    mkdirSync(join(guest, 'bin'), { recursive: true });
+    copyFileSync(CLI, command);
+    chmodSync(command, 0o755);
   }
-  throw new Error(label + ': ' + (last.cause?.message ?? last.message));
+  copyFileSync(join(folder, 'share', icon('128x128')), join(site, 'icons', `${app}.png`));
 };
 
-const api = async (path) => attempts('GitHub ' + path, () => apiOnce(path));
-
-const apiOnce = async (path) => {
-  const response = await fetch('https://api.github.com/repos/' + path, {
-    headers: { accept: 'application/vnd.github+json', 'user-agent': 'thebird-craft-mirror', ...(token ? { authorization: 'Bearer ' + token } : {}) },
-  });
-  if (!response.ok) throw new Error('GitHub ' + path + ' answered HTTP ' + response.status);
-  return response.json();
+export const finish = async (apps, { site }) => {
+  writeFileSync(join(site, 'index.json'), `${JSON.stringify(apps)}\n`);
+  const used = new Set(Object.values(apps).flatMap(({ files }) => Object.values(files).map(([name]) => name)));
+  for (const name of readdirSync(join(site, 'store'))) if (!used.has(name)) rmSync(join(site, 'store', name));
+  await build({ entryPoints: [WORKER], outfile: join(site, 'worker.js'), bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none' });
 };
 
-const download = (url, target) => attempts('download ' + url.split('/').pop(), () => downloadOnce(url, target));
-
-const downloadOnce = async (url, target) => {
-  const response = await fetch(url, { redirect: 'follow', headers: { 'user-agent': 'thebird-craft-mirror' } });
-  if (!response.ok || !response.body) throw new Error('download ' + url + ' answered HTTP ' + response.status);
-  mkdirSync(join(target, '..'), { recursive: true });
-  const partial = target + '.part';
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(partial));
-  renameSync(partial, target);
-};
-
-const checksumFor = async (release, assetName) => {
-  const sums = release.assets.find((asset) => asset.name === 'SHA256SUMS.txt');
-  if (!sums) return null;
-  const response = await fetch(sums.browser_download_url, { redirect: 'follow' });
-  if (!response.ok) return null;
-  const line = (await response.text()).split('\n').find((entry) => entry.trim().endsWith(' ' + assetName) || entry.trim().endsWith('  ' + assetName));
-  return line ? line.trim().split(/\s+/)[0] : null;
-};
-
-const SERVER_ONLY = /(^|\/)\.htaccess$/;
-
-const walk = (dir, base = dir, out = []) => {
-  for (const name of readdirSync(dir).sort()) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) walk(path, base, out);
-    else if (SERVER_ONLY.test(name)) rmSync(path);
-    else out.push({ rel: relative(base, path).split(sep).join('/'), path });
-  }
-  return out;
-};
-
-const mirrorOne = async (app) => {
+const attempt = async (label, work, left = ATTEMPTS) => {
   try {
-    return await mirrorApp(app);
+    return await work();
   } catch (error) {
-    throw new Error(app + ': ' + error.message);
+    if (left === 1) throw new Error(`${label}: ${error.cause?.message ?? error.message}`);
+    await new Promise((resolve) => setTimeout(resolve, 4000 * (ATTEMPTS + 1 - left)));
+    return attempt(label, work, left - 1);
   }
 };
 
-const mirrorApp = async (app) => {
-  const release = await api('storytold/' + app + '/releases/latest');
-  const releaseVersion = release.tag_name.replace(/^v/, '');
-  const version = asVersion ?? releaseVersion;
-  const asset = release.assets.find((entry) => entry.name === app + '-web-' + releaseVersion + '.zip');
-  if (!asset) throw new Error(app + ': release ' + release.tag_name + ' has no ' + app + '-web-' + releaseVersion + '.zip');
-  for (const old of readdirSync(zipDir)) if (old.startsWith(app + '-web-') && old !== asset.name) rmSync(join(zipDir, old), { force: true });
-  const zip = join(zipDir, asset.name);
-  if (!existsSync(zip) || statSync(zip).size !== asset.size) await download(asset.browser_download_url, zip);
-  const expected = asset.digest?.replace(/^sha256:/, '') ?? (await checksumFor(release, asset.name));
-  if (expected && sha256(zip) !== expected) {
-    rmSync(zip, { force: true });
-    throw new Error(app + ': ' + asset.name + ' does not match its published sha256');
-  }
-  const extract = join(site, '.craft-tmp', app);
-  rmSync(extract, { recursive: true, force: true });
-  mkdirSync(extract, { recursive: true });
-  execFileSync('unzip', ['-q', zip, '-d', extract]);
-  const top = readdirSync(extract)[0];
-  const dest = join(site, CRAFT_ROOT, app, version);
-  rmSync(join(site, CRAFT_ROOT, app), { recursive: true, force: true });
-  cpSync(join(extract, top), dest, { recursive: true });
-  rmSync(extract, { recursive: true, force: true });
-
-  const files = [];
-  const entries = walk(dest);
-  const shipped = new Set(entries.map((entry) => entry.rel));
-  for (const entry of entries) {
-    const bytes = readFileSync(entry.path);
-    const digest = createHash('sha256').update(bytes).digest('hex');
-    const item = { path: entry.rel, size: bytes.length, sha256: digest, stored: 'raw', storedPath: entry.rel };
-    if (bytes.length > STORE_BROTLI_OVER) {
-      const packed = brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
-      const suffix = shipped.has(entry.rel + '.br') ? '.thebird.br' : '.br';
-      writeFileSync(entry.path + suffix, packed);
-      rmSync(entry.path);
-      item.stored = 'br';
-      item.storedPath = entry.rel + suffix;
-      item.storedSize = packed.length;
-    }
-    files.push(item);
-  }
-  const manifest = { app, version, tag: release.tag_name, asset: asset.name, source: release.html_url, builtAt: new Date().toISOString(), files };
-  writeFileSync(join(site, CRAFT_ROOT, app, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  const bytesTotal = files.reduce((sum, file) => sum + (file.storedSize ?? file.size), 0);
-  return { app, version, files: files.length, bytes: bytesTotal, stored: files.filter((file) => file.stored === 'br').length };
+const answer = async (url, headers) => {
+  const response = await fetch(url, { headers: { ...AGENT, ...headers } });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
 };
 
-const pool = async (items, limit, work) => {
-  const results = [];
-  const failures = [];
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const item = items[next++];
+const latest = (app) => attempt(`the newest release of ${app}`, async () => {
+  const authorization = process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {};
+  const { tag_name: tag, assets } = await (await answer(`https://api.github.com/repos/storytold/${app}/releases/latest`, authorization)).json();
+  return { version: tag.replace(/^v/, ''), assets };
+});
+
+const unpack = async ({ assets }, name, folder) => {
+  const asset = assets.find((entry) => entry.name === name);
+  if (!asset?.digest) throw new Error(`the release has no ${name} with a digest`);
+  const bytes = await attempt(name, async () => Buffer.from(await (await answer(asset.browser_download_url)).arrayBuffer()));
+  if (`sha256:${sha256(bytes)}` !== asset.digest) throw new Error(`${name} does not match its published ${asset.digest}`);
+  const archive = join(folder, name);
+  const into = `${archive}.d`;
+  writeFileSync(archive, bytes);
+  mkdirSync(into);
+  execFileSync(...(name.endsWith('.zip') ? ['unzip', ['-q', archive, '-d', into]] : ['tar', ['-xzf', archive, '-C', into]]));
+  return join(into, readdirSync(into)[0]);
+};
+
+const mirror = async () => {
+  const index = join(PLACES.site, 'index.json');
+  const before = existsSync(index) ? JSON.parse(readFileSync(index, 'utf8')) : {};
+  const apps = {};
+  mkdirSync(PLACES.site, { recursive: true });
+  for (const app of Object.keys(APPS)) {
+    const release = await latest(app);
+    const { version } = release;
+    if (before[app]?.version === version) apps[app] = before[app];
+    else {
+      const folder = mkdtempSync(join(PLACES.site, 'unpack-'));
       try {
-        results.push(await work(item));
-        console.log('mirrored ' + JSON.stringify(results.at(-1)));
-      } catch (error) {
-        failures.push(String(error.message ?? error));
-        console.error('failed: ' + (error.message ?? error));
+        apps[app] = { version, ...await packWeb(app, await unpack(release, `${app}-web-${version}.zip`, folder), PLACES) };
+        await packNative(app, version, await unpack(release, `${app}-${version}-linux-aarch64.tar.gz`, folder), PLACES);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
       }
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
-  return { results, failures };
+    console.log(`${app} ${version}`);
+  }
+  await finish(apps, PLACES);
 };
 
-mkdirSync(zipDir, { recursive: true });
-const { results, failures } = await pool(only, CONCURRENCY, mirrorOne);
-rmSync(join(site, '.craft-tmp'), { recursive: true, force: true });
-if (failures.length) {
-  console.error(failures.length + ' craft app(s) failed; the Pages build stops here');
-  process.exit(1);
-}
-const index = { builtAt: new Date().toISOString(), apps: Object.fromEntries(results.sort((a, b) => a.app.localeCompare(b.app)).map((r) => [r.app, { version: r.version, manifest: CRAFT_ROOT + '/' + r.app + '/manifest.json' }])) };
-writeFileSync(join(site, CRAFT_ROOT, 'index.json'), JSON.stringify(index, null, 2) + '\n');
-console.log('craft mirror: ' + results.length + ' apps into ' + join(site, CRAFT_ROOT));
+if (process.argv[1] === fileURLToPath(import.meta.url)) await mirror();

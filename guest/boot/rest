@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+worked() { awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 }' /proc/stat; }
+before=$(worked)
+sleep 5
+[ $(($(worked) - before)) -lt 50 ]
+[ -z "$(ss -Htn state established 'sport >= :32768 and not dst 127.0.0.0/8 and not dst [::1] and not dst [::ffff:127.0.0.0]/104')" ]
+! pgrep -f page-fetch > /dev/null || exit 1
+[ ! -e /run/thebird/drive-working ]
+for agent in $(pgrep -f /opt/thebird/freddie/freddie.cjs); do
+  for child in $(pgrep -P "$agent"); do
+    if [ "$(cat "/proc/$child/comm")" != bash ] || pgrep -P "$child" > /dev/null; then exit 1; fi
+  done
+done

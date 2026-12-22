@@ -1,0 +1,20 @@
+import { createServer } from 'node:http';
+import sirv from 'sirv';
+
+export const servePages = async (folder, base) => {
+  const files = sirv(folder, { dev: true });
+  const missing = (response) => response.writeHead(404, { 'content-type': 'text/html' }).end('<h1>404</h1>');
+  const server = createServer((request, response) => {
+    if (!request.url.startsWith(base)) return missing(response);
+    request.url = request.url.slice(base.length - 1);
+    return files(request, response, () => missing(response));
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  return {
+    url: `http://127.0.0.1:${server.address().port}${base}`,
+    close() {
+      server.closeAllConnections();
+      return new Promise((ok) => server.close(ok));
+    },
+  };
+};

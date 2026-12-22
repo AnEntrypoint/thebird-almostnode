@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Files from Google Drive</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; font: 16px/1.5 system-ui, sans-serif; }
+  p { max-width: 26rem; padding: 1rem; text-align: center; }
+</style>
+<p id="line" role="status">One moment.</p>
+<script type="module">
+  const answer = new URLSearchParams(location.search);
+  const ids = answer.get('picked_file_ids')?.split(',').filter(Boolean) ?? [];
+  history.replaceState(null, '', location.pathname);
+  const line = document.getElementById('line');
+  if (ids.length === 0) line.textContent = 'No file was chosen. You can close this tab.';
+  else {
+    const channel = new BroadcastChannel('thebird-drive');
+    const waiting = setTimeout(() => (line.textContent = 'The window "Drive & status" is not open. Open it in thebird and choose the files again.'), 5000);
+    channel.onmessage = ({ data }) => {
+      if (data.taken !== answer.get('state')) return;
+      clearTimeout(waiting);
+      line.textContent = 'The files are on their way to your sandbox. You can close this tab.';
+      close();
+    };
+    channel.postMessage({ picked: ids, state: answer.get('state') });
+  }
+</script>
+</html>
