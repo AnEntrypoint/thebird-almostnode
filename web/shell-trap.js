@@ -1,6 +1,7 @@
 const SIGNALS = ['HUP', 'INT', 'QUIT', 'ILL', 'TRAP', 'ABRT', 'BUS', 'FPE', 'KILL', 'USR1', 'SEGV', 'USR2', 'PIPE', 'ALRM', 'TERM', 'STKFLT', 'CHLD', 'CONT', 'STOP', 'TSTP', 'TTIN', 'TTOU', 'URG', 'XCPU', 'XFSZ', 'VTALRM', 'PROF', 'WINCH', 'IO', 'PWR', 'SYS'];
 const PSEUDO = ['EXIT', 'ERR', 'DEBUG', 'RETURN'];
-const UNRUN = new Set(['ERR', 'DEBUG', 'RETURN']);
+const UNRUN = new Set(['DEBUG', 'RETURN']);
+export const ERR_TRAP_VARIABLE = '__thebird_trap_err';
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const signalName = (spec) => {
@@ -49,6 +50,10 @@ export const trapCommand = (frames) => async (args, ctx) => {
       stderr += `bash: trap: ${spec}: invalid signal specification\n`;
       exitCode = 1;
       continue;
+    }
+    if (name === 'ERR') {
+      if (handler === '-' || handler === '') ctx.env.delete(ERR_TRAP_VARIABLE);
+      else ctx.env.set(ERR_TRAP_VARIABLE, handler);
     }
     if (!frame) continue;
     if (handler === '-') {
@@ -128,7 +133,7 @@ export const withExitTraps = (frames, run) => {
     }
     const handler = frame.traps.get('EXIT');
     if (!handler || options.signal?.aborted) return result;
-    const env = Object.fromEntries(Object.entries(frame.exitEnv ?? result.env ?? Object.fromEntries(frame.env ?? [])).filter(([name]) => NAME.test(name)));
+    const env = Object.fromEntries(Object.entries(frame.exitEnv ?? result.env ?? Object.fromEntries(frame.env ?? [])).filter(([name]) => NAME.test(name) && name !== ERR_TRAP_VARIABLE));
     const after = await wrapped(`${frame.functions.join('\n')}\n(exit ${result.exitCode})\n${handler}`, { ...options, stdin: '', cwd: env.PWD ?? frame.cwd, env });
     return { ...result, stdout: result.stdout + after.stdout, stderr: result.stderr + after.stderr };
   };

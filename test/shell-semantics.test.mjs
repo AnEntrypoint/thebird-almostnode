@@ -119,7 +119,8 @@ test('trap runs an EXIT handler when the call, bash -c or script that set it end
   assert.equal(await run(`cd /tmp && trap 'pwd' EXIT; cd /workspace`), '/workspace\n');
   assert.equal(await run(`trap 'echo x' EXIT INT; trap -p; trap - EXIT; trap`), "trap -- 'echo x' EXIT\ntrap -- 'echo x' SIGINT\ntrap -- 'echo x' SIGINT\n");
   assert.equal(await run(`trap 'y' BOGUS 2>&1; echo rc=$?`), 'bash: trap: BOGUS: invalid signal specification\nrc=1\n');
-  assert.equal(await run(`trap 'echo e' ERR 2>&1; echo rc=$?`), 'bash: trap: the in-page shell does not run ERR traps\nrc=0\n');
+  assert.equal(await run(`trap 'echo e' ERR 2>&1; echo rc=$?; false`), 'rc=0\ne\n');
+  assert.equal(await run('false; echo next; trap -p'), 'next\n');
   assert.equal(await run('trap -l | head -1'), ' 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n');
 });
 
@@ -938,7 +939,7 @@ test('an executable file run by path starts the interpreter its #! line names, a
   assert.equal(await run('echo piped | ./stdin.js'), 'piped\n');
   assert.equal(await run('FOO=z ./exits.sh one <<< in; echo rc=$?'), 'sh one z\nin\nrc=3\n');
   assert.equal(await run('./bare.sh'), 'argv from ./bare.sh\n');
-  assert.equal(await run('set -x; ./cli.js t; set +x'), 'argv t\n+ ./cli.js t\n+ set +x\n');
+  assert.equal(await run('set -x; ./cli.js t; set +x'), '+ ./cli.js t\nargv t\n+ set +x\n');
   assert.equal(await run('./plain.txt 2>&1; echo rc=$?; ./missing 2>&1; echo rc=$?'), 'bash: ./plain.txt: Permission denied\nrc=126\nbash: ./missing: No such file or directory\nrc=127\n');
 });
 
@@ -960,7 +961,8 @@ test('in-page git merges a branch, parses revisions, logs other branches and del
   assert.equal(await run('git merge a -m "merge a"'), "Merge made by the 'ort' strategy.\n a.txt | 1 +\n 1 file changed, 1 insertion(+)\n");
   assert.match(await run('cat a.txt b.txt && git log -1 --format="%s %P"'), /^a\nb\nmerge a [0-9a-f]{40} [0-9a-f]{40}\n$/);
   await run('git switch -c c && echo c >> README.md && git commit -q -a -m c && git switch main && echo d >> README.md && git commit -q -a -m d');
-  assert.equal(await run('git merge c 2>&1; echo rc=$?; git status --short'), "git: merging 'c' into 'main' conflicts in README.md, and the in-page shell cannot leave a conflicted merge to resolve; nothing was changed\nrc=1\n");
+  assert.equal(await run('git merge c 2>&1; echo rc=$?; git status --short'), 'Auto-merging README.md\nCONFLICT (content): Merge conflict in README.md\nAutomatic merge failed; fix conflicts and then commit the result.\nrc=1\nUU README.md\n');
+  assert.equal(await run('git merge --abort && git status --short && git merge --abort 2>&1; echo rc=$?'), 'fatal: There is no merge to abort (MERGE_HEAD missing).\nrc=128\n');
   assert.equal(await run('git branch -d c 2>&1; echo rc=$?'), "git: the branch 'c' is not fully merged\nIf you are sure you want to delete it, run 'git branch -D c'\nrc=1\n");
   assert.match(await run('git branch -D c'), /^Deleted branch c \(was [0-9a-f]{7}\)\.\n$/);
   assert.equal(await run('git branch -m main trunk && git branch && git branch --show-current'), '  a\n* trunk\ntrunk\n');
@@ -1112,7 +1114,7 @@ test('process substitution reads each command as a file, bytes keep their values
   assert.equal(await out('diff <(printf "1\\n2\\n") <(printf "1\\n3\\n") | tail -2'), '---\n> 3\n');
   await out('cat bin | cat > copy');
   assert.equal(Buffer.from(shimFs.readFileSync('/workspace/pipecase/copy')).toString('hex'), 'ff800041');
-  assert.equal(await out('set -x; set -euo pipefail; echo t'), '+ set -euo pipefail\nt\n+ echo t\n');
+  assert.equal(await out('set -x; set -euo pipefail; echo t'), '+ set -euo pipefail\n+ echo t\nt\n');
 });
 
 test('an error message names the /workspace path it is about instead of <path>', async () => {
@@ -1694,4 +1696,79 @@ test('what a twelfth real agent found in the built page: a script run by path or
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+
+test('set -x prints each trace before the command runs, as bash does: a script under bash -x and 2>&1, a command whose own stderr is redirected, a for or case header, ++ inside a command substitution, and the prefix assignment of a command', async () => {
+  const dir = '/workspace/tracedfound';
+  mkdirSync(dir, { recursive: true });
+  const shell = await createShell();
+  const cases = [
+    ["printf 'echo o1\\necho e1 >&2\\nx=2\\necho o2\\n' > o.sh; bash -x o.sh 2>&1", "+ echo o1\no1\n+ echo e1\ne1\n+ x=2\n+ echo o2\no2\n"],
+    ["printf 'set -x\\necho a\\nls nope\\necho b\\n' > p.sh; bash p.sh 2>&1", "+ echo a\na\n+ ls nope\nls: cannot access 'nope': No such file or directory\n+ echo b\nb\n"],
+    ["set -x; echo a; echo b >&2; set +x", "+ echo a\na\n+ echo b\nb\n+ set +x\n"],
+    ["bash -c 'set -x; echo a; echo b' 2>&1 | cat", "+ echo a\na\n+ echo b\nb\n"],
+    ["set -x; echo a 2>/dev/null; ls nope 2>/dev/null; set +x", "+ echo a\na\n+ ls nope\n+ set +x\n"],
+    ["f() { local v=1; echo $v; }; set -x; f; x=$(echo hi); echo \"$x\"; set +x", "+ f\n+ local v=1\n+ echo 1\n1\n++ echo hi\n+ x=hi\n+ echo hi\nhi\n+ set +x\n"],
+    ["bash -x -c 'for i in 1 2; do echo $i; done; [ 1 = 1 ] && echo ok' 2>&1", "+ for i in 1 2\n+ echo 1\n1\n+ for i in 1 2\n+ echo 2\n2\n+ '[' 1 = 1 ']'\n+ echo ok\nok\n"],
+    ["set -x; node -e 'console.log(1); console.error(2)'; set +x", "+ node -e 'console.log(1); console.error(2)'\n1\n2\n+ set +x\n"],
+    ["bash -c 'set -x; (echo a); x=$(echo b; echo c >&2); for i in 1; do :; done; case z in z) echo z;; esac; while false; do :; done; y=1 echo hi; f() { echo f; }; f' 2>&1", "+ echo a\na\n++ echo b\n++ echo c\nc\n+ x=b\n+ for i in 1\n+ :\n+ case z in\n+ echo z\nz\n+ false\n+ y=1\n+ echo hi\nhi\n+ f\n+ echo f\nf\n"],
+    ["for i in 1 2; do echo $i; echo e$i >&2; done", "1\ne1\n2\ne2\n"],
+    ["bash -c 'for i in 1 2; do echo $i; echo e$i >&2; done' 2>&1", "1\ne1\n2\ne2\n"],
+    ["if true; then echo a; echo b >&2; echo c; fi", "a\nb\nc\n"],
+    ["f() { echo a; echo b >&2; echo c; }; f", "a\nb\nc\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal((await shell.run(`cd ${dir} && { ${command}\n} 2>&1`)).output, expected, command);
+});
+
+test('an ERR trap runs once for the command that failed, as bash does: not for a condition, the left of && or ||, a negated command or an enclosing group, inside a function or subshell only under set -E, with $LINENO naming the failing line; and set -e is ignored inside a function called on the left of || as well', async () => {
+  const dir = '/workspace/errtraps';
+  mkdirSync(dir, { recursive: true });
+  const shell = await createShell();
+  const cases = [
+    ["bash -c 'set -Eeuo pipefail; trap \"echo ERR-TRAP rc=\\$? >&2\" ERR; trap \"echo EXIT-TRAP >&2\" EXIT; false'; echo rc=$?", "ERR-TRAP rc=1\nEXIT-TRAP\nrc=1\n"],
+    ["bash -c 'trap \"echo err \\$?\" ERR; false; echo after; true && false; false && true; if false; then :; fi; ! false; false || true; f() { false; echo in-f; }; f; echo end'", "err 1\nafter\nerr 1\nin-f\nend\n"],
+    ["bash -c 'set -E; trap \"echo err \\$?\" ERR; f() { false; echo in-f; }; f; x=$(false); echo x'", "err 1\nin-f\nerr 1\nx\n"],
+    ["bash -c 'trap \"echo err; exit 7\" ERR; echo a; false; echo not-here'; echo rc=$?", "a\nerr\nrc=7\n"],
+    ["bash -c 'trap \"echo err\" ERR; trap -p ERR; trap - ERR; false; echo ok'", "trap -- 'echo err' ERR\nok\n"],
+    ["printf 'set -e\\ntrap '\"'\"'echo \"failed at line $LINENO\" >&2'\"'\"' ERR\\necho one\\nls /nope\\necho two\\n' > e.sh; bash e.sh; echo rc=$?", "one\nls: cannot access '/nope': No such file or directory\nfailed at line 4\nrc=2\n"],
+    ["trap 'echo top-err' ERR; false; bash -c 'false; echo child-ok'; trap - ERR", "top-err\nchild-ok\n"],
+    ["bash -c 'trap \"echo E\" ERR; { false; }; (false); [[ a == b ]]; (( 0 )); false | true; true | false; echo done'", "E\nE\nE\nE\nE\ndone\n"],
+    ["bash -c 'trap \"echo E \\$LINENO\" ERR\nf() {\n  return 3\n}\nf\nfor i in 1; do false; done\nwhile true; do false; break; done\necho end'", "E 5\nE 6\nE 7\nend\n"],
+    ["bash -c 'trap \"echo E\" ERR; set -o pipefail; false | true; echo x'", "E\nx\n"],
+    ["bash -c 'set -o errtrace; trap \"echo E\" ERR; g() { false; }; g; echo \"r=$?\"'", "E\nE\nr=1\n"],
+    ["bash -c 'trap \"echo E >&2\" ERR; x=$(false); echo got; ls nope 2>/dev/null; echo d' 2>&1", "E\ngot\nE\nd\n"],
+    ["bash -c 'set -e; trap \"echo handled\" ERR; f() { false; echo no; }; f || echo or; echo fin'", "no\nfin\n"],
+    ["bash -c 'set -e; f() { false; echo no; }; f || echo or; echo fin'", "no\nfin\n"],
+    ["bash -c 'set -e; trap \"echo handled\" ERR; f() { false; echo no; }; f || echo or; echo fin'; echo rc=$?", "no\nfin\nrc=0\n"],
+    ["bash -c 'set -e; trap \"echo handled\" ERR; false || echo or; echo fin'; echo rc=$?", "or\nfin\nrc=0\n"],
+    ["bash -c 'set -e; ! false; echo a; false && true; echo b; true && false; echo no'; echo rc=$?", "a\nb\nrc=1\n"],
+    ["bash -c 'set -e; f(){ false; echo inner; }; if f; then echo y; fi; while f; do break; done; f && echo and; echo end'; echo rc=$?", "inner\ny\ninner\ninner\nand\nend\nrc=0\n"],
+    ["bash -c 'set -e; x=$(false); echo after'; echo rc=$?", "rc=1\n"],
+    ["bash -c 'set -e; g(){ false; echo g; }; ! g; echo n; g || true; echo m; g; echo never'; echo rc=$?", "g\nn\ng\nm\nrc=1\n"],
+    ["bash -c 'set -e; (false; echo sub) || echo or; echo z'; echo rc=$?", "sub\nz\nrc=0\n"],
+    ["bash -c 'set -e; { false; echo grp; } && echo and; echo q'; echo rc=$?", "grp\nand\nq\nrc=0\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal((await shell.run(`cd ${dir} && { ${command}\n} 2>&1`)).output, expected, command);
+});
+
+test('git leaves a conflicted merge to resolve as git does: conflict markers, UU and Unmerged paths in status, a refused commit until git add, a two-parent commit from MERGE_MSG with --no-edit, merge --abort, and git blame, checkout -qb <start> and a log that lists each commit of a merge once', async () => {
+  const shell = await createShell();
+  const run = async (command) => (await shell.run(`cd /workspace/gitconflict && ${command}`)).output;
+  await shell.run('mkdir -p /workspace/gitconflict');
+  await run('git init -q -b main . && printf "# r\\n" > README.md && for f in AGENTS.md ARCHITECTURE.md DESIGN.md; do echo x > $f; done && printf "a\\nb\\nc\\n" > conflict.txt && git add . && git commit -qm init');
+  await run('git checkout -qb feature && printf "a\\nFEATURE\\nc\\n" > conflict.txt && echo new > added.txt && git add . && git commit -qm feat && git checkout -q main && printf "a\\nMAIN\\nc\\n" > conflict.txt && git commit -qam mainchange');
+  assert.equal(await run('git merge feature; echo rc=$?; cat conflict.txt'), 'Auto-merging conflict.txt\nCONFLICT (content): Merge conflict in conflict.txt\nAutomatic merge failed; fix conflicts and then commit the result.\nrc=1\na\n<<<<<<< HEAD\nMAIN\n=======\nFEATURE\n>>>>>>> feature\nc\n');
+  assert.equal(await run('git status'), 'On branch main\nYou have unmerged paths.\n  (fix conflicts and run "git commit")\n  (use "git merge --abort" to abort the merge)\n\nChanges to be committed:\n\tnew file:   added.txt\n\nUnmerged paths:\n  (use "git add <file>..." to mark resolution)\n\tboth modified:   conflict.txt\n\n');
+  assert.equal(await run('git status --short'), 'A  added.txt\nUU conflict.txt\n');
+  assert.equal(await run('git commit -m x 2>&1; echo rc=$?'), "error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\nU\tconflict.txt\nrc=128\n");
+  assert.equal(await run('git merge feature 2>&1; echo rc=$?'), "error: Merging is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\nrc=128\n");
+  assert.equal(await run('printf "a\\nRESOLVED\\nc\\n" > conflict.txt && git add conflict.txt && git status'), 'On branch main\nAll conflicts fixed but you are still merging.\n  (use "git commit" to conclude merge)\n\nChanges to be committed:\n\tnew file:   added.txt\n\tmodified:   conflict.txt\n\n');
+  assert.match(await run('git commit --no-edit'), /^\[main [0-9a-f]{7}\] Merge branch 'feature'\n$/);
+  assert.equal(await run('git log --format=%s && git log -1 --format=%P | wc -w && ls .git/MERGE_HEAD 2>&1; cat added.txt'), "Merge branch 'feature'\nmainchange\nfeat\ninit\n2\nls: cannot access '.git/MERGE_HEAD': No such file or directory\nnew\n");
+  await run('git checkout -qb other HEAD~1 && printf "a\\nX\\nc\\n" > conflict.txt && git commit -qam x');
+  assert.equal(await run('git branch --show-current && git merge feature >/dev/null; echo rc=$?; git merge --abort; echo rc=$?; git status --short; cat conflict.txt'), 'other\nrc=1\nrc=0\na\nX\nc\n');
+  assert.match(await run('git blame conflict.txt'), /^\^[0-9a-f]{7} \(lanmower \d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4} 1\) a\n[0-9a-f]{8} \(lanmower [^)]* 2\) X\n\^[0-9a-f]{7} \(lanmower [^)]* 3\) c\n$/);
+  assert.equal((await run('git blame -s README.md')).replace(/^\^[0-9a-f]{7}/, 'ROOT'), 'ROOT 1) # r\n');
+  assert.match(await run('echo more >> conflict.txt && git blame -L 3,4 conflict.txt'), /^\^[0-9a-f]{7} \(lanmower {10}[^)]* 3\) c\n00000000 \(Not Committed Yet [^)]* 4\) more\n$/);
+  assert.equal(await run('git blame nope.txt 2>&1; git blame -L 9 conflict.txt 2>&1; echo rc=$?'), "fatal: no such path 'nope.txt' in HEAD\nfatal: file conflict.txt has only 4 lines\nrc=128\n");
 });

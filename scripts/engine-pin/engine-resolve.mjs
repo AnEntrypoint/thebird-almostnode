@@ -152,12 +152,78 @@ export const sourceTransforms = (text) => {
   return patched;
 };
 
+const XTRACE_HELPERS = 'const __thebirdTraceStream = (ctx, redirections) => (redirections ?? []).some((redirection) => { const only = redirection.enclosing && redirection.target?.parts?.length === 1 ? redirection.target.parts[0] : null; return only?.type === "Literal" ? only.value === "1" : only?.type === "ParameterExpansion" && only.parameter === "__thebird_merged" && ctx.state.env.get("__thebird_merged") === "1"; }) ? "stdout" : "stderr";\nconst __thebirdTraced = (ctx, redirections, result, trace) => { const stream = __thebirdTraceStream(ctx, redirections); return typeof result[stream] === "string" ? { ...result, [stream]: trace + result[stream] } : { ...result, stderr: trace + (result.stderr ?? "") }; };\n';
+
+const XTRACE_FIRST = /let ([\w$]+)=([\w$]+)\+([\w$]+);if\(\1&&\(([\w$]+)=\{\.\.\.\4,stderr:\1\+\4\.stderr\}\),\4=await ([\w$]+)\(([\w$.]+),\4,([\w$]+)\.redirections\.length>0,([^;]*?)\),/g;
+
+export const xtraceFirst = (text) => {
+  const found = [...text.matchAll(XTRACE_FIRST)].length;
+  if (found !== 1) throw new Error(`just-bash: expected 1 xtrace prefix, found ${found}; review the xtrace patch before vendoring this version`);
+  return XTRACE_HELPERS + text.replace(XTRACE_FIRST, (match, trace, assigned, traced, result, redirect, ctx, node, rest) => `let ${trace}=${assigned}+${traced};if(${result}=await ${redirect}(${ctx},${result},${node}.redirections.length>0,${rest}),${trace}&&(${result}=__thebirdTraced(${ctx},${node}.redirections,${result},${trace})),`);
+};
+
+const ASSIGNMENT_TRACE = /let ([\w$]+)=([\w$]+)\("",([\w$]+),([\w$]+)\(this\.ctx\.state,([\w$]+)\.redirections\)\),([\w$]+)=await ([\w$]+)\(this\.ctx,\1,\5\.redirections\.length>0,/g;
+
+export const assignmentTrace = (text) => {
+  const found = [...text.matchAll(ASSIGNMENT_TRACE)].length;
+  if (found !== 1) throw new Error(`just-bash: expected 1 redirected assignment, found ${found}; review the xtrace patch before vendoring this version`);
+  return text.replace(ASSIGNMENT_TRACE, (match, outcome, build, trace, status, node, redirected, redirect) => `let ${outcome}=${build}("",(this.ctx.state.expansionStderr||"")+${trace},${status}(this.ctx.state,${node}.redirections));this.ctx.state.expansionStderr="";let ${redirected}=await ${redirect}(this.ctx,${outcome},${node}.redirections.length>0,`);
+};
+
+const XTRACE_COMMAND = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)\)\{if\(!\2\.state\.options\.xtrace\)return"";let ([\w$]+)=await ([\w$]+)\(\2\),/g;
+const XTRACE_PS4 = /async function ([\w$]+)\(([\w$]+)\)\{let ([\w$]+)=\2\.state\.env\.get\("PS4"\);/g;
+const XTRACE_FOR = /for\(let ([\w$]+) of ([\w$]+)\)\{([\w$]+)\+\+,([\s\S]{0,300}?)([\w$]+)\.state\.env\.set\(([\w$]+)\.variable,\1\);try\{for\(let ([\w$]+) of \6\.body\)\{let ([\w$]+)=await \5\.executeStatement\(\7\);([\w$]+)\.append\(/g;
+const XTRACE_CASE = /\{let ([\w$]+)=new ([\w$]+)\(([\w$]+)\),([\w$]+)=0,([\w$]+)=await ([\w$]+)\(\3,([\w$]+)\.word\),([\w$]+)=!1;for\(let/g;
+
+const tracedAppend = (accumulator, ctx, node, line) => `${ctx}.state.options.xtrace&&(__thebirdTraceStream(${ctx},${node}.redirections)==="stdout"?${accumulator}.append(${line},""):${accumulator}.append("",${line}))`;
+
+export const xtraceCompound = (text) => {
+  const counts = [[XTRACE_COMMAND, 'xtrace command line'], [XTRACE_PS4, 'PS4 expansion'], [XTRACE_FOR, 'for-loop iteration'], [XTRACE_CASE, 'case word']];
+  for (const [pattern, what] of counts) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== 1) throw new Error(`just-bash: expected 1 ${what}, found ${found}; review the xtrace patch before vendoring this version`);
+  }
+  const [, command] = [...text.matchAll(XTRACE_COMMAND)][0];
+  return text
+    .replace(XTRACE_PS4, (match, name, ctx) => `async function ${name}(${ctx}){let __thebirdPs4=await __thebirdPs4Base(${ctx}),__thebirdDepth=${ctx}.substitutionDepth??0;return __thebirdPs4&&__thebirdDepth?__thebirdPs4[0].repeat(__thebirdDepth)+__thebirdPs4:__thebirdPs4}${match.replace(`async function ${name}(`, 'async function __thebirdPs4Base(')}`)
+    .replace(XTRACE_FOR, (match, item, list, count, between, ctx, node, statement, outcome, accumulator) => `for(let ${item} of ${list}){${count}++,${between}${ctx}.state.env.set(${node}.variable,${item});${tracedAppend(accumulator, ctx, node, `await ${command}(${ctx},"for",[${node}.variable,"in",...${list}])`)};try{for(let ${statement} of ${node}.body){let ${outcome}=await ${ctx}.executeStatement(${statement});${accumulator}.append(`)
+    .replace(XTRACE_CASE, (match, accumulator, kind, ctx, status, word, expand, node, falling) => `{let ${accumulator}=new ${kind}(${ctx}),${status}=0,${word}=await ${expand}(${ctx},${node}.word),${falling}=!1;${tracedAppend(accumulator, ctx, node, `await ${command}(${ctx},"case",[${word},"in"])`)};for(let`);
+};
+
+const ERR_STATEMENT = /let ([\w$]+)=([\w$]+)<([\w$]+)\.pipelines\.length-1,([\w$]+)=this\.ctx\.state\.errexitSafe;if\(this\.ctx\.state\.errexitSafe=\1\|\|([\w$]+)\|\|\4,this\.ctx\.state\.options\.errexit&&([\w$]+)!==0&&\2===\3\.pipelines\.length-1&&!\5&&!this\.ctx\.state\.inCondition&&!\4\)\{/g;
+const ERR_PIPELINE = /let ([\w$]+)=await this\.executePipeline\(([\w$]+)\);([\w$]+)\.appendResult\(\1,([\w$]+)\(\1\)\)/g;
+const ERR_PARSE = /try\{let ([\w$]+)=([\w$]+)\(([\w$]+)\);([\w$]+)\.sourceTransform&&/g;
+const ERR_SUBSHELL = /(async function [\w$]+\(([\w$]+),[\w$]+,[\w$]+,[\w$]+,[\w$]+=!1\)\{let [\w$]+=\2\.state\.loopDepth,[\w$]+=[\w$]+\(\2\.state\);\2\.state\.parentHasLoopContext=[\w$]+>0,\2\.state\.loopDepth=0,\2\.state\.bashPid=\2\.state\.nextVirtualPid\+\+;)/g;
+const ERR_AND_OR = /let ([\w$]+)=([\w$]+)\.pipelines\[([\w$]+)\],([^;]{0,80});if\(([^;]{0,80})\)continue;let ([\w$]+)=await this\.executePipeline\(\1\);/g;
+const ERR_OPTIONS = [['["E",null]', '["E","errtrace"]'], ['["errtrace",null]', '["errtrace","errtrace"]']];
+
+const ERR_HELPERS = 'const __thebirdErrKinds = new Set(["SimpleCommand", "Subshell", "ConditionalCommand", "ArithmeticCommand"]);\nconst __thebirdInternal = (command) => command.type === "SimpleCommand" && command.name?.parts?.length === 1 && command.name.parts[0].type === "Literal" && command.name.parts[0].value.startsWith("__thebird");\nconst __thebirdUnlined = (node) => { if (Array.isArray(node)) node.forEach(__thebirdUnlined); else if (node && typeof node === "object") { delete node.line; Object.values(node).forEach(__thebirdUnlined); } return node; };\n';
+
+export const errTraps = (text) => {
+  for (const [pattern, what] of [[ERR_STATEMENT, 'errexit check'], [ERR_PIPELINE, 'and-or pipeline'], [ERR_PARSE, 'sourced parse'], [ERR_SUBSHELL, 'subshell entry'], [ERR_AND_OR, 'and-or pipeline status']]) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== 1) throw new Error(`just-bash: expected 1 ${what}, found ${found}; review the ERR trap patch before vendoring this version`);
+  }
+  for (const [from] of ERR_OPTIONS) {
+    if (text.split(from).length !== 2) throw new Error(`just-bash: expected 1 ${from}; review the ERR trap patch before vendoring this version`);
+  }
+  const [, , , accumulator, accounting] = [...text.matchAll(ERR_PIPELINE)][0];
+  const [, , parse] = [...text.matchAll(ERR_PARSE)][0];
+  const patched = ERR_OPTIONS.reduce((current, [from, to]) => current.replace(from, to), text)
+    .replace(ERR_SUBSHELL, (match, entry, ctx) => `${entry}${ctx}.state.options.errtrace||${ctx}.state.env.delete("__thebird_trap_err");`)
+    .replace(ERR_AND_OR, (match, pipeline, node, index, operator, skip, outcome) => `let ${pipeline}=${node}.pipelines[${index}],${operator};if(${skip})continue;let ${outcome}=await (async(__thebirdCondition=this.ctx.state.inCondition)=>{(${index}<${node}.pipelines.length-1||${pipeline}.negated)&&(this.ctx.state.inCondition=!0);try{return await this.executePipeline(${pipeline})}finally{this.ctx.state.inCondition=__thebirdCondition}})();`);
+  return ERR_HELPERS + patched.replace(ERR_STATEMENT, (match, more, at, node, safe, negated, status) => {
+    const trap = `if(${status}!==0&&${at}===${node}.pipelines.length-1&&!${negated}&&!this.ctx.state.inCondition&&!${safe}&&!this.ctx.state.__thebirdInErr){let __thebirdTrap=this.ctx.state.env.get("__thebird_trap_err");let __thebirdLast=${node}.pipelines[${at}].commands;if(__thebirdTrap&&!(this.ctx.substitutionDepth>0)&&(this.ctx.state.options.errtrace||!(this.ctx.state.callDepth>0))&&(__thebirdLast.length>1||__thebirdErrKinds.has(__thebirdLast.at(-1)?.type)&&!__thebirdInternal(__thebirdLast.at(-1)))){this.ctx.state.__thebirdInErr=!0;let __thebirdLine=__thebirdLast.at(-1)?.line;__thebirdLine!==void 0&&(this.ctx.state.currentLine=__thebirdLine);try{let __thebirdAst=__thebirdUnlined(${parse}(__thebirdTrap));this.ctx.sourceTransform&&(__thebirdAst=this.ctx.sourceTransform(__thebirdAst));let __thebirdRan=await this.executeScript(__thebirdAst);${accumulator}.appendResult(__thebirdRan,${accounting}(__thebirdRan))}catch(__thebirdError){throw __thebirdError?.prependOutput?.(${accumulator}.stdout,${accumulator}.stderr),__thebirdError}finally{this.ctx.state.__thebirdInErr=!1}this.ctx.state.lastExitCode=${status},this.ctx.state.env.set("?",String(${status}))}}`;
+    return `let ${more}=${at}<${node}.pipelines.length-1,${safe}=this.ctx.state.errexitSafe;${trap}${match.slice(match.indexOf('if(this.ctx.state.errexitSafe='))}`;
+  });
+};
+
 export const engineResolve = (work) => ({
   name: 'thebird-engine-resolve',
   setup(build) {
     const fromReadableStream = (importer) => /[\\/]readable-stream[\\/]/.test(importer);
     build.onResolve({ filter: /^process\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-process.js') } : undefined));
     build.onResolve({ filter: /^buffer\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-buffer.js') } : undefined));
-    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8'))))))))), loader: 'js' }));
+    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8'))))))))))))), loader: 'js' }));
   },
 });

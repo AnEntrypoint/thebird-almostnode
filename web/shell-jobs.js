@@ -57,7 +57,7 @@ const keepsOwnStreams = (statement) => {
 
 const interleaved = (statement) => (keepsOwnStreams(statement) ? statement : {
   type: 'Statement',
-  pipelines: [{ type: 'Pipeline', commands: [{ type: 'Group', body: [statement], redirections: [{ type: 'Redirection', fd: 2, operator: '>&', target: literal('1') }] }], negated: false, timed: false, timePosix: false }],
+  pipelines: [{ type: 'Pipeline', commands: [{ type: 'Group', body: [statement], redirections: [{ type: 'Redirection', fd: 2, operator: '>&', target: literal('1'), enclosing: true }] }], negated: false, timed: false, timePosix: false }],
   operators: [],
   background: false,
 });

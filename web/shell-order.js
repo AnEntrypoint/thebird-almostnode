@@ -21,9 +21,10 @@ const outputFd = (redirection) => redirection.fd ?? 1;
 const isDup = (redirection) => isDynamic(redirection) || (redirection.operator === '>&' && (outputFd(redirection) === 1 || outputFd(redirection) === 2) && ['1', '2'].includes(literalText(redirection.target)));
 const isMerge = (redirection) => !isDynamic(redirection) && isDup(redirection) && outputFd(redirection) === 2 && literalText(redirection.target) === '1';
 const clone = (value) => JSON.parse(JSON.stringify(value));
+const enclosing = (redirections) => clone(redirections).map((redirection) => ({ ...redirection, enclosing: true }));
 const statementOf = (command) => ({ type: 'Statement', pipelines: [{ type: 'Pipeline', commands: [command], negated: false, timed: false, timePosix: false }], operators: [], background: false });
 
-export const dynamicMerge = (statement) => statementOf({ type: 'Group', body: [statement], redirections: [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2') }] });
+export const dynamicMerge = (statement) => statementOf({ type: 'Group', body: [statement], redirections: [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2'), enclosing: true }] });
 
 const bodiesOf = (node) => {
   if (node.type === 'If') return [...node.clauses.flatMap((clause) => [clause.condition, clause.body]), ...(node.elseBody ? [node.elseBody] : [])];
@@ -39,12 +40,12 @@ const pushInto = (statements, dups) => {
       if (pipeline.pipeStderr?.some(Boolean)) continue;
       if (pipeline.commands.length > 1 && !pipeline.merged) {
         const inner = { ...pipeline, negated: false, timed: false, timePosix: false, merged: true };
-        pipeline.commands = [{ type: 'Group', body: [{ type: 'Statement', pipelines: [inner], operators: [], background: false }], redirections: clone(dups) }];
+        pipeline.commands = [{ type: 'Group', body: [{ type: 'Statement', pipelines: [inner], operators: [], background: false }], redirections: enclosing(dups) }];
         pipeline.pipeStderr = [];
         continue;
       }
       const last = pipeline.commands.at(-1);
-      if (last && ((last.type === 'SimpleCommand' && last.name) || COMPOUND.has(last.type))) last.redirections = [...clone(dups), ...last.redirections];
+      if (last && ((last.type === 'SimpleCommand' && (last.name || last.assignments.length)) || COMPOUND.has(last.type))) last.redirections = [...enclosing(dups), ...last.redirections];
     }
   }
 };
@@ -58,7 +59,7 @@ const splitFileMerge = (node) => {
   const fileFirst = list.length === 2 && (list[0].operator === '>' || list[0].operator === '>>') && outputFd(list[0]) === 1 && isMerge(list[1]) ? list[0] : null;
   const file = both ?? fileFirst;
   if (!file) return node;
-  node.redirections = [{ type: 'Redirection', fd: 2, operator: '>&', target: literal('1') }];
+  node.redirections = [{ type: 'Redirection', fd: 2, operator: '>&', target: literal('1'), enclosing: true }];
   return { type: 'Group', body: [statementOf(node)], redirections: [{ type: 'Redirection', fd: null, operator: file.operator === '&>>' || file.operator === '>>' ? '>>' : '>', target: file.target }] };
 };
 
@@ -105,7 +106,7 @@ const order = (node, functions) => {
   if (COMPOUND.has(node.type) && node.redirections.length && node.redirections.every(isDup)) for (const body of bodiesOf(node)) pushInto(body, node.redirections);
   if (node.type === 'FunctionDef' && !node.ordered) {
     node.ordered = true;
-    node.body.redirections = [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2') }, ...(node.body.redirections ?? [])];
+    node.body.redirections = [{ type: 'Redirection', fd: 2, operator: '>&', target: mergedWord('2'), enclosing: true }, ...(node.body.redirections ?? [])];
   }
   if (node.type === 'SimpleCommand' && ordered(literalText(node.name), functions)) {
     node.assignments = node.assignments.filter((assignment) => assignment.name !== MERGED_VARIABLE);

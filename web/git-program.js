@@ -154,7 +154,8 @@ const UNTRACKED_FLAGS = { '-u': 'all', '-uall': 'all', '-unormal': 'normal', '-u
 const STAGED_WORDS = { A: 'new file', M: 'modified', D: 'deleted' };
 const UNSTAGED_WORDS = { M: 'modified', D: 'deleted' };
 
-function longStatus(branch, born, rows) {
+function longStatus(branch, born, rows, merge = null) {
+    const conflicts = [...(merge?.unmerged ?? [])].map(([path, stages]) => `\t${`${UNMERGED_KINDS[stages]?.[1] ?? 'both modified'}:`.padEnd(17)}${path}`);
     const staged = [];
     const unstaged = [];
     const untracked = [];
@@ -162,19 +163,26 @@ function longStatus(branch, born, rows) {
         const line = shortStatus(row);
         if (!line) continue;
         const path = line.slice(3);
+        if (merge?.unmerged.has(path)) continue;
         if (line.startsWith('??')) untracked.push(`\t${path}`);
         if (STAGED_WORDS[line[0]]) staged.push(`\t${`${STAGED_WORDS[line[0]]}:`.padEnd(12)}${path}`);
         if (UNSTAGED_WORDS[line[1]]) unstaged.push(`\t${`${UNSTAGED_WORDS[line[1]]}:`.padEnd(12)}${path}`);
     }
     const out = [branch ? `On branch ${branch}` : 'HEAD detached'];
     if (!born) out.push('', 'No commits yet', '');
+    if (merge && conflicts.length) out.push('You have unmerged paths.', '  (fix conflicts and run "git commit")', '  (use "git merge --abort" to abort the merge)', '');
+    else if (merge) out.push('All conflicts fixed but you are still merging.', '  (use "git commit" to conclude merge)', '');
     const sections = [
-        ['Changes to be committed:', born ? '(use "git restore --staged <file>..." to unstage)' : '(use "git rm --cached <file>..." to unstage)', staged],
+        ['Changes to be committed:', merge ? null : born ? '(use "git restore --staged <file>..." to unstage)' : '(use "git rm --cached <file>..." to unstage)', staged],
+        ['Unmerged paths:', '(use "git add <file>..." to mark resolution)', conflicts],
         ['Changes not staged for commit:', `(use "git ${unstaged.some((line) => line.startsWith('\tdeleted:')) ? 'add/rm' : 'add'} <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)`, unstaged],
         ['Untracked files:', '(use "git add <file>..." to include in what will be committed)', untracked],
     ].filter(([, , lines]) => lines.length);
-    for (const [title, hint, lines] of sections) out.push(title, `  ${hint}`, ...lines, '');
-    if (!staged.length && !unstaged.length && !untracked.length) out.push(born ? 'nothing to commit, working tree clean' : 'nothing to commit (create/copy files and use "git add" to track)');
+    for (const [title, hint, lines] of sections) out.push(title, ...(hint ? [`  ${hint}`] : []), ...lines, '');
+    if (conflicts.length) {
+        if (!staged.length) out.push('no changes added to commit (use "git add" and/or "git commit -a")');
+    }
+    else if (!staged.length && !unstaged.length && !untracked.length) out.push(born ? 'nothing to commit, working tree clean' : 'nothing to commit (create/copy files and use "git add" to track)');
     else if (!staged.length) out.push(unstaged.length ? 'no changes added to commit (use "git add" and/or "git commit -a")' : 'nothing added to commit but untracked files present (use "git add" to track)');
     return out.join('\n');
 }
@@ -195,11 +203,12 @@ async function gitStatus(dir, args) {
     }
     const branch = await isomorphic.currentBranch(io(dir));
     const rows = collapseUntracked(await statusRows(dir), untracked);
+    const merge = (await mergeHead(dir)) ? { unmerged: await unmergedPaths(dir) } : null;
     if (!short) {
         const born = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).then(() => true, () => false);
-        return longStatus(branch, born, rows);
+        return longStatus(branch, born, rows, merge);
     }
-    const lines = untrackedLast(rows.map(shortStatus).filter(Boolean));
+    const lines = untrackedLast(rows.map((row) => (merge?.unmerged.has(row[0]) ? `${UNMERGED_KINDS[merge.unmerged.get(row[0])]?.[0] ?? 'UU'} ${row[0]}` : shortStatus(row))).filter(Boolean));
     return [...(withBranch ? [`## ${branch ?? 'HEAD (no branch)'}`] : []), ...lines].join('\n');
 }
 
@@ -376,13 +385,27 @@ function graphOf(commits, texts, block) {
 }
 
 async function logOf(dir, starts, depth) {
-    if (starts.length <= 1) return isomorphic.log({ ...io(dir), ...(starts.length ? { ref: await revision(dir, starts[0]) } : {}), ...(depth ? { depth } : {}) });
-    const seen = new Map();
-    for (const start of starts) {
-        for (const entry of await isomorphic.log({ ...io(dir), ref: await revision(dir, start), ...(depth ? { depth } : {}) })) seen.set(entry.oid, entry);
+    const queue = [];
+    const seen = new Set();
+    const out = [];
+    let order = 0;
+    const visit = async (oid) => {
+        if (seen.has(oid)) return;
+        seen.add(oid);
+        queue.push({ ...(await isomorphic.readCommit({ ...io(dir), oid })), order: order++ });
+    };
+    for (const start of starts.length ? starts : ['HEAD']) await visit(start === 'HEAD' && !starts.length ? await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }) : await revision(dir, start));
+    while (queue.length && (!depth || out.length < depth)) {
+        let next = 0;
+        for (let at = 1; at < queue.length; at++) {
+            const time = queue[at].commit.committer.timestamp - queue[next].commit.committer.timestamp;
+            if (time > 0 || (time === 0 && queue[at].order < queue[next].order)) next = at;
+        }
+        const [entry] = queue.splice(next, 1);
+        out.push({ oid: entry.oid, commit: entry.commit, payload: entry.payload });
+        for (const parent of entry.commit.parent) await visit(parent);
     }
-    const sorted = [...seen.values()].sort((a, b) => b.commit.committer.timestamp - a.commit.committer.timestamp);
-    return depth ? sorted.slice(0, depth) : sorted;
+    return out;
 }
 
 const CONFIG_KEY = /^[A-Za-z][\w-]*(\.[\w-]+)*\.[A-Za-z][\w-]*$/;
@@ -855,13 +878,18 @@ async function gitMerge(dir, args) {
         else if (arg.startsWith('--message=')) message = arg.slice('--message='.length);
         else if (arg === '--no-ff') fastForward = false;
         else if (arg === '--ff-only') fastForwardOnly = true;
+        else if (arg === '--abort') return abortMerge(dir);
         else if (arg === '--ff' || arg === '--no-edit') continue;
-        else if (arg.startsWith('-')) throw new Error(`git merge ${arg} is not supported in the in-page shell; use git merge [--ff|--no-ff|--ff-only] [-q] [-m <message>] <branch>`);
+        else if (arg.startsWith('-')) throw new Error(`git merge ${arg} is not supported in the in-page shell; use git merge [--ff|--no-ff|--ff-only] [-q] [-m <message>] <branch> or git merge --abort`);
         else names.push(arg);
     }
     if (names.length !== 1 || message === undefined && args.includes('-m')) throw new Error('git merge takes one branch or commit to merge');
     const current = await isomorphic.currentBranch(io(dir));
     if (!current) throw new Error('git merge needs a branch checked out');
+    if (await mergeHead(dir)) {
+        if ((await unmergedPaths(dir)).size) throw new Error("error: Merging is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.");
+        throw new Error('fatal: You have not concluded your merge (MERGE_HEAD exists).\nPlease, commit your changes before you merge.');
+    }
     if (!(await statusRows(dir)).every(cleanRow)) throw new Error('your local changes would be overwritten by merge; commit them first (git merge in the in-page shell needs a clean working tree and index)');
     const before = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' });
     const theirs = await revision(dir, names[0]);
@@ -871,7 +899,7 @@ async function gitMerge(dir, args) {
         result = await isomorphic.merge({ ...io(dir), ours: current, theirs, fastForward, fastForwardOnly, author, committer: author, message: message ?? `Merge branch '${names[0]}'` });
     } catch (err) {
         if (err.code === 'FastForwardError') throw new Error('Not possible to fast-forward, aborting.');
-        if (err.code === 'MergeConflictError') throw new Error(`merging '${names[0]}' into '${current}' conflicts in ${(err.data?.filepaths ?? []).join(', ')}, and the in-page shell cannot leave a conflicted merge to resolve; nothing was changed`);
+        if (err.code === 'MergeConflictError') return conflictedMerge(dir, names[0], theirs, before, message ?? `Merge branch '${names[0]}'`, author);
         if (err.code === 'MergeNotSupportedError') throw new Error(`merging '${names[0]}' into '${current}' needs a merge the in-page shell cannot make (${err.message}); nothing was changed`);
         throw err;
     }
@@ -881,6 +909,170 @@ async function gitMerge(dir, args) {
     const changes = await treeChanges(dir, before, result.oid);
     const stat = changes.length > 0 ? `\n${statOf(changes)}` : '';
     return result.fastForward ? `Updating ${before.slice(0, 7)}..${result.oid.slice(0, 7)}\nFast-forward${stat}` : `Merge made by the 'ort' strategy.${stat}`;
+}
+
+const MERGE_FILES = ['MERGE_HEAD', 'MERGE_MSG', 'MERGE_MODE'];
+
+const mergeHead = (dir) => fsp.readFile(`${dir}/.git/MERGE_HEAD`, 'utf8').then((text) => text.trim(), () => null);
+
+async function clearMerge(dir) {
+    for (const name of MERGE_FILES) await fsp.unlink(`${dir}/.git/${name}`).catch(() => null);
+}
+
+async function unmergedPaths(dir) {
+    const bytes = await fsp.readFile(`${dir}/.git/index`).catch(() => null);
+    if (!bytes || bytes.length < 12) return [];
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const found = new Map();
+    for (let entry = 0, at = 12; entry < view.getUint32(8); entry++) {
+        const flags = view.getUint16(at + 60);
+        const start = at + 62 + ((flags & 0x4000) !== 0 ? 2 : 0);
+        const end = bytes.indexOf(0, start);
+        const stage = (flags >> 12) & 3;
+        const path = new TextDecoder().decode(bytes.subarray(start, end));
+        if (stage) found.set(path, (found.get(path) ?? 0) | (1 << stage));
+        at += Math.ceil((end - at + 1) / 8) * 8;
+    }
+    return new Map([...found].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+const UNMERGED_KINDS = { 14: ['UU', 'both modified'], 12: ['AA', 'both added'], 10: ['DU', 'deleted by us'], 6: ['UD', 'deleted by them'], 8: ['UA', 'added by them'], 4: ['AU', 'added by us'], 2: ['DD', 'both deleted'] };
+
+async function abortMerge(dir) {
+    if (!(await mergeHead(dir))) throw new Error('fatal: There is no merge to abort (MERGE_HEAD missing).');
+    await gitReset(dir, ['--hard', '-q'], dir);
+    return '';
+}
+
+async function conflictedMerge(dir, name, theirs, before, message, author) {
+    const named = await isomorphic.resolveRef({ ...io(dir), ref: name }).then(() => name, () => theirs);
+    let conflict = null;
+    try {
+        await isomorphic.merge({ ...io(dir), ours: 'HEAD', theirs: named, fastForward: false, abortOnConflict: false, author, committer: author, message });
+    } catch (err) {
+        if (err.code !== 'MergeConflictError') throw err;
+        conflict = err.data ?? {};
+    }
+    const paths = conflict?.filepaths ?? [];
+    const conflicted = new Set(paths);
+    const merged = await treeFiles(dir, theirs);
+    for (const [path, head, workdir, stage] of await statusRows(dir)) {
+        if (conflicted.has(path) || (head === 0 && stage === 0 && !merged.has(path))) continue;
+        if (workdir === 0 && stage !== 0) await isomorphic.remove({ ...io(dir), filepath: path });
+        else if (workdir !== 0 && workdir !== stage) await isomorphic.add({ ...io(dir), filepath: path });
+    }
+    await fsp.writeFile(`${dir}/.git/ORIG_HEAD`, `${before}\n`);
+    await fsp.writeFile(`${dir}/.git/MERGE_HEAD`, `${theirs}\n`);
+    await fsp.writeFile(`${dir}/.git/MERGE_MODE`, 'no-ff');
+    await fsp.writeFile(`${dir}/.git/MERGE_MSG`, `${message}\n\n# Conflicts:\n${paths.map((path) => `#\t${path}`).join('\n')}\n`);
+    const deletedByUs = new Set(conflict?.deleteByUs ?? []);
+    const deletedByThem = new Set(conflict?.deleteByTheirs ?? []);
+    const lines = paths.flatMap((path) => {
+        if (deletedByUs.has(path)) return [`CONFLICT (modify/delete): ${path} deleted in HEAD and modified in ${name}.  Version ${name} of ${path} left in tree.`];
+        if (deletedByThem.has(path)) return [`CONFLICT (modify/delete): ${path} deleted in ${name} and modified in HEAD.  Version HEAD of ${path} left in tree.`];
+        return [`Auto-merging ${path}`, `CONFLICT (content): Merge conflict in ${path}`];
+    });
+    return { output: [...lines, 'Automatic merge failed; fix conflicts and then commit the result.'].join('\n'), exitCode: 1 };
+}
+
+const blameLines = (bytes) => {
+    const text = new TextDecoder().decode(bytes);
+    const lines = text.split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    return lines;
+};
+
+const blameStamp = (timestamp, timezoneOffset) => {
+    const offset = -timezoneOffset;
+    const at = new Date((timestamp + offset * 60) * 1000).toISOString();
+    const two = (value) => String(value).padStart(2, '0');
+    return `${at.slice(0, 10)} ${at.slice(11, 19)} ${offset < 0 ? '-' : '+'}${two(Math.floor(Math.abs(offset) / 60))}${two(Math.abs(offset) % 60)}`;
+};
+
+function lineRange(spec, count, file) {
+    const match = /^(\d+)(?:,(\+?)(\d+)?)?$/.exec(spec ?? '');
+    if (!match) throw new Error(`fatal: invalid -L argument '${spec}'`);
+    const start = Math.max(1, Number(match[1]));
+    if (start > count) throw new Error(`fatal: file ${file} has only ${count} line${count === 1 ? '' : 's'}`);
+    const end = match[3] === undefined ? count : match[2] ? start + Number(match[3]) - 1 : Number(match[3]);
+    return [start, Math.min(Math.max(end, start), count)];
+}
+
+async function gitBlame(dir, args, cwd) {
+    let range = null;
+    let bare = false;
+    let email = false;
+    const paths = [];
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at];
+        if (arg === '-L') range = args[++at];
+        else if (arg.startsWith('-L')) range = arg.slice(2);
+        else if (arg === '-s') bare = true;
+        else if (arg === '-e' || arg === '--show-email') email = true;
+        else if (arg === '--') continue;
+        else if (arg.startsWith('-')) throw new Error(`git blame ${arg} is not supported in the in-page shell; use git blame [-L <start>,<end>] [-s] [-e] [--] <file>`);
+        else paths.push(arg);
+    }
+    if (paths.length !== 1) throw new Error('git blame takes one file: git blame [-L <start>,<end>] [-s] [-e] [--] <file>');
+    const path = repoPath(dir, cwd, paths[0]);
+    const head = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    const blobAt = (oid) => isomorphic.readBlob({ ...io(dir), oid, filepath: path }).then(({ blob }) => blameLines(blob), () => null);
+    const headLines = head ? await blobAt(head) : null;
+    if (!headLines) throw new Error(`fatal: no such path '${path}' in HEAD`);
+    const worktree = await fsp.readFile(`${dir}/${path}`).then(blameLines, () => headLines);
+    const result = worktree.map((text) => ({ text, oid: null, commit: null }));
+    const entries = new Map();
+    let order = 0;
+    const entryOf = async (oid, lines) => {
+        if (!entries.has(oid)) entries.set(oid, { oid, ...(await isomorphic.readCommit({ ...io(dir), oid })), lines, targets: new Map(), order: order++, done: false });
+        return entries.get(oid);
+    };
+    const pass = (from, to, entry) => {
+        let i = 0;
+        let j = 0;
+        const moved = [];
+        for (const [op] of editScript(from, to)) {
+            if (op === ' ') {
+                if (entry.targets.has(j)) moved.push([i, entry.targets.get(j), j]);
+                i++;
+                j++;
+            } else if (op === '-') i++;
+            else j++;
+        }
+        return moved;
+    };
+    const top = await entryOf(head, headLines);
+    top.targets = new Map(pass(headLines, worktree, { targets: new Map(worktree.map((line, index) => [index, index])) }).map(([index, target]) => [index, target]));
+    for (;;) {
+        const waiting = [...entries.values()].filter((entry) => !entry.done && entry.targets.size);
+        if (!waiting.length) break;
+        const entry = waiting.reduce((best, next) => (next.commit.committer.timestamp > best.commit.committer.timestamp || (next.commit.committer.timestamp === best.commit.committer.timestamp && next.order < best.order) ? next : best));
+        entry.done = true;
+        for (const parent of entry.commit.parent) {
+            if (!entry.targets.size) break;
+            const lines = await blobAt(parent);
+            if (!lines) continue;
+            const above = await entryOf(parent, lines);
+            for (const [index, target, own] of pass(lines, entry.lines, entry)) {
+                above.targets.set(index, target);
+                entry.targets.delete(own);
+            }
+        }
+        for (const target of entry.targets.values()) Object.assign(result[target], { oid: entry.oid, commit: entry.commit });
+    }
+    const [start, end] = range === null ? [1, result.length] : lineRange(range, result.length, path);
+    const shown = result.slice(start - 1, end);
+    const now = Math.floor(Date.now() / 1000);
+    const who = (line) => (line.commit ? (email ? `<${line.commit.author.email}>` : line.commit.author.name) : email ? '<not.committed.yet>' : 'Not Committed Yet');
+    const width = Math.max(0, ...shown.map((line) => who(line).length));
+    const digits = String(end).length;
+    return shown.map((line, at) => {
+        const hash = line.oid === null ? '00000000' : line.commit.parent.length === 0 ? `^${line.oid.slice(0, 7)}` : line.oid.slice(0, 8);
+        const number = String(start + at).padStart(digits);
+        if (bare) return `${hash} ${number}) ${line.text}`;
+        const stamp = line.commit ? blameStamp(line.commit.author.timestamp, line.commit.author.timezoneOffset) : blameStamp(now, new Date().getTimezoneOffset());
+        return `${hash} (${who(line).padEnd(width)} ${stamp} ${number}) ${line.text}`;
+    }).join('\n');
 }
 
 async function gitSymbolicRef(dir, args) {
@@ -989,6 +1181,7 @@ async function gitReset(dir, given, cwd) {
     const [before, index, after] = await Promise.all([treeFiles(dir, head), indexFiles(dir), treeFiles(dir, oid)]);
     const branch = await isomorphic.currentBranch(io(dir));
     await isomorphic.writeRef({ ...io(dir), ref: branch ? `refs/heads/${branch}` : 'HEAD', value: oid, force: true });
+    await clearMerge(dir);
     if (mode === 'soft') return '';
     if (mode === 'hard') {
         for (const path of new Set([...before.keys(), ...index.keys()])) if (!after.has(path)) await fsp.rm(`${dir}/${path}`, { force: true });
@@ -999,7 +1192,9 @@ async function gitReset(dir, given, cwd) {
     return quiet ? '' : unstage(dir, [], true);
 }
 
-async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b', cwd = dir) {
+async function gitCheckout(dir, typed, verb = 'checkout', createFlag = '-b', cwd = dir) {
+    const letter = createFlag.slice(1);
+    const given = typed.flatMap((arg) => (new RegExp(`^-(q${letter}|${letter}q)$`).test(arg) ? ['-q', createFlag] : [arg]));
     const args = given.filter((arg) => !QUIET.has(arg));
     const quiet = args.length < given.length;
     if (verb === 'checkout' && args[0] !== createFlag && args.length > 0) {
@@ -1014,12 +1209,12 @@ async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b', cwd
     }
     const create = args[0] === createFlag;
     const name = create ? args[1] : args[0];
-    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>, and -q${verb === 'checkout' ? ', or [<revision>] -- <path>...' : ''}; other flags are not supported in the in-page shell`);
+    if (!name || name.startsWith('-') || !(create ? [2, 3] : [1]).includes(args.length)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name> [<start-point>], and -q${verb === 'checkout' ? ', or [<revision>] -- <path>...' : ''}; other flags are not supported in the in-page shell`);
     const branches = await isomorphic.listBranches(io(dir));
     if (!create && !branches.includes(name)) throw new Error(verb === 'switch' ? `invalid reference: ${name}` : `pathspec '${name}' did not match any file(s) known to git`);
     if (create && branches.includes(name)) throw new Error(`a branch named '${name}' already exists`);
     if (!create && (await isomorphic.currentBranch(io(dir))) === name) return quiet ? '' : `Already on '${name}'`;
-    if (create) await isomorphic.branch({ ...io(dir), ref: name });
+    if (create) await isomorphic.branch({ ...io(dir), ref: name, object: args.length === 3 ? await revision(dir, args[2]) : 'HEAD' });
     await isomorphic.checkout({ ...io(dir), ref: name });
     if (quiet) return '';
     return create ? `Switched to a new branch '${name}'` : `Switched to branch '${name}'`;
@@ -1035,6 +1230,7 @@ const commitArgs = (args) => {
         else if (arg === '-q' || arg === '--quiet') quiet = true;
         else if (arg.startsWith('--message=')) messages.push(arg.slice('--message='.length));
         else if (arg === '-a' || arg === '--all') all = true;
+        else if (arg === '--no-edit') continue;
         else if (/^-[aqm]+$/.test(arg) && arg.length > 2 && !arg.slice(0, -1).includes('m')) {
             if (arg.includes('a')) all = true;
             if (arg.includes('q')) quiet = true;
@@ -1081,9 +1277,13 @@ const commitSummary = (branch, root, oid, message, { files, insertions, deletion
 };
 
 async function gitCommit(dir, args) {
-    const { message, all, quiet } = commitArgs(args);
-    if (!message) throw new Error('commit needs -m <message>');
+    const { message: given, all, quiet } = commitArgs(args);
+    const merging = await mergeHead(dir);
+    const message = given || (merging ? (await fsp.readFile(`${dir}/.git/MERGE_MSG`, 'utf8').catch(() => '')).split('\n').filter((line) => !line.startsWith('#')).join('\n').trim() : '');
+    if (!message) throw new Error(merging ? 'commit needs -m <message> or --no-edit to conclude the merge' : 'commit needs -m <message>');
     if (all) await stageRows(dir, await statusRows(dir), () => true, true);
+    const unmerged = merging ? [...(await unmergedPaths(dir)).keys()] : [];
+    if (unmerged.length) throw new Error(`error: Committing is not possible because you have unmerged files.\nhint: Fix them up in the work tree, and then use 'git add/rm <file>'\nhint: as appropriate to mark resolution and make a commit.\nfatal: Exiting because of an unresolved conflict.\n${unmerged.map((path) => `U\t${path}`).join('\n')}`);
     const rows = await statusRows(dir);
     const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows });
     if (!gateResult.ok) {
@@ -1093,8 +1293,11 @@ async function gitCommit(dir, args) {
     const author = await authorOf(dir);
     const stats = quiet ? null : await commitStats(dir, rows);
     const root = (await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null)) === null;
-    const oid = await isomorphic.commit({ ...io(dir), message, author });
+    const head = merging ? await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }) : null;
+    const oid = await isomorphic.commit({ ...io(dir), message, author, ...(merging ? { parent: [head, merging] } : {}) });
+    await clearMerge(dir);
     if (quiet) return '';
+    if (merging) return `[${(await isomorphic.currentBranch(io(dir))) ?? 'detached HEAD'} ${oid.slice(0, 7)}] ${message.split('\n')[0]}`;
     return commitSummary(await isomorphic.currentBranch(io(dir)), root, oid, message, stats);
 }
 
@@ -1444,6 +1647,7 @@ async function gitMain(argv, dir, cwd = dir, config = {}) {
         rm: () => (rest.includes('--cached') ? untrack(dir, rest.filter((arg) => arg !== '-r')) : Promise.reject(new Error('git rm only supports --cached in the in-page shell; delete the file, then git add it'))),
         branch: () => gitBranch(dir, rest),
         merge: () => gitMerge(dir, rest),
+        blame: () => gitBlame(dir, rest, cwd),
         'rev-parse': () => gitRevParse(dir, rest, cwd),
         'symbolic-ref': () => gitSymbolicRef(dir, rest),
         checkout: () => gitCheckout(dir, rest, 'checkout', '-b', cwd),
@@ -1452,6 +1656,6 @@ async function gitMain(argv, dir, cwd = dir, config = {}) {
         stash: () => gitStash(dir, rest).then(blankAfter),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, tag, stash, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, tag, stash, blame, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
     return task();
 }

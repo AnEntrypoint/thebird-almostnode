@@ -6,7 +6,7 @@ import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
-import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
+import { ERR_TRAP_VARIABLE, EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
 import { odFront } from './shell-od.js';
@@ -34,6 +34,7 @@ const BASE_PATH = '/usr/local/bin:/usr/bin:/bin:/workspace/node_modules/.bin';
 const LIMITS = { maxCommandCount: 200000, maxLoopIterations: 5000000, maxCallDepth: 400 };
 const JOB_LIMITS = { ...LIMITS, maxExecutionTimeMs: 2 ** 31 - 1 };
 const STATE_COMMAND = '__thebird_state';
+const STATUS_COMMAND = '__thebird_status';
 const LIST_COMMAND = '__thebird_commands';
 
 const envObject = (ctx) => Object.fromEntries(ctx.env);
@@ -124,8 +125,10 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
         state.env = envObject(ctx);
+        delete state.env[ERR_TRAP_VARIABLE];
         return result({ exitCode: Number(args[0]) || 0 });
       }),
+      defineCommand(STATUS_COMMAND, async (args) => result({ exitCode: Number(args[0]) || 0 })),
       defineCommand('which', async (args, ctx) => {
         const registered = new Set(ctx.getRegisteredCommands?.() ?? []);
         const found = args.filter((arg) => !arg.startsWith('-')).map((name) => (registered.has(name) ? `/usr/bin/${name}` : null));
@@ -140,7 +143,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const build = (run) => {
     const frames = [];
     const bash = new Bash({
-      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
+      fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, STATUS_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
       cwd,
       env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color', [UMASK_VARIABLE]: '0022' },
       customCommands: commandsFor(run),
@@ -174,7 +177,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       await loadNames();
     },
     async exec(line, { signal, env = {}, status = state.status, run = createRun(signal) } = {}) {
-      const prefix = status === 0 ? '' : `(exit ${status})\n`;
+      const prefix = status === 0 ? '' : `${STATUS_COMMAND} ${status}\n`;
       let response;
       try {
         response = await Promise.race([build(run).exec(`${prefix}${withHashShim(line)}\n${STATE_COMMAND} $?`, {
