@@ -8,6 +8,7 @@ import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
 import { ERR_TRAP_VARIABLE, EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
+import { patchCommand } from './shell-patch.js';
 import { xxdCommand } from './shell-xxd.js';
 import { odFront } from './shell-od.js';
 import { ddCommand } from './shell-dd.js';
@@ -26,6 +27,7 @@ import { jqOrdering } from './shell-jq.js';
 import { MERGED_VARIABLE, mergedRecorder } from './shell-order.js';
 import { sedFront } from './shell-sed.js';
 import { trFront } from './shell-tr.js';
+import { diffFront } from './shell-diff.js';
 import { BOUNDED_VARIABLE, timeoutFront } from './shell-timeout.js';
 import { gnuMessages, wcLayout } from './shell-errors.js';
 import { abortGate, catViews, commandSignal, copyMessages, createRun, envExports, gateVfs, highBytes, lsModes, sanitizedAccounting, shellOptions, sleepCommand, versionProbe, withHashShim, wrapCommands, writeGate, xargsOptions } from './shell-wrap.js';
@@ -104,6 +106,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }),
       defineCommand('touch', async (args, ctx) => result(await touchCommand(args, ctx))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
+      defineCommand('patch', async (args, ctx) => result(await patchCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
       defineCommand('dd', async (args, ctx) => result(await ddCommand(args, ctx))),
       defineCommand('bc', async (args, ctx) => result(await bcCommand(args, ctx))),
@@ -149,7 +152,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: interactive ? LIMITS : JOB_LIMITS,
     });
-    wrapCommands(bash, [commandLines, sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, copyMessages, copyAttributes(UMASK_VARIABLE), gnuMessages, wcLayout, lsModes, xargsOptions, odFront, sedFront, trFront, timeoutFront, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
+    wrapCommands(bash, [commandLines, sanitizedAccounting, shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, copyMessages, copyAttributes(UMASK_VARIABLE), gnuMessages, wcLayout, lsModes, xargsOptions, odFront, sedFront, trFront, diffFront, timeoutFront, highBytes, versionProbe(), umaskScope, tailFollow(run), jqOrdering, abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));

@@ -184,10 +184,13 @@ export const xtraceCompound = (text) => {
     if (found !== 1) throw new Error(`just-bash: expected 1 ${what}, found ${found}; review the xtrace patch before vendoring this version`);
   }
   const [, command] = [...text.matchAll(XTRACE_COMMAND)][0];
+  const [, ps4] = [...text.matchAll(XTRACE_PS4)][0];
+  const sources = [...text.matchAll(/function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\(\2\.parts,!1\)\}/g)];
+  if (sources.length !== 1) throw new Error(`just-bash: expected 1 word source printer, found ${sources.length}; review the xtrace patch before vendoring this version`);
   return text
     .replace(XTRACE_PS4, (match, name, ctx) => `async function ${name}(${ctx}){let __thebirdPs4=await __thebirdPs4Base(${ctx}),__thebirdDepth=${ctx}.substitutionDepth??0;return __thebirdPs4&&__thebirdDepth?__thebirdPs4[0].repeat(__thebirdDepth)+__thebirdPs4:__thebirdPs4}${match.replace(`async function ${name}(`, 'async function __thebirdPs4Base(')}`)
     .replace(XTRACE_FOR, (match, item, list, count, between, ctx, node, statement, outcome, accumulator) => `for(let ${item} of ${list}){${count}++,${between}${ctx}.state.env.set(${node}.variable,${item});${tracedAppend(accumulator, ctx, node, `await ${command}(${ctx},"for",[${node}.variable,"in",...${list}])`)};try{for(let ${statement} of ${node}.body){let ${outcome}=await ${ctx}.executeStatement(${statement});${accumulator}.append(`)
-    .replace(XTRACE_CASE, (match, accumulator, kind, ctx, status, word, expand, node, falling) => `{let ${accumulator}=new ${kind}(${ctx}),${status}=0,${word}=await ${expand}(${ctx},${node}.word),${falling}=!1;${tracedAppend(accumulator, ctx, node, `await ${command}(${ctx},"case",[${word},"in"])`)};for(let`);
+    .replace(XTRACE_CASE, (match, accumulator, kind, ctx, status, word, expand, node, falling) => `{let ${accumulator}=new ${kind}(${ctx}),${status}=0,${word}=await ${expand}(${ctx},${node}.word),${falling}=!1;${tracedAppend(accumulator, ctx, node, `(await ${ps4}(${ctx}))+"case "+${sources[0][1]}(${node}.word)+" in\\n"`)};for(let`);
 };
 
 const ERR_STATEMENT = /let ([\w$]+)=([\w$]+)<([\w$]+)\.pipelines\.length-1,([\w$]+)=this\.ctx\.state\.errexitSafe;if\(this\.ctx\.state\.errexitSafe=\1\|\|([\w$]+)\|\|\4,this\.ctx\.state\.options\.errexit&&([\w$]+)!==0&&\2===\3\.pipelines\.length-1&&!\5&&!this\.ctx\.state\.inCondition&&!\4\)\{/g;
@@ -233,7 +236,18 @@ export const mergedPipelineStderr = (text) => {
 const XTRACE_QUOTE = /function ([\w$]+)\(([\w$]+)\)\{if\(\2===""\)return"''";[\s\S]{0,900}?\}(?=async function [\w$]+\([\w$]+,[\w$]+,[\w$]+\)\{if\(![\w$]+\.state\.options\.xtrace\)return"";)/g;
 const XTRACE_QUOTER = 'const __thebirdAnsiC = { 7: "\\\\a", 8: "\\\\b", 9: "\\\\t", 10: "\\\\n", 11: "\\\\v", 12: "\\\\f", 13: "\\\\r" };\nconst __thebirdTraceWord = (word) => { if (word === "") return "\'\'"; if (/[ \\t\\n\'"\\\\|&;()<>!{}*[?\\]^$`]|^[~#]|[=:]~/.test(word)) return word === "\'" ? "\\\\\'" : `\'${word.replaceAll("\'", "\'\\\\\'\'")}\'`; if (!/[\\x00-\\x1f\\x7f]/.test(word)) return word; return `$\'${[...word].map((char) => { const code = char.charCodeAt(0); return __thebirdAnsiC[code] ?? (code < 32 || code === 127 ? `\\\\${code.toString(8).padStart(3, "0")}` : char); }).join("")}\'`; };\n';
 
+const XTRACE_ASSIGNMENT = /(async function [\w$]+\(([\w$]+),([\w$]+),([\w$]+)\)\{return \2\.state\.options\.xtrace\?`\$\{await [\w$]+\(\2\)\}\$\{\3\}=)\$\{\4\}(\n`:""\})/g;
+
+const XTRACE_APPEND = /([\w$]+)=([\w$]+)\?([\w$]+)\(([\w$]+),([\w$]+)\|\|"",([\w$]+)\):\6\}\1=([\w$]+)\(\4,([\w$]+),\1\),([\w$]+)\+=await ([\w$]+)\(\4,\8,\1\);/g;
+
 export const xtraceQuoting = (text) => {
+  const assignments = [...text.matchAll(XTRACE_ASSIGNMENT)].length;
+  if (assignments !== 1) throw new Error(`just-bash: expected 1 assignment trace, found ${assignments}; review the xtrace quoting patch before vendoring this version`);
+  const appends = [...text.matchAll(XTRACE_APPEND)].length;
+  if (appends !== 1) throw new Error(`just-bash: expected 1 appending assignment trace, found ${appends}; review the xtrace quoting patch before vendoring this version`);
+  text = text
+    .replace(XTRACE_ASSIGNMENT, (match, head, ctx, name, value, tail) => `${head}\${${value}===""?"":__thebirdTraceWord(${value})}${tail}`)
+    .replace(XTRACE_APPEND, (match, value, appending, append, ctx, current, raw, fixed, name, out, trace) => `${match.slice(0, match.lastIndexOf(`${trace}(`))}${trace}(${ctx},${appending}?${name}+"+":${name},${appending}?${raw}:${value});`);
   const found = [...text.matchAll(XTRACE_QUOTE)].length;
   if (found !== 1) throw new Error(`just-bash: expected 1 xtrace word quoter, found ${found}; review the xtrace quoting patch before vendoring this version`);
   return XTRACE_QUOTER + text.replace(XTRACE_QUOTE, (match, name, word) => `function ${name}(${word}){return __thebirdTraceWord(${word})}`);
@@ -280,12 +294,130 @@ export const conditionalTrace = (text) => {
     .replace(COND_WORD, (match, expand, context, word) => `case"CondWord":{let __thebirdWord=await ${expand}(${context},${word}.word);await __thebirdCondTrace(${context},${ps4},["-n",__thebirdCondValue(__thebirdWord)]);return __thebirdWord!==""}`);
 };
 
+const NAME_EXPAND = /let ([\w$]+)=await ([\w$]+)\(this\.ctx,([\w$]+)\.name\),([\w$]+)=\[\],([\w$]+)=\[\],([\w$]+)=\(([\w$]+),([\w$]+)\)=>\{/g;
+const NAME_ARGS = /([\w$]+)\.push\(([\w$]+)\),([\w$]+)\.push\(([\w$]+)\)\};if\(([\w$]+)\(([\w$]+)\.name,\["local"/g;
+const NAME_FIELDS = /let ([\w$]+)=await ([\w$]+)\(this\.ctx,([\w$]+)\);for\(let ([\w$]+) of \1\.values\)([\w$]+)\(\4,\1\.quoted\)\}let ([\w$]+)=([\w$]+)\.name\.parts\.every\(/g;
+
+export const commandNameFields = (text) => {
+  for (const [pattern, what] of [[NAME_EXPAND, 'command name expansion'], [NAME_ARGS, 'argument collector'], [NAME_FIELDS, 'argument fields']]) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== 1) throw new Error(`just-bash: expected 1 ${what}, found ${found}; review the command name patch before vendoring this version`);
+  }
+  const [, , fields] = [...text.matchAll(NAME_FIELDS)][0];
+  const [, , , , , , collect] = [...text.matchAll(NAME_EXPAND)][0];
+  return text
+    .replace(NAME_EXPAND, (match, name, expand, node, args, quoted, push, value, flag) => `let __thebirdNames=${node}.name.parts.every(__thebirdPart=>__thebirdPart.type==="Literal"||__thebirdPart.type==="SingleQuoted"||__thebirdPart.type==="Escaped")?null:await ${fields}(this.ctx,${node}.name),${name}=__thebirdNames?__thebirdNames.values[0]??"":await ${expand}(this.ctx,${node}.name),${args}=[],${quoted}=[],${push}=(${value},${flag})=>{`)
+    .replace(NAME_ARGS, (match) => match.replace(/\};if\(/, `};__thebirdNames&&__thebirdNames.values.slice(1).forEach(__thebirdField=>${collect}(__thebirdField,__thebirdNames.quoted));if(`))
+    .replace(NAME_FIELDS, (match, outcome, expand, word, field, push, empty, node) => match.replace(`let ${empty}=${node}.name.parts.every(`, `let ${empty}=__thebirdNames!==null&&__thebirdNames.values.length===0||${node}.name.parts.every(`));
+};
+
+const SUBSCRIPT_ARITHMETIC = /(async function [\w$]+\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3,[\s\S]{0,200}?let ([\w$]+)="",([\w$]+)=0;for\(;\6<\4\.length;\)if\(\4\[\6\]==="\$"\))if\(\4\[\6\+1\]==="\("\)\{/g;
+const STATELESS_SUBSTITUTION = /([\w$]+)\.execFn\(([\w$.]+),\{signal:\1\.state\.signal\}\)/g;
+const WORD_PARSER = /new ([\w$]+)\(\)\.parseWordFromString\(([\w$]+),!1,!1\);return await ([\w$]+)\(([\w$]+),/g;
+
+export const substitutionState = (text) => {
+  for (const [pattern, what, count] of [[SUBSCRIPT_ARITHMETIC, 'subscript substitution scan', 1], [STATELESS_SUBSTITUTION, 'stateless substitution', 4], [WORD_PARSER, 'word parser', 2]]) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== count) throw new Error(`just-bash: expected ${count} ${what}, found ${found}; review the substitution patch before vendoring this version`);
+  }
+  const [, parser, , expand] = [...text.matchAll(WORD_PARSER)][0];
+  const helpers = `const __thebirdArithmeticEnd = (source, at) => { if (source[at + 1] !== "(" || source[at + 2] !== "(") return -1; let depth = 0; for (let index = at + 1; index < source.length; index++) { if (source[index] === "(") depth++; else if (source[index] === ")" && --depth === 0) return source[index - 1] === ")" ? index + 1 : -1; } return -1; };\nconst __thebirdExpandText = (ctx, source) => ${expand}(ctx, new ${parser}().parseWordFromString(source, !1, !1));\nconst __thebirdSubstitute = async (ctx, command) => ({ stdout: await __thebirdExpandText(ctx, \`$(\${command}\n)\`), stderr: "" });\n`;
+  return helpers + text
+    .replace(STATELESS_SUBSTITUTION, (match, ctx, command) => `__thebirdSubstitute(${ctx},${command})`)
+    .replace(SUBSCRIPT_ARITHMETIC, (match, head, ctx, given, source, out, at) => `${head}if(__thebirdArithmeticEnd(${source},${at})>0){let __thebirdEnd=__thebirdArithmeticEnd(${source},${at});${out}+=await __thebirdExpandText(${ctx},${source}.slice(${at},__thebirdEnd)),${at}=__thebirdEnd}else if(${source}[${at}+1]==="("){`);
+};
+
+const UTILITY_PATCHES = [
+  { what: 'awk option loop', count: 1, from: /(name:"awk",async execute\(([\w$]+),([\w$]+)\)\{[\s\S]{0,400}?,([\w$]+)=0;)for\(let ([\w$]+)=0;\5<\2\.length;\5\+\+\)\{let ([\w$]+)=\2\[\5\];if\(\6==="-F"&&/g, to: (_, head, args, ctx, operand, at, arg) => `${head}let __thebirdAwkFiles=[],__thebirdAwkContext=${ctx};for(let ${at}=0;${at}<${args}.length;${at}++){let ${arg}=${args}[${at}];if(${arg}==="--"){${operand}=${at}+1;break}if((${arg}==="-f"||${arg}==="--file")&&${at}+1<${args}.length){__thebirdAwkFiles.push(${args}[++${at}]);continue}if(${arg}.startsWith("-f")&&${arg}.length>2){__thebirdAwkFiles.push(${arg}.slice(2));continue}if(${arg}==="-F"&&` },
+  { what: 'awk program operand', count: 1, from: /if\(([\w$]+)>=([\w$]+)\.length\)return\{stdout:"",stderr:`awk: missing program\n`,exitCode:1\};let ([\w$]+)=\2\[\1\],([\w$]+)=\2\.slice\(\1\+1\),/g, to: (_, at, args, program, rest) => `let __thebirdAwkSource=null;if(__thebirdAwkFiles.length>0){__thebirdAwkSource="";for(let __thebirdAwkFile of __thebirdAwkFiles)try{__thebirdAwkSource+=await __thebirdAwkContext.fs.readFile(__thebirdAwkContext.fs.resolvePath(__thebirdAwkContext.cwd,__thebirdAwkFile))+"\\n"}catch{return{stdout:"",stderr:\`awk: cannot open "\${__thebirdAwkFile}" (No such file or directory)\\n\`,exitCode:2}}${at}=${args}.length;for(let __thebirdAt=0;__thebirdAt<${args}.length;__thebirdAt++){let __thebirdArg=${args}[__thebirdAt];if(__thebirdArg==="-f"||__thebirdArg==="--file"||__thebirdArg==="-F"||__thebirdArg==="-v"){__thebirdAt++;continue}if(__thebirdArg==="--"){${at}=__thebirdAt+1;break}if(__thebirdArg.startsWith("-")&&__thebirdArg.length>1)continue;${at}=__thebirdAt;break}}if(__thebirdAwkSource===null&&${at}>=${args}.length)return{stdout:"",stderr:\`awk: missing program\\n\`,exitCode:1};let ${program}=__thebirdAwkSource??${args}[${at}],${rest}=__thebirdAwkSource===null?${args}.slice(${at}+1):${args}.slice(${at}),` },
+  { what: 'join output spec', count: 1, from: /(function [\w$]+\(([\w$]+),[\w$]+\)\{let ([\w$]+)=\2\.split\(","\);[\s\S]{0,140}?for\(let ([\w$]+) of \3\)\{)let ([\w$]+)=\4\.trim\(\)\.match\(\/\^\(\\d\+\)\\\.\(\\d\+\)\$\/\);/g, to: (_, head, spec, parts, part, match) => `${head.replace(`${spec}.split(",")`, `${spec}.trim().split(/[,\\s]+/)`)}if(${part}.trim()==="0"){r.push({file:0,field:0});continue}let ${match}=${part}.trim().match(/^(\\d+)\\.(\\d+)$/);` },
+  { what: 'join key field', count: 1, from: /for\(let\{file:([\w$]+),field:([\w$]+)\}of ([\w$]+)\.outputFormat\)\{let ([\w$]+)=\1===1\?([\w$]+):([\w$]+);/g, to: (_, file, field, options, line, first, second) => `for(let{file:${file},field:${field}}of ${options}.outputFormat){let ${line}=${file}===0?${first}??${second}:${file}===1?${first}:${second};` },
+];
+
+export const utilityOptions = (text) => {
+  let patched = text;
+  for (const { what, count, from, to } of UTILITY_PATCHES) {
+    const found = [...patched.matchAll(from)].length;
+    if (found !== count) throw new Error(`just-bash: expected ${count} ${what}, found ${found}; review the awk -f and join -o 0 patch before vendoring this version`);
+    patched = patched.replace(from, to);
+  }
+  return patched;
+};
+
+const COMMAND_PATCHES = [
+  { what: 'simple command entry', count: 1, from: /async executeSimpleCommandInner\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)\)\{if\(\1\.line!==void 0&&\(this\.ctx\.state\.currentLine=\1\.line\),/g, to: (match, node) => `${match}this.ctx.state.__thebirdInErr||this.ctx.substitutionDepth>0||__thebirdInternal(${node})||(this.ctx.state.__thebirdCommand=__thebirdCommandText(${node})),` },
+  { what: 'LINENO reader', count: 1, from: /case"LINENO":return String\(([\w$]+)\.state\.currentLine\);/g, to: (match, ctx) => `case"BASH_COMMAND":return ${ctx}.state.__thebirdCommand??"";${match}` },
+  { what: 'set special names', count: 1, from: /new Set\(\["\?","\$","#","_","-","0","PPID","UID","EUID","RANDOM","SECONDS","BASH_VERSION","!","BASHPID","LINENO"\]\)/g, to: () => 'new Set(["?","$","#","_","-","0","PPID","UID","EUID","RANDOM","SECONDS","BASH_VERSION","!","BASHPID","LINENO","BASH_COMMAND"])' },
+];
+const WORD_SOURCE = /function ([\w$]+)\(([\w$]+)\)\{return ([\w$]+)\(\2\.parts,!1\)\}/g;
+
+const commandText = (word) => (command) => {
+  const assigned = (command.assignments ?? []).filter((entry) => !entry.name.startsWith('__thebird')).map((entry) => `${entry.name}${entry.append ? '+=' : '='}${entry.array ? `(${entry.array.map(word).join(' ')})` : entry.value ? word(entry.value) : ''}`);
+  const redirected = (command.redirections ?? []).filter((entry) => !entry.enclosing && !(entry.target?.type === 'Word' && word(entry.target).includes('__thebird'))).map((entry) => {
+    const target = entry.target?.type === 'Word' ? word(entry.target) : entry.target?.delimiter ?? '';
+    return /^[<>]&$/.test(entry.operator) ? `${entry.fd ?? ''}${entry.operator}${target}` : `${entry.fd ?? ''}${entry.operator} ${target}`;
+  });
+  return [...assigned, ...(command.name ? [word(command.name)] : []), ...command.args.map(word), ...redirected].join(' ');
+};
+
+export const bashCommand = (text) => {
+  const words = [...text.matchAll(WORD_SOURCE)];
+  if (words.length !== 1) throw new Error(`just-bash: expected 1 word source printer, found ${words.length}; review the BASH_COMMAND patch before vendoring this version`);
+  let patched = text;
+  for (const { what, count, from, to } of COMMAND_PATCHES) {
+    const found = [...patched.matchAll(from)].length;
+    if (found !== count) throw new Error(`just-bash: expected ${count} ${what}, found ${found}; review the BASH_COMMAND patch before vendoring this version`);
+    patched = patched.replace(from, to);
+  }
+  return `const __thebirdCommandText = (${commandText})(${words[0][1]});\n${patched}`;
+};
+
+const DIFF_PATCHES = [
+  { what: 'diff flag spec', count: 1, from: /(ignoreCase:\{short:"i",long:"ignore-case",type:"boolean"\},)(version:\{long:"version",type:"boolean"\}\})/g, to: (_, before, after) => `${before}ignoreAllSpace:{short:"w",long:"ignore-all-space",type:"boolean"},ignoreSpaceChange:{short:"b",long:"ignore-space-change",type:"boolean"},ignoreBlankLines:{short:"B",long:"ignore-blank-lines",type:"boolean"},unifiedLines:{short:"U",type:"number"},contextLines:{short:"C",type:"number"},text:{short:"a",long:"text",type:"boolean"},${after}` },
+  { what: 'diff key flags', count: 1, from: /let ([\w$]+)=([\w$]+)\.brief,([\w$]+)=\2\.reportSame,([\w$]+)=\2\.ignoreCase,/g, to: (_, brief, flags, same, key) => `let ${brief}=${flags}.brief,${same}=${flags}.reportSame,${key}=(${flags}.unifiedLines!==void 0&&(${flags}.unified=!0),${flags}.contextLines!==void 0&&!${flags}.unified&&(${flags}.context=!0),__thebirdDiffKey(${flags})),` },
+  { what: 'diff identity check', count: 1, from: /let ([\w$]+)=([\w$]+),([\w$]+)=([\w$]+);if\(([\w$]+)&&\(\1=\1\.toLowerCase\(\),\3=\3\.toLowerCase\(\)\),\1===\3\)/g, to: (_, left, oldText, right, newText, key) => `let ${left}=${oldText},${right}=${newText};if(${key}?__thebirdDiffHunks(__thebirdDiffRun(${oldText},${newText},${key}),${key}).length===0:${left}===${right})` },
+  { what: 'diff line keys', count: 1, from: /return ([\w$]+)\?([\w$]+)\.toLowerCase\(\):\2\}\)\}/g, to: (_, key, line) => `return ${key}?typeof ${key}==="function"?${key}(${line}):${line}.toLowerCase():${line}})}` },
+  { what: 'diff hunks', count: 1, from: /let ([\w$]+)=([\w$]+)\(([\w$]+)\),([\w$]+)=\2\(([\w$]+)\),([\w$]+)=([\w$]+)\(\1,\4,([\w$]+)\),([\w$]+);return ([\w$]+)\.unified\?\9=([\w$]+)\(([\w$]+),([\w$]+),\1,\4,\6,([\w$]+)\):\10\.context\?\9=([\w$]+)\(\12,\13,\1,\4,\6,\14\)/g, to: (_, oldLines, split, oldText, newLines, newText, hunks, compute, key, output, flags, unified, leftName, rightName, context, contextual) => `let ${oldLines}=${split}(${oldText}),${newLines}=${split}(${newText}),${hunks}=__thebirdDiffHunks({hunks:${compute}(${oldLines},${newLines},${key}),old:${oldLines},fresh:${newLines}},${key}),${output};return ${flags}.unified?${output}=${unified}(${leftName},${rightName},${oldLines},${newLines},${hunks},${flags}.unifiedLines??${flags}.contextLines??${context}):${flags}.context?${output}=${contextual}(${leftName},${rightName},${oldLines},${newLines},${hunks},${flags}.contextLines??${flags}.unifiedLines??${context})` },
+];
+
+const DIFF_HELPERS = `const __thebirdDiffKey = (flags) => {
+  if (!flags.ignoreCase && !flags.ignoreAllSpace && !flags.ignoreSpaceChange && !flags.ignoreBlankLines) return !1;
+  const key = (line) => {
+    let value = flags.ignoreCase ? line.toLowerCase() : line;
+    if (flags.ignoreAllSpace) value = value.replace(/[ \\\\t\\\\r\\\\f\\\\v]+/g, "");
+    else if (flags.ignoreSpaceChange) value = value.replace(/[ \\\\t\\\\r\\\\f\\\\v]+/g, " ").replace(/ (?=\\\\n?$)/, "");
+    return value;
+  };
+  key.flags = flags;
+  return key;
+};
+const __thebirdDiffHunks = (run, key) => {
+  if (!key || !key.flags.ignoreBlankLines) return run.hunks;
+  const blank = (lines, start, count) => lines.lines.slice(start, start + count).every((line) => key(line + "\\\\n") === key("\\\\n"));
+  return run.hunks.filter((hunk) => !(blank(run.old, hunk.oldStart, hunk.oldCount) && blank(run.fresh, hunk.newStart, hunk.newCount)));
+};
+`;
+
+export const diffOptions = (text) => {
+  const runs = [...text.matchAll(DIFF_PATCHES.at(-1).from)];
+  if (runs.length !== 1) throw new Error(`just-bash: expected 1 diff hunks, found ${runs.length}; review the diff options patch before vendoring this version`);
+  const [, , split, , , , , compute] = runs[0];
+  const runner = `const __thebirdDiffRun = (left, right, key) => { const old = ${split}(left), fresh = ${split}(right); return { hunks: ${compute}(old, fresh, key), old, fresh }; };\n`;
+  let patched = text;
+  for (const { what, count, from, to } of DIFF_PATCHES) {
+    const found = [...patched.matchAll(from)].length;
+    if (found !== count) throw new Error(`just-bash: expected ${count} ${what}, found ${found}; review the diff options patch before vendoring this version`);
+    patched = patched.replace(from, to);
+  }
+  return DIFF_HELPERS + runner + patched;
+};
+
 export const engineResolve = (work) => ({
   name: 'thebird-engine-resolve',
   setup(build) {
     const fromReadableStream = (importer) => /[\\/]readable-stream[\\/]/.test(importer);
     build.onResolve({ filter: /^process\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-process.js') } : undefined));
     build.onResolve({ filter: /^buffer\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-buffer.js') } : undefined));
-    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: conditionalTrace(arithmeticTrace(xtraceQuoting(mergedPipelineStderr(errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8'))))))))))))))))), loader: 'js' }));
+    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: diffOptions(bashCommand(utilityOptions(substitutionState(commandNameFields(conditionalTrace(arithmeticTrace(xtraceQuoting(mergedPipelineStderr(errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8')))))))))))))))))))))), loader: 'js' }));
   },
 });
