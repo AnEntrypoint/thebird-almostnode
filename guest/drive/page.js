@@ -190,8 +190,11 @@ if (desktop) {
   new MutationObserver(copy).observe(desktop, { attributeFilter: ['data-theme'] });
 }
 
+const look = () => ask('look').catch(() => {});
+
 follow();
+addEventListener('focus', look);
 setInterval(() => {
   show();
-  if (!document.hidden) ask('look').catch(() => {});
+  if (!document.hidden) look();
 }, 20_000);
