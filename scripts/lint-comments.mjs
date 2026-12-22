@@ -22,7 +22,7 @@ const inside = (tag, rule) => (text) => [...text.matchAll(new RegExp(`(<${tag}\\
 const page = (text) => [markup, inside('script', code), inside('style', style)].flatMap((rule) => rule(text));
 
 const RULES = [
-  [/\.m?js$/, code],
+  [/\.[cm]?js$/, code],
   [/\.html$/, page],
   [/\.md$/, markup],
   [/\.css$/, style],
