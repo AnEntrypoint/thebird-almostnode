@@ -2,18 +2,20 @@ import { execFile } from 'node:child_process';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { createServer as createTcpServer, isIP } from 'node:net';
 import { Readable } from 'node:stream';
-import { buffer } from 'node:stream/consumers';
+import { arrayBuffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
-import { createSecureContext, TLSSocket } from 'node:tls';
 import { promisify } from 'node:util';
 import { link } from './rpc.js';
 import { framePort } from './frame-port.js';
 
+const { createServer } = process.getBuiltinModule('node:http');
+const tls = () => process.getBuiltinModule('node:tls');
 const ADDRESS = [198, 18, 0, 1];
 const TYPE_A = 1;
+const TLS_HELLO = 0x16;
+const USERS_COMPUTER = /^host\.internal(?=:|$)/i;
 const folder = '/var/lib/thebird';
 const run = promisify(execFile);
 const port = framePort(process.stdout.write.bind(process.stdout));
@@ -24,7 +26,7 @@ const contexts = new Map();
 
 const certify = async (name) => {
   const { stdout } = await run('openssl', ['req', '-x509', '-config', new URL('./site.cnf', import.meta.url).pathname, '-CA', `${folder}/ca.crt`, '-CAkey', `${folder}/ca.key`, '-key', `${folder}/site.key`, '-days', '90', '-addext', `subjectAltName=${isIP(name) ? 'IP' : 'DNS'}:${name}`]);
-  return createSecureContext({ key, cert: stdout + authority });
+  return tls().createSecureContext({ key, cert: stdout + authority, ca: [] });
 };
 
 const contextOf = (name) => {
@@ -52,8 +54,8 @@ const web = createServer(async (request, response) => {
   response.sendDate = false;
   try {
     const host = request.headers.host ?? request.socket.servername ?? request.socket.localAddress;
-    const url = `${request.socket.encrypted ? 'https' : 'http'}://${host}${request.url}`;
-    const { status, statusText, headers, stream } = await page.fetch({ url, method: request.method, headers: pairs(request.rawHeaders), body: await buffer(request) }, call.signal);
+    const url = `${request.socket.encrypted ? 'https' : 'http'}://${host.replace(USERS_COMPUTER, 'localhost')}${request.url}`;
+    const { status, statusText, headers, stream } = await page.fetch({ url, method: request.method, headers: pairs(request.rawHeaders), body: new Uint8Array(await arrayBuffer(request)) }, call.signal);
     response.writeHead(status, statusText || undefined, headers.flat());
     if (stream === null) response.end();
     else await pipeline(Readable.from(chunksOf(stream)), response);
@@ -65,14 +67,24 @@ const web = createServer(async (request, response) => {
 });
 web.requestTimeout = 0;
 
-const secure = createTcpServer(async (socket) => {
-  socket.on('error', () => {});
+const secure = async (socket) => {
   const secureContext = await contextOf(socket.localAddress);
   const SNICallback = (name, done) => contextOf(name).then((context) => done(null, context), done);
-  const tls = new TLSSocket(socket, { isServer: true, secureContext, SNICallback });
-  tls.on('error', () => socket.destroy());
-  web.emit('connection', tls);
-});
+  const { TLSSocket } = tls();
+  web.emit('connection', new TLSSocket(socket, { isServer: true, secureContext, SNICallback }).on('error', () => socket.destroy()));
+};
+
+const accept = (socket) => {
+  socket.on('error', () => {});
+  socket.once('data', (bytes) => {
+    socket.pause();
+    socket.unshift(bytes);
+    if (bytes[0] === TLS_HELLO) return secure(socket);
+    web.emit('connection', socket);
+    socket.resume();
+  });
+};
+const listen = (at) => once(createTcpServer({ allowHalfOpen: true, noDelay: true }, accept).listen(at, '0.0.0.0'), 'listening');
 
 const names = createSocket('udp4');
 names.on('message', (query, { port: from, address }) => {
@@ -88,6 +100,6 @@ names.on('message', (query, { port: from, address }) => {
 
 process.stdin.on('data', (bytes) => port.take(bytes));
 process.stdin.on('end', () => process.exit(0));
-await Promise.all([contextOf(ADDRESS.join('.')), once(web.listen(80, '0.0.0.0'), 'listening'), once(secure.listen(443, '0.0.0.0'), 'listening'), once(names.bind(53, '0.0.0.0'), 'listening')]);
+await Promise.all([listen(80), listen(443), once(names.bind(53, '0.0.0.0'), 'listening')]);
 await run('ip', ['link', 'set', 'eth0', 'up']);
 page.post.ready();
