@@ -5,8 +5,8 @@ kept=/var/lib/thebird
 state=/run/thebird
 
 [ ! -e "$state/booted" ] || exit 0
-install -d -o user -g user "$state" /workspace
-ln -sf "$here/boot/profile.sh" /etc/profile.d/thebird.sh
+install -d -o user -g user "$state"
+echo "${SANDBOX:-default}" > "$state/sandbox"
 ln -sf "$here"/*/bin/* /usr/local/bin/
 
 page_network() {
@@ -28,6 +28,7 @@ page_network() {
   ip -n page address add 10.0.2.2/24 dev eth0
   ip -n page link set lo up
   ip -n page route add local default dev lo table main
+  ip netns exec page nft 'table ip page { chain in { type nat hook prerouting priority dstnat; tcp dport != { 80, 443 } dnat to 10.0.2.2:80; }; }'
   rm -f /etc/resolv.conf
   echo 'nameserver 10.0.2.2' > /etc/resolv.conf
   touch "$state/page-network"
@@ -36,7 +37,5 @@ page_network() {
 touch "$state/booted"
 
 for run in "$here"/*/run; do
-  [ -x "$run" ] || continue
-  name=$(basename "$(dirname "$run")")
-  setsid runuser -u user -- bash -lc "exec '$run'" > "$state/$name.log" 2>&1 < /dev/null &
+  [ ! -x "$run" ] || "$here/boot/start.sh" "$run"
 done

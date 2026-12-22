@@ -10,6 +10,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const REPOSITORY = 'https://github.com/pithings/unkernel';
 const NODE = { version: '24.24.0', sha256: '1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31' };
+const UV = {
+  url: 'http://files.pythonhosted.org/packages/c0/6d/7b67b9def9b7f3fa40141c2fba461f33e88d3c55f0be90e55c77386b201d/uv-0.14.0-py3-none-manylinux_2_28_aarch64.whl',
+  sha256: '48006965143d897c13ea391911db5611305bddbfb87cd3703ee5ffe72515a471',
+};
 const EPOCH = 1797897600;
 const MEMORY_MIB = 4000;
 const packages = readFileSync(join(here, 'packages.txt'), 'utf8').split(/\s+/).filter(Boolean);
@@ -43,8 +47,8 @@ const installPackages = async ({ source, share, pool, id }) => {
   rmSync(share, { recursive: true, force: true });
   mkdirSync(share, { recursive: true });
   copyFileSync(join(here, 'layer.sh'), join(share, 'layer.sh'));
-  writeFileSync(join(share, 'settings'), `PACKAGES='${packages.join(' ')}'\nNODE_VERSION=${NODE.version}\nNODE_SHA256=${NODE.sha256}\nIMAGE_ID=${id}\nEPOCH=${EPOCH}\n`);
-  const routes = { 'deb.debian.org': snapshotRoute(listsOf(source), pool), 'nodejs.org': 'https://nodejs.org', 'registry.npmjs.org': 'https://registry.npmjs.org' };
+  writeFileSync(join(share, 'settings'), `PACKAGES='${packages.join(' ')}'\nNODE_VERSION=${NODE.version}\nNODE_SHA256=${NODE.sha256}\nUV_URL=${UV.url}\nUV_SHA256=${UV.sha256}\nIMAGE_ID=${id}\nEPOCH=${EPOCH}\n`);
+  const routes = { 'deb.debian.org': snapshotRoute(listsOf(source), pool), 'nodejs.org': 'https://nodejs.org', 'files.pythonhosted.org': 'https://files.pythonhosted.org', 'registry.npmjs.org': 'https://registry.npmjs.org' };
   const machine = await createKernel({
     distro: await fetchDistro('debian'),
     memoryMiB: MEMORY_MIB,
