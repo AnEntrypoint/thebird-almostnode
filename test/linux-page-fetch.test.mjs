@@ -30,6 +30,14 @@ test('an answer whose headers are all visible keeps its length unless it was com
   assert.deepEqual([packed.headers['content-length'], packed.headers['content-encoding']], [undefined, undefined]);
 });
 
+test('a site that refuses pages is named, with the way out in the status line that apt prints', async () => {
+  const table = createPageFetch({ transport: async () => { throw new TypeError('Failed to fetch'); } });
+  const answer = await table.fetch.call({ signal: new AbortController().signal }, { url: 'http://deb.debian.org/debian/', method: 'GET', headers: [], body: null });
+  assert.equal(answer.status, 502);
+  assert.match(answer.statusText, /Wisp server/);
+  assert.match(new TextDecoder().decode(await table.read(answer.stream)), /deb\.debian\.org/);
+});
+
 test('a request for a part stays out of the browser cache, which would answer later whole requests with 206', async () => {
   assert.equal((await ask(new Response('abc'), { headers: [['range', 'bytes=0-2']] })).call.cache, 'no-store');
   assert.equal((await ask(new Response('abc'))).call.cache, 'default');

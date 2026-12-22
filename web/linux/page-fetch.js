@@ -47,7 +47,7 @@ export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...a
       }
     } catch (error) {
       if (signal.aborted) throw error;
-      return new Response(utf8(`${refusal(request.url)}\n`), { status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      return new Response(utf8(`${refusal(request.url)}\n`), { status: 502, statusText: 'The browser may not reach this site (CORS); a Wisp server in the settings gives full network', headers: { 'content-type': 'text/plain; charset=utf-8' } });
     }
   };
 
