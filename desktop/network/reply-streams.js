@@ -23,5 +23,8 @@ export const createReplyStreams = () => {
     async cancel(id) {
       await drop(id)?.cancel();
     },
+    close() {
+      for (const id of readers.keys()) drop(id).cancel().catch(() => {});
+    },
   };
 };

@@ -49,7 +49,7 @@ const inMachine = async (page, command) => {
   if (exitCode !== 0) throw new Error(`${command}: ${stderr || stdout}`);
 };
 
-const BOOTED = 'until [ -e /run/thebird/booted ]; do sleep 0.2; done; date -s yesterday';
+const BOOTED = 'until [ -e /run/thebird/booted ]; do sleep 0.2; done; date -s yesterday; NETWORK=page /opt/thebird/boot/boot.sh; until [ "$(ip netns exec page ss -Hltn "sport = :443 or sport = :80" | wc -l)" = 2 ]; do sleep 0.2; done';
 const AT_REST = 'until /opt/thebird/boot/rest; do :; done; sync';
 
 const sessionOf = async () => {

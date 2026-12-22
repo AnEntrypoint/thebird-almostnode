@@ -65,5 +65,6 @@ export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...a
     },
     read: streams.read,
     cancel: streams.cancel,
+    close: streams.close,
   };
 };

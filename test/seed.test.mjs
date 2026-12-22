@@ -74,7 +74,7 @@ test('a first visit gets a started machine, and two visitors share no key and no
     assert.match(random, /^[\da-f]{32},[\da-f-]{36},[\da-f-]{36}$/);
     seen.push(certificate, ...random.split(','));
     await visitor.route('https://other.example/**', (route) => route.fulfill({ body: 'answered', headers: { 'access-control-allow-origin': '*' } }));
-    await run(page, 'curl -sS --retry 30 --retry-delay 1 --retry-all-errors https://other.example/');
+    await run(page, 'curl -sS https://other.example/');
     assert.equal(await inFreddie(page, "fetch('https://other.example/').then((answer) => answer.text(), (error) => String(error.cause))"), 'answered');
     context.page = page;
   }

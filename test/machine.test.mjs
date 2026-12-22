@@ -7,7 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createKernel, nodeFs } from 'unkernel/node';
-import { serveNetwork } from '../desktop/network/serve.js';
+import { pageNetwork } from '../desktop/network/serve.js';
 import { IMAGE, imageDir } from '../src/linux-image.js';
 
 const distro = join(imageDir(), IMAGE);
@@ -39,10 +39,9 @@ const answers = {
 };
 
 const boot = async (restore) => {
-  const vm = await createKernel({ distro, restore, memoryMiB: 1024, mounts: { '/opt/thebird': guest } });
+  const vm = await createKernel({ distro, restore, memoryMiB: 1024, commands: { 'page-network': pageNetwork(() => {}) }, mounts: { '/opt/thebird': guest } });
   const { exitCode, stderr } = await vm.exec('bash', ['/opt/thebird/boot/boot.sh'], { user: 'root', env: { NETWORK: 'page', SANDBOX: 'box' } });
   assert.equal(exitCode, 0, stderr);
-  serveNetwork(vm, '/opt/thebird/network/network.js', () => {});
   return vm;
 };
 
@@ -51,7 +50,7 @@ const sh = async (command, user = 'user') => {
   return exitCode === 0 ? stdout.trim() : `${exitCode} ${stderr.trim()}`;
 };
 const site = (path) => `http://host.internal:${context.server.address().port}${path}`;
-const connected = () => sh(`curl -sS --retry 60 --retry-delay 1 --retry-all-errors ${site('/large')} | wc -c`);
+const connected = () => sh(`curl -sS ${site('/large')} | wc -c`);
 
 before(async () => {
   if (skip) return;

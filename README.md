@@ -47,6 +47,13 @@ The machine takes the first of these that is there:
 2. The relay of the server that serves the page: `npm start` and `npm run serve` have one, which reaches public addresses only.
 3. The page. Each HTTP and HTTPS request of the machine becomes a `fetch` of the page, so it reaches the sites that let other origins read them, such as npm, PyPI, GitHub's API and Google's. Any other site answers 502 with that reason.
 
+On the network of the page, git reaches GitHub through its API (`guest/git-github`), and keeps an object only when it has the hash that git expects:
+
+- `git clone` of a public repository gets the newest commit of the default branch, or of the branch or tag after `--branch`, without older history. It takes three of the 60 requests that GitHub allows an address in an hour.
+- `git fetch origin <branch or tag>` gets another one. `git pull` gets the new commits, for one request each.
+- A token for github.com in git's credential helper raises the limit and opens private repositories.
+- A push needs a relay.
+
 ## Let an agent use the desktop
 
 In the machine, Freddie has the tools `desktop` and `browser`, and any other agent finds the programs `agent-desktop` and `agent-browser` and a skill for each. `open-app <id>` in a terminal opens an app of the launcher; without an ID it lists them.
