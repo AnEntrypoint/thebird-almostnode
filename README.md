@@ -35,7 +35,7 @@ That serves the page from its source at <http://127.0.0.1:4173/> (`PORT` changes
 
 ## Start
 
-- The first visit gets a machine that is already started, with Freddie running, from the `seed/` folder of the site. It is about 50 MB for each number of processors. A device for which there is none, or a site without that folder, boots the machine instead.
+- The first visit gets a machine that is already started, with Freddie running, from the `seed/` folder of the site. It is about 50 MB for each number of processors. A device with fewer than four threads, or a site without that folder, boots the machine instead.
 - A tab that is in the background saves the machine as soon as nothing works in it, and the next visit goes on from there, with the same windows and programs. As long as an agent, a download or a program works, the machine keeps running.
 - A tab that is closed while the machine works loses the running programs, not the files.
 

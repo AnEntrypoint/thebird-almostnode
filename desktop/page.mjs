@@ -35,6 +35,7 @@ const EDITS = {
     ['const snap = await loadSession();', 'const snap = seed?.snapshot ?? await loadSession();'],
     ['sayResumed(resumed.saved);\n\t\t}\n\t\tconst res', 'if (!seed) sayResumed(resumed.saved);\n\t\t}\n\t\tconst res'],
   ],
+  'web/src/config.ts': [['Math.floor(hc / 2)', '2 * Math.floor(hc / 4)']],
   'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
   'js/core/block.ts': [['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);']],
   'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
