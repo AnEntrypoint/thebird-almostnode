@@ -15,11 +15,12 @@ const disk = (name) => ({ name: `thebird-${name}`, backend: 'opfs' });
 const sandboxes = async () => {
   const { held } = await navigator.locks.query();
   const disks = await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk', { create: true });
-  const names = (await Array.fromAsync(disks.keys())).map((folder) => DISK.exec(folder)?.[1]).filter(Boolean);
+  const databases = (await indexedDB.databases()).map(({ name }) => name.replace(/^kwdisk:/, ''));
+  const names = [...await Array.fromAsync(disks.keys()), ...databases].map((folder) => DISK.exec(folder)?.[1]).filter(Boolean);
   return Promise.all([...new Set([THEBIRD_SANDBOX, ...names])].sort().map(async (name) => ({
     name,
     open: held.some((lock) => lock.name === `kwdisk:thebird-${name}`),
-    bytes: (await dataDiskInfo({ ...disk(name), bytes: true })).bytes,
+    bytes: (await dataDiskInfo({ ...disk(name), bytes: true }).catch(() => ({}))).bytes,
   })));
 };
 
@@ -27,10 +28,14 @@ const remove = async (name) => {
   if (!await KW.ui.ask({ title: `Delete ${name}?`, msg: 'Its files and its programs are gone for good.', ok: 'Delete', danger: true })) return;
   const lock = await acquireDiskLock(disk(name).name);
   if (!lock.held) return KW.ui.toast(`${name} is open in another tab`);
-  await resetDataDisk(disk(name));
-  indexedDB.deleteDatabase(sessionOf(name));
-  localStorage.removeItem(tailscaleOf(name));
-  lock.release();
+  try {
+    await resetDataDisk(disk(name));
+    await resetDataDisk({ ...disk(name), backend: 'idb' });
+    indexedDB.deleteDatabase(sessionOf(name));
+    localStorage.removeItem(tailscaleOf(name));
+  } finally {
+    lock.release();
+  }
 };
 
 const Row = ({ name, open, bytes, changed }) => h('li', { className: 'flex items-center gap-2 border-b border-line py-2' },
