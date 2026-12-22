@@ -11,6 +11,11 @@ const rangeOf = ({ start, end }) => {
 
 export const installFsStreams = (shim) => {
   const { Readable, Writable } = builtinModules.stream;
+  const openFile = function () {
+    opened(this, this.flags, (error) => {
+      if (error) this.destroy(error);
+    });
+  };
   const opened = (stream, flags, callback) => {
     if (stream.fd !== null) {
       callback();
@@ -48,25 +53,57 @@ export const installFsStreams = (shim) => {
     stream.autoClose = options.autoClose ?? true;
     stream.mode = options.mode ?? 0o666;
   };
-  class ReadStream extends Readable {
-    constructor(path, options) {
-      const settings = optionsOf(options);
-      super({ highWaterMark: settings.highWaterMark ?? 64 * 1024, encoding: settings.encoding, emitClose: settings.emitClose ?? true, signal: settings.signal });
-      rangeOf(settings);
-      this.path = settings.fd === undefined || settings.fd === null ? pathName(path) : path;
-      this.flags = settings.flags ?? 'r';
-      adopt(this, settings);
-      this.start = settings.start;
-      this.end = settings.end ?? Infinity;
-      this.pos = this.start ?? (this.end === Infinity ? undefined : 0);
-      this.bytesRead = 0;
+  const constructed = (stream, callback) => {
+    if (stream.fd !== null || stream.open === openFile) {
+      opened(stream, stream.flags, callback);
+      return;
     }
-    get pending() {
-      return this.fd === null;
-    }
-    _construct(callback) {
-      opened(this, this.flags, callback);
-    }
+    const emit = stream.emit;
+    stream.emit = (event, ...values) => {
+      if (event !== 'open' && event !== 'error') return emit.call(stream, event, ...values);
+      stream.emit = emit;
+      callback(event === 'error' ? values[0] : undefined);
+      return event === 'error' || emit.call(stream, event, ...values);
+    };
+    stream.open();
+  };
+  const streamKind = (Base, name, begin, methods) => {
+    const { [name]: Kind } = {
+      [name]: function (path, options) {
+        if (!(this instanceof Kind)) return new Kind(path, options);
+        begin.call(this, path, optionsOf(options));
+        return this;
+      },
+    };
+    Object.setPrototypeOf(Kind, Base);
+    Kind.prototype = Object.create(Base.prototype, {
+      constructor: { value: Kind, writable: true, configurable: true },
+      pending: { configurable: true, get() {
+        return this.fd === null;
+      } },
+    });
+    Object.assign(Kind.prototype, methods, {
+      open: openFile,
+      _construct(callback) {
+        constructed(this, callback);
+      },
+      _destroy(error, callback) {
+        released(this, error, callback);
+      },
+    });
+    return Kind;
+  };
+  const ReadStream = streamKind(Readable, 'ReadStream', function (path, settings) {
+    rangeOf(settings);
+    this.path = settings.fd === undefined || settings.fd === null ? pathName(path) : path;
+    this.flags = settings.flags ?? 'r';
+    adopt(this, settings);
+    this.start = settings.start;
+    this.end = settings.end ?? Infinity;
+    this.pos = this.start ?? (this.end === Infinity ? undefined : 0);
+    this.bytesRead = 0;
+    Readable.call(this, { highWaterMark: settings.highWaterMark ?? 64 * 1024, encoding: settings.encoding, emitClose: settings.emitClose ?? true, signal: settings.signal });
+  }, {
     _read(size) {
       const length = this.end === Infinity ? size : Math.min(size, this.end - this.pos + 1);
       if (length <= 0) {
@@ -84,33 +121,22 @@ export const installFsStreams = (shim) => {
       if (this.pos !== undefined) this.pos += count;
       this.bytesRead += count;
       this.push(count === 0 ? null : buffer.subarray(0, count));
-    }
-    _destroy(error, callback) {
-      released(this, error, callback);
-    }
+    },
     close(callback) {
       if (callback) this.once('close', callback);
       this.destroy();
-    }
-  }
-  class WriteStream extends Writable {
-    constructor(path, options) {
-      const settings = optionsOf(options);
-      super({ highWaterMark: settings.highWaterMark, defaultEncoding: settings.encoding ?? 'utf8', decodeStrings: true, emitClose: settings.emitClose ?? true, signal: settings.signal });
-      if (settings.start !== undefined) integerArg(settings.start, 'start', 0);
-      this.path = settings.fd === undefined || settings.fd === null ? pathName(path) : path;
-      this.flags = settings.flags ?? 'w';
-      adopt(this, settings);
-      this.start = settings.start;
-      this.pos = this.start;
-      this.bytesWritten = 0;
-    }
-    get pending() {
-      return this.fd === null;
-    }
-    _construct(callback) {
-      opened(this, this.flags, callback);
-    }
+    },
+  });
+  const WriteStream = streamKind(Writable, 'WriteStream', function (path, settings) {
+    if (settings.start !== undefined) integerArg(settings.start, 'start', 0);
+    this.path = settings.fd === undefined || settings.fd === null ? pathName(path) : path;
+    this.flags = settings.flags ?? 'w';
+    adopt(this, settings);
+    this.start = settings.start;
+    this.pos = this.start;
+    this.bytesWritten = 0;
+    Writable.call(this, { highWaterMark: settings.highWaterMark, defaultEncoding: settings.encoding ?? 'utf8', decodeStrings: true, emitClose: settings.emitClose ?? true, signal: settings.signal });
+  }, {
     _write(chunk, encoding, callback) {
       let count;
       try {
@@ -122,10 +148,7 @@ export const installFsStreams = (shim) => {
       if (this.pos !== undefined) this.pos += count;
       this.bytesWritten += count;
       callback();
-    }
-    _destroy(error, callback) {
-      released(this, error, callback);
-    }
+    },
     close(callback) {
       if (callback) {
         if (this.closed) {
@@ -136,11 +159,11 @@ export const installFsStreams = (shim) => {
       }
       if (this.writableEnded) this.destroy();
       else this.end();
-    }
+    },
     destroySoon() {
       this.end();
-    }
-  }
+    },
+  });
   Object.assign(shim, { ReadStream, WriteStream, FileReadStream: ReadStream, FileWriteStream: WriteStream });
   shim.createReadStream = (path, options) => new ReadStream(path, options);
   shim.createWriteStream = (path, options) => new WriteStream(path, options);
