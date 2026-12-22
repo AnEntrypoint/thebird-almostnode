@@ -22,15 +22,18 @@ const until = async (holds, what, ms = 60_000) => {
   }
 };
 
-test('in the machine: a file is saved, changed on Google Drive, archived, read and written again', { skip: existsSync(image) ? false : 'the image is not built', timeout: 240_000 }, async (t) => {
+test('in the machine: a file is saved, changed on Google Drive, archived, read and written again', { skip: existsSync(image) ? false : 'the image is not built', timeout: 400_000 }, async (t) => {
   const drive = createFakeDrive({ latency: 60 });
   const network = globalThis.fetch;
   globalThis.fetch = drive.fetch;
   t.after(() => (globalThis.fetch = network));
   let vm;
   const service = (path, options) => vm.fetch(`http://127.0.0.1:${PORT}${path}`, options);
-  const { commands, mounts } = driveHost({ service, facts: () => ({ sandbox: 'default', quota: 50e9, usage: 1e9 }) });
-  vm = await createKernel({ distro: image, worker: true, cpus: 2, memory: 1536, commands, mounts: { ...mounts, '/opt/thebird': { fs: nodeFs(join(import.meta.dirname, '..', 'guest')), readOnly: true } } });
+  const start = (restore) => {
+    const { commands, mounts } = driveHost({ service, facts: () => ({ sandbox: 'default', quota: 50e9, usage: 1e9 }) });
+    return createKernel({ distro: image, restore, worker: true, cpus: 2, memory: 1536, commands, mounts: { ...mounts, '/opt/thebird': { fs: nodeFs(join(import.meta.dirname, '..', 'guest')), readOnly: true } } });
+  };
+  vm = await start();
   t.after(() => vm.close?.() ?? vm.stop?.());
   const root = await vm.exec('bash', ['/opt/thebird/boot/boot.sh'], { user: 'root', env: { NETWORK: 'kernel' } });
   assert.equal(root.exitCode, 0, root.stderr);
@@ -110,4 +113,24 @@ test('in the machine: a file is saved, changed on Google Drive, archived, read a
   await vm.exec('bash', ['/opt/thebird/boot/start.sh', '/opt/thebird/drive/run'], { user: 'root' });
   measured('after a restart of the machine to everything looked at, ms', await until(async () => (await status().catch(() => ({}))).line === 'Everything is saved to Google Drive.', log));
   assert.equal((await sh('cat /run/thebird/drive.log')).split('\n').filter((line) => /Error/.test(line)).join('\n'), '');
+
+  const rests = async () => (await vm.exec('bash', ['/opt/thebird/boot/rest'], { user: 'root' })).exitCode === 0;
+  await until(rests, log);
+  drive.intercept = (url, { method }) => (method === 'GET' || url.pathname === '/token' ? null : new Response('{}', { status: 400 }));
+  await sh('echo late > late.txt');
+  await until(async () => (await status()).problems.length > 0, log);
+  assert.equal(await sh('ls /run/thebird/drive-working'), '/run/thebird/drive-working');
+  assert.equal(await rests(), false);
+  drive.intercept = null;
+  await until(() => drive.tree('thebird/default')['late.txt'], log);
+  await until(rests, log);
+
+  const held = await vm.snapshot({ stop: true });
+  drive.giveUp();
+  drive.write('thebird/default/a.txt', 'while it was held\n');
+  vm = await start(held);
+  measured('after a restored machine, a change made on Drive meanwhile to the local file, ms', await until(async () => await sh('cat a.txt') === 'while it was held', log));
+  await sh('echo after > after.txt');
+  measured('after a restored machine, save to uploaded, ms', await until(() => drive.tree('thebird/default')['after.txt'], log));
+  await until(async () => (await status()).line === 'Everything is saved to Google Drive.', log);
 });

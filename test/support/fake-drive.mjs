@@ -49,7 +49,7 @@ export const createFakeDrive = ({ tokenSeconds = 3600, latency = 0 } = {}) => {
   const revisions = new Map();
   const tokens = new Map();
   const requests = [];
-  const drive = { files, requests, tokenSeconds, latency, offline: false, allowed: false, intercept: null, limit: Infinity };
+  const drive = { files, requests, tokenSeconds, latency, offline: false, allowed: false, intercept: null, limit: Infinity, oldest: 0 };
 
   let version = 0;
   const touch = (file) => {
@@ -157,7 +157,7 @@ export const createFakeDrive = ({ tokenSeconds = 3600, latency = 0 } = {}) => {
     if (what === 'about') return json({ user: { displayName: 'Test Person', emailAddress: 'person@example.com' }, storageQuota: { limit: '16106127360', usage: String(used()), usageInDrive: String(used()), usageInDriveTrash: '0' } });
     if (what === 'changes') {
       if (id === 'startPageToken') return json({ startPageToken: String(changes.length) });
-      if (Number.isNaN(Number(url.searchParams.get('pageToken')))) return failure(400, 'invalid', 'Invalid Value');
+      if (!(Number(url.searchParams.get('pageToken')) >= drive.oldest)) return failure(400, 'invalid', 'Invalid Value');
       const result = page(changes, url, 'changes');
       return json({ ...result, changes: [...new Set(result.changes)].map((fileId) => ({ fileId, removed: !files.has(fileId), ...(files.has(fileId) ? { file: shown(files.get(fileId)) } : {}) })), ...(result.nextPageToken ? {} : { newStartPageToken: String(changes.length) }) });
     }
@@ -220,6 +220,10 @@ export const createFakeDrive = ({ tokenSeconds = 3600, latency = 0 } = {}) => {
     return file.id;
   };
   drive.restore = (id) => trash(files.get(id), false);
+  drive.giveUp = () => {
+    tokens.clear();
+    drive.oldest = changes.length + 1;
+  };
   drive.move = (path, folder) => {
     drive.find(path).parents = [drive.find(folder).id];
     return touch(Object.values({ file: files.get(drive.find(`${folder}/${path.split('/').pop()}`).id) })[0]);

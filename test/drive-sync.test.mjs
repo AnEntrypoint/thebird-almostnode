@@ -328,3 +328,39 @@ test('a file that is written all the time is saved too', async (t) => {
   t.after(() => clearInterval(writing));
   await until(() => (box.remote().log ?? '').split('\n').length > 40, box.describe);
 });
+
+test('a folder moved on Google Drive and a new one at its old place stay two folders', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  await mkdir(box.path('x/z'), { recursive: true });
+  await mkdir(box.path('w'));
+  await writeFile(box.path('x/z/old'), 'old');
+  await writeFile(box.path('w/kept'), 'kept');
+  await until(() => Object.keys(box.remote()).length === 2, box.describe);
+  await box.same();
+  drive.offline = true;
+  await until(() => box.engine.state.online === false, box.describe);
+  drive.move('thebird/box/x/z', 'thebird/box/w');
+  drive.write('thebird/box/x/z/new', 'new');
+  drive.offline = false;
+  await until(async () => Object.keys(await box.local()).length === 3, box.describe);
+  await box.same();
+  assert.deepEqual(await box.local(), { 'w/kept': 'kept', 'w/z/old': 'old', 'x/z/new': 'new' });
+});
+
+test('a file in a folder that was merged into a deleted one, which nobody has seen, stays', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  await mkdir(box.path('x/deep'), { recursive: true });
+  await writeFile(box.path('kept'), 'kept');
+  await writeFile(box.path('x/deep/late'), 'late');
+  await until(() => Object.keys(box.remote()).length === 2, box.describe);
+  await box.same();
+  drive.write('thebird/box/y/file', 'file');
+  drive.find('thebird/box/x').appProperties = { merged: drive.find('thebird/box/y').id };
+  drive.trash('thebird/box/y');
+  drive.trash('thebird/box/x');
+  await until(() => box.remote()['x/deep/late'], box.describe);
+  await box.same();
+  assert.deepEqual(await box.local(), { kept: 'kept', 'x/deep/late': 'late' });
+});

@@ -178,7 +178,7 @@ test('a place in the list of changes that Google has given up is replaced by a f
   await box.same();
   drive.offline = true;
   await until(() => box.engine.state.online === false, box.describe);
-  box.store.settings.set('token', 'given-up');
+  drive.giveUp();
   drive.write('thebird/box/c.txt', 'c');
   drive.write('thebird/box/a.txt', 'changed there');
   await writeFile(box.path('d.txt'), 'd');

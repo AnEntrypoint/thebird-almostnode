@@ -477,6 +477,12 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
   const old = (used) => days() > 0 && Date.now() - used > days() * DAY;
   const worthArchiving = (path, size) => size >= ARCHIVE_LEAST && !/(^|\/)\.git\//.test(path);
 
+  const stranded = ({ gone, parent }) => {
+    const above = items.get(parent);
+    const into = items.get(above?.merged);
+    return !gone && above?.gone && above.merged && (!into || (into.gone && !into.merged));
+  };
+
   const plan = () => {
     const { entries } = tree;
     const now = Date.now();
@@ -486,6 +492,8 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
       items.set(into.id, { ...into, base: { ...base, parent, name } });
       items.set(id, loose(items.get(id)));
     }
+    const late = [...items.values()].filter(stranded);
+    for (const item of [...items.values()].filter(({ id }) => late.some((folder) => folder.id === id || inside(items.get(id), folder.id)))) items.set(item.id, { ...item, gone: 'missing' });
     const paths = pathsOf();
     const known = byPath();
     const strangers = new Map([...entries].filter(([path]) => !known.has(path)).map(([path, { ino }]) => [ino, path]));
@@ -546,7 +554,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
     const isKnown = (path) => path === '' || known.get(path)?.folder;
     const inPlace = ({ parent }, path) => hasFolder(parentOf(path)) && (parent === top() || basePath(items.get(parent)) === parentOf(path));
     const isCovered = (path) => covered.some((folder) => within(path, folder));
-    const fresh = (path) => altered(path, known) || [...entries].some(([below, { kind }]) => kind !== 'folder' && within(below, path) && (known.get(below).check || paths.get(known.get(below).id)));
+    const fresh = (path) => altered(path, known) || [...entries].some(([below, { kind }]) => kind !== 'folder' && within(below, path) && (known.get(below).check || known.get(below).gone === 'missing' || paths.get(known.get(below).id)));
     const apart = (one, two, path, options) => {
       const { id } = older(one, two) ? two : one;
       act(id, 'move', path, async () => learn(await google.update(id, { name: nameOf(beside(path, 'other', (made) => entries.has(made) || known.has(made) || claimed.has(made))) })), options);
@@ -625,7 +633,7 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         if (there === path) items.set(item.id, { ...item, base: { ...base, parent: item.parent, name: item.name } });
         else if (entry.kind === 'git' || !inPlace(item, there)) later(now + 1000);
         else if (holder && holder.parent === holder.base.parent && holder.name === holder.base.name && paths.get(holder.id) !== null) apart(item, holder, there, { alone: true });
-        else if (look(tree.full(there)) === null && holder) later(now + 1000);
+        else if (look(tree.full(there)) === null && (holder || claimed.has(there))) later(now + 1000);
         else if (look(tree.full(there)) === null) act(item.id, 'move', there, () => moveHere(item, there), { alone: true });
         else if (!holder) keepBoth(there);
         else if (!path.includes(' (moving')) act(item.id, 'move', there, () => moveHere(item, beside(there, 'moving', (made) => look(tree.full(made)) !== null)), { alone: true });
@@ -664,11 +672,12 @@ export const createEngine = ({ root, google, store, changed, log, room, pollMs =
         continue;
       }
       const twin = known.get(path) ?? news.find((other) => other !== item && claimed.has(path) && paths.get(other.id) === path);
-      if (twin && paths.get(twin.id) === null) {
+      const at = twin && paths.get(twin.id);
+      if (twin && at !== path && (at === null || !entries.has(path) || inPlace(twin, at))) {
         later(now + 1000);
         continue;
       }
-      if (twin && item.folder && twin.folder) {
+      if (twin && at === path && item.folder && twin.folder) {
         if (known.has(path)) act(item.id, 'move', path, () => (older(item, twin) ? merge(twin, item) : merge(item, twin)), { alone: true });
         continue;
       }
