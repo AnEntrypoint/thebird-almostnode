@@ -1,14 +1,21 @@
 const CHUNK = 1024 ** 2;
 const CHUNKS_KEPT = 64;
+const AGAIN_MS = 1000;
 const base = new URL(`${import.meta.env.BASE_URL}opt/`, location.href);
 
 const fail = (code) => Object.assign(new Error(code), { code });
 
 const download = async (path, options) => {
   const response = await fetch(new URL(path, base), options);
-  if (!response.ok) throw new Error(`${response.url} answered ${response.status}`);
-  return response;
+  if (!response.ok) throw Object.assign(new Error(`${response.url} answered ${response.status}`), { final: response.status < 500 && response.status !== 429 });
+  return new Uint8Array(await response.arrayBuffer());
 };
+
+const downloaded = (path, options) => download(path, options).catch(async (error) => {
+  if (error.final) throw error;
+  await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
+  return downloaded(path, options);
+});
 
 export const guestFs = async () => {
   const chunks = new Map();
@@ -23,7 +30,7 @@ export const guestFs = async () => {
     folder(path.slice(0, at) || '/').names.set(path.slice(at + 1), node.type);
     tree.set(path, node);
   };
-  for (const [path, mode, size] of await (await download('index.json', { cache: 'no-cache' })).json()) add(`/${path}`, { type: 'file', mode, size, uid: 0, gid: 0 });
+  for (const [path, mode, size] of JSON.parse(new TextDecoder().decode(await downloaded('index.json', { cache: 'no-cache' })))) add(`/${path}`, { type: 'file', mode, size, uid: 0, gid: 0 });
 
   const nodeOf = (path) => {
     if (!tree.has(path)) throw fail('ENOENT');
@@ -34,7 +41,7 @@ export const guestFs = async () => {
     const key = `${number} ${path}`;
     if (!chunks.has(key)) {
       const range = size > CHUNK ? { headers: { range: `bytes=${number * CHUNK}-${Math.min(size, (number + 1) * CHUNK) - 1}` } } : {};
-      const bytes = download(path.slice(1), range).then(async (response) => new Uint8Array(await response.arrayBuffer()));
+      const bytes = downloaded(path.slice(1), range);
       bytes.catch(() => chunks.delete(key));
       chunks.set(key, bytes);
       if (chunks.size > CHUNKS_KEPT) chunks.delete(chunks.keys().next().value);
