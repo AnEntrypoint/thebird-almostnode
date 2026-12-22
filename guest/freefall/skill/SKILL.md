@@ -26,7 +26,7 @@ gm desktop stop
 | Step | What it does |
 |---|---|
 | `click X Y`, `click X Y right`, `click X Y x2`, `move X Y` | the pointer, in pixels of the last picture |
-| `drag X1 Y1 X2 Y2` | press, move and let go |
+| `drag X1 Y1 X2 Y2` | press, move and let go: selects text, moves a file onto a folder, moves or resizes a window |
 | `scroll X Y DX DY` | positive `DY` scrolls down; 120 is one notch of a wheel |
 | `type "text"` | types into the window you last clicked or opened; `\n` is Enter |
 | `press ctrl+shift+s` | a key or a combination |

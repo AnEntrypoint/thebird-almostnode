@@ -22,5 +22,8 @@ if [ "${1:-}" = serve ] && command -v freefall-screen > /dev/null; then
   done < /dev/null &> /dev/null &
 fi
 export PYTHONPATH=$here
-export FREEFALL_MAX_SECONDS=${FREEFALL_MAX_SECONDS:-900} FREEFALL_APP_RESPONSE_TIMEOUT_S=${FREEFALL_APP_RESPONSE_TIMEOUT_S:-4}
+if [ -e /run/thebird/page-network ] && [[ ${FREEFALL_OPENAI_COMPATIBLE_BASE_URL:-} =~ ^http://host\.internal[:/] ]]; then
+  export FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1
+fi
+export FREEFALL_MAX_SECONDS=${FREEFALL_MAX_SECONDS:-900} FREEFALL_MAX_TURNS=${FREEFALL_MAX_TURNS:-25} FREEFALL_MAX_TOKENS=${FREEFALL_MAX_TOKENS:-8000} FREEFALL_APP_RESPONSE_TIMEOUT_S=${FREEFALL_APP_RESPONSE_TIMEOUT_S:-4}
 exec python3 -P -m freefall "$@"

@@ -53,7 +53,7 @@ const work = async (port, signal) => {
   };
   const tell = () => {
     const title = desk.field();
-    return send('client.state', { held: desk.held(), pointer: { x: 0, y: 0 }, ...(title !== undefined && { ax_focus: { role: 'AXTextField', title, after_cmd: last } }) });
+    return send('client.state', { held: desk.held(), pointer: { x: 0, y: 0 }, windows: desk.windows(), ...(title !== undefined && { ax_focus: { role: 'AXTextField', title, after_cmd: last } }) });
   };
   const run = async ({ cmd_id, line }, mine) => {
     if (mine !== turn) return send('computer.command.results', { results: [{ cmd_id, ok: false, at: clock(), error: 'stopped' }] });
@@ -128,6 +128,7 @@ const work = async (port, signal) => {
 
   const { width, height } = document.documentElement.getBoundingClientRect();
   await send('session.create', { client: 'thebird', platform: 'linux', modes: ['background', 'guide'], mode: 'background', target_app: NAME, capture: 'app', displays: [{ id: 1, width_pt: width, height_pt: height, scale: 1, origin: [0, 0] }] });
+  await send('client.state', await desk.openable());
   say({ label, stop });
   try {
     for await (const message of socket.messages) {
