@@ -55,6 +55,7 @@ test('in the machine: an agent writes a file with a program in a window', { skip
   await run('root', '/usr/lib/kw/bin/wland --boot; /opt/thebird/boot/boot.sh');
   await until(() => run('user', 'test -S "$XDG_RUNTIME_DIR/at-spi/bus" && echo yes || true'), log);
   assert.match(await run('user', 'cat ~/.claude/skills/agent-desktop/SKILL.md ~/.agents/skills/agent-desktop/SKILL.md'), /^name: agent-desktop$/m);
+  assert.match(await run('user', 'agent-browser skills get core'), /agent-browser snapshot/);
 
   await run('user', 'touch /workspace/note.txt');
   await agent('launch mousepad --arg /workspace/note.txt --timeout 60000');

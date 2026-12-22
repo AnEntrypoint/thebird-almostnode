@@ -1,6 +1,6 @@
 ---
 name: agent-desktop
-description: Operate the graphical programs of this machine with agent-desktop - read a window as text, click, fill in fields, use menus, start a program, take a screenshot. Use it whenever a task needs a window rather than a command.
+description: Operate the graphical programs of this machine with agent-desktop and web pages with agent-browser - read a window or a page as text, click, fill in fields, use menus, start a program, take a screenshot. Use it whenever a task needs a window or a browser rather than a command.
 ---
 
 Read the program's own guide first: `agent-desktop skills get desktop`. This page adds what is particular to this machine.
@@ -20,8 +20,11 @@ While Xfce is open, `agent-desktop launch <program>` opens the program there, un
 - Prefer `find --app <name> --role <role> --name <text>` to a `snapshot` of a whole program, and send known steps together with `batch`.
 - Fill fields with `set-value` and save through the menu. `type --headed` and `press` send real keys, which this computer can drop or repeat; read the field afterwards.
 - Run commands in your own shell, never by typing into a terminal window: its text cannot be read back.
-- Web pages belong to `agent-browser`, not to this program.
 - Use `--headed` only when the user wants to see the pointer or the focus move, or when nothing else works.
+
+## Web pages
+
+`agent-browser` drives a Chromium of its own, without a window; `--headed` on the first command puts that window on the page for the user to watch. Read `agent-browser skills get core` first. Chromium comes from the launcher's Browsers folder or `sudo apt-get install -y chromium`, 180 MB to download. When a command answers that Chrome took more than 30 seconds to start, send it again.
 
 ## Example
 

@@ -4,4 +4,4 @@ if desktop=$(pgrep -xo xfwm4); then
   unset WAYLAND_DISPLAY
   export "${session[@]}"
 fi
-exec /opt/thebird/agent-desktop/lib/agent-desktop "$@"
+exec /opt/thebird/agent-desktop/lib/agent-desktop/agent-desktop "$@"
