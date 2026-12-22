@@ -1,14 +1,13 @@
 import { builtinModules } from './engine/index.js';
 import { decodeBytes } from './byte-text.js';
 import { stdinBytes } from './shell-bytes.js';
+import { FS_CONSTANTS, Stats } from './node-fs-values.js';
 
 const STD_PATHS = { '/dev/stdin': 0, '/dev/stdout': 1, '/dev/stderr': 2, '/dev/fd/0': 0, '/dev/fd/1': 1, '/dev/fd/2': 2, '/proc/self/fd/0': 0, '/proc/self/fd/1': 1, '/proc/self/fd/2': 2 };
 
-const no = () => false;
-
 const pipeStat = () => {
-  const now = new Date();
-  return { dev: 0, ino: 0, mode: 0o10600, nlink: 1, uid: 0, gid: 0, rdev: 0, size: 0, blksize: 4096, blocks: 0, atimeMs: now.getTime(), mtimeMs: now.getTime(), ctimeMs: now.getTime(), birthtimeMs: now.getTime(), atime: now, mtime: now, ctime: now, birthtime: now, isFile: no, isDirectory: no, isSymbolicLink: no, isBlockDevice: no, isCharacterDevice: no, isSocket: no, isFIFO: () => true };
+  const now = Date.now();
+  return new Stats({ dev: 0, ino: 0, mode: FS_CONSTANTS.S_IFIFO | 0o600, nlink: 1, uid: 0, gid: 0, size: 0, atimeMs: now, mtimeMs: now, ctimeMs: now });
 };
 
 const descriptorOf = (where) => (where === 0 || where === 1 || where === 2 ? where : typeof where === 'string' && Object.hasOwn(STD_PATHS, where) ? STD_PATHS[where] : null);
@@ -78,6 +77,7 @@ export const installStdio = (proc, fsShim, { stdin, out, err }) => {
     return typeof data === 'string' ? globalThis.Buffer.byteLength(data, encoding ?? 'utf8') : viewOf(data).byteLength;
   };
   const { openSync, closeSync, fstatSync, existsSync, readSync, writeSync, readFileSync, writeFileSync, appendFileSync } = fsShim;
+  const originals = { openSync, closeSync, fstatSync, existsSync, readSync, writeSync, readFileSync, writeFileSync, appendFileSync };
   fsShim.openSync = (path, ...rest) => descriptorOf(String(path)) ?? openSync.call(fsShim, path, ...rest);
   fsShim.closeSync = (fd) => (descriptorOf(fd) === null ? closeSync.call(fsShim, fd) : undefined);
   fsShim.fstatSync = (fd, options) => (descriptorOf(fd) === null ? fstatSync.call(fsShim, fd, options) : pipeStat());
@@ -88,15 +88,6 @@ export const installStdio = (proc, fsShim, { stdin, out, err }) => {
     const bytes = input.take();
     return encoding && encoding !== 'buffer' ? bytes.toString(encoding) : bytes;
   };
-  const { readFile, promises } = fsShim;
-  fsShim.readFile = (target, options, done) => {
-    if (descriptorOf(target) !== 0) return readFile.call(fsShim, target, options, done);
-    const data = fsShim.readFileSync(target, typeof options === 'function' ? null : options);
-    globalThis.setImmediate(typeof options === 'function' ? options : done, null, data);
-    return undefined;
-  };
-  const readFileLater = promises?.readFile;
-  if (readFileLater) promises.readFile = async (target, options) => (descriptorOf(target) === 0 ? fsShim.readFileSync(target, options) : readFileLater.call(promises, target, options));
   fsShim.readSync = (fd, buffer, offset, length, position) => {
     if (fd !== 0) return readSync.call(fsShim, fd, buffer, offset, length, position);
     if (offset !== null && typeof offset === 'object') ({ offset, length } = offset);
@@ -119,4 +110,5 @@ export const installStdio = (proc, fsShim, { stdin, out, err }) => {
       return undefined;
     };
   }
+  for (const [name, original] of Object.entries(originals)) Object.defineProperties(fsShim[name], { name: { value: name }, length: { value: original.length } });
 };

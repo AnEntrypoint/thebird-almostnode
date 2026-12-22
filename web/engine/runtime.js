@@ -1,6 +1,5 @@
 import { simpleHash } from "./utils/hash.js";
 import { uint8ToBase64, uint8ToHex } from "./utils/binary-encoding.js";
-import { createFsShim } from "./shims/fs.js";
 import * as pathShim from "./shims/path.js";
 import { createProcess } from "./shims/process.js";
 import * as httpShim from "./shims/http.js";
@@ -682,7 +681,7 @@ class Runtime {
       onStdout: options2.onStdout,
       onStderr: options2.onStderr
     });
-    this.fsShim = createFsShim(vfs2, () => this.process.cwd());
+    this.fsShim = { promises: {} };
     this.options = options2;
     initChildProcess(vfs2);
     chokidarShim.setVFS(vfs2);

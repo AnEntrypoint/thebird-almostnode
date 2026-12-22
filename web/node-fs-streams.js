@@ -1,6 +1,13 @@
 import { builtinModules } from './engine/index.js';
+import { integerArg, rangeError } from './node-errors.js';
+import { pathName } from './node-fs-api.js';
+import { optionsOf } from './node-fs-values.js';
 
-const optionsOf = (options) => (typeof options === 'string' ? { encoding: options } : options ?? {});
+const rangeOf = ({ start, end }) => {
+  if (start !== undefined) integerArg(start, 'start', 0);
+  if (end !== undefined && end !== Infinity) integerArg(end, 'end', 0);
+  if (start !== undefined && end !== undefined && start > end) throw rangeError('start', `<= "end" (here: ${end})`, start);
+};
 
 export const installFsStreams = (shim) => {
   const { Readable, Writable } = builtinModules.stream;
@@ -45,7 +52,8 @@ export const installFsStreams = (shim) => {
     constructor(path, options) {
       const settings = optionsOf(options);
       super({ highWaterMark: settings.highWaterMark ?? 64 * 1024, encoding: settings.encoding, emitClose: settings.emitClose ?? true, signal: settings.signal });
-      this.path = path;
+      rangeOf(settings);
+      this.path = settings.fd === undefined || settings.fd === null ? pathName(path) : path;
       this.flags = settings.flags ?? 'r';
       adopt(this, settings);
       this.start = settings.start;
@@ -89,7 +97,8 @@ export const installFsStreams = (shim) => {
     constructor(path, options) {
       const settings = optionsOf(options);
       super({ highWaterMark: settings.highWaterMark, defaultEncoding: settings.encoding ?? 'utf8', decodeStrings: true, emitClose: settings.emitClose ?? true, signal: settings.signal });
-      this.path = path;
+      if (settings.start !== undefined) integerArg(settings.start, 'start', 0);
+      this.path = settings.fd === undefined || settings.fd === null ? pathName(path) : path;
       this.flags = settings.flags ?? 'w';
       adopt(this, settings);
       this.start = settings.start;
@@ -132,8 +141,7 @@ export const installFsStreams = (shim) => {
       this.end();
     }
   }
-  shim.ReadStream = ReadStream;
-  shim.WriteStream = WriteStream;
+  Object.assign(shim, { ReadStream, WriteStream, FileReadStream: ReadStream, FileWriteStream: WriteStream });
   shim.createReadStream = (path, options) => new ReadStream(path, options);
   shim.createWriteStream = (path, options) => new WriteStream(path, options);
 };

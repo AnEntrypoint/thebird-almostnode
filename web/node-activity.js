@@ -1,6 +1,7 @@
 import { fetchLocalServer, setServerOwnerCallback } from './engine/shims/http.js';
 import { captureStores } from './engine/shims/async_hooks.js';
 import * as timersPromises from './engine/shims/timers_promises.js';
+import { callbackArg } from './node-errors.js';
 
 const native = {
   setTimeout: globalThis.setTimeout.bind(globalThis),
@@ -18,16 +19,7 @@ const delayOf = (delay) => {
   return wait >= 1 && wait <= TIMEOUT_MAX ? Math.trunc(wait) : 1;
 };
 
-const described = (value) => {
-  if (value === null || value === undefined) return String(value);
-  if (typeof value === 'object') return `an instance of ${value.constructor?.name ?? 'Object'}`;
-  const shown = typeof value === 'string' ? `'${value.length > 28 ? `${value.slice(0, 25)}...` : value}'` : String(value);
-  return `type ${typeof value} (${shown})`;
-};
-
-const checkCallback = (callback) => {
-  if (typeof callback !== 'function') throw Object.assign(new TypeError(`The "callback" argument must be of type function. Received ${described(callback)}`), { code: 'ERR_INVALID_ARG_TYPE' });
-};
+const checkCallback = (callback) => callbackArg(callback, 'callback');
 
 const messages = [];
 let channel = null;

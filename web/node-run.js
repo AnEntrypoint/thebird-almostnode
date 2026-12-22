@@ -161,7 +161,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
   const proc = runtime.getProcess();
   patchProcess(proc);
   proc.nextTick = nextTick;
-  extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
+  const closeFiles = extendFsShim(runtime.fsShim, { vfs, cwd: () => proc.cwd(), commands: vfs.commands });
   installStdio(proc, runtime.fsShim, { stdin, out, err });
   const print = consoleWriter(proc, { out, err });
   checkedChdir(proc, runtime.fsShim);
@@ -302,6 +302,7 @@ export const runNodeProgram = async ({ vfs, file, source, argv = [file], execArg
     signal?.removeEventListener('abort', scope.dispose);
     if (signal?.aborted || keepAlive?.(scope)) scope.release();
     scope.dispose();
+    closeFiles();
     globalThis.removeEventListener?.('unhandledrejection', rejected);
   }
   if (killedBy) return { stdout, stderr, exitCode: 128 + (SIGNAL_NUMBERS[killedBy] ?? 15) };
@@ -337,7 +338,7 @@ const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv,
   const proc = runtime.getProcess();
   patchProcess(proc);
   proc.nextTick = nextTick;
-  extendFsShim(runtime.fsShim, vfs, () => proc.cwd());
+  const closeFiles = extendFsShim(runtime.fsShim, { vfs, cwd: () => proc.cwd(), commands: vfs.commands });
   installStdio(proc, runtime.fsShim, { stdin: '', out, err });
   const print = consoleWriter(proc, { out, err });
   checkedChdir(proc, runtime.fsShim);
@@ -356,6 +357,7 @@ const launchWorker = ({ vfs, exec, out, err, pid, ppid, cwd, file, source, argv,
     nested.stopAll();
     globalThis.removeEventListener?.('unhandledrejection', rejected);
     scope.dispose();
+    closeFiles();
     exit(code);
   };
   const fail = (problem) => {

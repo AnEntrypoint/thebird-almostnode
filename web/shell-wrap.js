@@ -156,8 +156,10 @@ export const writeGate = (adapter, run) => {
 
 const VFS_WRITES = new Set(['writeFileSync', 'mkdirSync', 'unlinkSync', 'rmdirSync', 'renameSync', 'copyFileSync', 'symlinkSync', 'linkSync', 'chmodSync', 'utimesSync', 'lutimesSync', 'appendFileSync']);
 
-export const gateVfs = (vfs, run) => new Proxy(vfs, {
+export const gateVfs = (vfs, run, commands) => new Proxy(vfs, {
   get(target, key) {
+    if (key === 'stopped') return () => run.aborted;
+    if (key === 'commands') return commands;
     const value = target[key];
     if (typeof value !== 'function') return value;
     if (VFS_WRITES.has(key)) return (...args) => (run.aborted ? undefined : value.apply(target, args));

@@ -1,12 +1,18 @@
-import { VirtualFS, VirtualFSAdapter } from './engine/index.js';
+import { builtinModules, VirtualFS, VirtualFSAdapter } from './engine/index.js';
 import { encodedContent } from './engine/utils/binary-encoding.js';
 import * as fs from './shims/fs.js';
 import { ioCallback } from './node-activity.js';
 import { installWatch } from './node-watch.js';
-import { CALLBACK_SHAPES, installMoreFs, pathString } from './node-fs-more.js';
+import { installFsStreams } from './node-fs-streams.js';
+import { createNodeFs, pathName } from './node-fs-api.js';
+import { copyWith } from './node-fs-copy.js';
+import { globWith } from './node-fs-glob.js';
+import { Dir } from './node-fs-handles.js';
+import { addCallbacks, addPromises } from './node-fs-forms.js';
+import { Dirent, FS_CONSTANTS, optionsOf, Stats, unixSeconds } from './node-fs-values.js';
 import { posix } from 'gm-lib';
 import { decodeBytes, encodeText } from './byte-text.js';
-import { SYSTEM_FILES } from './system-info.js';
+import { isDevice, systemBytes, systemEntry, systemSize } from './system-paths.js';
 
 const NO = () => false;
 
@@ -182,25 +188,15 @@ const fsStat = (info, path) => ({
   nlink: info.nlink,
 });
 
-const DEVICE_BYTES = 1 << 20;
-const randomBytes = (size) => {
-  const bytes = new Uint8Array(size);
-  for (let at = 0; at < size; at += 65536) crypto.getRandomValues(bytes.subarray(at, Math.min(size, at + 65536)));
-  return bytes;
-};
-const DEVICES = new Map([
-  ['/dev/null', () => new Uint8Array(0)],
-  ['/dev/zero', () => new Uint8Array(DEVICE_BYTES)],
-  ['/dev/urandom', () => randomBytes(DEVICE_BYTES)],
-  ['/dev/random', () => randomBytes(DEVICE_BYTES)],
-]);
-const DEVICE_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, isCharacterDevice: true, mode: 0o666, size: 0, mtime: new Date(0) };
-const COMMAND_DIRS = new Set(['/usr/bin', '/bin']);
-const systemNames = (directory) => [...SYSTEM_FILES.keys()].filter((path) => posix.dirname(path) === directory).map((path) => posix.basename(path));
-const SYNTHETIC_DIRS = new Map([['/', ['usr', 'bin', 'dev', 'etc', 'proc']], ['/etc', systemNames('/etc')], ['/proc', systemNames('/proc')], ['/usr', ['bin']], ['/dev', [...DEVICES.keys()].map((path) => posix.basename(path))]]);
-const stubOf = (name) => `#!/bin/bash\n# Built-in command: ${name}\n`;
-const directoryStat = { isFile: false, isDirectory: true, isSymbolicLink: false, mode: 0o755, size: 0, mtime: new Date(0) };
-const commandStat = (name) => ({ isFile: true, isDirectory: false, isSymbolicLink: false, mode: 0o755, size: stubOf(name).length, mtime: new Date(0) });
+const madeStat = (entry) => ({
+  isFile: entry.kind === 'file',
+  isDirectory: entry.kind === 'directory',
+  isSymbolicLink: false,
+  isCharacterDevice: entry.kind === 'device',
+  mode: { device: 0o666, directory: 0o755 }[entry.kind] ?? entry.mode,
+  size: systemSize(entry),
+  mtime: new Date(0),
+});
 
 const wellFormed = (content) => (typeof content === 'string' && !content.isWellFormed() ? encodeText(content) : content);
 
@@ -211,50 +207,50 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
     this.internal = internal;
   }
 
-  synthetic(path) {
-    const clean = posix.normalize(path).replace(/(.)\/$/, '$1');
-    if (SYNTHETIC_DIRS.has(clean) || COMMAND_DIRS.has(clean)) return { directory: true, path: clean };
-    if (SYSTEM_FILES.has(clean)) return { directory: false, text: SYSTEM_FILES.get(clean) };
-    const name = posix.basename(clean);
-    return COMMAND_DIRS.has(posix.dirname(clean)) && (this.commands().includes(name) || this.internal.includes(name)) ? { directory: false, name } : null;
+  resolvePath(base, path) {
+    return fs.pathFrom(base, path);
+  }
+
+  made(path) {
+    return systemEntry(path, this.commands, this.internal);
   }
 
   entries(path) {
-    const clean = posix.normalize(path).replace(/(.)\/$/, '$1');
-    const added = COMMAND_DIRS.has(clean) ? this.commands() : SYNTHETIC_DIRS.get(clean);
-    const real = added && !fs.statSync(clean, { throwIfNoEntry: false }) ? [] : fs.readdirSync(clean);
-    return [...new Set([...real, ...(added ?? [])])];
+    const entry = this.made(path);
+    const real = entry && !fs.statSync(path, { throwIfNoEntry: false }) ? [] : fs.readdirSync(path);
+    return [...new Set([...real, ...(entry?.names ?? [])])];
+  }
+
+  madeFile(path) {
+    const entry = isDevice(path) || !fs.statSync(path, { throwIfNoEntry: false }) ? this.made(path) : null;
+    return entry && entry.kind !== 'directory' ? entry : null;
   }
 
   async readFile(path, options) {
     const encoding = typeof options === 'string' ? options : options?.encoding ?? 'utf8';
     if (/^utf-?8$/i.test(encoding)) return decodeBytes(new Uint8Array(await this.readFileBuffer(path)));
-    const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
-    return entry && !entry.directory ? entry.text?.() ?? stubOf(entry.name) : super.readFile(path, options);
+    const entry = this.madeFile(path);
+    return entry ? decodeBytes(systemBytes(entry)) : super.readFile(path, options);
   }
 
   async readFileBuffer(path) {
-    if (DEVICES.has(path)) return DEVICES.get(path)();
-    const entry = fs.statSync(path, { throwIfNoEntry: false }) ? null : this.synthetic(path);
-    return entry && !entry.directory ? new TextEncoder().encode(entry.text?.() ?? stubOf(entry.name)) : super.readFileBuffer(path);
+    const entry = this.madeFile(path);
+    return entry ? systemBytes(entry) : super.readFileBuffer(path);
   }
 
   async writeFile(path, content, options) {
-    if (!DEVICES.has(path)) await super.writeFile(path, wellFormed(encodedContent(content, options)), options);
+    if (!isDevice(path)) await super.writeFile(path, wellFormed(encodedContent(content, options)), options);
   }
 
   async exists(path) {
-    return DEVICES.has(path) || (await super.exists(path).catch(() => false)) || this.synthetic(path) !== null;
+    return (await super.exists(path).catch(() => false)) || this.made(path) !== null;
   }
 
   async stat(path) {
-    if (DEVICES.has(path)) return DEVICE_STAT;
     const real = fs.statSync(path, { throwIfNoEntry: false });
     if (real) return fsStat(real, path);
-    const entry = this.synthetic(path);
-    if (!entry) return fsStat(fs.statSync(path), path);
-    if (entry.text) return { ...commandStat(''), mode: 0o444, size: path.startsWith('/proc/') ? 0 : new TextEncoder().encode(entry.text()).length };
-    return entry.directory ? directoryStat : commandStat(entry.name);
+    const entry = this.made(path);
+    return entry ? madeStat(entry) : fsStat(fs.statSync(path), path);
   }
 
   async lstat(path) {
@@ -284,7 +280,7 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 
   async appendFile(path, content, options) {
-    if (!DEVICES.has(path)) fs.appendFileSync(path, bytesOf(wellFormed(encodedContent(content, options))));
+    if (!isDevice(path)) fs.appendFileSync(path, bytesOf(wellFormed(encodedContent(content, options))));
   }
 
   async chmod(path, mode) {
@@ -318,47 +314,20 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
   }
 }
 
-const FD_BASED = new Set(['exists', 'open', 'close', 'read', 'write', 'fstat', 'ftruncate', 'fsync', 'fdatasync']);
-
-export const extendFsShim = (shim, vfs, cwd) => {
-  const where = (path) => posix.resolve(cwd(), pathString(path));
-  const sync = {
-    chmodSync: (path, mode) => vfs.chmodSync(where(path), typeof mode === 'string' ? parseInt(mode, 8) : mode),
-    chownSync: () => undefined,
-    lchownSync: () => undefined,
-    utimesSync: (path, atime, mtime) => vfs.utimesSync(where(path), atime, mtime),
-    lutimesSync: (path, atime, mtime) => vfs.lutimesSync(where(path), atime, mtime),
-    symlinkSync: (target, path) => vfs.symlinkSync(target, where(path)),
-    linkSync: (existing, path) => vfs.linkSync(where(existing), where(path)),
-    readlinkSync: (path) => vfs.readlinkSync(where(path)),
-    appendFileSync: (path, data) => vfs.appendFileSync(where(path), data),
-  };
-  for (const [name, fn] of Object.entries(sync)) {
-    const base = name.slice(0, -4);
-    if (typeof shim[name] !== 'function') shim[name] = fn;
-    if (typeof shim[base] !== 'function') {
-      shim[base] = (...args) => {
-        const done = args.pop();
-        callback(() => shim[name](...args), done);
-      };
-    }
-  }
-  installMoreFs(shim, where);
-  for (const name of Object.keys(shim)) {
-    const base = name.slice(0, -4);
-    if (!name.endsWith('Sync') || typeof shim[name] !== 'function' || typeof shim[base] === 'function') continue;
-    shim[base] = CALLBACK_SHAPES[base]?.((...args) => shim[name](...args)) ?? ((...args) => {
-      const done = args.pop();
-      if (typeof done !== 'function') throw Object.assign(new TypeError(`The "cb" argument must be of type function. Received ${done === undefined ? 'undefined' : typeof done}`), { code: 'ERR_INVALID_ARG_TYPE' });
-      callback(() => shim[name](...args), done);
-    });
-  }
-  for (const name of Object.keys(shim)) {
-    const base = name.slice(0, -4);
-    if (!name.endsWith('Sync') || FD_BASED.has(base) || typeof shim[name] !== 'function' || !shim.promises || typeof shim.promises[base] === 'function') continue;
-    shim.promises[base] = async (...args) => shim[name](...args);
-  }
-  if (shim.promises && !shim.promises.constants) shim.promises.constants = shim.constants;
+export const extendFsShim = (shim, { vfs, cwd, commands }) => {
+  const { sync, entriesOf, where, release } = createNodeFs({ cwd, commands, stopped: () => vfs.stopped?.() === true });
+  Object.assign(shim, sync, { constants: FS_CONSTANTS, Stats, Dirent, Dir, _toUnixTimestamp: unixSeconds });
+  for (const name of ['F_OK', 'R_OK', 'W_OK', 'X_OK']) shim[name] = FS_CONSTANTS[name];
+  installFsStreams(shim);
+  Object.assign(shim, {
+    cpSync: copyWith(shim, where, false),
+    globSync: globWith(shim, where),
+    opendirSync: (path, options) => new Dir(pathName(path), entriesOf(path, { ...optionsOf(options), withFileTypes: true })),
+    lineReader: () => builtinModules.readline,
+  });
+  Object.defineProperty(shim, 'lineReader', { enumerable: false });
+  addCallbacks(shim);
+  addPromises(shim, where);
   installWatch(shim, where);
-  return shim;
+  return release;
 };

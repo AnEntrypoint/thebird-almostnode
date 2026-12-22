@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 
 globalThis.self ??= globalThis;
+globalThis.Buffer = (await import('../web/shims/buffer.js')).Buffer;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url))) : realFetch(url));
 

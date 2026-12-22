@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 process.env.TZ = 'UTC';
 globalThis.self ??= globalThis;
+globalThis.Buffer = (await import('../web/shims/buffer.js')).Buffer;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(new URL(url)), { headers: { 'content-type': String(url).endsWith('.wasm') ? 'application/wasm' : 'text/plain' } }) : realFetch(url));
 

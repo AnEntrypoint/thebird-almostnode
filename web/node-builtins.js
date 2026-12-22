@@ -1,9 +1,10 @@
 import { builtinModules } from './engine/index.js';
 import { extendUtil } from './node-util.js';
+import { argTypeError } from './node-errors.js';
+import { FS_CONSTANTS } from './node-fs-values.js';
 import { umaskSync } from './shims/fs.js';
 
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20, SIGTTIN: 21, SIGTTOU: 22, SIGWINCH: 28 };
-const FS = { UV_FS_SYMLINK_DIR: 1, UV_FS_SYMLINK_JUNCTION: 2, O_RDONLY: 0, O_WRONLY: 1, O_RDWR: 2, UV_DIRENT_UNKNOWN: 0, UV_DIRENT_FILE: 1, UV_DIRENT_DIR: 2, UV_DIRENT_LINK: 3, UV_DIRENT_FIFO: 4, UV_DIRENT_SOCKET: 5, UV_DIRENT_CHAR: 6, UV_DIRENT_BLOCK: 7, S_IFMT: 61440, S_IFREG: 32768, S_IFDIR: 16384, S_IFCHR: 8192, S_IFBLK: 24576, S_IFIFO: 4096, S_IFLNK: 40960, S_IFSOCK: 49152, O_CREAT: 64, O_EXCL: 128, UV_FS_O_FILEMAP: 0, O_NOCTTY: 256, O_TRUNC: 512, O_APPEND: 1024, O_DIRECTORY: 65536, O_NOATIME: 262144, O_NOFOLLOW: 131072, O_SYNC: 1052672, O_DSYNC: 4096, O_DIRECT: 16384, O_NONBLOCK: 2048, S_IRWXU: 448, S_IRUSR: 256, S_IWUSR: 128, S_IXUSR: 64, S_IRWXG: 56, S_IRGRP: 32, S_IWGRP: 16, S_IXGRP: 8, S_IRWXO: 7, S_IROTH: 4, S_IWOTH: 2, S_IXOTH: 1, F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, UV_FS_COPYFILE_EXCL: 1, COPYFILE_EXCL: 1, UV_FS_COPYFILE_FICLONE: 2, COPYFILE_FICLONE: 2, UV_FS_COPYFILE_FICLONE_FORCE: 4, COPYFILE_FICLONE_FORCE: 4 };
 
 const collect = (stream) => new Promise((resolve, reject) => {
   const chunks = [];
@@ -179,7 +180,7 @@ export const installBuiltins = () => {
     if (!builtinModules[id]) builtinModules[id] = value;
   };
   define('assert/strict', assert.strict ?? assert);
-  define('constants', { ...FS, ...SIGNALS, ...builtinModules.os?.constants?.signals });
+  define('constants', { ...FS_CONSTANTS, ...SIGNALS, ...builtinModules.os?.constants?.signals });
   define('dns/promises', builtinModules.dns?.promises);
   define('readline/promises', builtinModules.readline?.promises ? { ...builtinModules.readline, ...builtinModules.readline.promises } : undefined);
   define('stream/promises', builtinModules.stream?.promises);
@@ -287,7 +288,7 @@ const warningsOf = (proc) => {
       if (detail !== undefined) made.detail = detail;
       Error.captureStackTrace?.(made, ctor || emitWarning);
       warning = made;
-    } else if (!(warning instanceof Error)) throw invalidArg('warning', warning);
+    } else if (!(warning instanceof Error)) throw argTypeError('warning', 'of type string or an instance of Error', warning);
     if (warning.name === 'DeprecationWarning') {
       if (proc.noDeprecation || flagged('--no-deprecation')) return;
       if (proc.throwDeprecation || flagged('--throw-deprecation')) throw warning;
@@ -295,8 +296,6 @@ const warningsOf = (proc) => {
     proc.nextTick(() => proc.emit('warning', warning));
   };
 };
-
-const invalidArg = (name, value) => Object.assign(new TypeError(`The "${name}" argument must be of type string or an instance of Error. Received ${value === null ? 'null' : typeof value}`), { code: 'ERR_INVALID_ARG_TYPE' });
 
 export const patchProcess = (proc) => {
   if (!proc.arch) proc.arch = 'x64';

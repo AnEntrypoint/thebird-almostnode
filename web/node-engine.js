@@ -1,6 +1,7 @@
 import { Bash, defineCommand } from './vendor/engine-deps/deps.js';
 import { getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './engine/index.js';
 import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
+import { realpathSync } from './shims/fs.js';
 import { runNode } from './node-run.js';
 import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
@@ -44,6 +45,13 @@ const STATUS_COMMAND = '__thebird_status';
 const LIST_COMMAND = '__thebird_commands';
 const ENDS_SHELL = new Set(['ExitError', 'ErrexitError']);
 
+const realFolder = (cwd) => {
+  try {
+    return realpathSync(cwd);
+  } catch {
+    return cwd;
+  }
+};
 const envObject = (ctx) => Object.fromEntries(ctx.env);
 const chunkTargets = (...targets) => {
   const live = targets.filter(Boolean);
@@ -71,7 +79,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutKind ? { stdoutKind: value.stdoutKind } : {}), ...(value.internalStdinConsumed === undefined ? {} : { internalStdinConsumed: value.internalStdinConsumed }) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
-      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: () => ctx.stdin ?? '', env: programEnv(ctx), signal: commandSignal(run, ctx), exec: ctx.exec, merged: ctx.env.get(MERGED_VARIABLE) === '1' });
+      const output = await builtins[name](args, { cwd: realFolder(ctx.cwd), stdin: () => ctx.stdin ?? '', env: programEnv(ctx), signal: commandSignal(run, ctx), exec: ctx.exec, merged: ctx.env.get(MERGED_VARIABLE) === '1' });
       if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {
@@ -83,11 +91,11 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   });
 
   const commandsFor = (run) => {
-    const scoped = gateVfs(vfs, run);
+    const scoped = gateVfs(vfs, run, () => self.commands());
     const appendLive = (path, text) => scoped.appendFileSync(path, text);
     const nodeOptions = (ctx, merged, live = liveWriter(appendLive, ctx)) => {
       const pid = Number(ctx.env.get(JOB_PID_VARIABLE)) || nextPid();
-      return { vfs: scoped, cwd: ctx.cwd, env: programEnv(ctx), stdin: () => ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive && ctx.env.get(BOUNDED_VARIABLE) !== '1' ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID) ?? ctx.env.get(SHELL_PID)) || 1 };
+      return { vfs: scoped, cwd: realFolder(ctx.cwd), env: programEnv(ctx), stdin: () => ctx.stdin, signal: commandSignal(run, ctx), keepAlive: interactive && ctx.env.get(BOUNDED_VARIABLE) !== '1' ? null : (program) => program.serving(), exec: ctx.exec, onChunk: chunkTargets(live?.onChunk, sinkOf(ctx), merged?.onChunk), control: processControl(ctx, pid), pid, ppid: Number(ctx.env.get(PARENT_PID) ?? ctx.env.get(SHELL_PID)) || 1 };
     };
     const settled = (live, outcome) => result(live?.settle(outcome) ?? outcome);
     const ordered = async (ctx, live, start) => {
@@ -105,8 +113,8 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
         if (args.length !== 2 || args[0] !== '-e') return result({ stderr: 'usage: qjs -e <code>\n', exitCode: 1 });
         return result(await runNode({ ...nodeOptions(ctx), argv: ['-e', qjsSource(args[1])] }));
       }),
-      defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx }))),
-      defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: ctx.cwd, context: ctx, signal: commandSignal(run, ctx) }))),
+      defineCommand('npm', async (args, ctx) => result(await runNpm({ vfs: scoped, argv: args, cwd: realFolder(ctx.cwd), context: ctx }))),
+      defineCommand('npx', async (args, ctx) => result(await runNpx({ vfs: scoped, argv: args, cwd: realFolder(ctx.cwd), context: ctx, signal: commandSignal(run, ctx) }))),
       defineCommand('date', async (args, ctx) => {
         const dated = await referenceDate(args, ctx);
         return result(dated.error ?? (await runDate(dated.args, envObject(ctx))));
