@@ -6,6 +6,11 @@ export const MOUNT = workspaceMount();
 const LINKS_FILE = '/.thebird/links.json';
 const ATTR_FILE = '/.thebird/attrs.json';
 const MAX_LINKS = 40;
+const MAX_NAME_BYTES = 255;
+const STRAY_BYTES = /\p{Surrogate}/gu;
+const DISK_ESCAPE = '\uf05c';
+const DISK_REFUSED = /[\\\uf05c\p{Surrogate}]/gu;
+const DISK_ESCAPED = /\uf05c([0-9a-f]{4})/g;
 const files = new Map();
 const dirs = new Set(['/']);
 const links = new Map();
@@ -40,10 +45,13 @@ function norm(path) {
   return posix.resolve('/', String(path));
 }
 
+const tooLong = (name) => name.length * 3 > MAX_NAME_BYTES && Buffer.byteLength(name.replace(STRAY_BYTES, '?')) > MAX_NAME_BYTES;
+
 function resolvePath(path, followLast = true, depth = 0) {
   const parts = norm(path).split('/').filter(Boolean);
   let current = '/';
   for (let i = 0; i < parts.length; i++) {
+    if (tooLong(parts[i])) throw fail('ENAMETOOLONG', 'open', norm(path), 'name too long');
     const next = posix.join(current, parts[i]);
     const target = links.get(next);
     if (target !== undefined && (followLast || i < parts.length - 1)) {
@@ -51,6 +59,26 @@ function resolvePath(path, followLast = true, depth = 0) {
       return resolvePath(posix.join(posix.resolve(current, target), ...parts.slice(i + 1)), followLast, depth + 1);
     }
     current = next;
+  }
+  return current;
+}
+
+const HAS_PARENT = /(^|\/)\.\.(\/|$)/;
+
+export function pathFrom(base, path) {
+  if (links.size === 0 || !HAS_PARENT.test(path)) return posix.resolve(base, path);
+  let current = path.startsWith('/') ? '/' : posix.resolve(base);
+  for (const part of path.split('/')) {
+    if (part !== '..') {
+      current = posix.join(current, part);
+      continue;
+    }
+    try {
+      const folder = resolvePath(current);
+      if (dirs.has(folder)) current = posix.dirname(folder);
+    } catch {
+      return posix.join(current, posix.basename(path));
+    }
   }
   return current;
 }
@@ -142,15 +170,16 @@ export function umaskSync(mask) {
   return previous;
 }
 
-function created(path, full) {
-  if (creationMask === 0o22 || path === '/.thebird' || path.startsWith('/.thebird/')) return;
-  attrs.set(path, { ...attrs.get(path), mode: full & ~creationMask });
+function created(path, full, usual = 0o644) {
+  const mode = full & ~creationMask;
+  if (mode === usual || path === '/.thebird' || path.startsWith('/.thebird/')) return;
+  attrs.set(path, { ...attrs.get(path), mode });
   saveAttrs();
 }
 
-function addDir(path) {
+function addDir(path, mode = 0o777) {
   dirs.add(path);
-  created(path, 0o777);
+  created(path, mode, 0o755);
   touchDir(path);
   touchParent(path);
   mark(path, 'write');
@@ -215,6 +244,45 @@ function storeBytes(path, bytes) {
       touch(member);
     }
   }
+}
+
+const spare = new WeakMap();
+
+function patched(previous, at, bytes) {
+  const size = Math.max(previous.byteLength, at + bytes.byteLength);
+  let room = previous.buffer;
+  if (spare.get(room) !== previous.byteLength || size > room.byteLength) {
+    room = new Uint8Array(size === previous.byteLength ? size : Math.max(size, previous.byteLength * 2)).buffer;
+    new Uint8Array(room).set(previous);
+  }
+  const whole = Buffer.from(room, 0, size);
+  if (at > previous.byteLength) whole.fill(0, previous.byteLength, at);
+  whole.set(bytes, at);
+  spare.set(room, size);
+  return whole;
+}
+
+const openNodes = new Set();
+
+const nodesUnder = (path) => {
+  const under = (held) => held === path || held.startsWith(path + '/');
+  return { under, nodes: openNodes.size === 0 ? [] : [...openNodes].filter((node) => under(node.path)) };
+};
+
+function detachNodes(path) {
+  const { under, nodes } = nodesUnder(path);
+  for (const node of nodes) {
+    const other = hardMembers(node.path).find((member) => !under(member));
+    if (other === undefined) {
+      node.bytes = files.get(node.path) ?? Buffer.alloc(0);
+      openNodes.delete(node);
+    }
+    node.path = other ?? null;
+  }
+}
+
+function moveNodes(source, target) {
+  for (const node of nodesUnder(source).nodes) node.path = target + node.path.slice(source.length);
 }
 
 function replaceAttrs(source, target) {
@@ -329,7 +397,12 @@ function childrenOf(path) {
 }
 
 export function existsSync(path) {
-  const target = resolvePath(path);
+  let target;
+  try {
+    target = resolvePath(path);
+  } catch {
+    return false;
+  }
   return files.has(target) || dirs.has(target);
 }
 
@@ -352,7 +425,7 @@ export function writeFileSync(path, data, options) {
   const fresh = !files.has(target);
   if (fresh) touchParent(target);
   storeBytes(target, bytesFrom(data, encoding));
-  if (fresh) created(target, 0o666);
+  if (fresh) created(target, (typeof options === 'object' ? options?.mode : undefined) ?? 0o666);
   touch(target);
   mark(target, 'write');
 }
@@ -360,28 +433,29 @@ export function writeFileSync(path, data, options) {
 export function appendFileSync(path, data, options) {
   const target = resolvePath(path);
   const encoding = typeof options === 'string' ? options : options?.encoding;
-  const previous = files.get(target) ?? Buffer.alloc(0);
-  const next = Buffer.concat([previous, bytesFrom(data, encoding)]);
+  if (dirs.has(target)) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
   ensureParent(target, 'open');
+  const previous = files.get(target) ?? Buffer.alloc(0);
   const fresh = !files.has(target);
   if (fresh) touchParent(target);
-  storeBytes(target, next);
-  if (fresh) created(target, 0o666);
+  storeBytes(target, patched(previous, previous.byteLength, bytesFrom(data, encoding)));
+  if (fresh) created(target, (typeof options === 'object' ? options?.mode : undefined) ?? 0o666);
   touch(target);
   mark(target, 'write');
 }
 
 export function mkdirSync(path, options) {
   const target = options?.recursive ? resolvePath(path) : resolvePath(path, false);
+  const mode = typeof options === 'number' ? options : options?.mode;
   if (options?.recursive) {
     let first;
     const parts = target.split('/').filter(Boolean);
     let current = '';
     for (const part of parts) {
       current += '/' + part;
-      if (files.has(current)) throw fail('ENOTDIR', 'mkdir', target, 'not a directory');
+      if (files.has(current)) throw current === target ? fail('EEXIST', 'mkdir', target, 'file already exists') : fail('ENOTDIR', 'mkdir', target, 'not a directory');
       if (!dirs.has(current)) {
-        addDir(current);
+        addDir(current, mode);
         first ??= current;
       }
     }
@@ -389,7 +463,7 @@ export function mkdirSync(path, options) {
   }
   if (dirs.has(target) || files.has(target) || links.has(target)) throw fail('EEXIST', 'mkdir', target, 'file already exists');
   ensureParent(target, 'mkdir');
-  addDir(target);
+  addDir(target, mode);
   return undefined;
 }
 
@@ -496,6 +570,7 @@ export function rmSync(path, options) {
     throw fail('ENOENT', 'rm', target, 'no such file or directory');
   }
   if (files.has(target)) {
+    detachNodes(target);
     files.delete(target);
     meta.delete(target);
     mark(target, 'delete');
@@ -505,6 +580,7 @@ export function rmSync(path, options) {
   }
   const hasChildren = childrenOf(target).length > 0;
   if (hasChildren && !options?.recursive) throw fail('ENOTEMPTY', 'rm', target, 'directory not empty');
+  detachNodes(target);
   markTree(target, 'delete');
   const prefix = target + '/';
   for (const file of [...files.keys()]) if (file.startsWith(prefix)) {
@@ -531,7 +607,9 @@ export function unlinkSync(path) {
     saveLinks();
     return;
   }
+  if (dirs.has(target)) throw fail('EISDIR', 'unlink', target, 'illegal operation on a directory');
   if (!files.has(target)) throw fail('ENOENT', 'unlink', target, 'no such file or directory');
+  detachNodes(target);
   files.delete(target);
   meta.delete(target);
   forgetAttrs(target);
@@ -539,26 +617,45 @@ export function unlinkSync(path) {
   mark(target, 'delete');
 }
 
+function clearTarget(source, target) {
+  const folder = !links.has(source) && dirs.has(source);
+  if (folder && target.startsWith(source + '/')) throw fail('EINVAL', 'rename', source, 'invalid argument');
+  if (links.has(target) || files.has(target)) {
+    if (folder) throw fail('ENOTDIR', 'rename', source, 'not a directory');
+    if (!links.delete(target)) {
+      detachNodes(target);
+      files.delete(target);
+      mark(target, 'delete');
+    }
+  } else if (dirs.has(target)) {
+    if (!folder) throw fail('EISDIR', 'rename', source, 'illegal operation on a directory');
+    if (childrenOf(target).length > 0) throw fail('ENOTEMPTY', 'rename', source, 'directory not empty');
+    dirs.delete(target);
+  }
+  meta.delete(target);
+}
+
 export function renameSync(from, to) {
   const source = resolvePath(from, false);
   const target = resolvePath(to, false);
+  if (!links.has(source) && !existsSync(source)) throw fail('ENOENT', 'rename', source, 'no such file or directory');
+  ensureParent(target, 'rename');
+  if (source === target) return;
+  clearTarget(source, target);
+  moveNodes(source, target);
   if (links.has(source)) {
-    ensureParent(target, 'rename');
     replaceAttrs(source, target);
     const value = links.get(source);
     links.delete(source);
     meta.set(target, meta.get(source) ?? { mtimeMs: Date.now() });
-    if (target !== source) meta.delete(source);
+    meta.delete(source);
     links.set(target, value);
     touchParent(source);
     touchParent(target);
     saveLinks();
     return;
   }
-  if (!existsSync(source)) throw fail('ENOENT', 'rename', source, 'no such file or directory');
-  ensureParent(target, 'rename');
   replaceAttrs(source, target);
-  links.delete(target);
   touchParent(source);
   touchParent(target);
   if (files.has(source)) {
@@ -604,30 +701,66 @@ export function renameSync(from, to) {
   for (const dir of dirs) if (dir === target || dir.startsWith(target + '/')) mark(dir, 'write');
 }
 
-export function openSync(path, flags = 'r') {
+export function openFile(path, { read = false, write = false, append = false, create = false, exclusive = false, truncate = false, mode = 0o666 } = {}) {
   const target = resolvePath(path);
-  if (flags.startsWith('r') && !files.has(target)) throw fail('ENOENT', 'open', target, 'no such file or directory');
-  if (!files.has(target)) {
+  if (create && exclusive && (files.has(target) || dirs.has(target) || links.has(resolvePath(path, false)))) throw fail('EEXIST', 'open', target, 'file already exists');
+  if (dirs.has(target)) {
+    if (write || create) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
+  } else if (!files.has(target)) {
+    if (!create) throw fail('ENOENT', 'open', target, 'no such file or directory');
     ensureParent(target, 'open');
     touchParent(target);
     storeBytes(target, Buffer.alloc(0));
-    created(target, 0o666);
+    created(target, mode);
+    touch(target);
+    mark(target, 'write');
+  } else if (truncate) {
+    storeBytes(target, Buffer.alloc(0));
     touch(target);
     mark(target, 'write');
   }
-  if (flags.startsWith('w')) {
-    storeBytes(target, Buffer.alloc(0));
-    mark(target, 'write');
-  }
+  const node = [...openNodes].find((held) => held.path === target) ?? { path: target, bytes: null, count: 0 };
+  openNodes.add(node);
+  node.count += 1;
   const fd = nextFd++;
-  fds.set(fd, { path: target, append: flags.startsWith('a'), position: 0 });
+  fds.set(fd, { node, read, write, append, position: 0 });
   return fd;
 }
 
-export function readSync(fd, buffer, offset = 0, length = buffer.byteLength - offset, position = null) {
+export function openBytes(bytes) {
+  const fd = nextFd++;
+  fds.set(fd, { node: { path: null, bytes: Buffer.from(bytes), count: 1 }, read: true, write: false, append: false, position: 0 });
+  return fd;
+}
+
+export function openSync(path, flags = 'r') {
+  const kind = flags[0];
+  const both = flags.includes('+');
+  return openFile(path, { read: kind === 'r' || both, write: kind !== 'r' || both, append: kind === 'a', create: kind !== 'r', exclusive: flags.includes('x'), truncate: kind === 'w' });
+}
+
+function handleOf(fd, syscall, mode) {
   const handle = fds.get(fd);
-  if (!handle) throw fail('EBADF', 'read', String(fd), 'bad file descriptor');
-  const source = files.get(handle.path) ?? Buffer.alloc(0);
+  if (!handle || (mode && !handle[mode])) throw fail('EBADF', syscall, String(fd), 'bad file descriptor');
+  return handle;
+}
+
+const heldBytes = ({ path, bytes }) => (path === null ? bytes : files.get(path) ?? Buffer.alloc(0));
+
+function holdBytes(node, bytes) {
+  if (node.path === null) {
+    node.bytes = bytes;
+    return;
+  }
+  storeBytes(node.path, bytes);
+  touch(node.path);
+  mark(node.path, 'write');
+}
+
+export function readSync(fd, buffer, offset = 0, length = buffer.byteLength - offset, position = null) {
+  const handle = handleOf(fd, 'read', 'read');
+  if (handle.node.path !== null && dirs.has(handle.node.path)) throw fail('EISDIR', 'read', handle.node.path, 'illegal operation on a directory');
+  const source = heldBytes(handle.node);
   const start = position ?? handle.position;
   const count = Math.max(0, Math.min(length, source.byteLength - start));
   buffer.set(source.subarray(start, start + count), offset);
@@ -635,60 +768,63 @@ export function readSync(fd, buffer, offset = 0, length = buffer.byteLength - of
   return count;
 }
 
-export function writeSync(fd, data, ...rest) {
-  const handle = fds.get(fd);
-  if (!handle) throw fail('EBADF', 'write', String(fd), 'bad file descriptor');
-  const bytes = bytesFrom(data, typeof rest[0] === 'string' ? rest[0] : undefined);
-  const previous = files.get(handle.path) ?? Buffer.alloc(0);
-  const at = handle.append ? previous.byteLength : handle.position;
-  const next = Buffer.alloc(Math.max(previous.byteLength, at + bytes.byteLength));
-  next.set(previous);
-  next.set(bytes, at);
-  storeBytes(handle.path, next);
-  touch(handle.path);
-  mark(handle.path, 'write');
-  if (!handle.append) handle.position = at + bytes.byteLength;
+function writeBytes(handle, bytes, position) {
+  const previous = heldBytes(handle.node);
+  const at = handle.append ? previous.byteLength : position ?? handle.position;
+  if (bytes.byteLength > 0) holdBytes(handle.node, patched(previous, at, bytes));
+  if (position === null) handle.position = at + bytes.byteLength;
   return bytes.byteLength;
+}
+
+export function writeSync(fd, data, ...rest) {
+  return writeBytes(handleOf(fd, 'write', 'write'), bytesFrom(data, typeof rest[0] === 'string' ? rest[0] : undefined), null);
 }
 
 export function writeAtSync(fd, data, position) {
-  const handle = fds.get(fd);
-  if (!handle) throw fail('EBADF', 'write', String(fd), 'bad file descriptor');
-  const bytes = bytesFrom(data);
-  const previous = files.get(handle.path) ?? Buffer.alloc(0);
-  const end = position + bytes.byteLength;
-  const next = end > previous.byteLength ? Buffer.alloc(end) : previous;
-  if (next !== previous) next.set(previous);
-  next.set(bytes, position);
-  storeBytes(handle.path, next);
-  touch(handle.path);
-  mark(handle.path, 'write');
-  return bytes.byteLength;
+  return writeBytes(handleOf(fd, 'write', 'write'), bytesFrom(data), position);
 }
 
 export function truncateSync(fd, size) {
-  const handle = fds.get(fd);
-  if (!handle) throw fail('EBADF', 'ftruncate', String(fd), 'bad file descriptor');
-  const previous = files.get(handle.path) ?? Buffer.alloc(0);
+  const { node, write } = handleOf(fd, 'ftruncate');
+  if (!write) throw fail('EINVAL', 'ftruncate', String(fd), 'invalid argument');
   const next = Buffer.alloc(size);
-  next.set(previous.subarray(0, size));
-  storeBytes(handle.path, next);
-  touch(handle.path);
-  mark(handle.path, 'write');
+  next.set(heldBytes(node).subarray(0, size));
+  holdBytes(node, next);
+}
+
+export function pathOfFd(fd, syscall) {
+  return handleOf(fd, syscall).node.path;
+}
+
+export function fstatSync(fd) {
+  const { node } = handleOf(fd, 'fstat');
+  if (node.path !== null) return statOf(node.path);
+  const now = Date.now();
+  const info = { size: node.bytes.byteLength, mode: 0o100644, ino: 0, nlink: 0, dev: 0, uid: 1000, gid: 1000, mtimeMs: now, ctimeMs: now, atimeMs: now, mtime: new Date(now), ctime: new Date(now), atime: new Date(now) };
+  return { ...info, isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false };
 }
 
 export function rmdirSync(path) {
-  rmSync(path);
+  const target = resolvePath(path, false);
+  if (links.has(target) || files.has(target)) throw fail('ENOTDIR', 'rmdir', target, 'not a directory');
+  if (!dirs.has(target)) throw fail('ENOENT', 'rmdir', target, 'no such file or directory');
+  rmSync(target);
 }
 
 export function closeSync(fd) {
+  const handle = handleOf(fd, 'close');
   fds.delete(fd);
+  handle.node.count -= 1;
+  if (handle.node.count === 0) openNodes.delete(handle.node);
 }
 
+const NAME_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+export const randomName = (length) => Array.from({ length }, () => NAME_CHARS[Math.floor(Math.random() * NAME_CHARS.length)]).join('');
+
 export function mkdtempSync(prefix) {
-  const suffix = Math.random().toString(36).slice(2, 8);
-  const target = norm(prefix + suffix);
-  mkdirSync(target, { recursive: true });
+  const target = norm(prefix) + (/\/$/.test(prefix) ? '/' : '') + randomName(6);
+  mkdirSync(target, { recursive: true, mode: 0o700 });
   return target;
 }
 
@@ -696,25 +832,45 @@ export function watch() {
   return { close() {}, on() { return this; }, once() { return this; } };
 }
 
+const diskName = (name) => name.replace(DISK_REFUSED, (char) => DISK_ESCAPE + char.charCodeAt(0).toString(16).padStart(4, '0'));
+const nameFromDisk = (name) => name.replace(DISK_ESCAPED, (_, code) => String.fromCharCode(Number.parseInt(code, 16)));
+
+const absent = (error) => {
+  if (error.name !== 'NotFoundError' && error.name !== 'TypeMismatchError') throw error;
+  return null;
+};
+
+async function diskFolder(parts) {
+  let dir = root;
+  for (const part of parts) if (dir !== null) dir = await dir.getDirectoryHandle(diskName(part)).catch(absent);
+  return dir;
+}
+
+async function diskEntry(dir, name, kind) {
+  const stored = diskName(name);
+  const open = () => (kind === 'dir' ? dir.getDirectoryHandle(stored, { create: true }) : dir.getFileHandle(stored, { create: true }));
+  try {
+    return await open();
+  } catch (error) {
+    if (error.name !== 'TypeMismatchError') throw error;
+    await dir.removeEntry(stored, { recursive: true });
+    return open();
+  }
+}
+
 async function writeOne(path, op) {
   const parts = path.split('/').filter(Boolean);
   if (op === 'delete') {
-    let dir = root;
-    for (const part of parts.slice(0, -1)) {
-      if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
-    }
-    if (dir) await dir.removeEntry(parts.at(-1), { recursive: true }).catch(() => {});
+    const dir = await diskFolder(parts.slice(0, -1));
+    if (dir) await dir.removeEntry(diskName(parts.at(-1)), { recursive: true }).catch(absent);
     return;
   }
-  if (dirs.has(path)) {
-    let dir = root;
-    for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
-    return;
-  }
-  if (!files.has(path)) return;
+  const folder = dirs.has(path);
+  if (!folder && !files.has(path)) return;
   let dir = root;
-  for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
-  const handle = await dir.getFileHandle(parts.at(-1), { create: true });
+  for (const part of folder ? parts : parts.slice(0, -1)) dir = await diskEntry(dir, part, 'dir');
+  if (folder) return;
+  const handle = await diskEntry(dir, parts.at(-1), 'file');
   const writable = await handle.createWritable();
   await writable.write(files.get(path));
   await writable.close();
@@ -739,7 +895,7 @@ async function loadTree() {
   dirty.clear();
   async function walk(handle, prefix) {
     for await (const [name, entry] of handle.entries()) {
-      const full = prefix + '/' + name;
+      const full = prefix + '/' + nameFromDisk(name);
       if (entry.kind === 'directory') {
         dirs.add(full);
         await walk(entry, full);
@@ -832,11 +988,8 @@ export async function refreshFromDisk(path) {
   const target = resolvePath(path, false);
   if (dirty.has(target)) return;
   const parts = target.split('/').filter(Boolean);
-  let dir = root;
-  for (const part of parts.slice(0, -1)) {
-    if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
-  }
-  const file = dir === null ? null : await dir.getFileHandle(parts.at(-1)).then((handle) => handle.getFile()).catch(() => null);
+  const dir = await diskFolder(parts.slice(0, -1));
+  const file = dir === null ? null : await dir.getFileHandle(diskName(parts.at(-1))).then((handle) => handle.getFile()).catch(() => null);
   if (file === null) {
     if (files.delete(target)) {
       meta.delete(target);
@@ -860,13 +1013,36 @@ export function onFlush(listener) {
   return () => flushListeners.delete(listener);
 }
 
-export async function flushFs() {
-  const pending = [...dirty];
+async function flushPending() {
+  const marked = [...dirty];
+  const pending = [...marked.filter(([, op]) => op === 'delete'), ...marked.filter(([, op]) => op !== 'delete')];
   dirty.clear();
-  const changes = pending.map(([path, op]) => ({ path, op, dir: dirs.has(path) }));
   const times = [...timed].filter((path) => dirs.has(path)).map((path) => ({ path, op: 'write', dir: true, mtimeMs: meta.get(path).mtimeMs }));
   timed.clear();
-  for (const [path, op] of pending) await writeOne(path, op);
+  const changes = [];
+  const failures = [];
+  for (const [path, op] of pending) {
+    const change = { path, op, dir: dirs.has(path) };
+    try {
+      await writeOne(path, op);
+      changes.push(change);
+    } catch (error) {
+      failures.push({ path, reason: error?.message ?? String(error) });
+      if (!dirty.has(path)) dirty.set(path, op);
+    }
+  }
   if (changes.length || times.length) peers?.postMessage([...changes, ...times]);
   for (const listener of flushListeners) listener(changes);
+  if (failures.length === 0) return;
+  const [{ path, reason }] = failures;
+  const what = failures.length === 1 ? `${path} is` : `${failures.length} files are`;
+  throw new Error(`${what} not saved in the browser's storage yet and would be lost by a reload (${failures.length === 1 ? '' : `${path}: `}${reason}); the next command tries again`);
+}
+
+let flushing = Promise.resolve();
+
+export function flushFs() {
+  const turn = flushing.then(flushPending);
+  flushing = turn.catch(() => {});
+  return turn;
 }

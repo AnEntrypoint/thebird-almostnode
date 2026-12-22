@@ -1,5 +1,5 @@
 import { Buffer } from './shims/buffer.js';
-import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, refreshFromDisk, writeFileSync } from './shims/fs.js';
+import { existsSync, flushFs, hydrate, mkdirSync, onFlush, pathFrom, readdirSync, refreshFromDisk, writeFileSync } from './shims/fs.js';
 import { withFreshReads } from './fresh-fs-op.js';
 import { createShell } from './bash-shell.js';
 import { baseHref } from './thebird-base.js';
@@ -9,6 +9,7 @@ import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
+import { noticed } from './save-notice.js';
 
 const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -31,7 +32,7 @@ function completions(prefix, cwd) {
   const base = prefix.slice(slash + 1);
   let entries;
   try {
-    entries = readdirSync(posix.resolve(cwd, dirPart || '.'), { withFileTypes: true });
+    entries = readdirSync(pathFrom(cwd, dirPart || '.'), { withFileTypes: true });
   } catch {
     return [];
   }
@@ -77,16 +78,16 @@ try {
     }
   };
   Object.assign(page.table, {
-    run: serial(flushed(async (command, gm) => {
+    run: serial(noticed(flushFs, (command, gm) => {
       globalThis.THEBIRD_GM = gm;
       return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
-    })),
+    }, (notice) => page.post.output(notice))),
     complete: serial(flushed((prefix, { command = false } = {}) => (command ? shell.commands().filter((name) => name.startsWith(prefix)) : completions(prefix, shell.cwd())))),
     cwd: serial(flushed(() => shell.cwd())),
     async tool(command) {
       page.post.stage(this.id, 'received', Math.round(performance.now()));
-      const result = await (await toolReady()).run(command);
-      await flushFs();
+      const shell = await toolReady();
+      const result = await noticed(flushFs, () => shell.run(command))();
       page.post.stage(this.id, 'flushed', Math.round(performance.now()));
       return result;
     },
@@ -99,15 +100,16 @@ try {
     async toolWait(id) {
       const job = toolJobs.get(id);
       if (!job) throw new Error(`no background command ${id}`);
-      try {
-        const { exitCode, output } = await job.done;
-        return { exitCode, output };
-      } catch (error) {
-        return { exitCode: 1, output: String(error?.message ?? error) };
-      } finally {
-        toolJobs.delete(id);
-        await flushFs();
-      }
+      return noticed(flushFs, async () => {
+        try {
+          const { exitCode, output } = await job.done;
+          return { exitCode, output };
+        } catch (error) {
+          return { exitCode: 1, output: String(error?.message ?? error) };
+        } finally {
+          toolJobs.delete(id);
+        }
+      })();
     },
     async toolKill(id) {
       const job = toolJobs.get(id);

@@ -1,12 +1,11 @@
 import { nativeFs } from './git-native.js';
-import { existsSync, statSync } from './shims/fs.js';
-import { posix } from 'gm-lib';
+import { existsSync, pathFrom, statSync } from './shims/fs.js';
 
 const PROGRAM = new URL('./git-program.js', import.meta.url).href;
 const ISOMORPHIC = new URL('./vendor/isomorphic-git.mjs', import.meta.url).href;
 const ACORN = new URL('./vendor/acorn.mjs', import.meta.url).href;
 const GATE = new URL('./commit-gate.js', import.meta.url).href;
-const BUFFER = new URL('./shims/buffer.js', import.meta.url).href;
+const BUFFER = ['./arg-errors.js', './shims/buffer-text.js', './shims/buffer-numbers.js', './shims/buffer.js'].map((path) => new URL(path, import.meta.url).href);
 const DIR = '/workspace';
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 const REMOTE_VERBS = new Set(['clone', 'fetch', 'pull', 'push']);
@@ -20,8 +19,8 @@ const textOf = async (url) => {
 };
 
 const loadSources = () => {
-  sources ??= Promise.all([PROGRAM, ISOMORPHIC, ACORN, GATE, BUFFER].map(textOf))
-    .then(([program, isomorphic, acorn, gate, buffer]) => ({ program, isomorphic, acorn, gate, buffer }), (err) => {
+  sources ??= Promise.all([PROGRAM, ISOMORPHIC, ACORN, GATE, ...BUFFER].map(textOf))
+    .then(([program, isomorphic, acorn, gate, ...buffer]) => ({ program, isomorphic, acorn, gate, buffer: buffer.map(moduleBody).join('\n') }), (err) => {
       sources = null;
       throw err;
     });
@@ -43,7 +42,7 @@ const namespaceFactory = (text) => {
 const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd = dir, config = {}) => [
   'const native = globalThis.__thebirdFs;',
   'delete globalThis.__thebirdFs;',
-  `globalThis.Buffer = (function () {\n${moduleBody(buffer)}\nreturn Buffer;\n})();`,
+  `globalThis.Buffer = (function () {\n${buffer}\nreturn Buffer;\n})();`,
   program,
   'const fsp = makeFsp(native);',
   `const isomorphic = ${namespaceFactory(isomorphic)}.default;`,
@@ -80,7 +79,7 @@ export function globalOptions(given, start) {
     const value = given[++at];
     if (value === undefined) throw new Error(`option requires an argument -- '${arg.slice(1)}'`);
     if (arg === '-C') {
-      cwd = posix.resolve(cwd, value);
+      cwd = pathFrom(cwd, value);
       if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`cannot change to '${value}': No such file or directory`);
       continue;
     }
