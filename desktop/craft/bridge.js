@@ -6,11 +6,17 @@ export const bridge = (page, saves, receive) => {
   const { click: pick } = HTMLInputElement.prototype;
   const canvas = document.querySelector('canvas');
   let opening;
+  let last;
 
   HTMLAnchorElement.prototype.click = function () {
     if (!this.download) return follow.call(this);
     const name = this.download;
-    page.fetch(this.href).then((answer) => answer.arrayBuffer()).then((bytes) => receive('save', { name, bytes, export: !saves.test(name) }), (error) => receive('failed', { error: error.message }));
+    const own = saves.test(name);
+    const ask = last?.type === 'pointerdown' || last?.shiftKey;
+    page.fetch(this.href).then((answer) => answer.arrayBuffer()).then((bytes) => {
+      receive('save', { name, bytes, ask, export: !own });
+      if (own) receive('dirty', { dirty: false });
+    }, (error) => receive('failed', { error: error.message }));
   };
   page.prompt = (_question, name) => name;
   HTMLInputElement.prototype.click = function () {
@@ -23,7 +29,11 @@ export const bridge = (page, saves, receive) => {
     this.dispatchEvent(new Event(wanted ? 'change' : 'cancel', { bubbles: true }));
   };
 
-  for (const type of ['keydown', 'pointerdown']) page.addEventListener(type, ({ isTrusted }) => isTrusted && receive('dirty', { dirty: true }), true);
+  for (const type of ['keydown', 'pointerdown']) page.addEventListener(type, (event) => {
+    if (!event.isTrusted) return;
+    last = event;
+    receive('dirty', { dirty: true });
+  }, true);
 
   const observer = new MutationObserver(() => started());
   const started = () => {
@@ -35,7 +45,6 @@ export const bridge = (page, saves, receive) => {
   queueMicrotask(started);
 
   return {
-    saved: () => receive('dirty', { dirty: false }),
     open: ({ name, bytes }) => {
       opening = new DataTransfer();
       opening.items.add(new File([bytes], name));
