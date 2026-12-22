@@ -218,12 +218,74 @@ export const errTraps = (text) => {
   });
 };
 
+const PIPELINE_HEAD = /async function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.timed\?/g;
+const PIPELINE_STDERR = /([\w$]+)&&\(([\w$]+)=\{\.\.\.\2,stderr:\1\+\2\.stderr,internalOutputAccounting:\{stdout:\2\.internalOutputAccounting\?\.stdout\?\?0,stderr:([\w$]+)\+\(\2\.internalOutputAccounting\?\.stderr\?\?0\)\}\}\);let ([\w$]+)=([\w$]+)\.commands\.length>1/g;
+
+export const mergedPipelineStderr = (text) => {
+  for (const [pattern, what] of [[PIPELINE_HEAD, 'pipeline runner'], [PIPELINE_STDERR, 'pipeline stderr join']]) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== 1) throw new Error(`just-bash: expected 1 ${what}, found ${found}; review the merged pipeline patch before vendoring this version`);
+  }
+  const [, , ctx] = [...text.matchAll(PIPELINE_HEAD)][0];
+  return text.replace(PIPELINE_STDERR, (match, earlier, result, bytes, next, node) => `${earlier}&&(${node}.mergeDups&&__thebirdTraceStream(${ctx},${node}.mergeDups)==="stdout"?${result}={...${result},stdout:${earlier}+${result}.stdout,internalOutputAccounting:{stdout:${bytes}+(${result}.internalOutputAccounting?.stdout??0),stderr:${result}.internalOutputAccounting?.stderr??0}}:${result}={...${result},stderr:${earlier}+${result}.stderr,internalOutputAccounting:{stdout:${result}.internalOutputAccounting?.stdout??0,stderr:${bytes}+(${result}.internalOutputAccounting?.stderr??0)}});let ${next}=${node}.commands.length>1`);
+};
+
+const XTRACE_QUOTE = /function ([\w$]+)\(([\w$]+)\)\{if\(\2===""\)return"''";[\s\S]{0,900}?\}(?=async function [\w$]+\([\w$]+,[\w$]+,[\w$]+\)\{if\(![\w$]+\.state\.options\.xtrace\)return"";)/g;
+const XTRACE_QUOTER = 'const __thebirdAnsiC = { 7: "\\\\a", 8: "\\\\b", 9: "\\\\t", 10: "\\\\n", 11: "\\\\v", 12: "\\\\f", 13: "\\\\r" };\nconst __thebirdTraceWord = (word) => { if (word === "") return "\'\'"; if (/[ \\t\\n\'"\\\\|&;()<>!{}*[?\\]^$`]|^[~#]|[=:]~/.test(word)) return word === "\'" ? "\\\\\'" : `\'${word.replaceAll("\'", "\'\\\\\'\'")}\'`; if (!/[\\x00-\\x1f\\x7f]/.test(word)) return word; return `$\'${[...word].map((char) => { const code = char.charCodeAt(0); return __thebirdAnsiC[code] ?? (code < 32 || code === 127 ? `\\\\${code.toString(8).padStart(3, "0")}` : char); }).join("")}\'`; };\n';
+
+export const xtraceQuoting = (text) => {
+  const found = [...text.matchAll(XTRACE_QUOTE)].length;
+  if (found !== 1) throw new Error(`just-bash: expected 1 xtrace word quoter, found ${found}; review the xtrace quoting patch before vendoring this version`);
+  return XTRACE_QUOTER + text.replace(XTRACE_QUOTE, (match, name, word) => `function ${name}(${word}){return __thebirdTraceWord(${word})}`);
+};
+
+const ARITH_PARSE_HEAD = /parseArithmeticCommand\(\)\{let ([\w$]+)=this\.expect\(([\w$]+)\.DPAREN_START\)/g;
+const ARITH_PARSE_END = /([\w$]+)\|\|this\.expect\(([\w$]+)\.DPAREN_END\);let ([\w$]+)=this\.parseArithmeticExpression\(([\w$]+)\.trim\(\)\),/g;
+const ARITH_RUN = /async executeArithmeticCommand\(([\w$]+)\)\{return /g;
+const ARITH_LOOP = /async function ([\w$]+)\(([\w$]+),([\w$]+)\)\{let ([\w$]+)=\3\.line;\4!==void 0&&\(\2\.state\.currentLine=\4\);let ([\w$]+)=new ([\w$]+)\(\2\),[\w$]+=0,[\w$]+=0;\3\.init&&/g;
+const ARITH_LOOP_PARTS = /await ([\w$]+)\(([\w$]+),([\w$]+)\.(init|condition|update)\.expression\)/g;
+
+export const arithmeticTrace = (text) => {
+  for (const [pattern, what, count] of [[ARITH_PARSE_HEAD, 'arithmetic command start', 1], [ARITH_PARSE_END, 'arithmetic command end', 1], [ARITH_RUN, 'arithmetic command runner', 1], [XTRACE_COMMAND, 'xtrace command line', 1], [ARITH_LOOP, 'C-style for runner', 1], [ARITH_LOOP_PARTS, 'C-style for expression', 4]]) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== count) throw new Error(`just-bash: expected ${count} ${what}, found ${found}; review the arithmetic trace patch before vendoring this version`);
+  }
+  const [, open] = [...text.matchAll(ARITH_PARSE_HEAD)][0];
+  const [, , , , , , ps4] = [...text.matchAll(XTRACE_COMMAND)][0];
+  const [, , , , , accumulator] = [...text.matchAll(ARITH_LOOP)][0];
+  return text
+    .replace(ARITH_PARSE_END, (match, closed, tokens, expression, source) => `let __thebirdClose=this.check(${tokens}.DPAREN_END)?this.current().start:this.tokens[this.pos-1].start;${closed}||this.expect(${tokens}.DPAREN_END);let ${expression}=this.parseArithmeticExpression(${source}.trim()),__thebirdRaw=${expression}.rawText=this._input?.slice(${open}.end,__thebirdClose),`)
+    .replace(ARITH_RUN, (match, node) => `async executeArithmeticCommand(${node}){this.ctx.state.options.xtrace&&(this.ctx.state.expansionStderr=\`\${await ${ps4}(this.ctx)}(( \${${node}.expression.rawText??${node}.expression.originalText} ))\\n\`+(this.ctx.state.expansionStderr||""));return `)
+    .replace(ARITH_LOOP_PARTS, (match, evaluate, ctx, node, part) => `(${ctx}.state.options.xtrace&&${tracedAppend(accumulator, ctx, node, `\`\${await ${ps4}(${ctx})}(( \${${node}.${part}.originalText} ))\\n\``)},await ${evaluate}(${ctx},${node}.${part}.expression))`);
+};
+
+const COND_BINARY = /case"CondBinary":\{let ([\w$]+)=await ([\w$]+)\(([\w$]+),([\w$]+)\.left\),([\w$]+)=[\s\S]{0,200}?,([\w$]+);if\(\4\.operator==="=~"\)/g;
+const COND_BINARY_AT = /;if\(([\w$]+)\(([\w$]+)\.operator\)\)\{let ([\w$]+)=([\w$]+)\.state\.shoptOptions\.nocasematch;return ([\w$]+)\(\2\.operator,/g;
+const COND_UNARY = /case"CondUnary":\{let ([\w$]+)=await ([\w$]+)\(([\w$]+),([\w$]+)\.operand\);/g;
+const COND_NOT = /:!await ([\w$]+)\(([\w$]+),([\w$]+)\.operand\);case"CondAnd"/g;
+const COND_WORD = /case"CondWord":return await ([\w$]+)\(([\w$]+),([\w$]+)\.word\)!=="";/g;
+const COND_HELPERS = 'const __thebirdCondValue = (value) => (value === "" ? "\'\'" : value);\nconst __thebirdCondPattern = (word, expanded) => { const quoted = (text) => [...text].map((char) => `\\\\${char}`).join(""); if (!word?.parts?.some((part) => ["SingleQuoted", "DoubleQuoted", "Escaped"].includes(part.type))) return __thebirdCondValue(expanded); let out = ""; for (const part of word.parts) { if (part.type === "Literal") out += part.value; else if (part.type === "Glob") out += part.pattern; else if (part.type === "SingleQuoted" || part.type === "Escaped") out += quoted(part.value); else if (part.type === "DoubleQuoted" && part.parts.every((inner) => inner.type === "Literal")) out += quoted(part.parts.map((inner) => inner.value).join("")); else return __thebirdCondValue(expanded); } return out; };\nconst __thebirdCondTrace = async (ctx, ps4, words) => { const negated = ctx.state.__thebirdNot; ctx.state.__thebirdNot = false; if (ctx.state.options.xtrace) ctx.state.expansionStderr = `${ctx.state.expansionStderr || ""}${await ps4(ctx)}[[ ${negated ? "! " : ""}${words.join(" ")} ]]\\n`; };\n';
+
+export const conditionalTrace = (text) => {
+  for (const [pattern, what] of [[COND_BINARY, 'binary test'], [COND_BINARY_AT, 'binary test pattern match'], [COND_UNARY, 'unary test'], [COND_NOT, 'negated test'], [COND_WORD, 'word test'], [XTRACE_COMMAND, 'xtrace command line']]) {
+    const found = [...text.matchAll(pattern)].length;
+    if (found !== 1) throw new Error(`just-bash: expected 1 ${what}, found ${found}; review the [[ ]] trace patch before vendoring this version`);
+  }
+  const [, left, , ctx, node, , right] = [...text.matchAll(COND_BINARY)][0];
+  const [, , , , , , ps4] = [...text.matchAll(XTRACE_COMMAND)][0];
+  return COND_HELPERS + text
+    .replace(COND_BINARY_AT, (match) => `;await __thebirdCondTrace(${ctx},${ps4},[__thebirdCondValue(${left}),${node}.operator,["==","=","!="].includes(${node}.operator)?__thebirdCondPattern(${node}.right,${right}):__thebirdCondValue(${right})])${match}`)
+    .replace(COND_UNARY, (match, value, expand, context, unary) => `${match}await __thebirdCondTrace(${context},${ps4},[${unary}.operator,__thebirdCondValue(${value})]);`)
+    .replace(COND_NOT, (match, evaluate, context, negation) => `:(${context}.state.__thebirdNot=${negation}.operand.type!=="CondGroup",!await ${evaluate}(${context},${negation}.operand));case"CondAnd"`)
+    .replace(COND_WORD, (match, expand, context, word) => `case"CondWord":{let __thebirdWord=await ${expand}(${context},${word}.word);await __thebirdCondTrace(${context},${ps4},["-n",__thebirdCondValue(__thebirdWord)]);return __thebirdWord!==""}`);
+};
+
 export const engineResolve = (work) => ({
   name: 'thebird-engine-resolve',
   setup(build) {
     const fromReadableStream = (importer) => /[\\/]readable-stream[\\/]/.test(importer);
     build.onResolve({ filter: /^process\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-process.js') } : undefined));
     build.onResolve({ filter: /^buffer\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-buffer.js') } : undefined));
-    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8'))))))))))))), loader: 'js' }));
+    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: conditionalTrace(arithmeticTrace(xtraceQuoting(mergedPipelineStderr(errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8'))))))))))))))))), loader: 'js' }));
   },
 });

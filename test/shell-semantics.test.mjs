@@ -1772,3 +1772,27 @@ test('git leaves a conflicted merge to resolve as git does: conflict markers, UU
   assert.match(await run('echo more >> conflict.txt && git blame -L 3,4 conflict.txt'), /^\^[0-9a-f]{7} \(lanmower {10}[^)]* 3\) c\n00000000 \(Not Committed Yet [^)]* 4\) more\n$/);
   assert.equal(await run('git blame nope.txt 2>&1; git blame -L 9 conflict.txt 2>&1; echo rc=$?'), "fatal: no such path 'nope.txt' in HEAD\nfatal: file conflict.txt has only 4 lines\nrc=128\n");
 });
+
+test('set -x traces (( )), a C-style for loop and each [[ ]] test as bash does, quotes a traced word as bash quotes it, and a pipeline under 2>&1 keeps the traces and messages of its earlier commands before its output', async () => {
+  const dir = '/workspace/tracedtests';
+  mkdirSync(dir, { recursive: true });
+  const shell = await createShell();
+  const cases = [
+    ["bash -c 'set -x; ((a=1, b+=2)); ((x++)); (( y = 3 )); (( 0 )) || echo zero; for ((i=0; i<1; i++)); do :; done; echo $(( 1+2 ))' 2>&1", "+ (( a=1, b+=2 ))\n+ (( x++ ))\n+ ((  y = 3  ))\n+ ((  0  ))\n+ echo zero\nzero\n+ (( i=0 ))\n+ (( i<1 ))\n+ :\n+ (( i++ ))\n+ (( i<1 ))\n+ echo 3\n3\n"],
+    ["set -x; (( z = 2 * 3 )) 2>/dev/null; echo $z; set +x", "+ echo 6\n6\n+ set +x\n"],
+    ["bash -c 'a=\"x y\"; set -x; [[ $a == \"x y\" ]]; [[ $a == x* ]]; [[ \"$a\" != *\"z\"* ]]; [[ $a ]]; [[ -z \"\" ]]; [[ ! -n $a ]]; [[ 3 -lt 10 ]]; [[ $a =~ ^x ]]; [[ ! ( -z $a || -n \"\" ) ]]; [[ a > b ]] || true' 2>&1", "+ [[ x y == \\x\\ \\y ]]\n+ [[ x y == x* ]]\n+ [[ x y != *\\z* ]]\n+ [[ -n x y ]]\n+ [[ -z '' ]]\n+ [[ ! -n x y ]]\n+ [[ 3 -lt 10 ]]\n+ [[ x y =~ ^x ]]\n+ [[ -z x y ]]\n+ [[ -n '' ]]\n+ [[ a > b ]]\n+ true\n"],
+    ["set -x; [[ -d / && -f /nope ]] && echo y; [[ 1 -eq 2 ]] 2>/dev/null; set +x", "+ [[ -d / ]]\n+ [[ -f /nope ]]\n+ set +x\n"],
+    ["set -x; echo a | tr a b; set +x", "+ echo a\n+ tr a b\nb\n+ set +x\n"],
+    ["ls nope | wc -l; echo rc=$?", "ls: cannot access 'nope': No such file or directory\n0\nrc=0\n"],
+    ["{ echo out; echo err >&2; } | cat; echo after", "err\nout\nafter\n"],
+    ["printf 'b\\na\\n' | sort | head -1", "a\n"],
+    ["node -e 'console.error(\"E\"); console.log(\"O\")' | cat", "E\nO\n"],
+    ["bash -c 'echo x; echo y >&2' | tr x z", "y\nz\n"],
+    ["set -x; printf 'q\\n' | while read l; do echo got $l; done; set +x", "+ printf 'q\\n'\n+ read l\n+ echo got q\ngot q\n+ read l\n+ set +x\n"],
+    ["false | true; echo ${PIPESTATUS[@]}", "1 0\n"],
+    ["echo hi | cat 2>/dev/null; ls nope 2>/dev/null | cat; echo z", "hi\nz\n"],
+    ["bash -c 'set -x; (echo a); x=$(echo b; echo c >&2); for i in 1; do :; done; case z in z) echo z;; esac; [[ 1 == 1 ]]; (( i=1+1 )); while false; do :; done; y=1 echo hi; f() { echo f; }; f' 2>&1", "+ echo a\na\n++ echo b\n++ echo c\nc\n+ x=b\n+ for i in 1\n+ :\n+ case z in\n+ echo z\nz\n+ [[ 1 == 1 ]]\n+ ((  i=1+1  ))\n+ false\n+ y=1\n+ echo hi\nhi\n+ f\n+ echo f\nf\n"],
+    ["set -x; echo 'q\\n' \"a b\" \"it's\" $'tab\\there' '' '*' 'a\\b' $'nl\\nx' '$HOME' '~' 'x#y' '#z' 'a=b' $'\\001'; set +x", "+ echo 'q\\n' 'a b' 'it'\\''s' 'tab\there' '' '*' 'a\\b' 'nl\nx' '$HOME' '~' x#y '#z' a=b $'\\001'\nq\\n a b it's tab\there  * a\\b nl\nx $HOME ~ x#y #z a=b \u0001\n+ set +x\n"],
+  ];
+  for (const [command, expected] of cases) assert.equal((await shell.run(`cd ${dir} && { ${command}\n} 2>&1`)).output, expected, command);
+});

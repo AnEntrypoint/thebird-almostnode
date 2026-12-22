@@ -11,6 +11,7 @@ const LISTINGS = {
   readonly: (args) => args.length === 0 || (args.length === 1 && args[0] === '-p'),
 };
 const COMPOUND = new Set(['Group', 'Subshell', 'If', 'For', 'CStyleFor', 'While', 'Until', 'Case']);
+const TESTS = new Set(['ArithmeticCommand', 'ConditionalCommand']);
 
 const literal = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
 const quoted = (value) => ({ type: 'Word', parts: [{ type: 'SingleQuoted', value }] });
@@ -39,13 +40,15 @@ const pushInto = (statements, dups) => {
     for (const pipeline of statement.pipelines ?? []) {
       if (pipeline.pipeStderr?.some(Boolean)) continue;
       if (pipeline.commands.length > 1 && !pipeline.merged) {
-        const inner = { ...pipeline, negated: false, timed: false, timePosix: false, merged: true };
+        const inner = { ...pipeline, negated: false, timed: false, timePosix: false, merged: true, mergeDups: enclosing(dups) };
+        const tail = inner.commands.at(-1);
+        if ((tail.type === 'SimpleCommand' && (tail.name || tail.assignments.length)) || COMPOUND.has(tail.type) || TESTS.has(tail.type)) tail.redirections = [...enclosing(dups), ...tail.redirections];
         pipeline.commands = [{ type: 'Group', body: [{ type: 'Statement', pipelines: [inner], operators: [], background: false }], redirections: enclosing(dups) }];
         pipeline.pipeStderr = [];
         continue;
       }
       const last = pipeline.commands.at(-1);
-      if (last && ((last.type === 'SimpleCommand' && (last.name || last.assignments.length)) || COMPOUND.has(last.type))) last.redirections = [...enclosing(dups), ...last.redirections];
+      if (last && ((last.type === 'SimpleCommand' && (last.name || last.assignments.length)) || COMPOUND.has(last.type) || TESTS.has(last.type))) last.redirections = [...enclosing(dups), ...last.redirections];
     }
   }
 };
