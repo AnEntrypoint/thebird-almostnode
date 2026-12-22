@@ -48,6 +48,7 @@
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/xterm": "6.0.0",
     "gm-lib": "github:AnEntrypoint/gm-lib#ca48973cd813d34844dc1a3a0802e1730d276cbf",
+    "sirv": "3.0.2",
     "unkernel": "0.3.0-261211-8c60aa6",
     "wland": "0.1.0-261208-e72f4c9"
   }

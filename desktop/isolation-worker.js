@@ -1,6 +1,6 @@
 const ISOLATION = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
 const DOCUMENTS = new Set(['document', 'iframe', 'worker', 'sharedworker']);
-const OLD_CACHES = /^thebird-site-/;
+const OLD_CACHES = /^thebird-/;
 
 const isolated = async (request) => {
   const response = await fetch(request);

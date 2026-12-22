@@ -1,29 +1,45 @@
-import { createReadStream, cpSync, existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFileSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { WISP_PATH, handleWispUpgrade } from '../src/wisp.js';
+import sirv from 'sirv';
+import { serveWisp, WISP_PATH } from '../src/wisp.js';
 
 const desktop = import.meta.dirname;
 const root = join(desktop, '..');
-const GUEST = [join(root, 'guest'), join(root, '.thebird', 'guest')];
+const SERVED = { opt: [join(root, 'guest'), join(root, '.thebird', 'guest')], craft: [join(root, '.thebird', 'craft-web')] };
+const PAGES = { 'sw.js': 'isolation-worker.js', 'terminal.html': 'terminal.html' };
+const IMAGE_NOTES = ['image.json', 'packages.list'];
 const DROPPED = /^(nitro|unkernel:distro-images)/;
+const DROPPED_PAGES = ['llms.txt', 'og.png', 'reset.html'];
 const ABSOLUTE = /(["'`(])\/(vm\/|vm-sw\.js|vm-ws\.js|licenses\.md|distros\/|icon-|apple-touch-icon)/g;
-const GROUPS = 'export const GROUPS: Group[] = [';
 const TITLES = [[/<title>unkernel<\/title>/, '<title>thebird</title>'], [/(name="apple-mobile-web-app-title" content=)"unkernel"/, '$1"thebird"'], [/^<(meta property="og:|meta name="twitter:|link rel="alternate").*\n/gm, '']];
-
-const replaced = (text, search, replacement) => {
-  if (text.split(search).length === 1) throw new Error(`unkernel's page no longer has ${search}: update desktop/page.mjs`);
-  return text.replace(search, replacement);
+const apps = readdirSync(join(desktop, 'apps')).filter((name) => /\.js$/.test(name)).sort();
+const EDITS = {
+  'web/src/apps/index.ts': [
+    [/^/, apps.map((name, at) => `import thebird${at} from ${JSON.stringify(join(desktop, 'apps', name))};\n`).join('')],
+    ['export const GROUPS: Group[] = [', `export const GROUPS: Group[] = [${apps.map((_, at) => `thebird${at}, `).join('')}`],
+  ],
+  'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
+  'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
+  'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX']],
+  'web/src/data.ts': [['name: "unkernel-data"', 'name: globalThis.THEBIRD_SANDBOX']],
+  'web/src/session.ts': [['const DB = `${DB_PREFIX}${DB_VERSION}`;', 'export const sessionOf = (sandbox: string) => `${DB_PREFIX}${DB_VERSION}-${sandbox}`;\nconst DB = sessionOf(globalThis.THEBIRD_SANDBOX);']],
+  'web/src/tailscale.ts': [['export const TAILSCALE_KEY = "kw.tailscale";', 'export const tailscaleOf = (sandbox: string) => `kw.tailscale.${sandbox}`;\nexport const TAILSCALE_KEY = tailscaleOf(globalThis.THEBIRD_SANDBOX);']],
 };
 
-const guestFiles = () => GUEST.filter((folder) => existsSync(folder)).flatMap((folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
+const replaced = (text, edits) => edits.reduce((whole, [search, replacement]) => {
+  if (!(typeof search === 'string' ? whole.includes(search) : search.test(whole))) throw new Error(`unkernel's page no longer has ${search}: update desktop/page.mjs`);
+  return whole.replace(search, typeof search === 'string' ? () => replacement : replacement);
+}, text);
+
+const filesOf = (name) => SERVED[name].filter((folder) => existsSync(folder)).flatMap((folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name))
-  .map((file) => ({ file, path: relative(folder, file).split(sep).join('/') })));
+  .map((file) => ({ file, path: relative(folder, file).split(sep).join('/') }))
+  .filter(({ path }) => !/(^|\/)\./.test(path)));
 
-const guestIndex = (files) => JSON.stringify(files.map(({ file, path }) => {
+const guestIndex = () => JSON.stringify(filesOf('opt').map(({ file, path }) => {
   const { mode, size } = statSync(file);
   return [path, mode & 0o777, size];
 }));
@@ -33,11 +49,23 @@ const based = (base) => {
   return (text) => text.replace(ABSOLUTE, `$1${base}$2`).replaceAll('^\\/vm\\/', `^${escaped}vm\\/`);
 };
 
-const extend = ({ page, base }) => {
+const edited = ({ source, base }) => {
+  const rebase = based(base);
+  return {
+    name: 'thebird:edits',
+    enforce: 'pre',
+    transform(code, id) {
+      const path = relative(source, id.split('?')[0]).split(sep).join('/');
+      const edits = EDITS[path];
+      if (!edits && !path.startsWith('web/src/') && !id.startsWith('\0virtual:unkernel-kernel')) return null;
+      return rebase(edits ? replaced(code, edits) : code);
+    },
+  };
+};
+
+const extended = ({ page }) => {
   const sdk = join(page, 'sdk.ts');
   const ours = join(desktop, 'sdk.js');
-  const rebase = based(base);
-  const apps = readdirSync(join(desktop, 'apps')).filter((name) => /\.js$/.test(name)).sort();
 
   return {
     name: 'thebird',
@@ -49,33 +77,12 @@ const extend = ({ page, base }) => {
       if (importer !== ours && basename(id) === 'sdk.ts' && resolve(dirname(importer), id) === sdk) return ours;
       return null;
     },
-    transform(code, id) {
-      const [file] = id.split('?');
-      if (file === join(page, 'apps', 'index.ts')) {
-        const names = apps.map((_, at) => `thebird${at}`);
-        const imports = apps.map((name, at) => `import ${names[at]} from ${JSON.stringify(join(desktop, 'apps', name))};\n`);
-        return `${imports.join('')}${replaced(code, GROUPS, `${GROUPS}${names.map((name) => `${name}, `).join('')}`)}`;
-      }
-      if (file === join(page, 'style.css')) return `${code}\n@source ${JSON.stringify(desktop)};\n`;
-      return file.startsWith(page + sep) || file.startsWith('\0virtual:unkernel-kernel') ? rebase(code) : null;
-    },
-    transformIndexHtml: {
-      order: 'pre',
-      handler: (html) => replaced(TITLES.reduce((text, [search, replacement]) => replaced(text, search, replacement), html), 'src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`),
-    },
+    transformIndexHtml: { order: 'pre', handler: (html) => replaced(html, [...TITLES, ['src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`]]) },
     configureServer(server) {
-      const files = () => new Map(guestFiles().map(({ file, path }) => [`/opt/${path}`, file]));
-      server.httpServer?.on('upgrade', (request, socket, head) => new URL(request.url, 'http://localhost').pathname === WISP_PATH && handleWispUpgrade(request, socket, head));
-      server.middlewares.use((request, response, next) => {
-        const { pathname } = new URL(request.url, 'http://localhost');
-        if (pathname === '/opt/index.json') return response.end(guestIndex(guestFiles()));
-        const file = files().get(decodeURIComponent(pathname));
-        if (file === undefined) return next();
-        const [, first, last] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '') ?? [];
-        const { size } = statSync(file);
-        if (first !== undefined) response.writeHead(206, { 'content-range': `bytes ${first}-${Math.min(last, size - 1)}/${size}` });
-        return createReadStream(file, first === undefined ? {} : { start: Number(first), end: Number(last) }).pipe(response);
-      });
+      serveWisp(server.httpServer);
+      server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex()));
+      for (const [name, folders] of Object.entries(SERVED)) for (const folder of folders) server.middlewares.use(`/${name}`, sirv(folder, { dev: true }));
+      for (const [name, file] of Object.entries(PAGES)) server.middlewares.use(`/${name}`, sirv(desktop, { dev: true, single: file }));
     },
   };
 };
@@ -84,38 +91,41 @@ const load = async (source, image) => {
   const web = join(source, 'web');
   const kernel = join(root, 'node_modules', 'unkernel', 'dist');
   Object.assign(process.env, { KW_KERNEL: join(kernel, 'unkernel.wasm'), KW_GL: kernel, KW_VK: kernel, KW_DISTROS: image, KW_WISP: WISP_PATH });
-  return { web, vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
+  return { source, web, vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
 };
 
-const configOf = async ({ web, vite, command, base }) => {
+const configOf = async ({ source, web, vite, command, base }) => {
   const { config } = await vite.loadConfigFromFile({ command, mode: command === 'build' ? 'production' : 'development' }, join(web, 'vite.config.ts'), web, undefined, undefined, 'native');
   const plugins = (await Promise.all(config.plugins.flat(Infinity))).flat(Infinity).filter((plugin) => plugin && !DROPPED.test(plugin.name));
   const { pages, ...environments } = config.environments;
-  return { ...config, environments, configFile: false, root: web, base, plugins: [extend({ page: join(web, 'src'), base }), ...plugins] };
+  const own = () => edited({ source, base });
+  return { ...config, environments, configFile: false, root: web, base, worker: { ...config.worker, plugins: () => [own()] }, plugins: [extended({ page: join(web, 'src') }), own(), ...plugins] };
 };
 
 export const servePage = async ({ source, image, port, host = '127.0.0.1' }) => {
-  const { web, vite } = await load(source, image);
-  const config = await configOf({ web, vite, command: 'serve', base: '/' });
-  const server = await vite.createServer({ ...config, server: { ...config.server, host, port, strictPort: true, fs: { allow: [source, root] } } });
+  const loaded = await load(source, image);
+  const config = await configOf({ ...loaded, command: 'serve', base: '/' });
+  const server = await loaded.vite.createServer({ ...config, server: { ...config.server, host, port, strictPort: true, fs: { allow: [source, root] } } });
   await server.listen();
   return server;
 };
 
 export const buildPage = async ({ source, image, base, out }) => {
-  const { web, vite } = await load(source, image);
-  const config = await configOf({ web, vite, command: 'build', base });
-  await vite.build({ ...config, build: { ...config.build, outDir: out, emptyOutDir: true } });
+  const loaded = await load(source, image);
+  const config = await configOf({ ...loaded, command: 'build', base });
+  await loaded.vite.build({ ...config, build: { ...config.build, outDir: out, emptyOutDir: true } });
 
   const rebase = based(base);
-  for (const name of ['vm-sw.js', 'vm-ws.js', 'manifest.webmanifest']) await writeFile(join(out, name), rebase(await readFile(join(out, name), 'utf8')));
-  await copyFile(join(desktop, 'isolation-worker.js'), join(out, 'sw.js'));
+  const change = (name, edit) => writeFileSync(join(out, name), edit(rebase(readFileSync(join(out, name), 'utf8'))));
+  for (const name of ['vm-sw.js', 'vm-ws.js']) change(name, (text) => text);
+  change('manifest.webmanifest', (text) => JSON.stringify({ ...JSON.parse(text), id: base, name: 'thebird', short_name: 'thebird', description: 'A Linux machine in the browser', start_url: base, scope: base }));
+  for (const name of DROPPED_PAGES) rmSync(join(out, name));
+  for (const [name, file] of Object.entries(PAGES)) copyFileSync(join(desktop, file), join(out, name));
 
-  const { pageSource, servedName } = await import(pathToFileURL(join(web, 'scripts', 'kernel.ts')));
-  await mkdir(join(out, 'distros'));
-  for (const distro of (await pageSource(false)).distros) await copyFile(distro.file, join(out, 'distros', servedName(distro)));
+  const { pageSource, servedName } = await import(pathToFileURL(join(loaded.web, 'scripts', 'kernel.ts')));
+  for (const distro of (await pageSource(false)).distros) cpSync(distro.file, join(out, 'distros', servedName(distro)));
+  for (const name of IMAGE_NOTES) cpSync(join(image, name), join(out, 'distros', name));
 
-  const files = guestFiles();
-  for (const { file, path } of files) cpSync(file, join(out, 'opt', path));
-  writeFileSync(join(out, 'opt', 'index.json'), guestIndex(files));
+  for (const name of Object.keys(SERVED)) for (const { file, path } of filesOf(name)) cpSync(file, join(out, name, path));
+  writeFileSync(join(out, 'opt', 'index.json'), guestIndex());
 };

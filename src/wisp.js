@@ -75,6 +75,8 @@ const sameOrigin = (req) => {
   return origin === undefined || origin === `http://${req.headers.host}` || origin === `https://${req.headers.host}`;
 };
 
+export const serveWisp = (server) => server.on('upgrade', (request, socket, head) => new URL(request.url, 'http://localhost').pathname === WISP_PATH && handleWispUpgrade(request, socket, head));
+
 export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(), resolve = (host) => lookup(host).then((entry) => entry.address) } = {}) {
   const key = req.headers['sec-websocket-key'];
   if (req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') return socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n');

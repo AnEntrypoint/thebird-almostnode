@@ -1,3 +1,5 @@
+import { DEFAULT, sandboxIn } from './sandbox.js';
+
 const RELOADED = 'thebird.isolating';
 
 const isolate = async () => {
@@ -9,6 +11,8 @@ const isolate = async () => {
   await new Promise(() => {});
 };
 
+globalThis.THEBIRD_SANDBOX = sandboxIn(location.search);
+if (THEBIRD_SANDBOX !== DEFAULT) document.title = `${THEBIRD_SANDBOX} (thebird)`;
 await isolate().catch((error) => console.warn(`one processor only: ${error.message}`));
 sessionStorage.removeItem(RELOADED);
 await import('unkernel-page/main.tsx');
