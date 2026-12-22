@@ -82,7 +82,8 @@ const extended = ({ page }) => {
       serveWisp(server.httpServer);
       server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex()));
       for (const [name, folders] of Object.entries(SERVED)) for (const folder of folders) server.middlewares.use(`/${name}`, sirv(folder, { dev: true }));
-      for (const [name, file] of Object.entries(PAGES)) server.middlewares.use(`/${name}`, sirv(desktop, { dev: true, single: file }));
+      const pages = sirv(desktop, { dev: true });
+      for (const [name, file] of Object.entries(PAGES)) server.middlewares.use(`/${name}`, (request, ...rest) => pages(Object.assign(request, { url: `/${file}` }), ...rest));
     },
   };
 };
