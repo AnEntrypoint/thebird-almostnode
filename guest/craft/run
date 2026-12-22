@@ -4,7 +4,9 @@ shopt -s nullglob
 here=/opt/thebird/craft
 share=$HOME/.local/share
 kept=$share/craft
-mkdir -p "$share/applications" "$share/mime/packages" "$kept"
+mkdir -p "$share/applications" "$share/mime/packages" "$kept" ~/.agents/skills ~/.claude/skills
+ln -sfn "$here/skill" ~/.agents/skills/craft
+ln -sfn "$here/skill" ~/.claude/skills/craft
 ln -sf "$here/mimeapps.txt" "$share/applications/mimeapps.list"
 changed=
 for packed in "$here"/*-share-*.tar.zst; do
