@@ -46,7 +46,6 @@ test('a program on the computer of the user that refuses the page is told which 
   assert.match(answer.statusText, /at localhost:11434.*accept the origin https:\/\/thebird\.example /);
 });
 
-test('a request for a part stays out of the browser cache, which would answer later whole requests with 206', async () => {
-  assert.equal((await ask(new Response('abc'), { headers: [['range', 'bytes=0-2']] })).call.cache, 'no-store');
-  assert.equal((await ask(new Response('abc'))).call.cache, 'default');
+test('the browser cache is left alone: it answers late to equal requests at once, and may answer with what was', async () => {
+  assert.equal((await ask(new Response('abc'))).call.cache, 'no-store');
 });

@@ -29,7 +29,7 @@ export const createPageFetch = ({ transport = (...args) => globalThis.fetch(...a
     headers,
     body: BODILESS.has(method) || !body?.length ? undefined : body,
     signal,
-    cache: headers.some(([name]) => name === 'range') ? 'no-store' : 'default',
+    cache: 'no-store',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
     redirect: 'follow',
