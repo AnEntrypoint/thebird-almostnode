@@ -90,13 +90,17 @@ export const SPAWN_SINK = '__thebird_spawn_sink';
 const sinks = new Map();
 let sinkCount = 0;
 
-export const openSink = (receive) => {
+export const openSink = (receive, { channel = null } = {}) => {
   const id = String(++sinkCount);
-  const entry = { receive, controls: new Set() };
+  const entry = { receive, channel, endedBy: null, controls: new Set() };
   sinks.set(id, entry);
   return {
     env: { [SPAWN_SINK]: id },
-    close: () => sinks.delete(id),
+    close: () => {
+      sinks.delete(id);
+      entry.channel?.close();
+    },
+    endedBy: () => entry.endedBy,
     kill: (name) => {
       let outcome = false;
       for (const control of entry.controls) {
@@ -109,6 +113,20 @@ export const openSink = (receive) => {
 };
 
 export const sinkOf = (ctx) => sinks.get(ctx.env.get(SPAWN_SINK))?.receive ?? null;
+
+export const claimChannel = (ctx) => {
+  const entry = sinks.get(ctx.env.get(SPAWN_SINK));
+  if (!entry || entry.claimed) return null;
+  entry.claimed = true;
+  return entry.channel;
+};
+
+export const reportSignal = (ctx) => {
+  const entry = sinks.get(ctx.env.get(SPAWN_SINK));
+  return (name) => {
+    if (entry) entry.endedBy = name;
+  };
+};
 
 export const controlOf = (ctx) => {
   const entry = sinks.get(ctx.env.get(SPAWN_SINK));

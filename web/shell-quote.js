@@ -1,3 +1,13 @@
+const PLAIN = /^[\w./:=@%+,-]+$/;
+const RESERVED = new Set(['time', 'if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'in', 'function', 'select', 'coproc']);
+
+export const shellQuote = (arg) => {
+  const text = String(arg);
+  return text !== '' && PLAIN.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+};
+
+export const commandLineOf = ([name, ...args]) => [RESERVED.has(name) || name.includes('=') ? `'${name.replaceAll("'", "'\\''")}'` : shellQuote(name), ...args.map(shellQuote)].join(' ');
+
 const NAMED = { '\x07': 'a', '\b': 'b', '\f': 'f', '\n': 'n', '\r': 'r', '\t': 't', '\v': 'v' };
 const UNPRINTABLE = /[\p{Cc}\p{Cn}\p{Cs}\p{Zl}\p{Zp}]/u;
 const SHELL_SPECIAL = /[!"$&()*;<=>[^`|?\\]/;

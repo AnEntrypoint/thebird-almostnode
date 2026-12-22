@@ -6,6 +6,7 @@ const ERRORS = {
   EPERM: [1, 'operation not permitted'],
   ENOENT: [2, 'no such file or directory'],
   EBADF: [9, 'bad file descriptor'],
+  EAGAIN: [11, 'resource temporarily unavailable'],
   EACCES: [13, 'permission denied'],
   EBUSY: [16, 'resource busy or locked'],
   EEXIST: [17, 'file already exists'],

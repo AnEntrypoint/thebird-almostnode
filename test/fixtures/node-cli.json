@@ -1,0 +1,230 @@
+{
+ "setup": "w() { mkdir -p \"$(dirname \"$1\")\"; cat > \"$1\"; }\nshort() { grep -v '^    at ' | grep -v '^Node.js v' | head -${1:-14}; }\nmkdir -p ml; cd ml\necho '{\"name\":\"root\",\"version\":\"1.0.0\"}' > package.json\nw node_modules/both/package.json <<'E'\n{\"name\":\"both\",\"version\":\"2.0.0\",\"main\":\"./index.cjs\",\"exports\":{\".\":{\"import\":\"./index.mjs\",\"require\":\"./index.cjs\"},\"./sub\":\"./sub.js\",\"./feat/*\":\"./feat/*.js\",\"./priv\":null}}\nE\necho \"export default 'esm'; export const kind = 'esm';\" > node_modules/both/index.mjs\necho \"module.exports = { kind: 'cjs' };\" > node_modules/both/index.cjs\necho \"module.exports = 'sub';\" > node_modules/both/sub.js\nmkdir -p node_modules/both/feat; echo \"exports.a = 1;\" > node_modules/both/feat/a.js\nw node_modules/tso/package.json <<'E'\n{\"name\":\"tso\",\"version\":\"1.0.0\",\"type\":\"module\",\"exports\":\"./index.js\"}\nE\necho \"export { y as 'module.exports' }; const y = Object.assign(() => 'called', { extra: 1 }); export default y; export const other = 2;\" > node_modules/tso/index.js\nw node_modules/puree/package.json <<'E'\n{\"name\":\"puree\",\"version\":\"1.0.0\",\"type\":\"module\",\"exports\":\"./index.js\"}\nE\necho \"export default function hi() { return 'hi'; } export let n = 1; export const inc = () => { n += 1; };\" > node_modules/puree/index.js\nw node_modules/oldcjs/package.json <<'E'\n{\"name\":\"oldcjs\",\"version\":\"1.0.0\"}\nE\nw node_modules/oldcjs/index.js <<'E'\nexports.a = 1; exports.b = 2; Object.defineProperty(exports, '__esModule', { value: true }); exports.default = 'dflt';\nE",
+ "cases": [
+  {
+   "title": "cond",
+   "script": "echo \"import d, { kind } from 'both'; import * as ns from 'both'; console.log(d, kind, ns);\" > c1.mjs; node c1.mjs",
+   "output": "esm esm [Module: null prototype] { default: 'esm', kind: 'esm' }\n"
+  },
+  {
+   "title": "condreq",
+   "script": "echo \"console.log(require('both'), require('both/sub'), require('both/feat/a'));\" > c2.js; node c2.js",
+   "output": "{ kind: 'cjs' } sub { a: 1 }\n"
+  },
+  {
+   "title": "mexp",
+   "script": "echo \"const y = require('tso'); console.log(typeof y, y(), y.extra, y);\" > c3.js; node c3.js",
+   "output": "function called 1 [Function (anonymous)] { extra: 1 }\n"
+  },
+  {
+   "title": "mexpimp",
+   "script": "echo \"import y, * as ns from 'tso'; console.log(y(), ns);\" > c4.mjs; node c4.mjs",
+   "output": "called [Module: null prototype] {\n  default: [Function (anonymous)] { extra: 1 },\n  'module.exports': [Function (anonymous)] { extra: 1 },\n  other: 2\n}\n"
+  },
+  {
+   "title": "reqesm",
+   "script": "echo \"const p = require('puree'); console.log(p, p.default(), p.n); p.inc(); console.log(p.n);\" > c5.js; node c5.js 2>&1 | short",
+   "output": "[Module: null prototype] {\n  __esModule: true,\n  default: [Function: hi],\n  inc: [Function: inc],\n  n: 1\n} hi 1\n2\n"
+  },
+  {
+   "title": "live",
+   "script": "echo \"import { n, inc } from 'puree'; console.log(n); inc(); console.log(n);\" > c6.mjs; node c6.mjs",
+   "output": "1\n2\n"
+  },
+  {
+   "title": "cjsinterop",
+   "script": "echo \"import o, { a, b } from 'oldcjs'; import * as ns from 'oldcjs'; console.log(o, a, b, ns);\" > c7.mjs; node c7.mjs",
+   "output": "{ a: 1, b: 2, default: 'dflt' } 1 2 [Module: null prototype] {\n  __esModule: true,\n  a: 1,\n  b: 2,\n  default: { a: 1, b: 2, default: 'dflt' },\n  'module.exports': { a: 1, b: 2, default: 'dflt' }\n}\n"
+  },
+  {
+   "title": "notexported",
+   "script": "echo \"try { require('both/nope') } catch (e) { console.log(e.code, e.message) } try { require('both/priv') } catch (e) { console.log(e.code, e.message) }\" > c8.js; node c8.js | sed \"s#$PWD#PWD#g\"",
+   "output": "ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './nope' is not defined by \"exports\" in PWD/node_modules/both/package.json\nERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './priv' is not defined by \"exports\" in PWD/node_modules/both/package.json\n"
+  },
+  {
+   "title": "notfound",
+   "script": "echo \"try { require('nothere') } catch (e) { console.log(e.code, e.message, e.requireStack) } try { require('./nofile') } catch (e) { console.log(e.code, e.message) }\" > c9.js; node c9.js | sed \"s#$PWD#PWD#g\"",
+   "output": "MODULE_NOT_FOUND Cannot find module 'nothere'\nRequire stack:\n- PWD/c9.js [ 'PWD/c9.js' ]\nMODULE_NOT_FOUND Cannot find module './nofile'\nRequire stack:\n- PWD/c9.js\n"
+  },
+  {
+   "title": "notfoundesm",
+   "script": "echo \"import('nothere').catch((e) => console.log(e.code, e.message)); import('./nofile.js').catch((e) => console.log(e.code, e.message)); import('both/nope').catch((e) => console.log(e.code, e.message)); import('./').catch((e) => console.log(e.code, e.message)); import('node:zzz').catch((e) => console.log(e.code, e.message));\" > c10.mjs; node c10.mjs | sed \"s#$PWD#PWD#g\"",
+   "output": "ERR_MODULE_NOT_FOUND Cannot find package 'nothere' imported from PWD/c10.mjs\nERR_MODULE_NOT_FOUND Cannot find module 'PWD/nofile.js' imported from PWD/c10.mjs\nERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './nope' is not defined by \"exports\" in PWD/node_modules/both/package.json imported from PWD/c10.mjs\nERR_UNSUPPORTED_DIR_IMPORT Directory import 'PWD/' is not supported resolving ES modules imported from PWD/c10.mjs\nERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:zzz\n"
+  },
+  {
+   "title": "uncaughtnf",
+   "script": "echo \"require('nothere');\" > c11.js; node c11.js 2>&1 | sed \"s#$PWD#PWD#g\" | short; echo \"import 'nothere';\" > c12.mjs; node c12.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "node:internal/modules/cjs/loader:1580\n  throw err;\n  ^\n\nError: Cannot find module 'nothere'\nRequire stack:\n- PWD/c11.js\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [ 'PWD/c11.js' ]\n}\n\nnode:internal/modules/package_json_reader:331\n  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n        ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package 'nothere' imported from PWD/c12.mjs\n  code: 'ERR_MODULE_NOT_FOUND'\n}\n\n"
+  },
+  {
+   "title": "noext",
+   "script": "echo \"import './c1';\" > c13.mjs; node c13.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "node:internal/modules/esm/resolve:272\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module 'PWD/c1' imported from PWD/c13.mjs\n  code: 'ERR_MODULE_NOT_FOUND',\n  url: 'file://PWD/c1'\n}\n\n"
+  },
+  {
+   "title": "missingname",
+   "script": "echo \"import { zip } from 'puree';\" > c14.mjs; node c14.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "file://PWD/c14.mjs:1\nimport { zip } from 'puree';\n         ^^^\nSyntaxError: The requested module 'puree' does not provide an export named 'zip'\n\n"
+  },
+  {
+   "title": "missingcjsname",
+   "script": "echo \"import { zip } from 'oldcjs';\" > c15.mjs; node c15.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "file://PWD/c15.mjs:1\nimport { zip } from 'oldcjs';\n         ^^^\nSyntaxError: Named export 'zip' not found. The requested module 'oldcjs' is a CommonJS module, which may not support all module.exports as named exports.\nCommonJS modules can always be imported via the default export, for example using:\n\nimport pkg from 'oldcjs';\nconst { zip } = pkg;\n\n\n"
+  },
+  {
+   "title": "esmscope",
+   "script": "echo \"import 'puree'; console.log(typeof require, typeof module, typeof exports, typeof __dirname, typeof __filename, this);\" > c16.mjs; node c16.mjs",
+   "output": "undefined undefined undefined undefined undefined undefined\n"
+  },
+  {
+   "title": "esmreq",
+   "script": "echo \"import fs from 'fs'; const p = require('path');\" > c17.mjs; node c17.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "file://PWD/c17.mjs:1\nimport fs from 'fs'; const p = require('path');\n                               ^\n\nReferenceError: require is not defined in ES module scope, you can use import instead\n\n"
+  },
+  {
+   "title": "esmmod",
+   "script": "echo \"import 'fs'; module.exports = 1;\" > c18.mjs; node c18.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "file://PWD/c18.mjs:1\nimport 'fs'; module.exports = 1;\n             ^\n\nReferenceError: module is not defined in ES module scope\n\n"
+  },
+  {
+   "title": "cjsimp",
+   "script": "echo '{\"type\":\"commonjs\"}' > /dev/null; mkdir -p tc; echo '{\"type\":\"commonjs\"}' > tc/package.json; echo \"import fs from 'fs'; console.log(1);\" > tc/a.js; node tc/a.js 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "(node:PID) Warning: Failed to load the ES module: PWD/tc/a.js. Make sure to set \"type\": \"module\" in the nearest package.json file or use the .mjs extension.\n(Use `node --trace-warnings ...` to show where the warning was created)\nPWD/tc/a.js:1\nimport fs from 'fs'; console.log(1);\n^^^^^^\n\nSyntaxError: Cannot use import statement outside a module\n\n"
+  },
+  {
+   "title": "detect",
+   "script": "echo \"import fs from 'fs'; console.log(typeof fs.readFileSync, typeof require);\" > det.js; node det.js 2>&1 | short",
+   "output": "(node:PID) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///workspace/ml/det.js is not specified and it doesn't parse as CommonJS.\nReparsing as ES module because module syntax was detected. This incurs a performance overhead.\nTo eliminate this warning, add \"type\": \"module\" to /workspace/ml/package.json.\n(Use `node --trace-warnings ...` to show where the warning was created)\nfunction undefined\n"
+  },
+  {
+   "title": "cjsscope",
+   "script": "echo \"console.log(typeof require, module.id, module.filename === __filename, module.loaded, module.children.length, module.parent, module.paths.length > 0, require.main === module, this === module.exports, this === exports);\" > c19.js; node c19.js",
+   "output": "function . true false 0 null true true true true\n"
+  },
+  {
+   "title": "parent",
+   "script": "echo \"console.log(module.id === __filename, module.parent === require.main, require.main.filename.endsWith('c20.js'), module.parent.children.includes(module)); module.exports = module;\" > c20a.js; echo \"const m = require('./c20a'); console.log(m.loaded, module.children.length, m.constructor.name, m.paths[0] === __dirname + '/node_modules');\" > c20.js; node c20.js",
+   "output": "true true true true\ntrue 1 Module true\n"
+  },
+  {
+   "title": "modclass",
+   "script": "echo \"const M = require('module'); console.log(typeof M, M === M.Module, module instanceof M, M.builtinModules.length > 50, M.isBuiltin('node:fs'), M.isBuiltin('nope'), Object.keys(M._extensions), typeof M._load, typeof M._resolveFilename, M._nodeModulePaths('/a/b'), M.wrap('x'));\" > c21.js; node c21.js",
+   "output": "function true true true true false [ '.js', '.json', '.node' ] function function [ '/a/b/node_modules', '/a/node_modules', '/node_modules' ] (function (exports, require, module, __filename, __dirname) { x\n});\n"
+  },
+  {
+   "title": "hookload",
+   "script": "echo \"const M = require('module'); const load = M._load; M._load = function (id, parent, isMain) { if (id === 'fake') return { faked: true }; return load.apply(this, arguments); }; console.log(require('fake'));\" > c22.js; node c22.js",
+   "output": "{ faked: true }\n"
+  },
+  {
+   "title": "hookres",
+   "script": "echo \"const M = require('module'); const r = M._resolveFilename; M._resolveFilename = function (id, ...rest) { return id === 'alias' ? require.resolve('./c20a.js') : r.call(this, id, ...rest); }; console.log(typeof require('alias').id, require.resolve('alias') === __dirname + '/c20a.js');\" > c23.js; node c23.js",
+   "output": "true true false true\nstring true\n"
+  },
+  {
+   "title": "hookext",
+   "script": "echo \"const M = require('module'); require.extensions['.txt'] = (m, f) => { m.exports = require('fs').readFileSync(f, 'utf8').toUpperCase(); }; const js = M._extensions['.js']; M._extensions['.js'] = function (m, f) { const c = m._compile; m._compile = function (code, name) { m._compile = c; return m._compile(code.replace('ONE', 'TWO'), name); }; js(m, f); }; require('fs').writeFileSync('o.txt', 'abc'); require('fs').writeFileSync('one.js', 'module.exports = \\\"ONE\\\"'); console.log(require('./o.txt'), require('./one'));\" > c24.js; node c24.js",
+   "output": "ABC TWO\n"
+  },
+  {
+   "title": "compile",
+   "script": "echo \"const M = require('module'); const m = new M('/virt/x.js', module); m.filename = '/virt/x.js'; m.paths = M._nodeModulePaths('/virt'); m._compile('module.exports = { f: __filename, d: __dirname, p: typeof require }', '/virt/x.js'); console.log(m.exports, m.id, m.loaded);\" > c25.js; node c25.js",
+   "output": "{ f: '/virt/x.js', d: '/virt', p: 'function' } /virt/x.js false\n"
+  },
+  {
+   "title": "cache",
+   "script": "echo \"const p = require.resolve('./c20a'); require('./c20a'); console.log(p in require.cache, require.cache[p].id === p); delete require.cache[p]; console.log(p in require.cache); require.cache[p] = { exports: 'fake' }; console.log(require('./c20a'));\" > c26.js; node c26.js",
+   "output": "true true false true\ntrue true\nfalse\nfake\n"
+  },
+  {
+   "title": "paths",
+   "script": "echo \"console.log(require.resolve.paths('x')[0] === __dirname + '/node_modules', require.resolve.paths('./x')[0] === __dirname, require.resolve.paths('fs'), require.resolve('fs'), require.resolve('node:fs')); console.log(require.resolve('both', { paths: [__dirname] }).endsWith('index.cjs'));\" > c27.js; node c27.js",
+   "output": "true true null fs node:fs\ntrue\n"
+  },
+  {
+   "title": "cycle",
+   "script": "echo \"exports.done = false; const b = require('./cyb'); console.log('in a, b.done =', b.done); exports.done = true;\" > cya.js; echo \"exports.done = false; const a = require('./cya'); console.log('in b, a.done =', a.done); exports.done = true;\" > cyb.js; node cya.js",
+   "output": "in b, a.done = false\nin a, b.done = true\n"
+  },
+  {
+   "title": "cycesm",
+   "script": "echo \"import { b } from './eyb.mjs'; export const a = 'a'; export function fa() { return 'fa'; } console.log(b);\" > eya.mjs; echo \"import { a, fa } from './eya.mjs'; export const b = 'b'; console.log(fa()); try { console.log(a); } catch (e) { console.log(e.name, e.message); }\" > eyb.mjs; node eya.mjs",
+   "output": "fa\nReferenceError Cannot access 'a' before initialization\nb\n"
+  },
+  {
+   "title": "json",
+   "script": "echo '{\"a\":1}' > d.json; echo \"import d from './d.json' with { type: 'json' }; console.log(d);\" > j1.mjs; node j1.mjs; echo \"import d from './d.json';\" > j2.mjs; node j2.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short; echo '{bad' > e.json; echo \"try { require('./e.json') } catch (e) { console.log(e.name, e.message) }\" > j3.js; node j3.js | sed \"s#$PWD#PWD#g\"",
+   "output": "{ a: 1 }\nnode:internal/modules/esm/assert:110\n        throw new ERR_IMPORT_ATTRIBUTE_MISSING(url, 'type', validType);\n              ^\n\nTypeError [ERR_IMPORT_ATTRIBUTE_MISSING]: Module \"file://PWD/d.json\" needs an import attribute of \"type: json\"\n  code: 'ERR_IMPORT_ATTRIBUTE_MISSING'\n}\n\nSyntaxError PWD/e.json: Expected property name or '}' in JSON at position 1 (line 1 column 2)\n"
+  },
+  {
+   "title": "throwing",
+   "script": "echo \"throw new Error('boom');\" > th.js; echo \"try { require('./th') } catch (e) { console.log(e.message) }\" > th2.js; node th2.js; node th.js 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "boom\nPWD/th.js:1\nthrow new Error('boom');\n^\n\nError: boom\n\n"
+  },
+  {
+   "title": "syntax",
+   "script": "printf 'let a = 1;\\nlet a = 2;\\n' > sy.js; node sy.js 2>&1 | sed \"s#$PWD#PWD#g\" | short; printf 'const x = {;\\n' > sy2.mjs; node sy2.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "PWD/sy.js:2\nlet a = 2;\n    ^\n\nSyntaxError: Identifier 'a' has already been declared\n\nfile://PWD/sy2.mjs:1\nconst x = {;\n           ^\n\nSyntaxError: Unexpected token ';'\n\n"
+  },
+  {
+   "title": "metas",
+   "script": "echo \"console.log(import.meta.url.startsWith('file://'), import.meta.dirname === process.cwd(), import.meta.filename.endsWith('me.mjs'), import.meta.resolve('./x.js').endsWith('/x.js'), import.meta.resolve('fs'), import.meta.main, Object.keys(import.meta));\" > me.mjs; node me.mjs",
+   "output": "true true true true node:fs true [ 'dirname', 'filename', 'main', 'resolve', 'url' ]\n"
+  },
+  {
+   "title": "tla",
+   "script": "echo \"export const v = await Promise.resolve(7);\" > tl.mjs; echo \"import { v } from './tl.mjs'; console.log(v); const m = await import('./tl.mjs'); console.log(m.v, m);\" > tl2.mjs; node tl2.mjs; echo \"try { require('./tl.mjs') } catch (e) { console.log(e.code, e.message.split('\\\\n')[0]) }\" > tl3.js; node tl3.js",
+   "output": "7\n7 [Module: null prototype] { v: 7 }\nERR_REQUIRE_ASYNC_MODULE require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\n"
+  },
+  {
+   "title": "selfref",
+   "script": "echo '{\"name\":\"selfy\",\"exports\":{\".\":\"./i.js\",\"./x\":\"./x.js\"}}' > tc/package.json; echo \"module.exports = require('selfy/x');\" > tc/i.js; echo \"module.exports = 'selfx';\" > tc/x.js; node -p \"require('./tc/i.js')\"",
+   "output": "selfx\n"
+  },
+  {
+   "title": "importsmap",
+   "script": "echo '{\"name\":\"im\",\"type\":\"module\",\"imports\":{\"#dep\":{\"node\":\"./dn.js\",\"default\":\"./dd.js\"},\"#lib/*\":\"./lib/*.js\"}}' > tc/package.json; mkdir -p tc/lib; echo \"export default 'node dep';\" > tc/dn.js; echo \"export default 'lib a';\" > tc/lib/a.js; echo \"import d from '#dep'; import a from '#lib/a'; console.log(d, a); import('#none').catch((e) => console.log(e.code, e.message));\" > tc/m.js; node tc/m.js | sed \"s#$PWD#PWD#g\"",
+   "output": "node dep lib a\nERR_PACKAGE_IMPORT_NOT_DEFINED Package import specifier \"#none\" is not defined in package PWD/tc/package.json imported from PWD/tc/m.js\n"
+  },
+  {
+   "title": "nodepath",
+   "script": "mkdir -p np/zed; echo \"module.exports = 'zed';\" > np/zed/index.js; NODE_PATH=$PWD/np node -p \"require('zed')\"",
+   "output": "zed\n"
+  },
+  {
+   "title": "dashr",
+   "script": "echo \"globalThis.pre = 'loaded';\" > pre.js; node -r ./pre.js -p \"pre\"; node --require ./pre.js -e \"console.log(pre)\"; echo \"globalThis.prem = 'loadedm';\" > pre.mjs; node --import ./pre.mjs -e \"console.log(prem)\"",
+   "output": "loaded\nloaded\nloadedm\n"
+  },
+  {
+   "title": "dirmain",
+   "script": "mkdir -p dm/lib; echo '{\"main\":\"lib\"}' > dm/package.json; echo \"module.exports = 'libindex';\" > dm/lib/index.js; node -p \"require('./dm')\"; node dm 2>&1 | head -3; rm dm/package.json; node -p \"try { require('./dm') } catch (e) { e.code }\"",
+   "output": "libindex\nMODULE_NOT_FOUND\n"
+  },
+  {
+   "title": "inputtype",
+   "script": "echo \"import p from 'path'; console.log(typeof p.join, typeof require)\" | node --input-type=module -; node --input-type=module -e \"console.log(await Promise.resolve(3), import.meta.url.startsWith('file:'))\"",
+   "output": "function undefined\n3 true\n"
+  },
+  {
+   "title": "strict",
+   "script": "echo \"undeclared = 5; console.log(undeclared);\" > st.js; node st.js; echo \"undeclared = 5;\" > st.mjs; node st.mjs 2>&1 | sed \"s#$PWD#PWD#g\" | short",
+   "output": "5\nfile://PWD/st.mjs:1\nundeclared = 5;\n           ^\n\nReferenceError: undeclared is not defined\n\n"
+  },
+  {
+   "title": "regist",
+   "script": "echo \"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); console.log(require('both').kind, createRequire('/a/b.js').resolve.paths('x')[0]); try { createRequire('rel') } catch (e) { console.log(e.code, e.message) }\" > cr.mjs; node cr.mjs",
+   "output": "cjs /a/node_modules\nERR_INVALID_ARG_VALUE The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received 'rel'\n"
+  },
+  {
+   "title": "nsprops",
+   "script": "echo \"import * as fsns from 'fs'; import fs, { readFileSync } from 'fs'; console.log(fsns.default === fs, fsns.readFileSync === readFileSync, Object.prototype.toString.call(fsns), 'default' in fsns); const x = await import('both'); console.log(x[Symbol.toStringTag], Object.keys(x)); try { x.kind = 5 } catch (e) { console.log(e.name, e.message) }\" > nsp.mjs; node nsp.mjs",
+   "output": "true true [object Module] true\nModule [ 'default', 'kind' ]\nTypeError Cannot assign to read only property 'kind' of object '[object Module]'\n"
+  },
+  {
+   "title": "mainargs",
+   "script": "node -e \"console.log(require.main === module, module.id, __filename, process.argv.length, module.paths[0] === process.cwd() + '/node_modules')\"",
+   "output": "false [eval] [eval] 1 true\n"
+  }
+ ]
+}

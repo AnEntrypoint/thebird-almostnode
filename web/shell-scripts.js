@@ -1,5 +1,5 @@
 import { posix } from 'gm-lib';
-import { shellQuote } from './node-child.js';
+import { shellQuote } from './shell-quote.js';
 import { childInput } from './shell-stdin.js';
 import { MISSING, look } from './shell-paths.js';
 import { pathFrom } from './shims/fs.js';

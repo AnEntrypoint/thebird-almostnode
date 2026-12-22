@@ -5,6 +5,7 @@
   "dependencies": {
     "@noble/hashes": "2.5.1",
     "brotli-wasm": "3.0.1",
+    "cjs-module-lexer": "2.3.0",
     "jq-wasm": "3.0.0-jq-1.8.2",
     "just-bash": "3.6.5",
     "node-inspect-extracted": "3.3.6",

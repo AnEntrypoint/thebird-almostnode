@@ -1,8 +1,6 @@
 import { builtinModules } from './engine/index.js';
 import { extendUtil } from './node-util.js';
-import { argTypeError } from './node-errors.js';
 import { FS_CONSTANTS } from './node-fs-values.js';
-import { umaskSync } from './shims/fs.js';
 
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGILL: 4, SIGTRAP: 5, SIGABRT: 6, SIGBUS: 7, SIGFPE: 8, SIGKILL: 9, SIGUSR1: 10, SIGSEGV: 11, SIGUSR2: 12, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15, SIGCHLD: 17, SIGCONT: 18, SIGSTOP: 19, SIGTSTP: 20, SIGTTIN: 21, SIGTTOU: 22, SIGWINCH: 28 };
 
@@ -200,73 +198,4 @@ export const installBuiltins = () => {
     Object.defineProperty(tls.TLSSocket.prototype, '_handle', { configurable: true, get() { return this[slot] ?? { _parentWrap: { constructor: JSStreamSocket } }; }, set(value) { this[slot] = value; } });
   }
   define('repl', { start: () => { throw new Error('repl is not available in the page'); }, REPLServer: class REPLServer {}, builtinModules: [] });
-};
-
-const SPOOF = { uid: 1000, gid: 1000 };
-
-const warningsOf = (proc) => {
-  let hinted = false;
-  const flagged = (flag) => Array.isArray(proc.execArgv) && proc.execArgv.includes(flag);
-  const print = (warning) => {
-    if (!(warning instanceof Error) || flagged('--no-warnings') || proc.env?.NODE_NO_WARNINGS === '1') return;
-    const deprecation = warning.name === 'DeprecationWarning';
-    if (deprecation && (proc.noDeprecation || flagged('--no-deprecation'))) return;
-    const trace = flagged('--trace-warnings') || (deprecation && (proc.traceDeprecation || flagged('--trace-deprecation')));
-    let message = `(node:${proc.pid}) ${warning.code ? `[${warning.code}] ` : ''}${trace && warning.stack ? warning.stack : String(warning)}`;
-    if (typeof warning.detail === 'string') message += `\n${warning.detail}`;
-    if (!trace && !hinted) {
-      message += `\n(Use \`node ${deprecation ? '--trace-deprecation' : '--trace-warnings'} ...\` to show where the warning was created)`;
-      hinted = true;
-    }
-    proc.stderr.write(`${message}\n`);
-  };
-  proc.on('warning', print);
-  return function emitWarning(warning, type, code, ctor) {
-    let detail;
-    if (type !== null && typeof type === 'object' && !Array.isArray(type)) {
-      ctor = type.ctor;
-      code = type.code;
-      if (typeof type.detail === 'string') detail = type.detail;
-      type = type.type || 'Warning';
-    } else if (typeof type === 'function') {
-      ctor = type;
-      code = undefined;
-      type = 'Warning';
-    }
-    if (typeof code === 'function') {
-      ctor = code;
-      code = undefined;
-    }
-    if (typeof warning === 'string') {
-      const made = new Error(warning);
-      made.name = String(type || 'Warning');
-      if (code !== undefined) made.code = code;
-      if (detail !== undefined) made.detail = detail;
-      Error.captureStackTrace?.(made, ctor || emitWarning);
-      warning = made;
-    } else if (!(warning instanceof Error)) throw argTypeError('warning', 'of type string or an instance of Error', warning);
-    if (warning.name === 'DeprecationWarning') {
-      if (proc.noDeprecation || flagged('--no-deprecation')) return;
-      if (proc.throwDeprecation || flagged('--throw-deprecation')) throw warning;
-    }
-    proc.nextTick(() => proc.emit('warning', warning));
-  };
-};
-
-export const patchProcess = (proc) => {
-  if (!proc.arch) proc.arch = 'x64';
-  for (const [name, fd] of [['stdin', 0], ['stdout', 1], ['stderr', 2]]) if (proc[name] && proc[name].fd === undefined) proc[name].fd = fd;
-  if (!proc.release) proc.release = { name: 'node', lts: 'Iron' };
-  if (!proc.getuid) proc.getuid = () => SPOOF.uid;
-  if (!proc.geteuid) proc.geteuid = () => SPOOF.uid;
-  if (!proc.getgid) proc.getgid = () => SPOOF.gid;
-  if (!proc.getegid) proc.getegid = () => SPOOF.gid;
-  if (!proc.umask) proc.umask = (mask) => umaskSync(mask === undefined ? undefined : typeof mask === 'string' ? parseInt(mask, 8) : mask);
-  if (!proc.features) proc.features = { inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: true, tls_sni: true, tls_ocsp: false, tls: true, require_module: false, typescript: false };
-  if (!proc.constrainedMemory) proc.constrainedMemory = () => 0;
-  if (!proc.availableMemory) proc.availableMemory = () => 2 * 1024 * 1024 * 1024;
-  if (!proc.config) proc.config = { target_defaults: { cflags: [], default_configuration: 'Release', defines: [], include_dirs: [], libraries: [] }, variables: { napi_build_version: 9, node_module_version: 115, node_prefix: '/usr', node_shared: false, v8_enable_i18n_support: 1, host_arch: 'x64', target_arch: 'x64' } };
-  if (!proc.setSourceMapsEnabled) proc.setSourceMapsEnabled = () => {};
-  if (!proc.report) proc.report = { getReport: () => ({ header: { glibcVersionRuntime: '2.35' }, sharedObjects: [] }) };
-  proc.emitWarning = warningsOf(proc);
 };

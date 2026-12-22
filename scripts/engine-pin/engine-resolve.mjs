@@ -10,6 +10,7 @@ import { withoutReplaced } from './engine-commands.mjs';
 import { syntaxErrors } from './engine-syntax.mjs';
 import { globPaths } from './engine-glob.mjs';
 import { closedReaders } from './engine-readers.mjs';
+import { namespaceValues } from './engine-inspect.mjs';
 
 const HOST_ROOT_SCRUB = { from: 'snap|workspace', to: 'snap', count: 3 };
 
@@ -632,6 +633,7 @@ export const engineResolve = (work) => ({
     const fromReadableStream = (importer) => /[\\/]readable-stream[\\/]/.test(importer);
     build.onResolve({ filter: /^process\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-process.js') } : undefined));
     build.onResolve({ filter: /^buffer\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-buffer.js') } : undefined));
+    build.onLoad({ filter: /[\\/]node-inspect-extracted[\\/]dist[\\/]inspect\.js$/ }, async (args) => ({ contents: namespaceValues(await readFile(args.path, 'utf8')), loader: 'js' }));
     build.onLoad({ filter: /[\\/]readable-stream[\\/]lib[\\/]internal[\\/]streams[\\/]readable\.js$/ }, async (args) => ({ contents: pipeKeepsStdio(await readFile(args.path, 'utf8')), loader: 'js' }));
     build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: withoutReplaced(closedReaders(globPaths(syntaxErrors(shellFunctions(shellBuiltins(shellState(shellProcess(descriptorContexts(strayBytes(extglobNegation(extglobWords(codePointOrder(selectLoops(bashCommand(utilityOptions(substitutionState(commandNameFields(conditionalTrace(arithmeticTrace(xtraceQuoting(mergedPipelineStderr(errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(keepWorkspacePaths(await readFile(args.path, 'utf8')))))))))))))))))))))))))))))))))), loader: 'js' }));
   },

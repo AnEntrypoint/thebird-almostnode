@@ -1,12 +1,14 @@
+import { argTypeError, codedError } from '../../arg-errors.js';
+import { setEmitted } from '../stack-frames.js';
+import { inspect } from './util.js';
+
 const captureRejectionSymbol = Symbol.for('nodejs.rejection');
 const errorMonitor = Symbol('events.errorMonitor');
 const kMaxEventTargetListeners = Symbol('events.maxEventTargetListeners');
 let defaultMaxListeners = 10;
 
-const invalid = (name, expected, value) => Object.assign(new TypeError(`The "${name}" argument must be ${expected}. Received ${value === null ? 'null' : typeof value}`), { code: 'ERR_INVALID_ARG_TYPE' });
-
 const checkListener = (listener) => {
-  if (typeof listener !== 'function') throw invalid('listener', 'of type function', listener);
+  if (typeof listener !== 'function') throw argTypeError('listener', 'of type function', listener);
 };
 
 const checkMax = (n, name = 'defaultMaxListeners') => {
@@ -112,8 +114,13 @@ const handleRejection = (emitter, type, args) => (result) => {
 
 const unhandled = (value) => {
   if (value instanceof Error) return value;
-  const shown = typeof value === 'string' ? `'${value}'` : String(value);
-  return Object.assign(new Error(`Unhandled error. (${shown})`), { code: 'ERR_UNHANDLED_ERROR', context: value });
+  let shown;
+  try {
+    shown = inspect(value);
+  } catch {
+    shown = value;
+  }
+  return codedError(Error, 'ERR_UNHANDLED_ERROR', `Unhandled error. (${shown})`, { context: value });
 };
 
 EventEmitter.prototype.setMaxListeners = function setMaxListeners(n) {
@@ -133,7 +140,7 @@ EventEmitter.prototype.emit = function emit(type, ...args) {
     if (failing && events[errorMonitor] !== undefined) this.emit(errorMonitor, ...args);
     failing = failing && events.error === undefined;
   } else if (!failing) return false;
-  if (failing) throw unhandled(args[0]);
+  if (failing) throw setEmitted(unhandled(args[0]), this);
   const handler = events[type];
   if (handler === undefined) return false;
   const capture = this[captureRejectionSymbol] === true || typeof this[captureRejectionSymbol] === 'function';
@@ -250,13 +257,13 @@ const isTarget = (emitter) => typeof emitter?.addEventListener === 'function' &&
 EventEmitter.getEventListeners = (emitter, type) => {
   if (typeof emitter.listeners === 'function') return emitter.listeners(type);
   if (isTarget(emitter) || typeof emitter?.addEventListener === 'function') return emitter[Symbol.for('nodejs.event_target.listeners')]?.(type) ?? [];
-  throw invalid('emitter', 'an instance of EventEmitter or EventTarget', emitter);
+  throw argTypeError('emitter', 'an instance of EventEmitter or EventTarget', emitter);
 };
 
 EventEmitter.getMaxListeners = (emitter) => {
   if (typeof emitter?.getMaxListeners === 'function') return emitter.getMaxListeners();
   if (isTarget(emitter)) return emitter[kMaxEventTargetListeners] ?? defaultMaxListeners;
-  throw invalid('emitter', 'an instance of EventEmitter or EventTarget', emitter);
+  throw argTypeError('emitter', 'an instance of EventEmitter or EventTarget', emitter);
 };
 
 EventEmitter.setMaxListeners = (n = defaultMaxListeners, ...targets) => {

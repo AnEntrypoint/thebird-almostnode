@@ -32,7 +32,7 @@ export const jqCommand = async (args, ctx) => {
   const limit = Math.min(ctx.limits?.maxOutputSize ?? MOST_OUTPUT, MOST_OUTPUT);
   let ran;
   try {
-    ran = await runJq({ args, input: stdinBytes(ctx.stdin ?? ''), extras: await pageOnly(args, ctx), cwd: ctx.cwd, environment, merged, limit, reader: readerOf(ctx) });
+    ran = await runJq({ args, input: () => stdinBytes(ctx.stdin ?? ''), extras: await pageOnly(args, ctx), cwd: ctx.cwd, environment, merged, limit, reader: readerOf(ctx) });
   } catch (error) {
     return failed(`jq: ${error.message}\n`, 2);
   }

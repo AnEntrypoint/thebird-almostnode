@@ -345,8 +345,8 @@ test('an uncaught error names the throw\'s own line and column on the first line
   await shell.run("printf 'function boom() { throw new Error(\"first line\"); }\\nboom();\\n' > /workspace/first-line.js");
   const result = await shell.run('node /workspace/first-line.js');
   assert.equal(result.exitCode, 1);
-  assert.match(result.output, /^Error: first line\n    at boom \(\/workspace\/first-line\.js:1:25\)\n    at Object\.eval \(\/workspace\/first-line\.js:2:1\)\n/);
-  assert.equal(result.output.match(/first-line\.js/g).length, 2);
+  assert.match(result.output, /^\/workspace\/first-line\.js:1\nfunction boom\(\) \{ throw new Error\("first line"\); \}\n {18}\^\n\nError: first line\n    at boom \(\/workspace\/first-line\.js:1:25\)\n    at Object\.<anonymous> \(\/workspace\/first-line\.js:2:1\)\n/);
+  assert.equal(result.output.match(/first-line\.js/g).length, 3);
 });
 
 test('a script that throws at once does not take the shell\'s timers with it: sleep and the next command still run', async () => {
@@ -388,7 +388,7 @@ test('a script with a #! line keeps its line numbers: the throw is reported on t
   await shell.run("printf '#!/usr/bin/env node\\nfunction boom() { throw new Error(\"second line\"); }\\nboom();\\n' > /workspace/shebang.js");
   const result = await shell.run('node /workspace/shebang.js');
   assert.equal(result.exitCode, 1);
-  assert.match(result.output, /^Error: second line\n    at boom \(\/workspace\/shebang\.js:2:25\)\n    at Object\.eval \(\/workspace\/shebang\.js:3:1\)\n/);
+  assert.match(result.output, /^\/workspace\/shebang\.js:2\n.*\n {18}\^\n\nError: second line\n    at boom \(\/workspace\/shebang\.js:2:25\)\n    at Object\.<anonymous> \(\/workspace\/shebang\.js:3:1\)\n/);
   await shell.run("printf '#!/usr/bin/env node' > /workspace/only-shebang.js");
   assert.equal((await shell.run('node /workspace/only-shebang.js; echo $?')).output, '0\n');
 });
@@ -404,7 +404,7 @@ test('an uncaught error in a script prints stack frames with the script path and
   await shell.run("printf 'function f() {\\n  throw new Error(\"boom\");\\n}\\nf();\\n' > /workspace/throws.js");
   const result = await shell.run('node /workspace/throws.js');
   assert.equal(result.exitCode, 1);
-  assert.match(result.output, /^Error: boom\n    at f \(\/workspace\/throws\.js:2:9\)\n    at .*\(\/workspace\/throws\.js:4:1\)/);
+  assert.match(result.output, /^\/workspace\/throws\.js:2\n  throw new Error\("boom"\);\n  \^\n\nError: boom\n    at f \(\/workspace\/throws\.js:2:9\)\n    at Object\.<anonymous> \(\/workspace\/throws\.js:4:1\)/);
 });
 
 test('in-page git status, log and config read like git: a long status by default, log formats, per-repository user config as the author, and a loud refusal of the flags it does not take', async () => {
@@ -863,9 +863,9 @@ test('top-level await runs in a module, waits for an imported module that uses i
   const run = async (file) => (await shell.run(`cd /workspace/tla && node ${file} 2>&1; echo "rc=$?"`)).output;
   assert.equal(await run('main.mjs'), '42 from dep\nrc=0\n');
   assert.equal(await run('bare.mjs'), 'bare 7\nrc=0\n');
-  assert.match(await run('late.mjs'), /^Error: late failure\n[^]*rc=1\n$/);
+  assert.match(await run('late.mjs'), /^file:\/\/\/workspace\/tla\/late\.mjs:2\nthrow new Error\('late failure'\);\n\^\n\nError: late failure\n[^]*rc=1\n$/);
   assert.equal(await run('exit.mjs'), 'rc=5\n');
-  assert.match(await run('nested.mjs'), /^\/workspace\/tla\/nested\.mjs:1\nfunction f\(\) \{ await 1; \}\n +\^\n\nSyntaxError: await is only valid in async functions[^]*rc=1\n$/);
+  assert.match(await run('nested.mjs'), /^file:\/\/\/workspace\/tla\/nested\.mjs:1\nfunction f\(\) \{ await 1; \}\n {15}\^{5}\n\nSyntaxError: Unexpected reserved word\n[^]*rc=1\n$/);
 });
 
 test('require of a missing module or an unknown node: builtin fails with Node\'s code and message', async () => {
@@ -885,12 +885,12 @@ test('a syntax error names the file and line and points at the column, as Node p
   writeFileSync('/workspace/syntax/ok.js', "console.log('ran');\n");
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/syntax && ${command} 2>&1; echo "rc=$?"`)).output;
-  assert.equal(await run('node bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^\n\nSyntaxError: Invalid or unexpected token\nrc=1\n");
-  assert.equal(await run(`node -e "require('./lib.js')"`), '/workspace/syntax/lib.js:3\n  b: ,\n     ^\n\nSyntaxError: Unexpected token \',\'\nrc=1\n');
-  assert.equal(await run('node bad.mjs'), "/workspace/syntax/bad.mjs:2\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\nrc=1\n");
+  assert.equal(await run('node bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^^^\n\nSyntaxError: Invalid or unexpected token\n\nNode.js v24.24.0\nrc=1\n");
+  assert.equal(await run(`node -e "require('./lib.js')"`), '/workspace/syntax/lib.js:3\n  b: ,\n     ^\n\nSyntaxError: Unexpected token \',\'\n\nNode.js v24.24.0\nrc=1\n');
+  assert.equal(await run('node bad.mjs'), "file:///workspace/syntax/bad.mjs:2\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\n\nNode.js v24.24.0\nrc=1\n");
   assert.equal(await run('node --check ok.js'), 'rc=0\n');
-  assert.equal(await run('node -c bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^\n\nSyntaxError: Invalid or unexpected token\nrc=1\n");
-  assert.equal(await run('node -e "const x = ;"'), "[eval]:1\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\nrc=1\n");
+  assert.equal(await run('node -c bad.js'), "/workspace/syntax/bad.js:3\nconst s = [1].join(');\n                   ^^^\n\nSyntaxError: Invalid or unexpected token\n\nNode.js v24.24.0\nrc=1\n");
+  assert.equal(await run('node -e "const x = ;"'), "[eval]:1\nconst x = ;\n          ^\n\nSyntaxError: Unexpected token ';'\n\nNode.js v24.24.0\nrc=1\n");
 });
 
 test('an error in a module with import or export reports the line it is on in the file', async () => {
@@ -899,7 +899,7 @@ test('an error in a module with import or export reports the line it is on in th
   writeFileSync('/workspace/esm-lines/main.mjs', "import { explode } from './lib.mjs';\n\n\nexplode();\n");
   const shell = await createShell();
   const output = (await shell.run('cd /workspace/esm-lines && node main.mjs 2>&1')).output;
-  assert.match(output, /^Error: explode\n    at explode \(\/workspace\/esm-lines\/lib\.mjs:5:9\)\n    at \S+ \(\/workspace\/esm-lines\/main\.mjs:4:1\)\n/);
+  assert.match(output, /^file:\/\/\/workspace\/esm-lines\/lib\.mjs:5\n  throw new Error\('explode'\);\n  \^\n\nError: explode\n    at explode \(file:\/\/\/workspace\/esm-lines\/lib\.mjs:5:9\)\n    at file:\/\/\/workspace\/esm-lines\/main\.mjs:4:1\n/);
 });
 
 test('in-page git log and show take --decorate, and formats take %d and %D', async () => {
@@ -980,8 +980,8 @@ test('an error thrown in a node timer or fs callback ends the program with exit 
   writeFileSync('/workspace/uncaught/exits.js', "setTimeout(() => process.exit(3), 10);\n");
   const shell = await createShell();
   const run = async (command) => (await shell.run(`cd /workspace/uncaught && ${command}`)).output;
-  assert.match(await run('node timer.js 2>&1; echo rc=$?'), /^Error: late\n    at [^\n]*timer\.js:1:\d+[^]*\nrc=1\n$/);
-  assert.match(await run('node fs.js 2>&1; echo rc=$?'), /^TypeError: in callback\n    at [^]*\nrc=1\n$/);
+  assert.match(await run('node timer.js 2>&1; echo rc=$?'), /^\/workspace\/uncaught\/timer\.js:1\n.*\n {19}\^\n\nError: late\n    at [^\n]*timer\.js:1:26[^]*\nrc=1\n$/);
+  assert.match(await run('node fs.js 2>&1; echo rc=$?'), /^\/workspace\/uncaught\/fs\.js:1\n.*\n {40}\^\n\nTypeError: in callback\n    at [^]*\nrc=1\n$/);
   assert.equal(await run('node handled.js; echo rc=$?'), 'handled late\nstill running\nrc=0\n');
   assert.equal(await run('node exits.js; echo rc=$?'), 'rc=3\n');
 });
@@ -1431,7 +1431,8 @@ test('what a fifth real agent found in the built page: fs callbacks, globs, cp, 
     'be.js': 'let once = false; process.on(\'beforeExit\', (c) => { console.log(\'beforeExit\', c); if (!once) { once = true; setTimeout(() => console.log(\'more work\'), 10); } }); process.on(\'exit\', (c) => console.log(\'exit\', c));\n',
     'kill.mjs': 'import { spawn } from \'node:child_process\'; const child = spawn(process.execPath, [\'-e\', \'process.on("SIGINT", () => { console.log("child-got-sigint"); process.exit(0); }); console.log("child-ready"); setInterval(() => {}, 1000);\']); child.stdout.on(\'data\', (d) => { process.stdout.write(\'out: \' + d); if (String(d).includes(\'ready\')) setTimeout(() => console.log(\'kill\', child.kill(\'SIGINT\')), 50); }); child.on(\'exit\', (code, sig) => console.log(\'exit\', code, sig)); const c2 = spawn(process.execPath, [\'-e\', \'console.log("b"); setInterval(() => {}, 1000)\']); c2.stdout.once(\'data\', () => setTimeout(() => c2.kill(), 30)); c2.on(\'exit\', (code, sig) => console.log(\'exit2\', code, sig, c2.killed, c2.signalCode));\n',
     'fetch.mjs': 'import http from \'node:http\'; const server = http.createServer((req, res) => { if (req.url === \'/never\') { res.writeHead(200); res.write(\'first-\'); return; } res.writeHead(200, { \'content-type\': \'text/plain\' }); let i = 0; const t = setInterval(() => { if (i < 3) res.write(\'c\' + (i++) + \'|\'); else { clearInterval(t); res.end(\'end\'); } }, 30); }); await new Promise((r) => server.listen(0, \'127.0.0.1\', r)); const base = \'http://127.0.0.1:\' + server.address().port; const t0 = Date.now(); const resp = await fetch(base + \'/s\'); const reader = resp.body.getReader(); const chunks = []; for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(Buffer.from(value).toString()); } console.log(resp.status, resp.headers.get(\'transfer-encoding\'), chunks.length > 1, chunks.join(\'\')); const ac = new AbortController(); const r2 = await fetch(base + \'/never\', { signal: ac.signal }); setTimeout(() => ac.abort(), 50); try { await r2.text(); } catch (e) { console.log(\'aborted\', e.name); } try { await fetch(base + \'/never\', { signal: AbortSignal.timeout(1) }).then((r) => r.text()); } catch (e) { console.log(\'timeout\', e.name); } server.close();\n',
-    'imp.mjs': 'import data from \'./d.json\' assert { type: \'json\' }; import d2 from \'./d.json\' with { type: \'json\' }; console.log(data.a, d2.a);\n',
+    'old.mjs': 'import data from \'./d.json\' assert { type: \'json\' };\n',
+    'imp.mjs': 'import data from \'./d.json\' with { type: \'json\' }; import d2 from \'./d.json\' with { type: \'json\' }; console.log(data.a, d2.a);\n',
     'd.json': '{"a":5}\n',
   };
   for (const [name, text] of Object.entries(files)) writeFileSync(`/workspace/fifthfound/${name}`, text);
@@ -1443,7 +1444,7 @@ test('what a fifth real agent found in the built page: fs callbacks, globs, cp, 
   assert.equal(await run('node fsd.mjs'), "8 number\n[ 'one', 'two' ] -1\nEBADF fstat file closed\nclosed again\n");
   assert.equal(await run('node fse.mjs'), 'true 0\nabc 3\nabcXY!\nZbcXY! 6\nopen true\npart-end\n');
   assert.equal(await run('node fsf.mjs'), 'open number\n"world\\n" 6\nw open\nended abc 3\nw close\ncopy "hello world\\n"\nabcd\nerror ENOENT\nhello"worl" -1\n');
-  assert.equal(await run(`timeout 5 node -e "throw new Error('x')" 2>/dev/null; echo rc=$?; timeout 5 node -e "throw new Error('y')" 2>&1 | head -1`), 'rc=1\nError: y\n');
+  assert.equal(await run(`timeout 5 node -e "throw new Error('x')" 2>/dev/null; echo rc=$?; timeout 5 node -e "throw new Error('y')" 2>&1 | sed -n 5p`), 'rc=1\nError: y\n');
   assert.equal(await run('node --test mt.mjs | grep -E "^(✔|✖|ℹ (pass|fail))" | sed "s/ (.*ms)//"'), '✔ timers\n✔ after reset real timers work\nℹ pass 2\nℹ fail 0\n');
   assert.equal(await run('node sd.js'), '["A","€B",""]\n|YWJj\n');
   assert.equal(await run('node als.mjs'), '{ id: 9 }\n{ id: 1 } undefined\n');

@@ -1,4 +1,4 @@
-import { shellQuote } from './node-child.js';
+import { shellQuote } from './shell-quote.js';
 import { gnuQuote } from './shell-errors.js';
 import { failed, parseOptions } from './shell-options.js';
 import { launch } from './shell-run.js';

@@ -385,11 +385,16 @@ const install = () => {
   }
 };
 
+export const currentProgram = () => (current && !current.dead ? current : scopes.at(-1))?.program ?? null;
+
 export const createScope = (onError, { holds = false } = {}) => {
   install();
-  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set(), endings: new Set(), lingering: null, holds, starting: null };
+  const scope = { pending: 0, dead: false, outer: null, onError, servers: new Set(), endings: new Set(), lingering: null, holds, starting: null, program: null, released: null };
   scopes.push(scope);
   return {
+    attach: (program) => {
+      scope.program = program;
+    },
     owning: () => (current && !current.dead ? current : scopes.at(-1)) === scope,
     dispose: () => {
       if (scopes.includes(scope)) scopes.splice(scopes.indexOf(scope), 1);
@@ -429,8 +434,9 @@ export const createScope = (onError, { holds = false } = {}) => {
     idle: () => scope.pending === 0,
     pending: () => scope.pending,
     serving: () => [...scope.servers].some((server) => server.listening && !server._unref),
-    linger: (onError) => {
+    linger: (onError, released) => {
       scope.lingering = onError;
+      scope.released = released;
     },
     release: () => {
       scope.lingering = null;
@@ -438,6 +444,8 @@ export const createScope = (onError, { holds = false } = {}) => {
       scope.servers.clear();
       for (const end of [...scope.endings]) end();
       scope.endings.clear();
+      scope.released?.();
+      scope.released = null;
     },
   };
 };

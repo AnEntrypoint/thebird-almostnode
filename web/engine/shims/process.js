@@ -1,245 +1,273 @@
-import { EventEmitter } from "./events.js";
-function createProcessStream(isWritable, writeImpl) {
-  const emitter = new EventEmitter();
-  const stream = {
-    isTTY: false,
-    on(event, listener) {
-      emitter.on(event, listener);
-      return stream;
-    },
-    once(event, listener) {
-      emitter.once(event, listener);
-      return stream;
-    },
-    off(event, listener) {
-      emitter.off(event, listener);
-      return stream;
-    },
-    emit(event, ...args) {
-      return emitter.emit(event, ...args);
-    },
-    addListener(event, listener) {
-      emitter.addListener(event, listener);
-      return stream;
-    },
-    removeListener(event, listener) {
-      emitter.removeListener(event, listener);
-      return stream;
-    },
-    removeAllListeners(event) {
-      emitter.removeAllListeners(event);
-      return stream;
-    },
-    setMaxListeners(n) {
-      emitter.setMaxListeners(n);
-      return stream;
-    },
-    getMaxListeners() {
-      return emitter.getMaxListeners();
-    },
-    listenerCount(event) {
-      return emitter.listenerCount(event);
-    },
-    listeners(event) {
-      return emitter.listeners(event);
-    },
-    rawListeners(event) {
-      return emitter.rawListeners(event);
-    },
-    prependListener(event, listener) {
-      emitter.prependListener(event, listener);
-      return stream;
-    },
-    prependOnceListener(event, listener) {
-      emitter.prependOnceListener(event, listener);
-      return stream;
-    },
-    eventNames() {
-      return emitter.eventNames();
-    },
-    pause() {
-      return stream;
-    },
-    resume() {
-      return stream;
-    },
-    setEncoding(_encoding) {
-      return stream;
-    },
+import { EventEmitter } from './events.js';
+import { NODE_VERSION, RELEASE, VERSIONS } from '../node-version.js';
+import { ENVIRONMENT_FLAGS } from '../../node-flags.js';
+import { parseEnv } from '../../node-dotenv.js';
+import { umaskSync } from '../../shims/fs.js';
+import { argTypeError, codedError, integerArg, quoted, rangeError } from '../../arg-errors.js';
+import { createWarnings } from '../../process-warnings.js';
 
-    write(_data, _encoding, callback) {
-      if (callback) queueMicrotask(callback);
+const OWNER = 1000;
+const DEFAULT_ENV = { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/' };
+const captures = new WeakMap();
+
+export const captureOf = (proc) => captures.get(proc) ?? null;
+
+const environment = (given) => {
+  const plain = (value) => {
+    if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string');
+    return String(value);
+  };
+  return new Proxy({ ...given }, {
+    set: (target, key, value) => {
+      target[plain(key)] = plain(value);
       return true;
     },
-    end(_data, callback) {
-      if (callback) queueMicrotask(callback);
+    defineProperty: (target, key, descriptor) => {
+      if ('value' in descriptor && descriptor.configurable && descriptor.writable && descriptor.enumerable) {
+        target[plain(key)] = plain(descriptor.value);
+        return true;
+      }
+      throw codedError(TypeError, 'ERR_INVALID_OBJECT_DEFINE_PROPERTY', "'process.env' only accepts a configurable, writable, and enumerable data descriptor");
     },
+  });
+};
 
-    read() {
-      return null;
-    },
-    setRawMode(_mode) {
-      return stream;
-    }
-  };
-  if (isWritable && writeImpl) {
-    stream.write = (data, _encoding, callback) => {
-      const result = writeImpl(typeof data === "string" ? data : data.toString());
-      if (callback) queueMicrotask(callback);
-      return result;
-    };
+const memory = () => {
+  const { usedJSHeapSize = 20 * 1024 * 1024, totalJSHeapSize = 30 * 1024 * 1024 } = globalThis.performance?.memory ?? {};
+  return { rss: totalJSHeapSize + 20 * 1024 * 1024, heapTotal: totalJSHeapSize, heapUsed: usedJSHeapSize, external: 1024 * 1024, arrayBuffers: 10 * 1024 };
+};
+
+const nanoseconds = () => BigInt(Math.floor(performance.now() * 1e6));
+
+const hrtime = function hrtime(time) {
+  const now = nanoseconds();
+  const seconds = Number(now / 1000000000n);
+  const rest = Number(now % 1000000000n);
+  if (time === undefined) return [seconds, rest];
+  if (!Array.isArray(time)) throw argTypeError('time', 'an instance of Array', time);
+  if (time.length !== 2) throw rangeError('time', 2, time.length);
+  const nanos = rest - time[1];
+  return nanos < 0 ? [seconds - time[0] - 1, nanos + 1e9] : [seconds - time[0], nanos];
+};
+hrtime.bigint = function hrtimeBigInt() {
+  return nanoseconds();
+};
+
+const maskOf = (mask) => {
+  if (mask === undefined) return undefined;
+  if (typeof mask === 'string') {
+    if (!/^[0-7]+$/.test(mask)) throw codedError(TypeError, 'ERR_INVALID_ARG_VALUE', `The argument 'mask' must be a 32-bit unsigned integer or an octal string. Received ${quoted(mask)}`);
+    return Number.parseInt(mask, 8);
   }
-  return stream;
-}
-function createProcess(options) {
-  let currentDir = options?.cwd || "/";
-  const env = {
-    NODE_ENV: "development",
-    PATH: "/usr/local/bin:/usr/bin:/bin",
-    HOME: "/",
-    ...options?.env
-  };
-  const emitter = new EventEmitter();
-  const startTime = Date.now();
-  const proc = {
-    env,
-    cwd() {
-      return currentDir;
-    },
-    chdir(directory) {
-      const parts = [];
-      for (const part of (String(directory).startsWith("/") ? String(directory) : currentDir + "/" + directory).split("/")) {
-        if (part === "" || part === ".") continue;
-        if (part === "..") parts.pop();
-        else parts.push(part);
-      }
-      currentDir = "/" + parts.join("/");
-    },
-    platform: "linux",
+  return integerArg(mask, 'mask', 0, 0xffffffff);
+};
 
-    version: "v20.0.0",
-    versions: { node: "20.0.0", v8: "11.3.244.8", uv: "1.44.2" },
-    argv: ["node", "/index.js"],
-    argv0: "node",
-    execPath: "/usr/local/bin/node",
-    execArgv: [],
-    pid: 1,
-    ppid: 0,
-    exit(code = 0) {
-      emitter.emit("exit", code);
-      if (options?.onExit) {
-        options.onExit(code);
+const CONFIG = { target_defaults: { cflags: [], configurations: { Debug: {}, Release: {} }, default_configuration: 'Release', defines: [], include_dirs: [], libraries: [] }, variables: { asan: 0, coverage: false, enable_lto: false, host_arch: 'x64', is_debug: 0, napi_build_version: '10', node_builtin_shareable_builtins: [], node_module_version: 137, node_prefix: '/usr', node_release_urlbase: 'https://nodejs.org/download/release/', node_shared: false, node_use_openssl: true, target_arch: 'x64', v8_enable_i18n_support: 1 } };
+
+const FEATURES = Object.freeze({ inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: true, tls_sni: true, tls_ocsp: true, tls: true, openssl_is_boringssl: false, cached_builtins: true, require_module: true, quic: false, typescript: 'strip' });
+
+const withinFolder = (folder, target) => {
+  const parts = [];
+  for (const part of (target.startsWith('/') ? target : `${folder}/${target}`).split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') parts.pop();
+    else parts.push(part);
+  }
+  return `/${parts.join('/')}`;
+};
+
+const systemError = (errno, code, words, syscall, more, tail) => Object.assign(new Error(`${code}: ${words}, ${syscall} ${tail}`), { errno, code, syscall, ...more });
+
+export const createProcess = ({ cwd = '/', env = DEFAULT_ENV, argv = [], execArgv = [], flags = new Map(), pid = 1, ppid = 0, vfs, builtins, nextTick, exit }) => {
+  let folder = cwd;
+  let exitCode;
+  let title = flags.get('--title') ?? 'node';
+  const started = performance.now();
+  const finalizers = new Set();
+  const watched = new Set();
+
+  function process() {
+    throw new TypeError('Illegal constructor');
+  }
+  process.prototype = Object.create(EventEmitter.prototype, { constructor: { value: process, writable: true, configurable: true, enumerable: false } });
+  const proc = Reflect.construct(EventEmitter, [], process);
+
+  const finalize = (event) => (ref, callback) => {
+    finalizers.add({ ref, callback, event });
+    if (watched.has(event)) return;
+    watched.add(event);
+    proc.on(event, () => {
+      for (const entry of [...finalizers]) {
+        if (entry.event !== event) continue;
+        finalizers.delete(entry);
+        entry.callback(entry.ref, event);
       }
-      throw new Error(`Process exited with code ${code}`);
+    });
+  };
+
+  const fixed = (entries) => {
+    for (const [name, value] of Object.entries(entries)) Object.defineProperty(proc, name, { value, writable: false, enumerable: true, configurable: true });
+  };
+
+  const used = () => {
+    const micros = Math.round((performance.now() - started) * 1000);
+    return { user: micros, system: Math.round(micros / 10) };
+  };
+
+  const cpu = (previous) => {
+    const now = used();
+    if (!previous) return now;
+    if (typeof previous !== 'object') throw argTypeError('prevValue', 'of type object', previous);
+    for (const name of ['user', 'system']) if (typeof previous[name] !== 'number') throw argTypeError(`prevValue.${name}`, 'of type number', previous[name]);
+    return { user: Math.max(0, now.user - previous.user), system: Math.max(0, now.system - previous.system) };
+  };
+
+  const refuse = (name) => function refused() {
+    throw Object.assign(new Error(`${name}: EPERM, Operation not permitted`), { errno: 1, code: 'EPERM', syscall: name });
+  };
+
+  fixed({ version: NODE_VERSION, versions: Object.freeze({ ...VERSIONS }), arch: 'x64', platform: 'linux', release: { ...RELEASE } });
+  Object.assign(proc, {
+    moduleLoadList: [],
+    binding: function binding(name) {
+      if (name === 'natives') return Object.fromEntries(builtins.names.map((id) => [id, '']));
+      if (name === 'constants') return { os: builtins.get('os').constants, fs: builtins.get('fs').constants, crypto: builtins.get('crypto').constants ?? {}, zlib: builtins.get('zlib').constants, trace: {} };
+      if (['fs', 'util', 'buffer', 'os', 'crypto', 'http_parser', 'tty_wrap', 'uv', 'v8', 'zlib'].includes(name)) return {};
+      throw new Error(`No such module: ${name}`);
     },
-    nextTick(callback, ...args) {
-      const tick = globalThis[Symbol.for("thebird.nextTick")];
-      if (tick) tick(callback, ...args);
-      else queueMicrotask(() => callback(...args));
+    domain: null,
+    dlopen: function dlopen(module, file) {
+      throw Object.assign(new Error(`${file}: native addons cannot be loaded in the page`), { code: 'ERR_DLOPEN_FAILED' });
     },
-    stdout: createProcessStream(true, (data) => {
-      if (options?.onStdout) {
-        options.onStdout(data);
-      } else {
-        console.log(data);
-      }
-      return true;
-    }),
-    stderr: createProcessStream(true, (data) => {
-      if (options?.onStderr) {
-        options.onStderr(data);
-      } else {
-        console.error(data);
-      }
-      return true;
-    }),
-    stdin: createProcessStream(false),
-    hrtime: Object.assign(
-      function hrtime(time) {
-        const now = performance.now();
-        const seconds = Math.floor(now / 1e3);
-        const nanoseconds = Math.floor(now % 1e3 * 1e6);
-        if (time) {
-          const diffSeconds = seconds - time[0];
-          const diffNanos = nanoseconds - time[1];
-          return [diffSeconds, diffNanos];
-        }
-        return [seconds, nanoseconds];
+    uptime: function uptime() {
+      return (performance.now() - started) / 1000;
+    },
+    _getActiveRequests: () => [],
+    _getActiveHandles: () => [],
+    getActiveResourcesInfo: function getActiveResourcesInfo() {
+      return [];
+    },
+    loadEnvFile: function loadEnvFile(path = '.env') {
+      for (const [name, value] of Object.entries(parseEnv(builtins.get('fs').readFileSync(path, 'utf8')))) if (!Object.hasOwn(proc.env, name)) proc.env[name] = value;
+    },
+    cpuUsage: function cpuUsage(previous) {
+      return cpu(previous);
+    },
+    threadCpuUsage: function threadCpuUsage(previous) {
+      return cpu(previous);
+    },
+    resourceUsage: function resourceUsage() {
+      const { user, system } = used();
+      return { userCPUTime: user, systemCPUTime: system, maxRSS: Math.round(memory().rss / 1024), sharedMemorySize: 0, unsharedDataSize: 0, unsharedStackSize: 0, minorPageFault: 0, majorPageFault: 0, swappedOut: 0, fsRead: 0, fsWrite: 0, ipcSent: 0, ipcReceived: 0, signalsCount: 0, voluntaryContextSwitches: 0, involuntaryContextSwitches: 0 };
+    },
+    memoryUsage: Object.assign(function memoryUsage() {
+      return memory();
+    }, { rss: () => memory().rss }),
+    constrainedMemory: function constrainedMemory() {
+      return 0;
+    },
+    availableMemory: function availableMemory() {
+      return 2 * 1024 * 1024 * 1024;
+    },
+    exit,
+    ref: function ref(value) {
+      (value?.[Symbol.for('nodejs.ref')] ?? value?.ref)?.call(value);
+    },
+    unref: function unref(value) {
+      (value?.[Symbol.for('nodejs.unref')] ?? value?.unref)?.call(value);
+    },
+    finalization: {
+      register: finalize('exit'),
+      registerBeforeExit: finalize('beforeExit'),
+      unregister: (ref) => {
+        for (const entry of [...finalizers]) if (entry.ref === ref) finalizers.delete(entry);
       },
-      {
-        bigint: () => BigInt(Math.floor(performance.now() * 1e6))
+    },
+    hrtime,
+    openStdin: () => {
+      proc.stdin.resume();
+      return proc.stdin;
+    },
+    getuid: () => OWNER,
+    geteuid: () => OWNER,
+    getgid: () => OWNER,
+    getegid: () => OWNER,
+    getgroups: () => [OWNER],
+    allowedNodeEnvironmentFlags: new Set(ENVIRONMENT_FLAGS),
+    setUncaughtExceptionCaptureCallback: function setUncaughtExceptionCaptureCallback(fn) {
+      if (fn === null) {
+        captures.delete(proc);
+        return;
       }
-    ),
-    memoryUsage() {
-      return {
-        rss: 50 * 1024 * 1024,
-        heapTotal: 30 * 1024 * 1024,
-        heapUsed: 20 * 1024 * 1024,
-        external: 1 * 1024 * 1024,
-        arrayBuffers: 0
-      };
+      if (typeof fn !== 'function') throw argTypeError('fn', 'of type function or null', fn);
+      if (captures.has(proc)) throw codedError(Error, 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET', '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active');
+      captures.set(proc, fn);
     },
-    uptime() {
-      return (Date.now() - startTime) / 1e3;
+    hasUncaughtExceptionCaptureCallback: function hasUncaughtExceptionCaptureCallback() {
+      return captures.has(proc);
     },
-    cpuUsage() {
-      return { user: 0, system: 0 };
+    nextTick: function nextTick_(callback, ...args) {
+      if (typeof callback !== 'function') throw argTypeError('callback', 'of type function', callback);
+      nextTick(callback, ...args);
     },
-
-    on(event, listener) {
-      emitter.on(event, listener);
-      return proc;
+    setSourceMapsEnabled: function setSourceMapsEnabled() {},
+    getBuiltinModule: function getBuiltinModule(id) {
+      if (typeof id !== 'string') throw argTypeError('id', 'of type string', id);
+      const name = builtins.normalize(id);
+      return name === undefined ? undefined : builtins.get(name);
     },
-    once(event, listener) {
-      emitter.once(event, listener);
-      return proc;
+    abort: function abort() {
+      proc.kill(proc.pid, 'SIGABRT');
     },
-    off(event, listener) {
-      emitter.off(event, listener);
-      return proc;
+    umask: function umask(mask) {
+      return umaskSync(maskOf(mask));
     },
-    emit(event, ...args) {
-      return emitter.emit(event, ...args);
+    chdir: function chdir(directory) {
+      if (typeof directory !== 'string') throw argTypeError('directory', 'of type string', directory);
+      const target = withinFolder(folder, directory);
+      const exists = vfs.existsSync(target);
+      if (exists && vfs.statSync(target).isDirectory()) {
+        folder = vfs.realpathSync?.(target) ?? target;
+        return;
+      }
+      const [errno, code, words] = exists ? [-20, 'ENOTDIR', 'not a directory'] : [-2, 'ENOENT', 'no such file or directory'];
+      throw systemError(errno, code, words, 'chdir', { path: folder, dest: directory }, `${quoted(folder)} -> ${quoted(directory)}`);
     },
-    addListener(event, listener) {
-      emitter.addListener(event, listener);
-      return proc;
+    cwd: function cwd() {
+      return folder;
     },
-    removeListener(event, listener) {
-      emitter.removeListener(event, listener);
-      return proc;
+    initgroups: refuse('initgroups'),
+    setgroups: refuse('setgroups'),
+    setegid: refuse('setegid'),
+    seteuid: refuse('seteuid'),
+    setgid: refuse('setgid'),
+    setuid: refuse('setuid'),
+    env: environment(env),
+    argv: [...argv],
+    execArgv: [...execArgv],
+    ppid,
+    execPath: '/usr/bin/node',
+    debugPort: 9229,
+    argv0: 'node',
+    report: { writeReport: () => '', getReport: () => ({ header: { glibcVersionRuntime: '2.35', nodejsVersion: NODE_VERSION, arch: 'x64', platform: 'linux' }, sharedObjects: [] }), directory: '', filename: '', compact: false, excludeNetwork: false, signal: 'SIGUSR2', reportOnFatalError: false, reportOnSignal: false, reportOnUncaughtException: false, excludeEnv: false },
+  });
+  fixed({ config: CONFIG, features: FEATURES, pid });
+  Object.defineProperties(proc, {
+    _exiting: { value: false, writable: true, enumerable: true, configurable: true },
+    title: { get: () => title, set: (value) => void (title = String(value)), enumerable: true, configurable: true },
+    sourceMapsEnabled: { get: () => false, enumerable: true, configurable: true },
+    exitCode: {
+      get: () => exitCode,
+      set: (value) => {
+        if (value !== undefined && value !== null && !(typeof value === 'string' && value !== '' && Number.isInteger(Number(value)))) integerArg(value, 'code');
+        exitCode = value;
+      },
+      enumerable: true,
+      configurable: false,
     },
-    removeAllListeners(event) {
-      emitter.removeAllListeners(event);
-      return proc;
-    },
-    listeners(event) {
-      return emitter.listeners(event);
-    },
-    listenerCount(event) {
-      return emitter.listenerCount(event);
-    },
-    prependListener(event, listener) {
-      emitter.prependListener(event, listener);
-      return proc;
-    },
-    prependOnceListener(event, listener) {
-      emitter.prependOnceListener(event, listener);
-      return proc;
-    },
-    eventNames() {
-      return emitter.eventNames();
-    },
-    setMaxListeners(n) {
-      emitter.setMaxListeners(n);
-      return proc;
-    },
-    getMaxListeners() {
-      return emitter.getMaxListeners();
-    }
-  };
+    [Symbol.toStringTag]: { value: 'process', writable: true, enumerable: false, configurable: false },
+  });
+  Object.defineProperty(proc.nextTick, 'name', { value: 'nextTick', configurable: true });
+  proc.emitWarning = createWarnings(proc, flags);
   return proc;
-}
-const process = createProcess();
-
-export { createProcess };
+};

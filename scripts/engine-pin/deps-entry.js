@@ -13,3 +13,4 @@ export { pbkdf2 } from '@noble/hashes/pbkdf2.js';
 export { hkdf } from '@noble/hashes/hkdf.js';
 export { scrypt } from '@noble/hashes/scrypt.js';
 export { inspect as nodeInspect, format as nodeFormat, formatWithOptions as nodeFormatWithOptions, stripVTControlCharacters } from 'node-inspect-extracted';
+export const cjsLexer = require('cjs-module-lexer');

@@ -13,6 +13,8 @@ const { mkdirSync, writeFileSync } = await import('../web/shims/fs.js');
 
 const programs = JSON.parse(readFileSync(new URL('./fixtures/node-parity.json', import.meta.url), 'utf8'));
 
+mkdirSync('/tmp', { recursive: true });
+
 for (const [title, { file, source, output }] of Object.entries(programs)) {
   test(`a node program in the page prints what Node 24 prints: ${title}`, async () => {
     const folder = `/workspace/parity-${file.replace(/\W/g, '-')}`;

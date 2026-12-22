@@ -1,5 +1,5 @@
 import { decodeBytes, encodeText, wholeText } from './byte-text.js';
-import { shellQuote } from './node-child.js';
+import { shellQuote } from './shell-quote.js';
 import { textResult } from './shell-bytes.js';
 import { MERGED_VARIABLE } from './shell-order.js';
 

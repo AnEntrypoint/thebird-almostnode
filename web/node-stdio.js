@@ -1,7 +1,8 @@
 import { builtinModules } from './engine/index.js';
 import { decodeBytes } from './byte-text.js';
-import { stdinBytes } from './shell-bytes.js';
-import { FS_CONSTANTS, Stats } from './node-fs-values.js';
+import { asInput } from './process-input.js';
+import { ioScope } from './engine/shims/io-scope.js';
+import { FS_CONSTANTS, Stats, fsError } from './node-fs-values.js';
 
 const STD_PATHS = { '/dev/stdin': 0, '/dev/stdout': 1, '/dev/stderr': 2, '/dev/fd/0': 0, '/dev/fd/1': 1, '/dev/fd/2': 2, '/proc/self/fd/0': 0, '/proc/self/fd/1': 1, '/proc/self/fd/2': 2 };
 
@@ -20,30 +21,51 @@ export const outputText = (data, encoding) => {
   return isUtf8(encoding) ? data.toWellFormed() : decodeBytes(globalThis.Buffer.from(data, encoding));
 };
 
-const inputOf = (raw) => {
-  let bytes = null;
-  let consumed = 0;
-  return {
-    take: (count = Infinity) => {
-      bytes ??= globalThis.Buffer.from(stdinBytes(typeof raw === 'function' ? raw() ?? '' : raw));
-      const chunk = globalThis.Buffer.from(bytes.subarray(consumed, consumed + count));
-      consumed += chunk.length;
-      return chunk;
-    },
-  };
-};
-
 const CHUNK = 65536;
 
 const readerOf = (input) => {
   const { Readable } = builtinModules.stream;
+  let waiting = null;
+  let counted = true;
+  const hold = () => {
+    if (waiting && counted) waiting.release ??= waiting.scope.hold();
+  };
+  const free = () => {
+    waiting?.release?.();
+    if (waiting) waiting.release = null;
+  };
+  const pull = () => {
+    if (stream.destroyed) return;
+    const chunk = input.take(CHUNK);
+    if (chunk.length > 0) stream.push(chunk);
+    else if (input.closed) stream.push(null);
+    else {
+      const scope = ioScope();
+      waiting = { scope, release: null, cancel: input.wait(() => {
+        free();
+        waiting = null;
+        scope.run(pull);
+      }) };
+      hold();
+    }
+  };
   const stream = new Readable({
     highWaterMark: CHUNK,
-    read() {
-      const chunk = input.take(CHUNK);
-      this.push(chunk.length > 0 ? chunk : null);
+    read: pull,
+    destroy(error, done) {
+      free();
+      waiting?.cancel();
+      waiting = null;
+      done(error);
     },
   });
+  if (!input.closed) stream.on('pause', free).on('resume', hold);
+  const counting = (value, act) => function () {
+    counted = value;
+    act();
+    return stream;
+  };
+  for (const [name, method] of [['ref', counting(true, hold)], ['unref', counting(false, free)]]) Object.defineProperty(stream, name, { value: method, configurable: true, writable: true });
   return Object.assign(stream, { fd: 0 });
 };
 
@@ -70,7 +92,7 @@ export const consoleWriter = (proc, { out, err }) => {
 };
 
 export const installStdio = (proc, fsShim, { stdin, out, err }) => {
-  const input = inputOf(stdin);
+  const input = asInput(stdin);
   Object.assign(proc, { stdin: readerOf(input), stdout: writerOf(1, out), stderr: writerOf(2, err) });
   const emit = (fd, data, encoding) => {
     (fd === 1 ? out : err)(outputText(data, encoding));
@@ -86,6 +108,7 @@ export const installStdio = (proc, fsShim, { stdin, out, err }) => {
     if (descriptorOf(target) !== 0) return readFileSync.call(fsShim, target, options);
     const encoding = encodingOf(options);
     const bytes = input.take();
+    if (!input.closed && bytes.length === 0) throw fsError('EAGAIN', 'read');
     return encoding && encoding !== 'buffer' ? bytes.toString(encoding) : bytes;
   };
   fsShim.readSync = (fd, buffer, offset, length, position) => {
@@ -93,6 +116,7 @@ export const installStdio = (proc, fsShim, { stdin, out, err }) => {
     if (offset !== null && typeof offset === 'object') ({ offset, length } = offset);
     const start = offset ?? 0;
     const chunk = input.take(Math.max(0, length ?? buffer.byteLength - start));
+    if (!input.closed && chunk.length === 0) throw fsError('EAGAIN', 'read');
     new Uint8Array(buffer.buffer ?? buffer, buffer.byteOffset ?? 0, buffer.byteLength).set(chunk, start);
     return chunk.length;
   };
@@ -111,4 +135,5 @@ export const installStdio = (proc, fsShim, { stdin, out, err }) => {
     };
   }
   for (const [name, original] of Object.entries(originals)) Object.defineProperties(fsShim[name], { name: { value: name }, length: { value: original.length } });
+  return input;
 };

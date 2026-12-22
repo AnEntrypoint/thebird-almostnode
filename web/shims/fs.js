@@ -812,6 +812,14 @@ export function rmdirSync(path) {
   rmSync(target);
 }
 
+export function duplicate(fd) {
+  const handle = handleOf(fd, 'dup');
+  const copy = nextFd++;
+  fds.set(copy, handle);
+  handle.node.count += 1;
+  return copy;
+}
+
 export function closeSync(fd) {
   const handle = handleOf(fd, 'close');
   fds.delete(fd);

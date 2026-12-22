@@ -62,13 +62,15 @@ export const runJq = async ({ args, input, extras, cwd, environment, merged, lim
   const zone = zoneOf(environment);
   const ZonedDate = zonedDate(zone);
   let taken = 0;
+  let given = null;
   const jq = await loadJq({
     environment,
     Date: ZonedDate,
     zoneNames: ['UTC', ...zoneNames(zone)],
     strptime: (text, format, set) => strptime(text, format, set, ZonedDate),
     input: (room) => {
-      const part = input.subarray(taken, taken + room.length);
+      given ??= input();
+      const part = given.subarray(taken, taken + room.length);
       room.set(part);
       taken += part.length;
       return part.length;

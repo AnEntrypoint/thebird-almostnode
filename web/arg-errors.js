@@ -18,7 +18,15 @@ export const described = (value) => {
   return `type ${typeof value} (${shown.length > 28 ? `${shown.slice(0, 25)}...` : shown})`;
 };
 
-export const codedError = (Base, code, message, details) => Object.assign(new Base(message), { code }, details);
+const nodeErrors = new WeakSet();
+
+export const isNodeError = (error) => nodeErrors.has(error);
+
+export const codedError = (Base, code, message, details) => {
+  const error = Object.assign(new Base(message), { code }, details);
+  nodeErrors.add(error);
+  return error;
+};
 
 export const kindOfArg = (name) => (name.includes('.') ? 'property' : 'argument');
 

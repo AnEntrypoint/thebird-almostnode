@@ -85,7 +85,7 @@ const KINDS = {
 export const ROWS = {
   birdman: { source: 'git', repo: 'AnEntrypoint/birdman', env: 'BIRDMAN_REPO', entry: 'client/birdman.js', file: 'client.js', key: 'client', verbatim: true },
   floosie: { source: 'git', repo: 'AnEntrypoint/floosie', env: 'FLOOSIE_REPO', entry: 'src/browser.ts', file: 'browser.js', key: 'browser' },
-  'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, plugin: engineResolve, keepNames: true, packages: ['just-bash', 'readable-stream', 'pako', '@noble/hashes', 'node-inspect-extracted'] },
+  'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, plugin: engineResolve, keepNames: true, packages: ['just-bash', 'readable-stream', 'pako', '@noble/hashes', 'node-inspect-extracted', 'cjs-module-lexer'] },
   sqlite: {
     source: 'npm',
     entry: 'sqlite-entry.js',

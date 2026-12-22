@@ -1,1099 +1,184 @@
-import { simpleHash } from "./utils/hash.js";
-import { uint8ToBase64, uint8ToHex } from "./utils/binary-encoding.js";
-import * as pathShim from "./shims/path.js";
-import { createProcess } from "./shims/process.js";
-import httpShim, { internals as httpInternals } from "./shims/http.js";
-import httpsShim from "./shims/https.js";
-import netShim from "./shims/net.js";
-import eventsShim from "./shims/events.js";
-import streamShim from "./shims/stream.js";
-import * as urlShim from "./shims/url.js";
-import * as querystringShim from "./shims/querystring.js";
-import * as utilShim from "./shims/util.js";
-import { Console, createConsole } from "./shims/console.js";
-import * as ttyShim from "./shims/tty.js";
-import * as osShim from "./shims/os.js";
-import * as cryptoShim from "./shims/crypto.js";
-import zlibShim from "./shims/zlib.js";
-import * as dnsShim from "./shims/dns.js";
-import bufferShim from "./shims/buffer.js";
-import * as childProcessShim from "./shims/child_process.js";
-import { initChildProcess } from "./shims/child_process.js";
-import * as chokidarShim from "./shims/chokidar.js";
-import * as wsShim from "./shims/ws.js";
-import * as fseventsShim from "./shims/fsevents.js";
-import * as readdirpShim from "./shims/readdirp.js";
-import * as moduleShim from "./shims/module.js";
-import * as perfHooksShim from "./shims/perf_hooks.js";
-import * as workerThreadsShim from "./shims/worker_threads.js";
-import * as esbuildShim from "./shims/esbuild.js";
-import * as rollupShim from "./shims/rollup.js";
-import * as v8Shim from "./shims/v8.js";
-import * as readlineShim from "./shims/readline.js";
-import tlsShim from "./shims/tls.js";
-import * as http2Shim from "./shims/http2.js";
-import * as clusterShim from "./shims/cluster.js";
-import * as dgramShim from "./shims/dgram.js";
-import * as vmShim from "./shims/vm.js";
-import * as inspectorShim from "./shims/inspector.js";
-import * as asyncHooksShim from "./shims/async_hooks.js";
-import * as domainShim from "./shims/domain.js";
-import * as diagnosticsChannelShim from "./shims/diagnostics_channel.js";
-import assertShim from "./shims/assert.js";
-import * as timersPromisesShim from "./shims/timers_promises.js";
-import { resolveExports, resolveImports } from "./exports-map.js";
-import { transformEsm } from "./esm.js";
-import * as acorn from "../vendor/acorn.mjs";
-function walkAst(node, callback) {
-  if (!node || typeof node !== "object") return;
-  if (typeof node.type === "string") {
-    callback(node);
-  }
-  for (const key of Object.keys(node)) {
-    if (key === "type" || key === "start" || key === "end" || key === "loc" || key === "range") continue;
-    const child = node[key];
-    if (child && typeof child === "object") {
-      if (Array.isArray(child)) {
-        for (const item of child) {
-          if (item && typeof item === "object" && typeof item.type === "string") {
-            walkAst(item, callback);
-          }
-        }
-      } else if (typeof child.type === "string") {
-        walkAst(child, callback);
-      }
-    }
-  }
-}
-function transformDynamicImportsRegex(code2) {
-  return code2.replace(/(?<![.$\w])import\s*\(/g, "__dynamicImport(");
-}
-const IMPORT_ASSERTIONS = /(\b(?:from|import)\s*(["'])[^"'\n]*\2\s*)assert(\s*\{)/g;
-function transformEsmToCjs(code2, filename2) {
-  const maybeEsm = /\bimport\b|\bexport\b/.test(code2);
-  if (!maybeEsm) return code2;
-  code2 = code2.replace(IMPORT_ASSERTIONS, "$1with$3");
-  try {
-    return transformEsmToCjsAst(code2, filename2);
-  } catch {
-    return transformEsmToCjsRegexFallback(code2, filename2);
-  }
-}
-const STATIC_IMPORTS = new Map();
-const PENDING_MODULES = new WeakMap();
-const importsOf = (code) => STATIC_IMPORTS.get(code) ?? [];
-const pendingOf = (exports) => (exports !== null && (typeof exports === "object" || typeof exports === "function") ? PENDING_MODULES.get(exports) : void 0);
-function runAfterImports(require, imports, run) {
-  const pending = imports.map((specifier) => pendingOf(require(specifier))).filter(Boolean);
-  return pending.length > 0 ? Promise.all(pending).then(run) : run();
-}
-function settleModule(module, ran) {
-  if (!(ran instanceof Promise)) {
-    module.loaded = true;
-    return null;
-  }
-  const done = ran.then(() => {
-    module.loaded = true;
-  });
-  PENDING_MODULES.set(module.exports, done);
-  return done;
-}
-function transformEsmToCjsAst(code2, filename2) {
-  const ast = acorn.parse(code2, { ecmaVersion: "latest", sourceType: "module" });
-  const imports = ast.body.filter((n) => (n.type === "ImportDeclaration" || n.type === "ExportAllDeclaration" || n.type === "ExportNamedDeclaration") && n.source).map((n) => n.source.value);
-  const deepReplacements = [];
-  walkAst(ast, (node) => {
-    if (node.type === "MetaProperty" && node.meta?.name === "import" && node.property?.name === "meta") {
-      deepReplacements.push([node.start, node.end, "import_meta"]);
-    }
-    if (node.type === "ImportExpression") {
-      deepReplacements.push([node.start, node.start + 6, "__dynamicImport"]);
-    }
-  });
-  const hasImportDecl = ast.body.some((n) => n.type === "ImportDeclaration");
-  const hasExportDecl = ast.body.some((n) => n.type?.startsWith("Export"));
-  let transformed = code2;
-  deepReplacements.sort((a, b) => b[0] - a[0]);
-  for (const [start, end, replacement] of deepReplacements) {
-    transformed = transformed.slice(0, start) + replacement + transformed.slice(end);
-  }
-  if (hasImportDecl || hasExportDecl) {
-    transformed = transformEsm(transformed);
-    if (hasExportDecl) {
-      transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
-    }
-  }
-  if (imports.length > 0) {
-    if (STATIC_IMPORTS.size >= 5e3) STATIC_IMPORTS.delete(STATIC_IMPORTS.keys().next().value);
-    STATIC_IMPORTS.set(transformed, [...new Set(imports)]);
-  }
-  return transformed;
-}
-function transformEsmToCjsRegexFallback(code2, filename2) {
-  let transformed = code2;
-  transformed = transformed.replace(/\bimport\.meta\.url\b/g, `"file://${filename2}"`);
-  transformed = transformed.replace(/\bimport\.meta\.dirname\b/g, `"${pathShim.dirname(filename2)}"`);
-  transformed = transformed.replace(/\bimport\.meta\.filename\b/g, `"${filename2}"`);
-  transformed = transformed.replace(/\bimport\.meta\b/g, `({ url: "file://${filename2}", dirname: "${pathShim.dirname(filename2)}", filename: "${filename2}" })`);
-  transformed = transformDynamicImportsRegex(transformed);
-  const hasImport = /\bimport\s+[\w{*'"]/m.test(code2);
-  const hasExport = /\bexport\s+(?:default|const|let|var|function|class|{|\*)/m.test(code2);
-  if (hasImport || hasExport) {
-    transformed = transformEsm(transformed);
-    if (hasExport) {
-      transformed = 'Object.defineProperty(exports, "__esModule", { value: true }); ' + transformed;
-    }
-  }
-  return transformed;
-}
-function createDynamicImport(moduleRequire2) {
-  return async (specifier) => {
-    try {
-      const mod = moduleRequire2(specifier);
-      await pendingOf(mod);
-      if (mod && typeof mod === "object" && ("default" in mod || "__esModule" in mod)) {
-        return mod;
-      }
-      return {
-        default: mod,
-        ...mod && typeof mod === "object" ? mod : {}
-      };
-    } catch (error) {
-      throw error;
-    }
-  };
-}
-const DECODER_ENCODINGS = { utf8: "utf8", ucs2: "utf16le", utf16le: "utf16le", latin1: "latin1", binary: "latin1", base64: "base64", base64url: "base64url", hex: "hex", ascii: "ascii" };
-function createStringDecoderModule() {
-  class StringDecoder {
-    encoding;
-    #decoder;
-    #pending = new Uint8Array(0);
-    constructor(encoding = "utf8") {
-      this.encoding = DECODER_ENCODINGS[String(encoding ?? "utf8").toLowerCase().replace("-", "")];
-      if (!this.encoding) {
-        const error = new TypeError(`Unknown encoding: ${encoding}`);
-        error.code = "ERR_UNKNOWN_ENCODING";
-        throw error;
-      }
-      this.#decoder = this.encoding === "utf8" || this.encoding === "utf16le" ? new TextDecoder(this.encoding === "utf8" ? "utf-8" : "utf-16le", { ignoreBOM: true }) : null;
-    }
-    write(buffer) {
-      if (typeof buffer === "string") return buffer;
-      const bytes = new Uint8Array(buffer.buffer ?? buffer, buffer.byteOffset ?? 0, buffer.byteLength);
-      if (this.#decoder) return this.#decoder.decode(bytes, { stream: true });
-      if (this.encoding === "base64" || this.encoding === "base64url") {
-        const all = new Uint8Array(this.#pending.length + bytes.length);
-        all.set(this.#pending);
-        all.set(bytes, this.#pending.length);
-        const whole = all.length - all.length % 3;
-        this.#pending = all.slice(whole);
-        return globalThis.Buffer.from(all.subarray(0, whole)).toString(this.encoding);
-      }
-      return globalThis.Buffer.from(bytes).toString(this.encoding);
-    }
-    end(buffer) {
-      let text = buffer ? this.write(buffer) : "";
-      if (this.#decoder) text += this.#decoder.decode();
-      else if (this.#pending.length > 0) {
-        text += globalThis.Buffer.from(this.#pending).toString(this.encoding);
-        this.#pending = new Uint8Array(0);
-      }
-      return text;
-    }
-  }
-  return { StringDecoder };
-}
-function createTimersModule() {
-  const timers = { promises: timersPromisesShim };
-  for (const name of ["setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "clearImmediate"]) {
-    Object.defineProperty(timers, name, { enumerable: true, get: () => globalThis[name] });
-  }
-  return timers;
-}
-const prettierShim = {
-  format: (source, _options) => Promise.resolve(source),
-  formatWithCursor: (source, _options) => Promise.resolve({ formatted: source, cursorOffset: 0 }),
-  check: (_source, _options) => Promise.resolve(true),
-  resolveConfig: () => Promise.resolve(null),
-  resolveConfigFile: () => Promise.resolve(null),
-  clearConfigCache: () => {
-  },
-  getFileInfo: () => Promise.resolve({ ignored: false, inferredParser: null }),
-  getSupportInfo: () => Promise.resolve({ languages: [], options: [] }),
-  version: "3.0.0",
-  doc: {
-    builders: {},
-    printer: {},
-    utils: {}
-  }
-};
-function makeMutable(mod) {
-  const mutable = {};
-  for (const key of Object.keys(mod)) {
-    mutable[key] = mod[key];
-  }
-  return mutable;
-}
-const builtinModules = {
-  path: pathShim,
+import { dirname, resolve } from './shims/path.js';
+import { createProcess } from './shims/process.js';
+import { pathToFileURL } from './shims/url.js';
+import { Console, createConsole } from './shims/console.js';
+import { SCHEME_ONLY, PUBLIC_NAMES, builtinModules } from './builtin-table.js';
+import { codedError } from '../arg-errors.js';
+import { compileEval, compileScript, looksLikeModule, moduleShape, withoutMark } from './module-source.js';
+import { installFrames, setArrow } from './stack-frames.js';
+import { installStackPolyfill } from './stack-polyfill.js';
+import { createPackageFiles } from './package-files.js';
+import { IMPORT_CONDITIONS, REQUIRE_CONDITIONS, createResolver } from './module-resolve.js';
+import { createHooks } from './module-hooks.js';
+import { createCommonLoader } from './module-cjs.js';
+import { createModuleLoader } from './module-esm.js';
 
-  http: httpShim,
-  https: httpsShim,
-  net: netShim,
-  events: eventsShim,
-  stream: streamShim,
-  buffer: bufferShim,
-  url: urlShim,
-  querystring: querystringShim,
-  util: utilShim,
-  tty: ttyShim,
-  os: osShim,
-  crypto: cryptoShim,
-  zlib: zlibShim,
-  dns: dnsShim,
-  child_process: childProcessShim,
-  assert: assertShim,
-  string_decoder: createStringDecoderModule(),
-  timers: createTimersModule(),
-  ...httpInternals,
+const IDENTIFIER = /^[a-z]\w*$/;
+const RESERVED = new Set(['module', 'process', 'console']);
+const NAVIGATOR = Object.freeze({ hardwareConcurrency: 4, language: 'en-US', languages: Object.freeze(['en-US']), platform: 'linux', userAgent: 'Node.js/24' });
 
-  chokidar: chokidarShim,
-  ws: wsShim,
-  fsevents: fseventsShim,
-  readdirp: readdirpShim,
-  module: moduleShim,
-  perf_hooks: perfHooksShim,
-  worker_threads: workerThreadsShim,
-  esbuild: esbuildShim,
-  rollup: rollupShim,
-  v8: v8Shim,
-  readline: readlineShim,
-  tls: tlsShim,
-  http2: http2Shim,
-  cluster: clusterShim,
-  dgram: dgramShim,
-  vm: vmShim,
-  inspector: inspectorShim,
-  "inspector/promises": inspectorShim,
-  async_hooks: asyncHooksShim,
-  domain: domainShim,
-  diagnostics_channel: diagnosticsChannelShim,
-
-  prettier: prettierShim,
-
-  console: { ...console, Console },
-
-  "util/types": utilShim.types,
-
-  "path/posix": pathShim,
-  "path/win32": pathShim.win32,
-
-  "timers/promises": timersPromisesShim
-};
-function createRequire(vfs, fsShim, process, currentDir, moduleCache, options, processedCodeCache) {
-  const resolutionCache =  new Map();
-  const packageJsonCache =  new Map();
-  const getParsedPackageJson = (pkgPath) => {
-    if (packageJsonCache.has(pkgPath)) {
-      return packageJsonCache.get(pkgPath);
-    }
-    try {
-      const content = stripBOM(vfs.readFileSync(pkgPath, "utf8"));
-      const parsed = JSON.parse(content);
-      packageJsonCache.set(pkgPath, parsed);
-      return parsed;
-    } catch {
-      packageJsonCache.set(pkgPath, null);
-      return null;
-    }
-  };
-  const resolveModule = (id, fromDir) => {
-    if (id.startsWith("node:")) {
-      id = id.slice(5);
-    }
-    if (builtinModules[id] || id === "fs" || id === "process" || id === "url" || id === "querystring" || id === "util") {
-      return id;
-    }
-    if (id.startsWith("#")) {
-      let searchDir2 = fromDir;
-      while (searchDir2 !== "/") {
-        const pkgPath = pathShim.join(searchDir2, "package.json");
-        const pkg = getParsedPackageJson(pkgPath);
-        if (pkg?.imports) {
-          try {
-            const resolved = resolveImports(pkg, id, { require: true });
-            if (resolved && resolved.length > 0) {
-              if (!resolved[0].startsWith(".") && !resolved[0].startsWith("/")) return resolveModule(resolved[0], searchDir2);
-              const fullPath = pathShim.join(searchDir2, resolved[0]);
-              if (vfs.existsSync(fullPath)) return fullPath;
-            }
-          } catch {
-          }
-        }
-        searchDir2 = pathShim.dirname(searchDir2);
-      }
-      throw notFound(id);
-    }
-    const cacheKey = `${fromDir}|${id}`;
-    const cached = resolutionCache.get(cacheKey);
-    if (cached !== void 0) {
-      if (cached === null) {
-        throw notFound(id);
-      }
-      return cached;
-    }
-    if (id === "." || id === ".." || id.endsWith("/..") || id.endsWith("/.")) id += "/";
-    if (id.startsWith("./") || id.startsWith("../") || id.startsWith("/")) {
-      const resolved = id.startsWith("/") ? id : pathShim.resolve(fromDir, id);
-      if (vfs.existsSync(resolved)) {
-        const stats = vfs.statSync(resolved);
-        if (stats.isFile()) {
-          resolutionCache.set(cacheKey, resolved);
-          return resolved;
-        }
-        for (const ext of [".js", ".json", ".cjs", ".mjs", ".node"]) {
-          if (vfs.existsSync(resolved + ext) && vfs.statSync(resolved + ext).isFile()) {
-            resolutionCache.set(cacheKey, resolved + ext);
-            return resolved + ext;
-          }
-        }
-        const viaMain = resolveDirectory(resolved);
-        if (viaMain) {
-          resolutionCache.set(cacheKey, viaMain);
-          return viaMain;
-        }
-      }
-      const extensions = [".js", ".json", ".cjs", ".mjs", ".node"];
-      for (const ext of extensions) {
-        const withExt = resolved + ext;
-        if (vfs.existsSync(withExt)) {
-          resolutionCache.set(cacheKey, withExt);
-          return withExt;
-        }
-      }
-      resolutionCache.set(cacheKey, null);
-      throw notFound(id, fromDir);
-    }
-    function resolveDirectory(directory) {
-      const manifest = getParsedPackageJson(pathShim.join(directory, "package.json"));
-      const entries = [manifest?.main, manifest?.module, "index"].filter((entry) => typeof entry === "string" && entry.length > 0);
-      for (const entry of entries) {
-        const target = pathShim.join(directory, entry);
-        for (const candidate of [target, `${target}.js`, `${target}.json`, `${target}.cjs`, `${target}.mjs`, pathShim.join(target, "index.js")]) {
-          if (vfs.existsSync(candidate) && vfs.statSync(candidate).isFile()) return candidate;
-        }
-      }
-      return null;
-    }
-    const tryResolveFile = (basePath) => {
-      if (vfs.existsSync(basePath)) {
-        const stats = vfs.statSync(basePath);
-        if (stats.isFile()) {
-          return basePath;
-        }
-        for (const ext of [".js", ".json", ".cjs", ".mjs", ".node"]) {
-          if (vfs.existsSync(basePath + ext) && vfs.statSync(basePath + ext).isFile()) return basePath + ext;
-        }
-        const viaMain = resolveDirectory(basePath);
-        if (viaMain) return viaMain;
-      }
-      const extensions = [".js", ".json", ".node", ".cjs", ".mjs"];
-      for (const ext of extensions) {
-        const withExt = basePath + ext;
-        if (vfs.existsSync(withExt)) {
-          return withExt;
-        }
-      }
-      return null;
-    };
-    const applyBrowserFieldRemap = (resolvedPath2, pkg, pkgRoot) => {
-      if (!pkg.browser || typeof pkg.browser !== "object") return resolvedPath2;
-      const browserMap = pkg.browser;
-      const relPath = "./" + pathShim.relative(pkgRoot, resolvedPath2);
-      const relPathNoExt = relPath.replace(/\.(js|json|cjs|mjs)$/, "");
-      for (const key of [relPath, relPathNoExt]) {
-        if (key in browserMap) {
-          if (browserMap[key] === false) return null;
-          return tryResolveFile(pathShim.join(pkgRoot, browserMap[key]));
-        }
-      }
-      return resolvedPath2;
-    };
-    const tryResolveFromNodeModules = (nodeModulesDir, rawModuleId) => {
-      const moduleId = rawModuleId.replace(/\/+$/, "");
-      const parts = moduleId.split("/");
-      const pkgName = parts[0].startsWith("@") && parts.length > 1 ? `${parts[0]}/${parts[1]}` : parts[0];
-      const pkgRoot = pathShim.join(nodeModulesDir, pkgName);
-      const pkgPath = pathShim.join(pkgRoot, "package.json");
-      const pkg = getParsedPackageJson(pkgPath);
-      if (pkg) {
-        if (pkg.exports) {
-          for (const conditions of [{ require: true }, { import: true }]) {
-            try {
-              const resolved2 = resolveExports(pkg, moduleId, conditions);
-              if (resolved2 && resolved2.length > 0) {
-                const exportPath = resolved2[0];
-                const fullExportPath = pathShim.join(pkgRoot, exportPath);
-                const resolvedFile = tryResolveFile(fullExportPath);
-                if (resolvedFile) {
-                  if (resolvedFile.endsWith(".cjs")) {
-                    try {
-                      const content = stripBOM(vfs.readFileSync(resolvedFile, "utf8"));
-                      if (content.trimStart().startsWith("throw ")) {
-                        continue;
-                      }
-                    } catch {
-                    }
-                  }
-                  return resolvedFile;
-                }
-              }
-            } catch {
-            }
-          }
-        }
-        if (pkgName === moduleId) {
-          let main;
-          main = pkg.main || pkg.module || "index.js";
-          const mainPath = pathShim.join(pkgRoot, main);
-          const resolvedMain = tryResolveFile(mainPath);
-          if (resolvedMain) return resolvedMain;
-        }
-      }
-      const fullPath = pathShim.join(nodeModulesDir, moduleId);
-      const resolved = tryResolveFile(fullPath);
-      if (resolved) return resolved;
-      return null;
-    };
-    let searchDir = fromDir;
-    while (searchDir !== "/") {
-      const nodeModulesDir = pathShim.join(searchDir, "node_modules");
-      const resolved = tryResolveFromNodeModules(nodeModulesDir, id);
-      if (resolved) {
-        resolutionCache.set(cacheKey, resolved);
-        return resolved;
-      }
-      searchDir = pathShim.dirname(searchDir);
-    }
-    const rootResolved = tryResolveFromNodeModules("/node_modules", id);
-    if (rootResolved) {
-      resolutionCache.set(cacheKey, rootResolved);
-      return rootResolved;
-    }
-    resolutionCache.set(cacheKey, null);
-    throw notFound(id);
-  };
-  const loadModule = (resolvedPath) => {
-    if (moduleCache[resolvedPath]) {
-      return moduleCache[resolvedPath];
-    }
-    const module = {
-      id: resolvedPath,
-      filename: resolvedPath,
-      exports: {},
-      loaded: false,
-      children: [],
-      paths: []
-    };
-    moduleCache[resolvedPath] = module;
-    const cacheKeys = Object.keys(moduleCache);
-    if (cacheKeys.length > 2e3) {
-      delete moduleCache[cacheKeys[0]];
-    }
-    if (resolvedPath.endsWith(".json")) {
-      const content = stripBOM(vfs.readFileSync(resolvedPath, "utf8"));
-      module.exports = JSON.parse(content);
-      module.loaded = true;
-      return module;
-    }
-    const rawCode = stripBOM(vfs.readFileSync(resolvedPath, "utf8"));
-    const dirname = pathShim.dirname(resolvedPath);
-    const codeCacheKey = `${resolvedPath}|${simpleHash(rawCode)}`;
-    let code = processedCodeCache?.get(codeCacheKey);
-    if (!code) {
-      code = rawCode;
-      if (code.startsWith("#!")) {
-        code = code.slice(code.indexOf("\n") + 1);
-      }
-      if (!resolvedPath.endsWith(".cjs")) {
-        code = transformEsmToCjs(code, resolvedPath);
-      }
-      processedCodeCache?.set(codeCacheKey, code);
-    }
-    const moduleRequire = createRequire(
-      vfs,
-      fsShim,
-      process,
-      dirname,
-      moduleCache,
-      options,
-      processedCodeCache
-    );
-    moduleRequire.cache = moduleCache;
-    const consoleWrapper = createConsoleWrapper(options.onConsole, process);
-    try {
-      const importMetaUrl = "file://" + resolvedPath;
-      let fn;
-      try {
-        fn = compileModule(code, resolvedPath).fn;
-      } catch (evalError) {
-        throw locatedSyntaxError(evalError, rawCode, resolvedPath);
-      }
-      const dynamicImport = createDynamicImport(moduleRequire);
-      settleModule(module, runAfterImports(moduleRequire, importsOf(code), () => fn(
-        module.exports,
-        moduleRequire,
-        module,
-        resolvedPath,
-        dirname,
-        process,
-        consoleWrapper,
-        { url: importMetaUrl, dirname, filename: resolvedPath },
-        dynamicImport
-      ).call(module.exports)));
-    } catch (error) {
-      delete moduleCache[resolvedPath];
-      if (error instanceof Error && !error.message.includes("(in /")) {
-        error.message = `${error.message} (in ${resolvedPath})`;
-      }
-      throw error;
-    }
-    return module;
-  };
-  const require = (id) => {
-    const builtinOnly = id.startsWith("node:");
-    const asked = id;
-    if (builtinOnly) {
-      id = id.slice(5);
-    }
-    if (id === "fs") {
-      return fsShim;
-    }
-    if (id === "fs/promises") {
-      return fsShim.promises;
-    }
-    if (id === "process") {
-      return process;
-    }
-    if (id === "module") {
-      return {
-        ...moduleShim,
-        createRequire: (filenameOrUrl) => {
-          let fromPath = filenameOrUrl;
-          if (filenameOrUrl.startsWith("file://")) {
-            fromPath = filenameOrUrl.slice(7);
-            if (fromPath.startsWith("/") && fromPath[2] === ":") {
-              fromPath = fromPath.slice(1);
-            }
-          }
-          const fromDir = pathShim.dirname(fromPath);
-          const newRequire = createRequire(
-            vfs,
-            fsShim,
-            process,
-            fromDir,
-            moduleCache,
-            options
-          );
-          newRequire.cache = moduleCache;
-          return newRequire;
-        }
-      };
-    }
-    if (id === "console") {
-      return createConsoleWrapper(options.onConsole, process);
-    }
-    if (options.modules?.[id]) {
-      return options.modules[id];
-    }
-    if (builtinModules[id]) {
-      return builtinModules[id];
-    }
-    if (builtinOnly) {
-      throw unknownBuiltin(asked);
-    }
-    if (id === "rollup" || id.startsWith("rollup/") || id.startsWith("@rollup/")) {
-      console.log("[runtime] Intercepted rollup:", id);
-      return builtinModules["rollup"];
-    }
-    if (id === "esbuild" || id.startsWith("esbuild/") || id.startsWith("@esbuild/")) {
-      console.log("[runtime] Intercepted esbuild:", id);
-      return builtinModules["esbuild"];
-    }
-    if (id === "prettier" || id.startsWith("prettier/")) {
-      return builtinModules["prettier"];
-    }
-    const resolved = resolveModule(id, currentDir);
-    if (builtinModules[resolved]) {
-      return builtinModules[resolved];
-    }
-    if (resolved.includes("/node_modules/rollup/") || resolved.includes("/node_modules/@rollup/")) {
-      return builtinModules["rollup"];
-    }
-    if (resolved.includes("/node_modules/esbuild/") || resolved.includes("/node_modules/@esbuild/")) {
-      return builtinModules["esbuild"];
-    }
-    if (resolved.includes("/node_modules/prettier/")) {
-      return builtinModules["prettier"];
-    }
-    return loadModule(resolved).exports;
-  };
-  require.resolve = (id) => {
-    if (id === "fs" || id === "process" || builtinModules[id]) {
-      return id;
-    }
-    return resolveModule(id, currentDir);
-  };
-  require.cache = moduleCache;
-  Object.defineProperty(require, "main", { get: () => mainModules.get(moduleCache), enumerable: true });
-  return require;
-}
-const mainModules = new WeakMap();
-const stripBOM = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 const programConsoles = new WeakMap();
 const hostConsoleKey = {};
-function createConsoleWrapper(onConsole, process) {
+
+const consoleFor = (onConsole, process) => {
   const key = onConsole ?? hostConsoleKey;
-  const known = programConsoles.get(key);
-  if (known) return known;
+  if (programConsoles.has(key)) return programConsoles.get(key);
   const emit = (method, args) => (onConsole ? onConsole(method, args) : console[method](...args));
-  const made = createConsole({ write: (stream, text) => emit(stream === "err" ? "error" : "log", [text]), warn: (message) => process?.emitWarning?.(message) });
+  const made = createConsole({ write: (stream, text) => emit(stream === 'err' ? 'error' : 'log', [text]), warn: (message) => process.emitWarning?.(message) });
   made.Console = Console;
   programConsoles.set(key, made);
   return made;
-}
-class Runtime {
-  vfs;
-  fsShim;
-  process;
-  moduleCache = {};
-  options;
-
-  processedCodeCache =  new Map();
-  constructor(vfs2, options2 = {}) {
-    this.vfs = vfs2;
-    this.process = createProcess({
-      cwd: options2.cwd || "/",
-      env: options2.env,
-      onStdout: options2.onStdout,
-      onStderr: options2.onStderr
-    });
-    this.fsShim = { promises: {} };
-    this.options = options2;
-    initChildProcess(vfs2);
-    chokidarShim.setVFS(vfs2);
-    readdirpShim.setVFS(vfs2);
-    esbuildShim.setVFS(vfs2);
-    if (typeof globalThis.setImmediate === "undefined") {
-      globalThis.setImmediate = (fn2, ...args) => setTimeout(fn2, 0, ...args);
-      globalThis.clearImmediate = (id) => clearTimeout(id);
-    }
-    if (!globalThis.setTimeout.__patched) {
-      const origSetTimeout = globalThis.setTimeout.bind(globalThis);
-      const origSetInterval = globalThis.setInterval.bind(globalThis);
-      const origClearTimeout = globalThis.clearTimeout.bind(globalThis);
-      const origClearInterval = globalThis.clearInterval.bind(globalThis);
-      const wrapTimer = (id) => {
-        if (typeof id === "object" && id !== null && typeof id.unref === "function") return id;
-        const t = { _id: id, ref() {
-          return t;
-        }, unref() {
-          return t;
-        }, hasRef() {
-          return true;
-        }, refresh() {
-          return t;
-        }, [Symbol.toPrimitive]() {
-          return id;
-        } };
-        return t;
-      };
-      globalThis.setTimeout = Object.assign((...args) => wrapTimer(origSetTimeout(...args)), { __patched: true, [Symbol.for("nodejs.util.promisify.custom")]: timersPromisesShim.setTimeout });
-      globalThis.setInterval = Object.assign((...args) => wrapTimer(origSetInterval(...args)), { __patched: true });
-      globalThis.clearTimeout = (t) => origClearTimeout(t?._id ?? t);
-      globalThis.clearInterval = (t) => origClearInterval(t?._id ?? t);
-    }
-    this.setupStackTracePolyfill();
-    this.setupTextDecoderPolyfill();
-  }
-
-  setupTextDecoderPolyfill() {
-    const OriginalTextDecoder = globalThis.TextDecoder;
-    class PolyfillTextDecoder {
-      encoding;
-      decoder = null;
-      constructor(encoding = "utf-8", options2) {
-        this.encoding = encoding.toLowerCase();
-        const validTextEncodings = [
-          "utf-8",
-          "utf8",
-          "utf-16le",
-          "utf-16be",
-          "utf-16",
-          "ascii",
-          "iso-8859-1",
-          "latin1",
-          "windows-1252"
-        ];
-        if (validTextEncodings.includes(this.encoding)) {
-          try {
-            this.decoder = new OriginalTextDecoder(encoding, options2);
-          } catch {
-            this.decoder = new OriginalTextDecoder("utf-8", options2);
-          }
-        }
-      }
-      decode(input, options2) {
-        if (this.decoder) {
-          return this.decoder.decode(input, options2);
-        }
-        if (!input) return "";
-        const bytes = input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-        if (this.encoding === "base64") {
-          return uint8ToBase64(bytes);
-        }
-        if (this.encoding === "base64url") {
-          return uint8ToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
-        }
-        if (this.encoding === "hex") {
-          return uint8ToHex(bytes);
-        }
-        return new OriginalTextDecoder("utf-8").decode(input, options2);
-      }
-      get fatal() {
-        return this.decoder?.fatal ?? false;
-      }
-      get ignoreBOM() {
-        return this.decoder?.ignoreBOM ?? false;
-      }
-    }
-    globalThis.TextDecoder = PolyfillTextDecoder;
-  }
-
-  setupStackTracePolyfill() {
-    if (typeof Error.captureStackTrace === "function") return;
-    if (Error.stackTraceLimit === void 0) {
-      Error.stackTraceLimit = 10;
-    }
-    function parseStack(stack) {
-      if (!stack) return [];
-      const frames = [];
-      const lines = stack.split("\n");
-      for (const raw of lines) {
-        const line = raw.trim();
-        if (!line || line.startsWith("Error") || line.startsWith("TypeError")) continue;
-        let fn2 = "", file = "", lineNo = 0, colNo = 0;
-        const safariMatch = line.match(/^(.*)@(.*?):(\d+):(\d+)$/);
-        if (safariMatch) {
-          fn2 = safariMatch[1] || "";
-          file = safariMatch[2];
-          lineNo = parseInt(safariMatch[3], 10);
-          colNo = parseInt(safariMatch[4], 10);
-          frames.push({ fn: fn2, file, line: lineNo, col: colNo });
-          continue;
-        }
-        const chromeMatch = line.match(/^at\s+(?:(.+?)\s+\()?(.*?):(\d+):(\d+)\)?$/);
-        if (chromeMatch) {
-          fn2 = chromeMatch[1] || "";
-          file = chromeMatch[2];
-          lineNo = parseInt(chromeMatch[3], 10);
-          colNo = parseInt(chromeMatch[4], 10);
-          frames.push({ fn: fn2, file, line: lineNo, col: colNo });
-          continue;
-        }
-      }
-      return frames;
-    }
-    function createCallSite(frame) {
-      return {
-        getFileName: () => frame.file || null,
-        getLineNumber: () => frame.line || null,
-        getColumnNumber: () => frame.col || null,
-        getFunctionName: () => frame.fn || null,
-        getMethodName: () => frame.fn || null,
-        getTypeName: () => null,
-        getThis: () => void 0,
-        getFunction: () => void 0,
-        getEvalOrigin: () => void 0,
-        isNative: () => false,
-        isConstructor: () => false,
-        isToplevel: () => !frame.fn,
-        isEval: () => false,
-        toString: () => frame.fn ? `${frame.fn} (${frame.file}:${frame.line}:${frame.col})` : `${frame.file}:${frame.line}:${frame.col}`
-      };
-    }
-    function buildCallSites(stack, constructorOpt) {
-      const frames = parseStack(stack);
-      let startIdx = 0;
-      if (constructorOpt && constructorOpt.name) {
-        for (let i = 0; i < frames.length; i++) {
-          if (frames[i].fn === constructorOpt.name) {
-            startIdx = i + 1;
-            break;
-          }
-        }
-      }
-      return frames.slice(startIdx).map(createCallSite);
-    }
-    const stackSymbol =  Symbol("rawStack");
-    Object.defineProperty(Error.prototype, "stack", {
-      get() {
-        const rawStack = this[stackSymbol];
-        if (rawStack !== void 0 && typeof Error.prepareStackTrace === "function") {
-          const callSites = buildCallSites(rawStack);
-          try {
-            return Error.prepareStackTrace(this, callSites);
-          } catch {
-            return rawStack;
-          }
-        }
-        return rawStack;
-      },
-      set(value) {
-        this[stackSymbol] = value;
-      },
-      configurable: true,
-      enumerable: false
-    });
-    Error.captureStackTrace = function(target, constructorOpt) {
-      const savedPrepare = Error.prepareStackTrace;
-      Error.prepareStackTrace = void 0;
-      const err = new Error();
-      const rawStack = err.stack || "";
-      Error.prepareStackTrace = savedPrepare;
-      if (typeof savedPrepare === "function") {
-        const callSites = buildCallSites(rawStack, constructorOpt);
-        try {
-          target.stack = savedPrepare(target, callSites);
-        } catch (e) {
-          console.warn("[almostnode] Error.prepareStackTrace threw:", e);
-          target.stack = rawStack;
-        }
-      } else {
-        target.stack = rawStack;
-      }
-    };
-  }
-
-  execute(code, filename = "/index.js") {
-    this.vfs.writeFileSync(filename, code);
-    return this.evaluate(code, filename);
-  }
-
-  evaluate(code, filename, main = false) {
-    const dirname = pathShim.dirname(filename);
-    const require = createRequire(
-      this.vfs,
-      this.fsShim,
-      this.process,
-      dirname,
-      this.moduleCache,
-      this.options,
-      this.processedCodeCache
-    );
-    const module = {
-      id: filename,
-      filename,
-      exports: {},
-      loaded: false,
-      children: [],
-      paths: []
-    };
-    this.moduleCache[filename] = module;
-    if (main) {
-      mainModules.set(this.moduleCache, module);
-      this.process.mainModule = module;
-    }
-    const consoleWrapper = createConsoleWrapper(this.options.onConsole, this.process);
-    const source = code;
-    code = code.replace(/^#![^\n]*/, "");
-    if (!filename.endsWith(".cjs")) {
-      code = transformEsmToCjs(code, filename);
-    }
-    try {
-      const importMetaUrl = "file://" + filename;
-      const dynamicImport = createDynamicImport(require);
-      let compiled;
-      try {
-        compiled = compileModule(code, filename);
-      } catch (error) {
-        throw locatedSyntaxError(error, source, filename);
-      }
-      const { fn } = compiled;
-      const done = settleModule(module, runAfterImports(require, importsOf(code), () => fn(
-        module.exports,
-        require,
-        module,
-        filename,
-        dirname,
-        this.process,
-        consoleWrapper,
-        { url: importMetaUrl, dirname, filename },
-        dynamicImport
-      ).call(module.exports)));
-      if (done) return { exports: module.exports, module, done };
-    } catch (error) {
-      delete this.moduleCache[filename];
-      throw error;
-    }
-    return { exports: module.exports, module };
-  }
-
-  executeSync = this.execute;
-
-  async executeAsync(code2, filename2 = "/index.js") {
-    return Promise.resolve(this.execute(code2, filename2));
-  }
-
-  runFile(filename2) {
-    return this.evaluate(stripBOM(this.vfs.readFileSync(filename2, "utf8")), filename2, true);
-  }
-
-  check(filename2) {
-    const source = stripBOM(this.vfs.readFileSync(filename2, "utf8"));
-    const code = source.replace(/^#![^\n]*/, "");
-    try {
-      compileModule(filename2.endsWith(".cjs") ? code : transformEsmToCjs(code, filename2), filename2);
-    } catch (error) {
-      throw locatedSyntaxError(error, source, filename2);
-    }
-  }
-
-  runFileSync = this.runFile;
-
-  async runFileAsync(filename2) {
-    return Promise.resolve(this.runFile(filename2));
-  }
-
-  clearCache() {
-    for (const key of Object.keys(this.moduleCache)) {
-      delete this.moduleCache[key];
-    }
-  }
-
-  getVFS() {
-    return this.vfs;
-  }
-
-  getProcess() {
-    return this.process;
-  }
-
-  createREPL() {
-    const require2 = createRequire(
-      this.vfs,
-      this.fsShim,
-      this.process,
-      "/",
-      this.moduleCache,
-      this.options,
-      this.processedCodeCache
-    );
-    const consoleWrapper2 = createConsoleWrapper(this.options.onConsole, this.process);
-    const process2 = this.process;
-    const buffer = bufferShim.Buffer;
-    const GeneratorFunction = Object.getPrototypeOf(function* () {
-    }).constructor;
-    const replGen = new GeneratorFunction(
-      "require",
-      "console",
-      "process",
-      "Buffer",
-      `var __code, __result;
-while (true) {
-  __code = yield;
-  try {
-    __result = eval(__code);
-    yield { value: __result, error: null };
-  } catch (e) {
-    yield { value: undefined, error: e };
-  }
-}`
-    )(require2, consoleWrapper2, process2, buffer);
-    replGen.next();
-    return {
-      eval(code2) {
-        const transformed = code2.replace(/^\s*(const|let)\s+/gm, "var ");
-        const exprResult = replGen.next("(" + transformed + ")").value;
-        if (!exprResult.error) {
-          replGen.next();
-          return exprResult.value;
-        }
-        replGen.next();
-        const stmtResult = replGen.next(transformed).value;
-        if (stmtResult.error) {
-          replGen.next();
-          throw stmtResult.error;
-        }
-        replGen.next();
-        return stmtResult.value;
-      }
-    };
-  }
-}
-const MODULE_HEADER = "(function($exports, $require, $module, $filename, $dirname, $process, $console, $importMeta, $dynamicImport) {var exports = $exports; var require = $require; var module = $module; var __filename = $filename; var __dirname = $dirname; var process = $process; var console = $console; var import_meta = $importMeta; var __dynamicImport = $dynamicImport; var global = globalThis; globalThis.process = $process; global.process = $process; return function () {";
-const ASYNC_MODULE_HEADER = MODULE_HEADER.replace("return function () {", "return async () => {");
-function compileModule(code, filename) {
-  try {
-    return { fn: eval(wrapModuleCode(code, filename)), async: false };
-  } catch (error) {
-    if (!(error instanceof SyntaxError) || !/await is only valid|Unexpected reserved word|missing \) after argument list|Unexpected identifier/.test(error.message) || !/\bawait\b/.test(code)) throw error;
-    try {
-      return { fn: eval(wrapModuleCode(code, filename, ASYNC_MODULE_HEADER)), async: true };
-    } catch {
-      throw error;
-    }
-  }
-}
-function notFound(id, fromDir) {
-  const error = new Error(fromDir ? `Cannot find module '${id}' from '${fromDir}'` : `Cannot find module '${id}'`);
-  error.code = "MODULE_NOT_FOUND";
-  return error;
-}
-function unknownBuiltin(id) {
-  const error = new Error(`No such built-in module: ${id}`);
-  error.code = "ERR_UNKNOWN_BUILTIN_MODULE";
-  return error;
-}
-const SCRIPT_OPTIONS = { ecmaVersion: "latest", allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true, allowHashBang: true };
-function syntaxLocation(source) {
-  for (const sourceType of ["script", "module"]) {
-    try {
-      acorn.parse(source, { ...SCRIPT_OPTIONS, sourceType });
-      return null;
-    } catch (parseError) {
-      if (sourceType === "module" || !/sourceType: module/.test(parseError.message)) return parseError.loc ?? null;
-    }
-  }
-  return null;
-}
-function shownName(filename) {
-  if (/\/\.thebird-eval-\d+\.js$/.test(filename)) return "[eval]";
-  if (/\/\.thebird-stdin-\d+\.js$/.test(filename)) return "[stdin]";
-  return filename;
-}
-function locatedSyntaxError(error, source, filename) {
-  if (!(error instanceof SyntaxError) || error.located) return error;
-  const loc = syntaxLocation(source);
-  const where = loc ? `${shownName(filename)}:${loc.line}\n${source.split("\n")[loc.line - 1]}\n${" ".repeat(loc.column)}^\n` : shownName(filename);
-  const located = new SyntaxError(error.message);
-  located.located = true;
-  located.stack = `${where}\n${located.name}: ${located.message}`;
-  return located;
-}
-function wrapModuleCode(code, filename, header = MODULE_HEADER) {
-  return `${header}${code}
 };
-})
-//# sourceURL=${filename}`;
-}
-function moduleStack(stack) {
-  return String(stack).replace(/^(\s+at (?:.*? \()?\/[^:()]*:1:)(\d+)(\)?)$/gm, (line, head, column, close) => Number(column) > MODULE_HEADER.length ? `${head}${Number(column) - MODULE_HEADER.length}${close}` : line);
-}
-function execute(code2, vfs2, options2) {
-  const runtime = new Runtime(vfs2, options2);
-  return runtime.execute(code2);
-}
 
-export { Runtime, builtinModules, moduleStack };
+export class Runtime {
+  constructor(vfs, { process, modules = {}, onConsole, conditions = [] }) {
+    installStackPolyfill();
+    installFrames();
+    this.vfs = vfs;
+    this.fsShim = { promises: {} };
+    this.modules = modules;
+    const builtins = this.builtins();
+    this.process = createProcess({ ...process, vfs, builtins });
+    this.program = { process: this.process, console: consoleFor(onConsole, this.process), navigator: NAVIGATOR };
+    const files = createPackageFiles(vfs);
+    const wanted = { import: [...IMPORT_CONDITIONS, ...conditions], require: [...REQUIRE_CONDITIONS, ...conditions] };
+    const hooks = createHooks(wanted.require);
+    const resolver = createResolver({ files, conditions: wanted, isBuiltin: (id) => builtins.isBuiltin(id) && !id.startsWith('node:'), commonFind: (specifier, base) => this.suggestion(specifier, base), preserve: () => this.process.execArgv.includes('--preserve-symlinks') });
+    this.files = files;
+    this.common = createCommonLoader({ files, resolver, process: this.process, builtins, program: this.program, esm: () => this.esm, hooks });
+    this.esm = createModuleLoader({ files, resolver, process: this.process, builtins, program: this.program, common: this.common, hooks });
+    this.names = builtins;
+    this.common.Module._initPaths();
+  }
+
+  builtins() {
+    const own = {
+      fs: () => this.fsShim,
+      'fs/promises': () => this.fsShim.promises,
+      process: () => this.process,
+      module: () => this.common.Module,
+      console: () => this.program.console,
+    };
+    const has = (id) => Object.hasOwn(own, id) || Object.hasOwn(this.modules, id) || Object.hasOwn(builtinModules, id);
+    const normalize = (id) => {
+      if (id.startsWith('node:')) return has(id.slice(5)) ? id.slice(5) : undefined;
+      return has(id) && !SCHEME_ONLY.has(id) ? id : undefined;
+    };
+    return {
+      normalize,
+      isBuiltin: (id) => normalize(String(id)) !== undefined,
+      get: (id) => own[id]?.() ?? this.modules[id] ?? builtinModules[id],
+      names: PUBLIC_NAMES,
+    };
+  }
+
+  suggestion(specifier, base) {
+    if (!String(base).startsWith('file:')) return null;
+    const { Module } = this.common;
+    const file = decodeURIComponent(new URL(base).pathname);
+    const parent = new Module(file, null);
+    parent.paths = Module._nodeModulePaths(dirname(file));
+    let found;
+    try {
+      found = Module._resolveFilename(specifier, parent, false);
+    } catch {
+      return null;
+    }
+    if (/^\.\.?(?:\/|$)/.test(specifier)) {
+      const from = dirname(file).split('/');
+      const to = found.split('/');
+      let same = 0;
+      while (same < from.length && from[same] === to[same]) same += 1;
+      const up = from.slice(same).filter(Boolean).map(() => '..');
+      return `${up.length > 0 ? '' : './'}${[...up, ...to.slice(same)].join('/')}`;
+    }
+    if (specifier.startsWith('/')) return found;
+    const [name] = specifier.split('/');
+    const at = found.lastIndexOf(`/node_modules/${name}/`);
+    return at === -1 ? pathToFileURL(found).href : `${name}/${found.slice(at + name.length + 15).split('/').map(encodeURIComponent).join('/')}`;
+  }
+
+  preload(requests = [], imports = []) {
+    if (requests.length > 0) this.common.Module._preloadModules(requests);
+    if (imports.length === 0) return null;
+    const base = pathToFileURL(`${this.process.cwd()}/`).href;
+    return imports.reduce((before, specifier) => before.then(() => this.esm.importModule(specifier, base)), Promise.resolve());
+  }
+
+  mainPath(file) {
+    return this.common.Module._findPath(resolve(this.process.cwd(), file), null, true);
+  }
+
+  isModuleFile(found) {
+    if (/\.m[jt]s$/.test(found)) return true;
+    return !/\.c[jt]s$/.test(found) && this.files.nearest(found).type === 'module';
+  }
+
+  startsAsModule({ file, source, text }) {
+    try {
+      if (text) return text.module ?? looksLikeModule(source);
+      if (source !== undefined) return /\.m[jt]s$/.test(file) || (!file.endsWith('.cjs') && looksLikeModule(source));
+      const found = this.mainPath(file);
+      return Boolean(found) && (this.isModuleFile(found) || (/\.[jt]s$/.test(found) && looksLikeModule(this.files.readText(found))));
+    } catch {
+      return false;
+    }
+  }
+
+  run({ file, source, text }) {
+    if (text) return this.runText(source, text);
+    if (source !== undefined) return this.runSource(source, file);
+    const found = this.mainPath(file);
+    if (found && this.isModuleFile(found)) this.esm.runMain(pathToFileURL(found).href);
+    else this.common.Module._load(resolve(this.process.cwd(), file), null, true);
+    return this.esm.mainDone();
+  }
+
+  runSource(source, file) {
+    const { Module } = this.common;
+    const text = withoutMark(source);
+    if (/\.m[jt]s$/.test(file) || (!file.endsWith('.cjs') && looksLikeModule(text))) this.esm.runMain(pathToFileURL(file).href, text);
+    else {
+      const module = new Module(file, null);
+      module.id = '.';
+      module.filename = file;
+      module.paths = Module._nodeModulePaths(module.path);
+      this.process.mainModule = module;
+      Module._cache[file] = module;
+      module._compile(text, file, 'commonjs');
+      module.loaded = true;
+    }
+    return this.esm.mainDone();
+  }
+
+  runText(source, { name, print, module: asModule }) {
+    const { Module, requireFor } = this.common;
+    const cwd = this.process.cwd();
+    if (asModule ?? looksLikeModule(source)) {
+      if (print) throw setArrow(codedError(Error, 'ERR_EVAL_ESM_CANNOT_PRINT', '--print cannot be used with ESM input'), 'node:internal/process/execution:73\n    throw new ERR_EVAL_ESM_CANNOT_PRINT();\n    ^\n');
+      this.esm.runMain(pathToFileURL(resolve(cwd, '[eval1]')).href, source);
+      return this.esm.mainDone();
+    }
+    const module = new Module(name, null);
+    module.filename = resolve(cwd, name);
+    module.paths = Module._nodeModulePaths(cwd);
+    const builtins = Object.fromEntries(PUBLIC_NAMES.filter((id) => IDENTIFIER.test(id) && !RESERVED.has(id) && this.names.isBuiltin(id)).map((id) => [id, this.names.get(id)]));
+    const run = compileEval(source, name, this.program, this.esm.importerFor(pathToFileURL(resolve(cwd, name)).href), builtins);
+    const value = Reflect.apply(run, globalThis, [module.exports, requireFor(module), module, name, '.']);
+    module.loaded = true;
+    if (print) this.process.on('exit', () => this.program.console.log(value));
+    return null;
+  }
+
+  unsettled() {
+    return `Warning: Detected unsettled top-level await at ${this.esm.stalled()}\n\n\n`;
+  }
+
+  check(file) {
+    const found = this.common.Module._resolveFilename(file, null, true);
+    const source = withoutMark(this.files.readText(found));
+    const type = found.endsWith('.mjs') ? 'module' : found.endsWith('.cjs') ? 'commonjs' : this.files.nearest(found).type;
+    if (type === 'module' || (type === 'none' && looksLikeModule(source))) moduleShape(source, found);
+    else compileScript(source, found, this.program, null);
+  }
+}

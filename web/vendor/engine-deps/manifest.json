@@ -5,8 +5,8 @@
   },
   "bundle": {
     "name": "deps.js",
-    "bytes": 1244330,
-    "sha256": "8c34a6cb17c25a241a0df9b1f5fa23a9cdbab7b806a0377c240c9dd0362533f7"
+    "bytes": 1270689,
+    "sha256": "08fda95176b851927381f24560cbb679e663eb3824836838485f71399b35b06c"
   },
   "packages": [
     {
@@ -37,6 +37,12 @@
       "name": "node-inspect-extracted",
       "version": "3.3.6",
       "integrity": "sha512-F4Wf4hTydqpJjxMhRDkSxOK74WB/ELW9CxRYGXiIn4uBDyMSb/APUunVONojANSI/ecQEqbqVx9PLE8bv8Lh0g==",
+      "license": "MIT"
+    },
+    {
+      "name": "cjs-module-lexer",
+      "version": "2.3.0",
+      "integrity": "sha512-lmNyBzi6iYiqyrExTctfmjd8tInx+dHu9PBomTfH5RXS53c27JMFJgzNv5TyAnm3PgGf+MLy0+Ws41/HlVxdKQ==",
       "license": "MIT"
     }
   ]

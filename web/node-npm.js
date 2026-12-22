@@ -4,7 +4,8 @@ import { installProject, loadActual, summarize, uninstallProject } from './npm-i
 import { edgesOf, lookup, pickManifest, reachable, walkNodes } from './npm-tree.js';
 import { classifySpec, parseRequest, splitSpec, tarballUrlFor } from './npm-spec.js';
 import { inc, valid, validRange } from './npm-semver.js';
-import { NODE_VERSION, runNodeProgram } from './node-run.js';
+import { NODE_VERSION } from './engine/node-version.js';
+import { runNodeProgram } from './node-run.js';
 
 export const NPM_VERSION = '10.9.0';
 const NPX_ROOT = '/workspace/.thebird/npx';
