@@ -11,4 +11,5 @@ git commit -m "$title"
 git fetch origin "$branch" 2>/dev/null || true
 lease=$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)
 git push --force-with-lease="$branch:$lease" origin "$branch"
-gh pr view "$branch" >/dev/null 2>&1 || gh pr create --base main --head "$branch" --title "$title" --body "$body"
+open=$(gh pr list --head "$branch" --json number --jq length)
+[ "$open" != 0 ] || gh pr create --base main --head "$branch" --title "$title" --body "$body"
