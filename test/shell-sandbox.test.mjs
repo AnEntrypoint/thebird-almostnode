@@ -53,6 +53,7 @@ test('python3 takes its flags the way python does instead of reading them as fil
 });
 
 test('python3 reads a relative script path from the directory it was started in', async () => {
-  await assert.rejects(pythonBuiltin(['nope.py'], undefined, '', '/workspace/pysub'), /ENOENT[^]*'\/workspace\/pysub\/nope\.py'/);
-  await assert.rejects(pythonBuiltin(['nope.py']), /ENOENT[^]*'\/workspace\/nope\.py'/);
+  const missing = (path) => ({ stdout: '', stderr: `python3: can't open file '${path}': [Errno 2] No such file or directory\n`, exitCode: 2 });
+  assert.deepEqual(await pythonBuiltin(['nope.py'], undefined, '', '/workspace/pysub'), missing('/workspace/pysub/nope.py'));
+  assert.deepEqual(await pythonBuiltin(['nope.py']), missing('/workspace/nope.py'));
 });
