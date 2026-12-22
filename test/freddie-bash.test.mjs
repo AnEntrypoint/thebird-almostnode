@@ -135,7 +135,7 @@ const shellHost = (t) => {
   const machine = createNodeHost({ root });
   const jobs = new Map();
   const host = {
-    fsOp: machine.fsOp,
+    fsOp: (request) => machine.fsOp({ ...request, path: request.path.replace(/^\/workspace(?=\/|$)/, root) }),
     bash: machine.bash,
     bashStart: async (command) => {
       const stop = new AbortController();
