@@ -68,6 +68,30 @@ test('a file is still there after a reload', async () => {
   assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
 });
 
+test('the files of the earlier thebird are copied into the workspace once, and none is replaced', async () => {
+  const { page } = context;
+  await page.evaluate(async () => {
+    const put = async (path, body) => {
+      const names = path.split('/');
+      let folder = await navigator.storage.getDirectory();
+      for (const name of names.slice(0, -1)) folder = await folder.getDirectoryHandle(name, { create: true });
+      const writer = await (await folder.getFileHandle(names.at(-1), { create: true })).createWritable();
+      await writer.write(body);
+      await writer.close();
+    };
+    await put('thebird-workspace/workspace/kept', 'older');
+    await put('thebird-workspace/workspace/notes/what\uf05c003f.sh', 'echo "from the earlier site"');
+    await put('thebird-workspace/.thebird/links.json', JSON.stringify([['/workspace/link', 'notes/what?.sh']]));
+    await put('thebird-workspace/.thebird/attrs.json', JSON.stringify([['/workspace/notes/what?.sh', { mode: 0o755, mtimeMs: 1.6e12 }]]));
+  });
+  const copied = 'until sudo test -e /var/lib/thebird/old-workspace; do sleep 0.2; done';
+  await visit(page, '');
+  assert.equal(await run(page, `${copied}; /workspace/link; stat -c '%a %U %Y' '/workspace/notes/what?.sh'; cat /workspace/kept`), 'from the earlier site\n755 user 1600000000\n42 from Linux');
+  await run(page, 'rm -r /workspace/notes /workspace/link; sync');
+  await visit(page, '');
+  assert.equal(await run(page, `${copied}; sleep 3; ls /workspace`), 'kept');
+});
+
 test('a program in the machine reaches another site through the page', async () => {
   const { browser, page } = context;
   await browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
@@ -79,6 +103,14 @@ test('the launcher starts a service and shows its page in a window', async () =>
   await launch(page, 'Freddie');
   await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
   assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
+});
+
+test('the machine also runs on the thread of the page', async () => {
+  const { browser } = context;
+  const page = await browser.newPage();
+  await visit(page, '?worker=0&sandbox=inline');
+  assert.equal(await run(page, `curl -sS --retry 30 --retry-delay 1 --retry-all-errors ${OTHER_SITE}/inline`), 'GET answered');
+  await page.close();
 });
 
 test('a named sandbox has files of its own until it is deleted', async () => {
