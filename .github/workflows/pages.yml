@@ -41,6 +41,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run build -- --base "/${GITHUB_REPOSITORY#*/}/"
+        env:
+          THEBIRD_GOOGLE_CLIENT_ID: ${{ vars.THEBIRD_GOOGLE_CLIENT_ID }}
+          THEBIRD_GOOGLE_CLIENT_SECRET: ${{ secrets.THEBIRD_GOOGLE_CLIENT_SECRET }}
+          THEBIRD_GOOGLE_PICKER_CLIENT_ID: ${{ vars.THEBIRD_GOOGLE_PICKER_CLIENT_ID }}
       - run: npm run seed -- --base "/${GITHUB_REPOSITORY#*/}/"
       - name: Check that the site fits on GitHub Pages
         run: test "$(du -sb _site | cut -f1)" -lt $((1024 ** 3))
