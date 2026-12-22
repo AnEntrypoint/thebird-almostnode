@@ -34,7 +34,7 @@ test('a site that refuses pages is named, with the way out in the status line th
   const table = createPageFetch({ transport: async () => { throw new TypeError('Failed to fetch'); } });
   const answer = await table.fetch.call({ signal: new AbortController().signal }, { url: 'http://deb.debian.org/debian/', method: 'GET', headers: [], body: null });
   assert.equal(answer.status, 502);
-  assert.match(answer.statusText, /Wisp server/);
+  assert.match(answer.statusText, /conda install.*Wisp server/);
   assert.match(new TextDecoder().decode(await table.read(answer.stream)), /deb\.debian\.org/);
 });
 

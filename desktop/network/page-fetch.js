@@ -12,7 +12,7 @@ export const refusal = (url) => {
   const { host, hostname } = new URL(url);
   return hostname === 'localhost'
     ? `thebird: no program on your computer answered at ${host}, or it does not allow this page (CORS): let it accept the origin ${location.origin} (Ollama: OLLAMA_ORIGINS, LM Studio: Enable CORS).`
-    : `thebird: the browser may not reach ${host}: the site does not allow pages of other origins (CORS), or it did not answer. A Wisp server in the settings, or thebird served by its own relay, gives the machine a full network.`;
+    : `thebird: the browser may not reach ${host}: the site does not allow pages of other origins (CORS), or it did not answer. ${hostname.endsWith('.debian.org') ? 'Get the program from conda-forge: conda install -y <name>. Otherwise, a' : 'A'} Wisp server in the settings, or thebird served by its own relay, gives the machine a full network.`;
 };
 
 const framed = (method, { type, status, headers }) => {

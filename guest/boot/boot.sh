@@ -27,6 +27,7 @@ page_network() {
 install -d -o user -g user "$state"
 echo "${SANDBOX:-default}" > "$state/sandbox"
 ln -sf "$here"/*/bin/* /usr/local/bin/
+ln -sf "$here"/*/profile.d/* /etc/profile.d/
 [ "${NETWORK:-}" != page ] || [ -e "$state/page-network" ] || page_network
 
 [ ! -e "$state/booted" ] || exit 0

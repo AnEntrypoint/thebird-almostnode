@@ -1,0 +1,18 @@
+#!/bin/bash
+set -eu
+version=2.10.0-1
+sum=e36cb66243374ea21d98a635e5ed697f270e0b0d4007972512bab2a10bad2174
+export MAMBA_ROOT_PREFIX=$HOME/.conda CONDA_PKGS_DIRS=$HOME/.cache/conda CONDA_CHANNELS=conda-forge
+export CONDA_PREFIX=${CONDA_PREFIX:-$MAMBA_ROOT_PREFIX}
+program=$CONDA_PKGS_DIRS/micromamba-$version
+if [ ! -x "$program" ]; then
+  mkdir -p "$CONDA_PKGS_DIRS"
+  fresh=$(mktemp -d "$CONDA_PKGS_DIRS/.new.XXXXXX")
+  trap 'rm -rf "$fresh"' EXIT
+  curl -fsSL -o "$fresh/packed" "https://conda.anaconda.org/conda-forge/linux-aarch64/micromamba-$version.tar.bz2"
+  echo "$sum $fresh/packed" | sha256sum --quiet -c
+  tar -xjf "$fresh/packed" -C "$fresh" bin/micromamba
+  mv "$fresh/bin/micromamba" "$program"
+  rm -rf "$fresh"
+fi
+exec "$program" "$@"
