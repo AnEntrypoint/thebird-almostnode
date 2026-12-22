@@ -78,5 +78,8 @@ files_of 'install ip nft openssl runuser head ln mv rm touch getent true node' /
   $lib/security/pam_{deny,keyinit,limits,permit,rootok,umask,unix}.so /etc/{profile.d,ssl/openssl.cnf,ssl/certs/ca-certificates.crt} > "$share/restore-files"
 files_of 'startpar mountpoint mount flock grep basename dirname mkdir stty env tar zstd update-desktop-database update-mime-database dbus-daemon /usr/libexec/at-spi-bus-launcher' /usr/lib/init/rc /usr/lib/lsb /usr/local/bin/Xwayland \
   /usr/share/{dbus-1,defaults,glib-2.0/schemas/gschemas.compiled} $lib/gio/modules /etc/{gtk-3.0/settings.ini,gtk-4.0/settings.ini,init.d,inputrc,login.defs,pam.d,security} > "$share/warm-files"
+files_of 'mousepad thunar exo-open xfce4-mime-helper python3 gawk find xargs sort head cut tr mktemp /usr/libexec/dconf-service' $lib/{gdk-pixbuf-2.0,gtk-3.0,mousepad,thunarx-3,xfce4/xfconf,libdav1d.so.7,libenchant-2.so.2,libexif.so.12,libgspell-1.so.3,libicuuc.so.76,librsvg-2.so.2,libsqlite3.so.0} \
+  /usr/share/{X11/xkb,applications,fontconfig,fonts/truetype/dejavu,gtksourceview-4,icons/Adwaita/cursors,mime/mime.cache,xfce4/helpers} /etc/fonts /var/cache/fontconfig \
+  /usr/lib/python3.*/{__pycache__,asyncio,collections,concurrent,email,http,importlib,json,lib-dynload,logging,pathlib,re,tomllib,urllib,zipfile} > "$share/window-files"
 dpkg-query -W -f '${Package} ${Version}\n' > "$share/packages.list"
 sync
