@@ -6,6 +6,7 @@ import { signalNumber } from './shell-trap.js';
 import { childInput, inputText, isInputPath } from './shell-stdin.js';
 import { MISSING, look } from './shell-paths.js';
 import { passedReader } from './shell-reader.js';
+import { withoutAborted } from './shell-errors.js';
 
 export const JUST_BASH_VERSION = '3.6.5';
 
@@ -199,8 +200,7 @@ const shellWord = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 const NO_INPUT = { input: { stdin: '' } };
 const fromInput = ({ internalStdinConsumed, ...result }) => result;
 
-const ABORTED = /^\S+: (?:line \d+: )?(?:\S+: )?execution aborted\n/gm;
-const signalled = (outcome, number) => ({ stdout: outcome.stdout ?? '', stderr: (outcome.stderr ?? '').replace(ABORTED, ''), exitCode: 128 + number });
+const signalled = (outcome, number) => ({ stdout: outcome.stdout ?? '', stderr: withoutAborted(outcome.stderr ?? ''), exitCode: 128 + number });
 
 const runScript = async (run, text, zero, operands, ctx, { source = '', input = childInput(ctx), inline = false } = {}) => {
   const pid = Number(ctx.env.get(JOB_PID_VARIABLE)) || nextPid();

@@ -1,13 +1,12 @@
 import { PROCESS_GROUP, nextPid, signalProcess } from './shell-live.js';
 import { signalNumber, signalTitle } from './shell-trap.js';
-import { gnuQuote } from './shell-errors.js';
+import { gnuQuote, withoutAborted } from './shell-errors.js';
 import { refusalOf } from './shell-run.js';
 import { durationMs } from './shell-options.js';
 import { PATH_COMMAND } from './shell-scripts.js';
 import { childInput } from './shell-stdin.js';
 
 const KILL = 9;
-const ABORTED = /^\S+: (?:line \d+: )?(?:\S+: )?execution aborted\n/gm;
 const CANCELLED = /cancelled\n$/;
 const SAFE = /^[\w./:=@%+,-]+$/;
 
@@ -115,7 +114,7 @@ export const timeoutFront = (name, execute) => {
     if (!timedOut) return unrun(result, command === PATH_COMMAND ? parsed.args[0] : command);
     const status = controller.signal.aborted ? 128 + (killed ? KILL : options.signal) : result.exitCode;
     const exitCode = killed && !options.preserve ? 137 : options.preserve ? status : 124;
-    const quiet = (text) => (controller.signal.aborted ? text.replace(ABORTED, '').replace(CANCELLED, '') : text);
+    const quiet = (text) => (controller.signal.aborted ? withoutAborted(text).replace(CANCELLED, '') : text);
     return { stdout: quiet(result.stdout ?? ''), stderr: `${quiet(result.stderr ?? '')}${verbose}`, exitCode, internalStdinConsumed: result.internalStdinConsumed };
   };
 };

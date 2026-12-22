@@ -255,7 +255,7 @@ const __thebirdUnexportFunction = (state, name) => {
   state.exportedVars?.delete(key);
 };
 const __thebirdFunctionExported = (state, name) => state.exportedVars?.has(__thebirdExportedName(name)) ?? !1;
-const __thebirdDeclared = (state, names) => names.filter((name) => state.functions.has(name)).map((name) => __thebirdDefinition(state.functions.get(name), !0) + "\\n" + (names.all && __thebirdFunctionExported(state, name) ? "declare -fx " + name + "\\n" : "")).join("");
+const __thebirdDeclared = (state, names) => names.filter((name) => state.functions.has(name)).map((name) => __thebirdDefinition(state.functions.get(name), !0) + "\\n" + (names.all && __thebirdFunctionExported(state, name) ? ["declare", "-f" + "x", name].join(" ") + "\\n" : "")).join("");
 const __thebirdAllFunctions = (state) => Object.assign([...state.functions.keys()].sort(), { all: !0 });
 const __thebirdExports = ({ state }, args) => {
   const flags = new Set();

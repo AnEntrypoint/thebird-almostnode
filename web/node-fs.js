@@ -194,7 +194,6 @@ const DEVICES = new Map([
   ['/dev/urandom', () => randomBytes(DEVICE_BYTES)],
   ['/dev/random', () => randomBytes(DEVICE_BYTES)],
 ]);
-export const isDevice = (path) => DEVICES.has(path);
 const DEVICE_STAT = { isFile: false, isDirectory: false, isSymbolicLink: false, isCharacterDevice: true, mode: 0o666, size: 0, mtime: new Date(0) };
 const COMMAND_DIRS = new Set(['/usr/bin', '/bin']);
 const systemNames = (directory) => [...SYSTEM_FILES.keys()].filter((path) => posix.dirname(path) === directory).map((path) => posix.basename(path));

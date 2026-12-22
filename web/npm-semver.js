@@ -45,7 +45,6 @@ const GTE0 = safeRegExp('^\\s*>=\\s*0\\.0\\.0\\s*$');
 const GTE0_PRE = safeRegExp('^\\s*>=\\s*0\\.0\\.0-0\\s*$');
 const BUILD_STRIP = new RegExp(BUILD, 'g');
 const BUILD_FIRST = safeRegExp(BUILD);
-const COERCE = new RegExp(`(^|[^\\d])(\\d{1,${MAX_SAFE_COMPONENT_LENGTH}})(?:\\.(\\d{1,${MAX_SAFE_COMPONENT_LENGTH}}))?(?:\\.(\\d{1,${MAX_SAFE_COMPONENT_LENGTH}}))?(?:$|[^\\d])`);
 const NUMERIC_ONLY = /^[0-9]+$/;
 
 const rangeCache = new Map();
@@ -158,12 +157,6 @@ export function compare(a, b) {
   return compareMain(left, right) || comparePrerelease(left, right);
 }
 
-export const rcompare = (a, b) => compare(b, a);
-export const gt = (a, b) => compare(a, b) > 0;
-export const gte = (a, b) => compare(a, b) >= 0;
-export const lt = (a, b) => compare(a, b) < 0;
-export const lte = (a, b) => compare(a, b) <= 0;
-export const eq = (a, b) => compare(a, b) === 0;
 
 const isX = (id) => !id || id.toLowerCase() === 'x' || id === '*';
 const isNullSet = (comparator) => comparator.value === NULL_SET;
@@ -403,12 +396,3 @@ function pickSatisfying(versions, range, options, better) {
 }
 
 export const maxSatisfying = (versions, range, options = {}) => pickSatisfying(versions, range, options, -1);
-export const minSatisfying = (versions, range, options = {}) => pickSatisfying(versions, range, options, 1);
-
-export function coerce(text) {
-  if (typeof text === 'number') text = String(text);
-  if (typeof text !== 'string') return null;
-  const match = text.match(COERCE);
-  if (!match) return null;
-  return valid(`${match[2]}.${match[3] || '0'}.${match[4] || '0'}`);
-}

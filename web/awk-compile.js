@@ -4,7 +4,6 @@ export const SPECIAL = new Set(['NR', 'NF', 'FNR', 'FS', 'OFS', 'ORS', 'RS', 'RT
 const SPECIAL_ARRAYS = new Set(['ENVIRON', 'ARGV', 'PROCINFO']);
 const WAITING = new Set(['system', 'close', 'fflush', 'strftime', 'mktime']);
 const ARRAY_ARGS = { split: [1, 3], patsplit: [1, 3], match: [2], asort: [0, 1], asorti: [0, 1], isarray: [0] };
-const REGEX_ARGS = { split: 2, patsplit: 2, match: 1, sub: 0, gsub: 0, gensub: 0 };
 const MATHS = { sin: 'Math.sin', cos: 'Math.cos', exp: 'Math.exp', log: 'Math.log', sqrt: 'Math.sqrt', int: 'Math.trunc' };
 const FUEL = 100000;
 

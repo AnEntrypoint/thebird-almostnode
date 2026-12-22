@@ -166,16 +166,6 @@ function holdDirs(path, mtimeMs) {
   }
 }
 
-export function touchSync(path, access = true, modify = true) {
-  if (modify) touch(path);
-  if (access) touchAccess(path);
-}
-
-function touchAccess(path) {
-  attrs.set(path, { ...(attrs.get(path) ?? {}), atimeMs: Date.now() });
-  saveAttrs();
-}
-
 function forgetAttrs(path) {
   const prefix = path + '/';
   let removed = false;

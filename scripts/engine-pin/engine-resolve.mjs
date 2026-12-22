@@ -6,6 +6,7 @@ import { shellProcess } from './engine-shell.mjs';
 import { shellFunctions } from './engine-functions.mjs';
 import { shellState } from './engine-state.mjs';
 import { shellBuiltins } from './engine-builtins.mjs';
+import { withoutReplaced } from './engine-commands.mjs';
 import { syntaxErrors } from './engine-syntax.mjs';
 import { globPaths } from './engine-glob.mjs';
 import { closedReaders } from './engine-readers.mjs';
@@ -16,14 +17,6 @@ export const keepWorkspacePaths = (text) => {
   const found = text.split(HOST_ROOT_SCRUB.from).length - 1;
   if (found !== HOST_ROOT_SCRUB.count) throw new Error(`just-bash: expected ${HOST_ROOT_SCRUB.count} host-root scrub patterns naming /workspace, found ${found}; review the stderr sanitizer before vendoring this version`);
   return text.replaceAll(HOST_ROOT_SCRUB.from, HOST_ROOT_SCRUB.to);
-};
-
-const SED_NTH_GLOBAL = /if\(([\w$]+)\.nthOccurrence&&\1\.nthOccurrence>0&&!\1\.global\)\{let ([\w$]+)=0,([\w$]+)=\1\.nthOccurrence,([^]{0,200}?)if\(\2\+\+,\2===\3\)/g;
-
-export const sedNthGlobal = (text) => {
-  const found = [...text.matchAll(SED_NTH_GLOBAL)].length;
-  if (found !== 1) throw new Error(`just-bash: expected 1 sed nth-occurrence substitution, found ${found}; review the s///Ng patch before vendoring this version`);
-  return text.replace(SED_NTH_GLOBAL, (_, flags, seen, nth, between) => `if(${flags}.nthOccurrence&&${flags}.nthOccurrence>0){let ${seen}=0,${nth}=${flags}.nthOccurrence,${between}if(${seen}++,${flags}.global?${seen}>=${nth}:${seen}===${nth})`);
 };
 
 const PATTERN_BRACKET = /([\w$]+)!==-1&&\1<([\w$]+)\?\(([\w$]+)\+=([\w$]+)\.slice\(([\w$]+),\1\+1\),\5=\1\):\(([\w$]+)=!0,\3\+="\\\\\["\)/g;
@@ -378,46 +371,6 @@ export const bashCommand = (text) => {
   return `const __thebirdCommandText = (${commandText})(${words[0][1]});\n${patched}`;
 };
 
-const DIFF_PATCHES = [
-  { what: 'diff flag spec', count: 1, from: /(ignoreCase:\{short:"i",long:"ignore-case",type:"boolean"\},)(version:\{long:"version",type:"boolean"\}\})/g, to: (_, before, after) => `${before}ignoreAllSpace:{short:"w",long:"ignore-all-space",type:"boolean"},ignoreSpaceChange:{short:"b",long:"ignore-space-change",type:"boolean"},ignoreBlankLines:{short:"B",long:"ignore-blank-lines",type:"boolean"},unifiedLines:{short:"U",type:"number"},contextLines:{short:"C",type:"number"},text:{short:"a",long:"text",type:"boolean"},${after}` },
-  { what: 'diff key flags', count: 1, from: /let ([\w$]+)=([\w$]+)\.brief,([\w$]+)=\2\.reportSame,([\w$]+)=\2\.ignoreCase,/g, to: (_, brief, flags, same, key) => `let ${brief}=${flags}.brief,${same}=${flags}.reportSame,${key}=(${flags}.unifiedLines!==void 0&&(${flags}.unified=!0),${flags}.contextLines!==void 0&&!${flags}.unified&&(${flags}.context=!0),__thebirdDiffKey(${flags})),` },
-  { what: 'diff identity check', count: 1, from: /let ([\w$]+)=([\w$]+),([\w$]+)=([\w$]+);if\(([\w$]+)&&\(\1=\1\.toLowerCase\(\),\3=\3\.toLowerCase\(\)\),\1===\3\)/g, to: (_, left, oldText, right, newText, key) => `let ${left}=${oldText},${right}=${newText};if(${key}?__thebirdDiffHunks(__thebirdDiffRun(${oldText},${newText},${key}),${key}).length===0:${left}===${right})` },
-  { what: 'diff line keys', count: 1, from: /return ([\w$]+)\?([\w$]+)\.toLowerCase\(\):\2\}\)\}/g, to: (_, key, line) => `return ${key}?typeof ${key}==="function"?${key}(${line}):${line}.toLowerCase():${line}})}` },
-  { what: 'diff hunks', count: 1, from: /let ([\w$]+)=([\w$]+)\(([\w$]+)\),([\w$]+)=\2\(([\w$]+)\),([\w$]+)=([\w$]+)\(\1,\4,([\w$]+)\),([\w$]+);return ([\w$]+)\.unified\?\9=([\w$]+)\(([\w$]+),([\w$]+),\1,\4,\6,([\w$]+)\):\10\.context\?\9=([\w$]+)\(\12,\13,\1,\4,\6,\14\)/g, to: (_, oldLines, split, oldText, newLines, newText, hunks, compute, key, output, flags, unified, leftName, rightName, context, contextual) => `let ${oldLines}=${split}(${oldText}),${newLines}=${split}(${newText}),${hunks}=__thebirdDiffHunks({hunks:${compute}(${oldLines},${newLines},${key}),old:${oldLines},fresh:${newLines}},${key}),${output};return ${flags}.unified?${output}=${unified}(${leftName},${rightName},${oldLines},${newLines},${hunks},${flags}.unifiedLines??${flags}.contextLines??${context}):${flags}.context?${output}=${contextual}(${leftName},${rightName},${oldLines},${newLines},${hunks},${flags}.contextLines??${flags}.unifiedLines??${context})` },
-];
-
-const DIFF_HELPERS = `const __thebirdDiffKey = (flags) => {
-  if (!flags.ignoreCase && !flags.ignoreAllSpace && !flags.ignoreSpaceChange && !flags.ignoreBlankLines) return !1;
-  const key = (line) => {
-    let value = flags.ignoreCase ? line.toLowerCase() : line;
-    if (flags.ignoreAllSpace) value = value.replace(/[ \\\\t\\\\r\\\\f\\\\v]+/g, "");
-    else if (flags.ignoreSpaceChange) value = value.replace(/[ \\\\t\\\\r\\\\f\\\\v]+/g, " ").replace(/ (?=\\\\n?$)/, "");
-    return value;
-  };
-  key.flags = flags;
-  return key;
-};
-const __thebirdDiffHunks = (run, key) => {
-  if (!key || !key.flags.ignoreBlankLines) return run.hunks;
-  const blank = (lines, start, count) => lines.lines.slice(start, start + count).every((line) => key(line + "\\\\n") === key("\\\\n"));
-  return run.hunks.filter((hunk) => !(blank(run.old, hunk.oldStart, hunk.oldCount) && blank(run.fresh, hunk.newStart, hunk.newCount)));
-};
-`;
-
-export const diffOptions = (text) => {
-  const runs = [...text.matchAll(DIFF_PATCHES.at(-1).from)];
-  if (runs.length !== 1) throw new Error(`just-bash: expected 1 diff hunks, found ${runs.length}; review the diff options patch before vendoring this version`);
-  const [, , split, , , , , compute] = runs[0];
-  const runner = `const __thebirdDiffRun = (left, right, key) => { const old = ${split}(left), fresh = ${split}(right); return { hunks: ${compute}(old, fresh, key), old, fresh }; };\n`;
-  let patched = text;
-  for (const { what, count, from, to } of DIFF_PATCHES) {
-    const found = [...patched.matchAll(from)].length;
-    if (found !== count) throw new Error(`just-bash: expected ${count} ${what}, found ${found}; review the diff options patch before vendoring this version`);
-    patched = patched.replace(from, to);
-  }
-  return DIFF_HELPERS + runner + patched;
-};
-
 const SELECT_PARSE = /case ([\w$]+)\.FOR:return ([\w$]+)\(this\);/g;
 const SELECT_PARSE_BARE = /if\(this\.check\(([\w$]+)\.FOR\)\)return ([\w$]+)\(this,\{skipRedirections:([\w$]+)\}\);/g;
 const SELECT_RUN = /case"For":return ([\w$]+)\(this\.ctx,([\w$]+)\);/g;
@@ -680,6 +633,6 @@ export const engineResolve = (work) => ({
     build.onResolve({ filter: /^process\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-process.js') } : undefined));
     build.onResolve({ filter: /^buffer\/?$/ }, (args) => (fromReadableStream(args.importer) ? { path: join(work, 'rs-buffer.js') } : undefined));
     build.onLoad({ filter: /[\\/]readable-stream[\\/]lib[\\/]internal[\\/]streams[\\/]readable\.js$/ }, async (args) => ({ contents: pipeKeepsStdio(await readFile(args.path, 'utf8')), loader: 'js' }));
-    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: closedReaders(globPaths(syntaxErrors(shellFunctions(shellBuiltins(shellState(shellProcess(descriptorContexts(strayBytes(extglobNegation(extglobWords(codePointOrder(selectLoops(diffOptions(bashCommand(utilityOptions(substitutionState(commandNameFields(conditionalTrace(arithmeticTrace(xtraceQuoting(mergedPipelineStderr(errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(sedNthGlobal(keepWorkspacePaths(await readFile(args.path, 'utf8'))))))))))))))))))))))))))))))))))), loader: 'js' }));
+    build.onLoad({ filter: /[\\/]just-bash[\\/]dist[\\/]bundle[\\/]browser\.js$/ }, async (args) => ({ contents: withoutReplaced(closedReaders(globPaths(syntaxErrors(shellFunctions(shellBuiltins(shellState(shellProcess(descriptorContexts(strayBytes(extglobNegation(extglobWords(codePointOrder(selectLoops(bashCommand(utilityOptions(substitutionState(commandNameFields(conditionalTrace(arithmeticTrace(xtraceQuoting(mergedPipelineStderr(errTraps(assignmentTrace(xtraceCompound(xtraceFirst(sourceTransforms(integerTestMessage(sanitizedStderrAccounting(abortKeepsOutput(bashSource(patternBrackets(keepWorkspacePaths(await readFile(args.path, 'utf8')))))))))))))))))))))))))))))))))), loader: 'js' }));
   },
 });

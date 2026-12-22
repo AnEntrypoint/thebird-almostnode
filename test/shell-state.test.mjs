@@ -120,6 +120,14 @@ test('a path below a plain file is not a directory and a symlink loop has too ma
   ['[ -e plain/ ]; echo $?', '1\n'],
 ]));
 
+test('every command left out of the engine bundle is one the page defines itself', async () => {
+  const { REPLACED } = await import('../scripts/engine-pin/engine-commands.mjs');
+  const shell = await createShell();
+  const commands = shell.engine.commands();
+  assert.deepEqual(REPLACED.filter((name) => !commands.includes(name)), []);
+  assert.equal((await shell.run(`type -t ${REPLACED.join(' ')} | sort -u`)).output, 'builtin\nfile\n');
+});
+
 const page = (shell) => {
   const writes = [];
   const term = { cols: 80, rows: 24, write: (text) => writes.push(text) };

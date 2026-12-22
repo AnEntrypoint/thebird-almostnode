@@ -24,8 +24,6 @@ const brotliDecode = async (bytes) => {
   return decompress(bytes);
 };
 
-export const liveUrl = (app, version, file = 'index.html') => new URL(LIVE + app + '/' + version + '/' + file, pageBase()).href;
-
 export const createCraftLoader = ({
   fetchFn = (url, init) => fetch(url, init),
   openCache = () => caches.open(CRAFT_CACHE),

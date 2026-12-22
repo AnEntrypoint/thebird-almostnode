@@ -58,3 +58,6 @@ export const gnuMessages = (name, execute) => {
     return rule ? rule(plain, args, ctx) : plain;
   };
 };
+
+const ABORTED = /^\S+: (?:line \d+: )?(?:\S+: )?execution aborted\n/gm;
+export const withoutAborted = (text) => text.replace(ABORTED, '');
