@@ -1,9 +1,11 @@
 #!/bin/bash
 set -eu
+[ "${1:-}" = alone ] || exec flock -o /run/thebird.lock bash "$0" alone
 here=/opt/thebird
 state=/run/thebird
 
 page_network() {
+  [ ! -e /run/netns/page ] || ip netns delete page
   ip netns add page
   ip link add eth0 type veth peer name eth0 netns page
   ip address add 10.0.2.15/24 dev eth0
@@ -16,7 +18,7 @@ page_network() {
   mount --bind /usr/local/share/ca-certificates/thebird.crt /etc/ssl/certs/ca-certificates.crt
   rm -f /etc/resolv.conf
   echo 'nameserver 10.0.2.2' > /etc/resolv.conf
-  ln -s "$here/git-github/git.cnf" "$state/git.cnf"
+  ln -sf "$here/git-github/git.cnf" "$state/git.cnf"
   git config --system --replace-all include.path "$state/git.cnf" "^$state/git.cnf$"
   touch "$state/page-network"
   setsid -f ip netns exec page bash -c 'while :; do node "$0"; sleep 1; done' "$here/network/network.js" > "$state/network.log" 2>&1 < /dev/null
