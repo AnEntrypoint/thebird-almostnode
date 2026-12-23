@@ -21,6 +21,7 @@ const USERS_COMPUTER = /^host\.internal(?=:|$)/i;
 const PAGE = '/run/kw/bin/page-network';
 const AGAIN_MS = 100;
 const folder = '/var/lib/thebird';
+const SITE_KEY = '/run/thebird/site.key';
 const run = promisify(execFile);
 const contexts = new Map();
 let joined = Promise.withResolvers();
@@ -44,13 +45,13 @@ const identity = async () => {
   await joined.promise;
   if (!existsSync(`${folder}/ca.crt`)) await run('bash', [new URL('./authority', import.meta.url).pathname]);
   const { privateKey: key } = generateKeyPairSync('ec', { namedCurve: 'P-256', publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
-  writeFileSync(`${folder}/site.key`, key, { mode: 0o600 });
+  writeFileSync(SITE_KEY, key, { mode: 0o600 });
   return { key, authority: readFileSync(`${folder}/ca.crt`, 'utf8') };
 };
 
 const certify = async (name) => {
   const { key, authority } = await trusted;
-  const { stdout } = await run('openssl', ['req', '-x509', '-config', new URL('./site.cnf', import.meta.url).pathname, '-CA', `${folder}/ca.crt`, '-CAkey', `${folder}/ca.key`, '-key', `${folder}/site.key`, '-days', '90', '-addext', `subjectAltName=${isIP(name) ? 'IP' : 'DNS'}:${name}`]);
+  const { stdout } = await run('openssl', ['req', '-x509', '-config', new URL('./site.cnf', import.meta.url).pathname, '-CA', `${folder}/ca.crt`, '-CAkey', `${folder}/ca.key`, '-key', SITE_KEY, '-days', '90', '-addext', `subjectAltName=${isIP(name) ? 'IP' : 'DNS'}:${name}`]);
   return tls().createSecureContext({ key, cert: stdout + authority, ca: [] });
 };
 

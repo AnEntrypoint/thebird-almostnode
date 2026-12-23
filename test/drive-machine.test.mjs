@@ -30,7 +30,7 @@ test('in the machine: a file is saved, changed on Google Drive, archived, read a
   let vm;
   const service = (path, options) => vm.fetch(`http://127.0.0.1:${PORT}${path}`, options);
   const start = (restore) => {
-    const { commands, mounts } = driveHost({ service, facts: () => ({ sandbox: 'default', quota: 50e9, usage: 1e9 }) });
+    const { commands, mounts } = driveHost({ service, facts: () => ({ sandbox: 'default' }) });
     return createKernel({ distro: image, restore, worker: true, cpus: 2, memory: 1536, commands, mounts: { ...mounts, '/opt/thebird': { fs: nodeFs(join(import.meta.dirname, '..', 'guest')), readOnly: true } } });
   };
   vm = await start();

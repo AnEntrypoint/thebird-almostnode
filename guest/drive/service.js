@@ -67,7 +67,7 @@ export const createService = ({ root, home, state, fetch, watchPage, lookAtAi = 
 
   const room = () => {
     const { bavail, blocks, bsize } = statfsSync(root);
-    return { free: Math.min(bavail * bsize, facts.page.quota - facts.page.usage || Infinity), size: blocks * bsize };
+    return { free: bavail * bsize, size: blocks * bsize };
   };
 
   const engine = createEngine({ root, google, store, changed: say, log, room, ...engineOptions });

@@ -5,6 +5,7 @@ import { driveMachine } from './drive/machine.js';
 import { guestFs } from './guest-fs.js';
 import { pageNetwork } from './network/serve.js';
 import { importOldWorkspace } from './old-workspace.js';
+import { keepRoom } from './room.js';
 import { DEFAULT } from './sandbox.js';
 
 export * from 'unkernel-page/sdk.ts';
@@ -61,6 +62,7 @@ export const createKernel = async (options) => {
     },
     mounts: { ...options.mounts, ...mounts, [TOOLS]: { fs, readOnly: true, requestTimeout: 0 } },
   });
+  keepRoom(vm, `${TOOLS}/boot/room.sh`, options.log);
   start(vm, throughPage ? 'page' : 'kernel', options.log).catch((error) => options.log(`[thebird] ${error.message}`));
   return vm;
 };

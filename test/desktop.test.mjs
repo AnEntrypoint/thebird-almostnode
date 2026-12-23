@@ -19,6 +19,7 @@ before(async () => {
   context.pages = await servePages(site, BASE);
   context.browser = await chromium.launchPersistentContext(join(work, 'profile'), { channel: 'chrome', viewport: { width: 1280, height: 800 } });
   context.browser.setDefaultTimeout(300_000);
+  await context.browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
 });
 
 after(async () => {
@@ -110,8 +111,7 @@ test('a file of the tools is asked for again when the network drops', async () =
 });
 
 test('a program in the machine reaches another site through the page', async () => {
-  const { browser, page } = context;
-  await browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
+  const { page } = context;
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/a`), 'GET answered');
 });
 
@@ -130,6 +130,32 @@ test('the machine also runs on the thread of the page', async () => {
   const page = await browser.newPage();
   await visit(page, '?worker=0&sandbox=inline');
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/inline`), 'GET answered');
+  await page.close();
+});
+
+test('a full browser: programs hear that the disk is full, deleting makes room, and a reload finds every file', async () => {
+  const { browser } = context;
+  const page = await browser.newPage();
+  await visit(page, '?sandbox=small');
+  const quota = await browser.newCDPSession(page);
+  const { origin } = new URL(page.url());
+  const leave = async (megabytes) => quota.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: megabytes && await page.evaluate(async (more) => (await navigator.storage.estimate()).usage + more, megabytes * 2 ** 20) });
+  const wrong = () => run(page, 'sudo dmesg | grep -ciE "i/o error|aborted journal|remounting" || true');
+
+  await leave(400);
+  await run(page, 'head -c 40M /dev/urandom > ~/first; md5sum ~/first > ~/sum; sync; until [ $(stat -f -c %a /data) -lt 100000 ]; do sleep 0.2; done');
+  assert.equal(await run(page, 'head -c 900M /dev/zero | tr "\\\\0" x 2>&1 > ~/much | grep -o "No space left on device"; sync'), 'No space left on device');
+  assert.equal(await wrong(), '0');
+  await visit(page, '?sandbox=small');
+  assert.equal(await run(page, `curl -sS ${OTHER_SITE}/full; echo; md5sum --quiet -c ~/sum; rm ~/much; until echo kept > ~/note; do sleep 0.2; done; cat ~/note`), 'GET answered\nkept');
+
+  await leave(20);
+  const writing = run(page, 'head -c 200M /dev/urandom | tee ~/late | md5sum | cut -c1-32; sync; md5sum ~/late | cut -c1-32');
+  await page.getByText('This browser has no room left').first().waitFor();
+  await leave();
+  const [sent, kept] = (await writing).split('\n');
+  assert.equal(kept, sent);
+  assert.equal(await wrong(), '0');
   await page.close();
 });
 
@@ -157,7 +183,7 @@ test('a named sandbox has files of its own until it is deleted', async () => {
   await row.getByRole('button', { name: 'Delete' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: 'Delete' }).click();
   await row.waitFor({ state: 'detached' });
-  assert.deepEqual(await page.evaluate(async () => Array.fromAsync((await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).keys())), ['thebird-default-v1']);
+  assert.deepEqual(await page.evaluate(async () => Array.fromAsync((await (await navigator.storage.getDirectory()).getDirectoryHandle('kwdisk')).keys()).then((names) => names.sort())), ['thebird-default-v1', 'thebird-small-v1']);
 });
 
 test('a program in the machine opens an app of the launcher, and a service shows its page in a window', async () => {
