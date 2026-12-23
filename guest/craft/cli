@@ -1,14 +1,15 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
 name=$(basename "$0")
-packed=$(echo /opt/thebird/craft/"$name"-*.zst)
+craft=/opt/thebird/craft
+parts=$(echo "$craft/$name"-*)
 kept=$HOME/.cache/craft
-program=$kept/$(basename "$packed" .zst)
+program=$kept/$(basename "$parts")
 if [ ! -x "$program" ]; then
   mkdir -p "$kept"
   fresh=$(mktemp "$kept/.$name.XXXXXX")
   trap 'rm -f "$fresh"' EXIT
-  zstd -dcq "$packed" > "$fresh"
+  (cd "$craft/parts" && xargs cat) < "$parts" | zstd -dcq > "$fresh"
   chmod 755 "$fresh"
   rm -f "$kept/$name"-*
   mv "$fresh" "$program"

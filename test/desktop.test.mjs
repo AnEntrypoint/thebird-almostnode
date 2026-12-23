@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -70,6 +70,41 @@ test('a file is still there after a reload', async () => {
   await run(page, 'sync');
   await visit(page);
   assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
+});
+
+test('a visit gets the newest version of the site, also while the browser still has the one before', async () => {
+  const page = await context.browser.newPage();
+  const address = `${context.pages.url}licenses.md`;
+  await page.goto(address);
+  appendFileSync(join(site, 'licenses.md'), '\nthe next version\n');
+  await page.goto('about:blank');
+  await page.goto(address);
+  assert.match(await page.textContent('body'), /the next version/);
+  await page.close();
+});
+
+test('a slow connection is waited for, and a script that cannot be loaded is reported', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install();
+  const scripts = await Promise.all([/\/assets\/main-/, /\/assets\/boot-.*js/].map(async (script) => {
+    const { promise, resolve: arrive } = Promise.withResolvers();
+    await page.route(script, (route) => promise.then(() => route.continue()));
+    return { asked: page.waitForRequest(script), arrive };
+  }));
+  await page.goto(context.pages.url);
+  for (const { asked, arrive } of scripts) {
+    await asked;
+    await page.clock.fastForward('10:00');
+    assert.deepEqual(await page.evaluate(() => KW.errors), []);
+    arrive();
+  }
+  await page.waitForFunction(() => KW.started);
+  await page.unrouteAll();
+  await page.route(/\/assets\/main-/, (route) => route.abort());
+  await page.reload();
+  await page.locator('#boot-error').getByText("Couldn't start").waitFor();
 });
 
 test('the machine reads its whole disk and its tools from a site whose version tags differ from answer to answer', async () => {
@@ -148,7 +183,7 @@ test('the machine also runs on the thread of the page', async () => {
   await page.close();
 });
 
-test('a full browser: programs hear that the disk is full, deleting makes room, and a reload finds every file', async () => {
+test('a full browser: programs hear that the disk is full and keep what was written, deleting makes room, and a reload finds every file', async () => {
   const { browser } = context;
   await otherSite();
   const page = await browser.newPage();
@@ -166,11 +201,10 @@ test('a full browser: programs hear that the disk is full, deleting makes room, 
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/full; echo; md5sum --quiet -c ~/sum; rm ~/much; until echo kept > ~/note; do sleep 0.2; done; cat ~/note`), 'GET answered\nkept');
 
   await leave(20);
-  const writing = run(page, 'head -c 200M /dev/urandom | tee ~/late | md5sum | cut -c1-32; sync; md5sum ~/late | cut -c1-32');
+  const writing = run(page, 'said=$(seq 99999999 | head -c 200M | tee ~/late 2>&1 >/dev/null | grep -o "No space left on device"); sync; size=$(stat -c %s ~/late); seq 99999999 | head -c $size | cmp - ~/late && [ "$said" -o $size = 209715200 ]');
   await page.getByText('This browser has no room left').first().waitFor();
   await leave();
-  const [sent, kept] = (await writing).split('\n');
-  assert.equal(kept, sent);
+  await writing;
   assert.equal(await wrong(), '0');
   await page.close();
 });

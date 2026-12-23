@@ -6,6 +6,7 @@ import { APPS, appFor } from './apps.js';
 import { bridge } from './bridge.js';
 import { CONVERTS } from './convert.js';
 import { accepts, list, read, stampOf, write } from './files.js';
+import { FILM_PART, chooseOutput, watchExports } from './video.js';
 
 const HOME = '/workspace';
 const SIZE = { w: 1080, h: 720, minW: 420, minH: 300 };
@@ -136,7 +137,9 @@ const prepare = (seat) => {
     pick(seat, this);
   };
   const { query, saves } = APPS[seat.app];
-  if (query !== undefined) seat.bridge = bridge(page, saves, (type, message) => receive[type](seat, message));
+  const tell = (type, message) => receive[type](seat, message);
+  if (query !== undefined) seat.bridge = bridge(page, saves, tell);
+  if (seat.app === 'filmcraft') watchExports(page, tell);
 };
 
 const receive = {
@@ -144,6 +147,7 @@ const receive = {
     seat.ready = true;
     post(seat, 'host', { version, export: true });
     if (wm.focused() === seat.id) enter(seat);
+    if (seat.app === 'effectcraft') chooseOutput(seat.frame.contentWindow.effectcraft).catch(say);
     (seat.path ? load(seat) : Promise.resolve()).catch(say).then(seat.show);
   },
   dirty(seat, { dirty: edited }) {
@@ -152,7 +156,23 @@ const receive = {
     entitle(seat);
   },
   save(seat, message) {
+    if (message.name.startsWith(FILM_PART)) return post(seat, 'saved', { id: message.id });
     seat.saving = seat.saving.then(() => save(seat, message)).catch((error) => KW.ui.toast(`${message.name} was not saved: ${error.message}`, { action: 'Download', run: () => download(message) }));
+  },
+  async film(seat, { name, film }) {
+    if (seat.stop) return;
+    seat.stop = new AbortController();
+    const { signal } = seat.stop;
+    const tell = (loaded, total) => seat.tell(`Making ${name}`, { loaded, total });
+    tell(0, 0);
+    try {
+      const { makeMp4 } = await import('./film.js');
+      receive.save(seat, { name, bytes: await makeMp4(seat.frame.contentWindow.filmcraft, film, tell, signal), export: true });
+    } catch (error) {
+      if (!signal.aborted) receive.failed(seat, { error: error.message });
+    }
+    seat.stop = undefined;
+    seat.show();
   },
   failed(seat, { error }) {
     seat.show();
@@ -171,6 +191,7 @@ addEventListener('blur', () => setTimeout(() => {
 addEventListener('beforeunload', (event) => [...seats.values()].some(dirty) && event.preventDefault());
 
 const FIELD = 'min-w-0 flex-1 rounded-md border border-line bg-bg px-2 py-1 text-fg outline-none';
+const CANCEL = 'self-start rounded-md border border-line px-3 py-1 text-fg';
 const Choose = ({ path, files, kinds, multiple, done }) => h('form', {
   className: 'order-first flex gap-2 border-b border-line bg-surface p-3 text-[13px]',
   onSubmit: (event) => {
@@ -181,7 +202,7 @@ const Choose = ({ path, files, kinds, multiple, done }) => h('form', {
   ? h('select', { name: 'path', 'aria-label': `Files in ${HOME}`, size: 8, multiple, autoFocus: true, className: FIELD, onDoubleClick: ({ currentTarget }) => currentTarget.form.requestSubmit() }, files.map((file) => h('option', { key: file, value: file }, file.slice(HOME.length + 1))))
   : h('input', { name: 'path', 'aria-label': 'Save as', defaultValue: path, autoFocus: true, className: FIELD }),
 files?.length !== 0 && h('button', { type: 'submit', className: 'self-start rounded-md bg-accent px-3 py-1 text-bg' }, files ? 'Open' : 'Save'),
-h('button', { type: 'button', className: 'self-start rounded-md border border-line px-3 py-1 text-fg', onClick: () => done([]) }, 'Cancel'));
+h('button', { type: 'button', className: CANCEL, onClick: () => done([]) }, 'Cancel'));
 
 const Craft = ({ seat }) => {
   const { title } = APPS[seat.app];
@@ -197,6 +218,10 @@ const Craft = ({ seat }) => {
     Object.assign(seat, {
       frame: frame.current,
       show: () => setNote(),
+      tell: (text, amount) => {
+        setNote(text);
+        setProgress(amount);
+      },
       ask: (choice) => new Promise((resolve) => setChoice({ ...choice, done: (chosen) => {
         setChoice();
         enter(seat);
@@ -212,7 +237,8 @@ const Craft = ({ seat }) => {
 
   return h('div', { className: 'absolute inset-0 flex flex-col bg-bg' },
     h('iframe', { ref: frame, src, title, onLoad: () => src && prepare(seat), allow: 'fullscreen; clipboard-read; clipboard-write', className: 'min-h-0 w-full flex-1 border-0' }),
-    note && h('div', { className: 'absolute inset-0 grid place-content-center gap-3 bg-bg text-center text-[13px] text-muted' }, note, progress.total > 0 && h('progress', { max: progress.total, value: progress.loaded })),
+    note && h('div', { className: 'absolute inset-0 grid place-content-center gap-3 bg-bg text-center text-[13px] text-muted' }, note, progress.total > 0 && h('progress', { max: progress.total, value: progress.loaded }),
+      seat.stop && h('button', { type: 'button', className: CANCEL, onClick: () => seat.stop.abort() }, 'Cancel')),
     choice && h(Choose, choice));
 };
 

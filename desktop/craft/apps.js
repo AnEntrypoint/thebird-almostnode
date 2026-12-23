@@ -6,7 +6,7 @@ export const APPS = {
   photocraft: { title: 'PhotoCraft', desc: 'Photo editing with layers', colors: ['#06b6d4', '#164e63'], opens: ['pcraft', 'psd', 'psb', 'png', 'jpg', 'jpeg', 'webp', 'tif', 'tiff', 'bmp', 'gif'], query: '', saves: /\.(pcraft|psd|psb)$/, start: /^app\// },
   vectorcraft: { title: 'VectorCraft', desc: 'Vector illustration', colors: ['#d946ef', '#4a044e'], opens: ['vectorcraft', 'svg', 'ai', 'eps'] },
   cadcraft: { title: 'CADCraft', desc: 'Technical drawings', colors: ['#0ea5e9', '#0c4a6e'], opens: ['dxf', 'dwg'], cli: true },
-  filmcraft: { title: 'FilmCraft', desc: 'Video editing', colors: ['#f59e0b', '#451a03'], opens: ['fcproj', 'mp4', 'm4v', 'mov', 'mkv', 'webm'], saves: /\.fcproj$/, linked: /"path":("\/files\/(?:[^"\\]|\\.)+")/g },
+  filmcraft: { title: 'FilmCraft', desc: 'Video editing', colors: ['#f59e0b', '#451a03'], opens: ['fcproj', 'mp4', 'm4v', 'mov', 'mkv', 'webm'], cli: true, saves: /\.fcproj$/, linked: /"path":("\/files\/(?:[^"\\]|\\.)+")/g },
   soundcraft: { title: 'SoundCraft', desc: 'Audio editing', colors: ['#14b8a6', '#134e4a'], opens: ['scraftz', 'wav', 'aif', 'aiff', 'flac', 'mp3', 'mid'], query: '?empty', saves: /\.scraftz$/, cli: true },
   figcraft: { title: 'FigCraft', desc: 'Interface design', colors: ['#f43f5e', '#4c0519'], opens: ['figcraft', 'fig', 'sketch', 'jam'] },
   designcraft: { title: 'DesignCraft', desc: 'Page layout for print and screen', colors: ['#ec4899', '#831843'], opens: ['designcraft', 'idml', 'indd', 'indt'], query: '', saves: /\.designcraft$/ },

@@ -17,6 +17,7 @@ const DROPPED = /^(nitro|unkernel:distro-images)/;
 const DROPPED_PAGES = ['llms.txt', 'og.png', 'reset.html'];
 const ABSOLUTE = /(["'`(])\/(vm\/|vm-sw\.js|vm-ws\.js|licenses\.md|distros\/|icon-|apple-touch-icon)/g;
 const TITLES = [[/<title>unkernel<\/title>/, '<title>thebird</title>'], [/(name="apple-mobile-web-app-title" content=)"unkernel"/, '$1"thebird"'], [/^<(meta property="og:|meta name="twitter:|link rel="alternate").*\n/gm, '']];
+const TIME_LIMIT = [/\tsetTimeout\(\(\) => \{\s*if \(!KW\.ui\) KW\.report\("watchdog"[\s\S]*?\}, 8000\);\n/, ''];
 const apps = ['thebird.js', 'craft.js'];
 const nestedWorker = JSON.stringify(join(desktop, 'nested-worker.js'));
 const nested = [[/^/, `import { Worker } from ${nestedWorker};\n`]];
@@ -40,7 +41,7 @@ const EDITS = {
     ['const snap = await loadSession();', 'const snap = seed?.snapshot ?? await loadSession();'],
     ['sayResumed(resumed.saved);\n\t\t}\n\t\tconst res', 'if (!seed) sayResumed(resumed.saved);\n\t\t}\n\t\tconst res'],
   ],
-  'web/src/main.tsx': [['"No JSPI (WebAssembly stack switching)"', '"This browser cannot run thebird"']],
+  'web/src/main.tsx': [['"No JSPI (WebAssembly stack switching)"', '"This browser cannot run thebird"'], [/const timer = setTimeout\([\s\S]*?\}, 20000\);/, 'const timer = 0;']],
   'web/src/ui.ts': [
     ['It is on by default in Chrome and Edge 137+ (desktop and Android) and in Safari 27+ (macOS, iOS and iPadOS 27).', 'Chrome and Edge have it from version 137, Firefox from 153, Safari from 27 (macOS, iOS and iPadOS 27).'],
     ['" Firefox only has it behind about:config javascript.options.wasm_js_promise_integration (Nightly)."', '` This is Firefox ${B.v}: update it.`'],
@@ -122,7 +123,7 @@ const extended = ({ page }) => {
       if (importer !== ours && basename(id) === 'sdk.ts' && resolve(dirname(importer), id) === sdk) return ours;
       return null;
     },
-    transformIndexHtml: { order: 'pre', handler: (html) => replaced(html, [...TITLES, ['src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`]]) },
+    transformIndexHtml: { order: 'pre', handler: (html) => replaced(html, [...TITLES, TIME_LIMIT, ['src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`]]) },
     configureServer(server) {
       serveWisp(server.httpServer);
       server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex((file, path) => path)));

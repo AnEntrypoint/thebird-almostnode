@@ -3,6 +3,7 @@ import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync,
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
+import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { buildPage } from '../desktop/page.mjs';
 import { finish, packNative, packWeb } from '../scripts/mirror-craft.mjs';
@@ -60,8 +61,8 @@ const again = async (shown, file = 'notes.csv') => {
 
 before(async () => {
   await buildPage({ ...await prepare(), base: '/thebird-almostnode/', out: site });
-  context.packed = await publish('1.0');
   await packNative('gridcraft', '1.0', nativeBuild(join(work, 'native')), places);
+  context.packed = await publish('1.0');
   listGuest();
   context.pages = await servePages(site, '/thebird-almostnode/');
   context.browser = await chromium.launchPersistentContext(join(work, 'profile'), { channel: 'chrome', viewport: { width: 1280, height: 800 } });
@@ -187,6 +188,50 @@ test('a layered picture becomes a PNG with its transparency, and a JPEG with its
   assert.ok(jpeg.colors.slice(8).every((part) => part > 200), `${jpeg.colors}`);
 });
 
+test('a film from FilmCraft becomes an MP4 with its pictures and its sound, and stops when the user cancels', async () => {
+  const { outputFiles: [{ text: code }] } = await build({ entryPoints: [new URL('../desktop/craft/film.js', import.meta.url).pathname], bundle: true, format: 'esm', write: false });
+  const film = await context.page.evaluate(async (code) => {
+    const { makeMp4 } = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    const second = 254_016_000_000;
+    const step = second * 1001 / 24_000;
+    const start = 3 * second;
+    const silence = [0xff, 0xf1, 0x4c, 0x80, 2, 0x1f, 0xfc, 0x21, 0, 0x49, 0x90, 2, 0x19, 0, 0x23, 0x80];
+    const parts = new Map();
+    const app = {
+      execute: async (_id, { path, settings: { format }, startTime, endTime }) => {
+        const number = Math.round((startTime - start) / step);
+        const paper = new OffscreenCanvas(128, 72);
+        const pen = paper.getContext('2d');
+        pen.fillStyle = number < 12 ? '#c02020' : '#2020c0';
+        pen.fillRect(0, 0, 128, 72);
+        parts.set(path, format === 'aac' ? Uint8Array.from(Array(Math.ceil((endTime - startTime) / second * 48_000 / 1024) + 1).fill(silence).flat()) : new Uint8Array(await (await paper.convertToBlob()).arrayBuffer()));
+        return { result: { path } };
+      },
+      readFile: async (path) => parts.get(path),
+    };
+    const wanted = { frames: 24, output: { fps: '23.976', targetKbps: 500, keyframeDistance: 48 }, range: { start }, settings: { includeAudio: true } };
+    const told = [];
+    const bytes = await makeMp4(app, wanted, (done) => told.push(done), new AbortController().signal);
+    const stop = new AbortController();
+    const cancelled = await makeMp4(app, wanted, (done) => done === 2 && stop.abort(), stop.signal).catch(({ name }) => name);
+    const video = Object.assign(document.createElement('video'), { src: URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' })), muted: true });
+    const paper = new OffscreenCanvas(1, 1).getContext('2d');
+    const colors = [];
+    for (const time of [0.25, 0.75]) {
+      video.currentTime = time;
+      await new Promise((resolve, reject) => Object.assign(video, { onseeked: resolve, onerror: () => reject(video.error) }));
+      paper.drawImage(video, 0, 0, 1, 1);
+      colors.push([...paper.getImageData(0, 0, 1, 1).data]);
+    }
+    const sound = await new OfflineAudioContext(2, 1, 48_000).decodeAudioData(bytes.slice(0));
+    return { told: told.length, cancelled, size: [video.videoWidth, video.videoHeight], seconds: video.duration, colors, sound: [sound.numberOfChannels, sound.duration] };
+  }, code);
+  assert.deepEqual([film.told, film.cancelled, film.size, film.sound[0]], [24, 'AbortError', [128, 72], 2]);
+  assert.ok(Math.abs(film.seconds - 24 * 1001 / 24_000) < 0.05, `${film.seconds} seconds`);
+  assert.ok(Math.abs(film.sound[1] - film.seconds) < 0.05, `${film.sound[1]} seconds of sound`);
+  for (const [at, wanted] of [[192, 32, 32], [32, 32, 192]].entries()) assert.ok(wanted.every((part, channel) => Math.abs(film.colors[at][channel] - part) < 12), `${film.colors[at]}`);
+});
+
 test('the next start takes nothing from the site', async () => {
   await again('a,3\n');
   assert.deepEqual(taken(), []);
@@ -215,4 +260,6 @@ test('the machine knows the app, and unpacks its command line program when it is
   assert.equal(await run('ls ~/.cache/craft 2>/dev/null || true'), '');
   assert.equal(await run('gridcraft-cli one two'), '2 files: one two');
   assert.equal(await run('ls ~/.cache/craft'), 'gridcraft-cli-1.0');
+  assert.equal(await run('base64 -w0 ~/.cache/craft/gridcraft-cli-1.0'), readFileSync(join(work, 'native', 'bin', 'gridcraft-cli'), 'base64'));
+  assert.equal(await run('wc -l < /opt/thebird/craft/gridcraft-cli-1.0'), '4');
 });

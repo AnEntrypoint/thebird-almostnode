@@ -1,6 +1,6 @@
 ---
 name: craft
-description: Read, make, change and convert documents, spreadsheets, presentations, PDF files, technical drawings and sound projects from the command line, and open them for the user in the craft apps. Use it for docx, odt, rtf, xlsx, ods, csv, pptx, pdf, dxf, dwg and audio files.
+description: Read, make, change and convert documents, spreadsheets, presentations, PDF files, technical drawings, sound projects and films from the command line, and open them for the user in the craft apps. Use it for docx, odt, rtf, xlsx, ods, csv, pptx, pdf, dxf, dwg, audio and video files.
 ---
 
 ## Commands
@@ -13,6 +13,7 @@ description: Read, make, change and convert documents, spreadsheets, presentatio
 | `pdfcraft-cli` | pdf | pdf, png | `tools`, a JSON list for `jq` |
 | `cadcraft-cli` | dxf, dwg, svg | dxf, dwg, svg, pdf, png | `commands`, a JSON list for `jq` |
 | `soundcraft-cli` | wav, flac, mp3, m4a, scraft | wav, flac, aiff, scraft | `describe COMMAND` |
+| `filmcraft-cli` | mp4, mov, webm, mkv, wav, mp3, png, fcproj | mp4, mov, gif, png, wav, fcproj | `describe COMMAND` |
 
 The first start of a program unpacks it and takes up to 20 seconds; later starts are quick. `<program> --help` lists the rest.
 
@@ -65,10 +66,26 @@ soundcraft-cli run --cmd 'file.import_audio={"path":"tone.wav"}' --save mix.scra
 zip -0qr mix.scraftz mix.scraft 'Audio Files'
 ```
 
+## Film
+
+`run` takes one command per line, in JSON. This makes an MP4 from another film:
+
+```sh
+cat > steps.jsonl <<'END'
+{"id":"file.import","params":{"paths":["/workspace/intro.mov"]}}
+{"id":"file.newSequenceFromClip","params":{"items":[1]}}
+{"id":"file.exportMedia","params":{"path":"/workspace/intro.mp4","format":"h264"}}
+END
+filmcraft-cli run steps.jsonl
+filmcraft-cli probe intro.mp4
+```
+
+A picture in Full HD takes about two seconds here, so try `"range":"custom","startSeconds":0,"endSeconds":1` first, and leave a long film to the user's window, which is faster.
+
 ## Windows
 
-`gridcraft budget.xlsx` opens the file in a window for the user, and so do `wordcraft`, `deckcraft`, `pdfcraft`, `cadcraft`, `soundcraft`, `photocraft`, `vectorcraft`, `filmcraft`, `figcraft`, `designcraft`, `effectcraft` and `lightcraft`. `open <file>` picks the app. The last seven have no program for the command line.
+`gridcraft budget.xlsx` opens the file in a window for the user, and so do `wordcraft`, `deckcraft`, `pdfcraft`, `cadcraft`, `soundcraft`, `photocraft`, `vectorcraft`, `filmcraft`, `figcraft`, `designcraft`, `effectcraft` and `lightcraft`. `open <file>` picks the app. `photocraft`, `vectorcraft`, `figcraft`, `designcraft`, `effectcraft` and `lightcraft` have no program for the command line.
 
 A window shows what you changed in its file when the user goes back to it, unless it holds changes of the user. It asks the user before it saves over a file that changed on disk.
 
-FilmCraft exports QuickTime files (ProRes, DNxHR, Motion JPEG), GIF and sound. Its H.264 export fails in the browser.
+FilmCraft exports MP4 (H.264), QuickTime, GIF and sound. EffectCraft exports QuickTime, WebM, HEVC, AV1, GIF and pictures; its H.264 export fails in the browser, so export QuickTime and make the MP4 in FilmCraft.

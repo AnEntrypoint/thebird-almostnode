@@ -63,8 +63,16 @@ export const layeredPicture = (exif) => {
   ]);
 };
 
+const font = (version, size) => {
+  const table = Buffer.alloc(16);
+  table.write('glyf');
+  table.writeUInt32BE(28, 8);
+  table.writeUInt32BE(size, 12);
+  return Buffer.concat([Buffer.from(version, 'latin1'), u16(1, 0, 0, 0), table, Buffer.alloc(size, 'letters')]);
+};
+
 export const nativeBuild = (folder) => write(folder, {
-  'bin/gridcraft-cli': '#!/bin/sh\necho "$# files: $*"\n',
+  'bin/gridcraft-cli': Buffer.concat([Buffer.from('#!/bin/sh\necho "$# files: $*"\nexit\n'), font('\0\x01\0\0', 9), font('\0\x01\0\0', 70_000), font('OTTO', 70_000), Buffer.from('the end')]),
   'share/applications/ai.storyteller.gridcraft.desktop': '[Desktop Entry]\nType=Application\nName=GridCraft\nExec=gridcraft %F\nMimeType=text/csv;\n',
   'share/icons/hicolor/48x48/apps/ai.storyteller.gridcraft.png': ICON,
   'share/icons/hicolor/128x128/apps/ai.storyteller.gridcraft.png': ICON,

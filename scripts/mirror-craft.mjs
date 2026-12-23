@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -12,6 +12,8 @@ const root = join(import.meta.dirname, '..');
 const WORKER = join(root, 'desktop', 'craft', 'worker.js');
 const CLI = join(root, 'guest', 'craft', 'cli');
 const UNUSED = /(^|\/)(\.htaccess|_headers|HOSTING\.md)$/;
+const FONTS = ['\0\x01\0\0\0', 'OTTO\0'];
+const SHARED_FONT = 64 * 1024;
 const ATTEMPTS = 3;
 const AGENT = { 'user-agent': 'thebird-craft-mirror' };
 
@@ -25,6 +27,32 @@ const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes
   .map((entry) => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/'))
   .sort();
 
+const fontSize = (bytes, at) => {
+  let size = 0;
+  for (let entry = at + 12; entry < at + 12 + 16 * bytes.readUInt16BE(at + 4); entry += 16) {
+    if (entry + 16 > bytes.length || !/^[ -~]{4}$/.test(bytes.toString('latin1', entry, entry + 4))) return 0;
+    size = Math.max(size, bytes.readUInt32BE(entry + 8) + bytes.readUInt32BE(entry + 12));
+  }
+  return at + size > bytes.length ? 0 : size;
+};
+
+const fontsIn = function* (bytes) {
+  for (const start of FONTS) for (let at = -1; (at = bytes.indexOf(start, at + 1, 'latin1')) >= 0;) if (at + 6 <= bytes.length && fontSize(bytes, at) >= SHARED_FONT) yield [at, at + fontSize(bytes, at)];
+};
+
+export const cutAtFonts = (bytes) => {
+  const cuts = [0];
+  for (const [from, to] of [...fontsIn(bytes)].sort(([one], [other]) => one - other)) if (from >= cuts.at(-1)) cuts.push(from, to);
+  return [...cuts, bytes.length].map((to, at) => bytes.subarray(cuts[at - 1] ?? 0, to)).filter(({ length }) => length > 0);
+};
+
+const storeIn = async (folder, bytes) => {
+  const name = sha256(bytes);
+  const target = join(folder, name);
+  if (!existsSync(target)) writeFileSync(target, await zstd(bytes));
+  return name;
+};
+
 export const packWeb = async (app, folder, { site }) => {
   const shipped = new Set(filesIn(folder));
   const paths = [...shipped].filter((path) => !UNUSED.test(path) && !(/\.(br|gz)$/.test(path) && shipped.has(path.slice(0, -3))));
@@ -34,13 +62,13 @@ export const packWeb = async (app, folder, { site }) => {
   mkdirSync(join(site, 'store'), { recursive: true });
   await Promise.all(paths.map(async (path) => {
     const bytes = readFileSync(join(folder, path));
-    const name = sha256(bytes);
-    const target = join(site, 'store', name);
-    if (!existsSync(target)) writeFileSync(target, await zstd(bytes));
-    files[path] = [name, bytes.length, readFileSync(target).length];
+    const name = await storeIn(join(site, 'store'), bytes);
+    files[path] = [name, bytes.length, statSync(join(site, 'store', name)).size];
   }));
   return { start, files };
 };
+
+const partsOf = (guest, app, version) => join(guest, `${app}-cli-${version}`);
 
 export const packNative = async (app, version, folder, { site, guest }) => {
   mkdirSync(join(site, 'icons'), { recursive: true });
@@ -52,18 +80,24 @@ export const packNative = async (app, version, folder, { site, guest }) => {
   writeFileSync(join(guest, `${app}-share-${version}.tar.zst`), await zstd(share));
   if (APPS[app].cli) {
     const command = join(guest, 'bin', `${app}-cli`);
-    writeFileSync(join(guest, `${app}-cli-${version}.zst`), await zstd(readFileSync(join(folder, 'bin', `${app}-cli`))));
-    mkdirSync(join(guest, 'bin'), { recursive: true });
+    for (const made of ['bin', 'parts']) mkdirSync(join(guest, made), { recursive: true });
+    const parts = await Promise.all(cutAtFonts(readFileSync(join(folder, 'bin', `${app}-cli`))).map((part) => storeIn(join(guest, 'parts'), part)));
+    writeFileSync(partsOf(guest, app, version), `${parts.join('\n')}\n`);
     copyFileSync(CLI, command);
     chmodSync(command, 0o755);
   }
   copyFileSync(join(folder, 'share', icon('128x128')), join(site, 'icons', `${app}.png`));
 };
 
-export const finish = async (apps, { site }) => {
+const keepOnly = (folder, names) => {
+  const used = new Set(names);
+  for (const name of readdirSync(folder)) if (!used.has(name)) rmSync(join(folder, name));
+};
+
+export const finish = async (apps, { site, guest }) => {
   writeFileSync(join(site, 'index.json'), `${JSON.stringify(apps)}\n`);
-  const used = new Set(Object.values(apps).flatMap(({ files }) => Object.values(files).map(([name]) => name)));
-  for (const name of readdirSync(join(site, 'store'))) if (!used.has(name)) rmSync(join(site, 'store', name));
+  keepOnly(join(site, 'store'), Object.values(apps).flatMap(({ files }) => Object.values(files).map(([name]) => name)));
+  keepOnly(join(guest, 'parts'), readdirSync(guest).filter((name) => name.includes('-cli-')).flatMap((name) => readFileSync(join(guest, name), 'utf8').split('\n')));
   await build({ entryPoints: [WORKER], outfile: join(site, 'worker.js'), bundle: true, minify: true, format: 'esm', target: 'es2022', legalComments: 'none' });
 };
 
@@ -110,7 +144,7 @@ const mirror = async () => {
   for (const app of Object.keys(APPS)) {
     const release = await latest(app);
     const { version } = release;
-    if (before[app]?.version === version) apps[app] = before[app];
+    if (before[app]?.version === version && (!APPS[app].cli || existsSync(partsOf(PLACES.guest, app, version)))) apps[app] = before[app];
     else {
       const folder = mkdtempSync(join(PLACES.site, 'unpack-'));
       try {
