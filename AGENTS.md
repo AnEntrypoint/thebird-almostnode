@@ -7,6 +7,7 @@ unkernel's desktop page with our apps, as a static site. [README.md](README.md) 
 - The machine and the desktop are unkernel's, used as a dependency: do not copy its code here, and do not imitate a program that Debian has. A feature unkernel offers replaces our own version of it (owner, 2026-12-22).
 - Maximum black magic, minimum code: when two pieces of code do nearly the same thing, they become one parametrised piece. Prefer a table, a derived value or a generic walker over a repeated block.
 - Buildless to iterate, built to distribute: `npm start` runs the source as written, and only CI needs a build.
+- `.github/workflows/refresh.yml` takes the newest unkernel, Freefall and Freddie every night, one after the other, and merges and deploys each one when the tests pass with it. To hold one back, take its entry out of the matrix.
 - Repo-owned code has no comments (`npm run lint:comments`).
 - Plain JavaScript modules, Node 24 or later. Conventional Commits.
 - Tests run the real thing. `npm test` builds the site and boots it in Chrome.
