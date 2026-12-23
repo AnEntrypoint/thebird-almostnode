@@ -119,6 +119,17 @@ test('a program in the machine reaches another site through the page', async () 
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/a`), 'GET answered');
 });
 
+test('a machine with a connection to the outside is not at rest', async () => {
+  const program = `import socket, subprocess
+rest = lambda: subprocess.run(["/opt/thebird/boot/rest"]).returncode
+server = socket.create_server(("127.0.0.1", 0))
+local = socket.create_connection(server.getsockname())
+while rest(): pass
+outside = socket.create_connection(("10.0.2.2", 80))
+print(rest())`;
+  assert.equal(await run(context.page, `python3 -c '${program}'`), '1');
+});
+
 test('a suspended machine goes on with its programs, its tools and its network', async () => {
   const { page } = context;
   await run(page, 'setsid sleep 100000 > /dev/null 2>&1 < /dev/null & echo $! > /tmp/sleeper');

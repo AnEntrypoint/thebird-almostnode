@@ -4,7 +4,8 @@ worked() { awk '/^cpu / { print $2 + $3 + $4 + $7 + $8 }' /proc/stat; }
 before=$(worked)
 sleep 5
 [ $(($(worked) - before)) -lt 50 ]
-[ -z "$(ss -Htn state established 'sport >= :32768 and not dst 127.0.0.0/8 and not dst [::1] and not dst [::ffff:127.0.0.0]/104')" ]
+connections=$(ss -Htn state established 'sport >= :32768 and not dst 127.0.0.0/8')
+[ -z "$connections" ]
 ! pgrep -f page-fetch > /dev/null || exit 1
 [ ! -e /run/thebird/drive-working ]
 for agent in $(pgrep -f /opt/thebird/freddie/freddie.cjs); do
