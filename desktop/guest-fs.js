@@ -7,8 +7,10 @@ const fail = (code) => Object.assign(new Error(code), { code });
 
 const download = async (path, options) => {
   const response = await fetch(new URL(path, base), options);
-  if (!response.ok) throw Object.assign(new Error(`${response.url} answered ${response.status}`), { final: response.status < 500 && response.status !== 429 });
-  return new Uint8Array(await response.arrayBuffer());
+  if (response.status === (options.headers ? 206 : 200)) return new Uint8Array(await response.arrayBuffer());
+  await response.body?.cancel();
+  if (response.ok && options.cache !== 'reload') return download(path, { ...options, cache: 'reload' });
+  throw Object.assign(new Error(`${response.url} answered ${response.status}`), { final: response.status < 500 && response.status !== 429 });
 };
 
 const downloaded = (path, options) => download(path, options).catch(async (error) => {
