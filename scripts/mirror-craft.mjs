@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -20,7 +21,12 @@ const AGENT = { 'user-agent': 'thebird-craft-mirror' };
 export const PLACES = { site: join(root, '.thebird', 'craft-web'), guest: join(root, '.thebird', 'guest', 'craft') };
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const zstd = (bytes) => promisify(zstdCompress)(bytes, { params: { [constants.ZSTD_c_compressionLevel]: 19 } });
+const lanes = Array(availableParallelism()).fill(Promise.resolve());
+const zstd = (bytes) => {
+  const packed = lanes.shift().then(() => promisify(zstdCompress)(bytes, { params: { [constants.ZSTD_c_compressionLevel]: 19 } }));
+  lanes.push(packed);
+  return packed;
+};
 
 const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
@@ -139,23 +145,21 @@ const unpack = async ({ assets }, name, folder) => {
 const mirror = async () => {
   const index = join(PLACES.site, 'index.json');
   const before = existsSync(index) ? JSON.parse(readFileSync(index, 'utf8')) : {};
-  const apps = {};
   mkdirSync(PLACES.site, { recursive: true });
-  for (const app of Object.keys(APPS)) {
+  const apps = Object.fromEntries(await Promise.all(Object.keys(APPS).map(async (app) => {
     const release = await latest(app);
     const { version } = release;
-    if (before[app]?.version === version && (!APPS[app].cli || existsSync(partsOf(PLACES.guest, app, version)))) apps[app] = before[app];
-    else {
-      const folder = mkdtempSync(join(PLACES.site, 'unpack-'));
-      try {
-        apps[app] = { version, ...await packWeb(app, await unpack(release, `${app}-web-${version}.zip`, folder), PLACES) };
-        await packNative(app, version, await unpack(release, `${app}-${version}-linux-aarch64.tar.gz`, folder), PLACES);
-      } finally {
-        rmSync(folder, { recursive: true, force: true });
-      }
+    if (before[app]?.version === version && (!APPS[app].cli || existsSync(partsOf(PLACES.guest, app, version)))) return [app, before[app]];
+    const folder = mkdtempSync(join(tmpdir(), 'thebird-craft-'));
+    try {
+      const web = await packWeb(app, await unpack(release, `${app}-web-${version}.zip`, folder), PLACES);
+      await packNative(app, version, await unpack(release, `${app}-${version}-linux-aarch64.tar.gz`, folder), PLACES);
+      console.log(`${app} ${version}`);
+      return [app, { version, ...web }];
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
     }
-    console.log(`${app} ${version}`);
-  }
+  })));
   await finish(apps, PLACES);
 };
 
