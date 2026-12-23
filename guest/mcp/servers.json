@@ -1,0 +1,49 @@
+{
+  "mcpServers": {
+    "windows": {
+      "command": "gm",
+      "args": ["mcp"],
+      "description": "See and use the graphical programs of this desktop: pictures of the windows, clicks, keys, typing, opening a program or a file, or a whole task in words. To look at the screen: {\"tool\":\"desktop\",\"arguments\":{\"op\":\"observe\"}}."
+    },
+    "browser": {
+      "command": "agent-browser",
+      "args": ["mcp"],
+      "description": "Open and use web pages in a browser of its own: read, click, fill in forms, take pictures of a page. It needs Chromium, from the launcher or with `sudo apt-get install -y chromium`."
+    },
+    "wordcraft": {
+      "command": "wordcraft-cli",
+      "args": ["mcp", "--automation-read-root", "/", "--automation-write-root", "/"],
+      "description": "Read, make, change and convert text documents: docx, doc, odt, rtf, html, md, pdf."
+    },
+    "gridcraft": {
+      "command": "gridcraft-cli",
+      "args": ["mcp"],
+      "description": "Read, make and change spreadsheets, formulas and charts: xlsx, xls, ods, csv."
+    },
+    "deckcraft": {
+      "command": "deckcraft-cli",
+      "args": ["mcp"],
+      "description": "Read, make and change presentations: pptx, pdf, pictures of slides."
+    },
+    "pdfcraft": {
+      "command": "pdfcraft-cli",
+      "args": ["mcp", "--compact"],
+      "description": "Read, search, change, combine, split and sign PDF files, and fill in their forms."
+    },
+    "cadcraft": {
+      "command": "cadcraft-cli",
+      "args": ["mcp"],
+      "description": "Read, draw and change technical drawings: dxf, dwg, svg."
+    },
+    "soundcraft": {
+      "command": "soundcraft-cli",
+      "args": ["mcp"],
+      "description": "Record, cut, mix and export sound: wav, flac, mp3, m4a."
+    },
+    "filmcraft": {
+      "command": "filmcraft-cli",
+      "args": ["mcp"],
+      "description": "Cut films from video, pictures and sound, and export them: mp4, mov, gif."
+    }
+  }
+}

@@ -25,6 +25,7 @@
   "repository": "https://github.com/AnEntrypoint/thebird-almostnode.git",
   "devDependencies": {
     "acorn": "8.19.2",
+    "add-mcp": "2.8.0",
     "esbuild": "0.28.2",
     "fzstd": "0.1.1",
     "mediabunny": "1.66.8",

@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+if [ -e /run/thebird/page-network ]; then
+  known=$(jq '{ hasCompletedOnboarding: true, theme: "auto" } + .' <(cat ~/.claude.json 2> /dev/null || echo '{}'))
+  printf '%s\n' "$known" > ~/.claude.json
+fi
+exec /opt/thebird/agents/start claude @anthropic-ai/claude-code-linux-arm64/latest claude "$@"

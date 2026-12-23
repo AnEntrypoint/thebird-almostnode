@@ -216,12 +216,17 @@ test('a film from FilmCraft becomes an MP4 with its pictures and its sound, and 
     const cancelled = await makeMp4(app, wanted, (done) => done === 2 && stop.abort(), stop.signal).catch(({ name }) => name);
     const video = Object.assign(document.createElement('video'), { src: URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' })), muted: true });
     const paper = new OffscreenCanvas(1, 1).getContext('2d');
+    const drawn = () => {
+      paper.drawImage(video, 0, 0, 1, 1);
+      return [...paper.getImageData(0, 0, 1, 1).data];
+    };
     const colors = [];
-    for (const time of [0.25, 0.75]) {
+    for (const [time, wanted] of [[0.25, [192, 32, 32]], [0.75, [32, 32, 192]]]) {
       video.currentTime = time;
       await new Promise((resolve, reject) => Object.assign(video, { onseeked: resolve, onerror: () => reject(video.error) }));
-      paper.drawImage(video, 0, 0, 1, 1);
-      colors.push([...paper.getImageData(0, 0, 1, 1).data]);
+      const near = (color) => wanted.every((part, channel) => Math.abs(color[channel] - part) < 12);
+      for (const end = performance.now() + 10_000; !near(drawn()) && performance.now() < end;) await new Promise((resolve) => setTimeout(resolve, 10));
+      colors.push([near(drawn()), `${drawn()} at ${time} s`]);
     }
     const sound = await new OfflineAudioContext(2, 1, 48_000).decodeAudioData(bytes.slice(0));
     return { told: told.length, cancelled, size: [video.videoWidth, video.videoHeight], seconds: video.duration, colors, sound: [sound.numberOfChannels, sound.duration] };
@@ -229,7 +234,7 @@ test('a film from FilmCraft becomes an MP4 with its pictures and its sound, and 
   assert.deepEqual([film.told, film.cancelled, film.size, film.sound[0]], [24, 'AbortError', [128, 72], 2]);
   assert.ok(Math.abs(film.seconds - 24 * 1001 / 24_000) < 0.05, `${film.seconds} seconds`);
   assert.ok(Math.abs(film.sound[1] - film.seconds) < 0.05, `${film.sound[1]} seconds of sound`);
-  for (const [at, wanted] of [[192, 32, 32], [32, 32, 192]].entries()) assert.ok(wanted.every((part, channel) => Math.abs(film.colors[at][channel] - part) < 12), `${film.colors[at]}`);
+  for (const [right, color] of film.colors) assert.ok(right, color);
 });
 
 test('the next start takes nothing from the site', async () => {
