@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { constants, zstdCompressSync } from 'node:zlib';
 
 const REPOSITORY = 'https://github.com/walidboulanouar/freefall.git';
-const COMMIT = '29eb69b4c4c58cfafed943e89b47bdf88d31c2ad';
+const COMMIT = '9c4912dd4ae3ff9a6736c58af90fafb826fee931';
 const PYTHON = '3.13';
 const PLATFORMS = ['manylinux2014_aarch64', 'manylinux_2_28_aarch64', 'manylinux_2_34_aarch64'];
 const NEEDED = ['anyio', 'certifi', 'h11', 'httpcore', 'httpx', 'idna', 'msgpack', 'pillow', 'python-socks', 'typing-extensions', 'websockets'];
