@@ -154,6 +154,11 @@ test('a program in the machine reaches another site through the page', async () 
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/a`), 'GET answered');
 });
 
+test('a request waits for a network that is still starting', async () => {
+  await otherSite();
+  assert.equal(await run(context.page, `sudo ip -n page link set eth0 down; sudo ip neigh flush dev eth0; (sleep 8; sudo ip -n page link set eth0 up) & curl -sS ${OTHER_SITE}/late`), 'GET answered');
+});
+
 test('a machine with a connection to the outside is not at rest', async () => {
   const program = `import socket, subprocess
 rest = lambda: subprocess.run(["/opt/thebird/boot/rest"]).returncode
@@ -198,7 +203,7 @@ test('a full browser: programs hear that the disk is full and keep what was writ
   assert.equal(await run(page, 'head -c 900M /dev/zero | tr "\\\\0" x 2>&1 > ~/much | grep -o "No space left on device"; sync'), 'No space left on device');
   assert.equal(await wrong(), '0');
   await visit(page, '?sandbox=small');
-  assert.equal(await run(page, `curl -sS ${OTHER_SITE}/full; echo; md5sum --quiet -c ~/sum; rm ~/much; until echo kept > ~/note; do sleep 0.2; done; cat ~/note`), 'GET answered\nkept');
+  assert.equal(await run(page, `curl -sS ${OTHER_SITE}/full 2>&1; echo; md5sum --quiet -c ~/sum; rm ~/much; until echo kept > ~/note; do sleep 0.2; done; cat ~/note`), 'GET answered\nkept');
 
   await leave(20);
   const writing = run(page, 'said=$(seq 99999999 | head -c 200M | tee ~/late 2>&1 >/dev/null | grep -o "No space left on device"); sync; size=$(stat -c %s ~/late); seq 99999999 | head -c $size | cmp - ~/late && [ "$said" -o $size = 209715200 ]');
