@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const REPOSITORY = 'https://github.com/AnEntrypoint/freddie.git';
-const COMMIT = '029b2757fdf4765a707ff8b2ea7c570a32b5b8b9';
+const COMMIT = '3c766aaba500e21840dc797883e7e8cd333cb2fe';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = join(root, '.thebird', 'guest', 'freddie');
@@ -29,7 +29,7 @@ const checkout = () => {
 
 const bundleGm = async (freddie) => {
   const gm = dirname(createRequire(join(freddie, 'packages', 'core', 'agent-gm', 'package.json')).resolve('gm-lib/package.json'));
-  await build({ entryPoints: [join(gm, 'src', 'node', 'cli.js')], outfile: join(made, 'gm', 'src', 'node', 'cli.js'), bundle: true, minify: true, format: 'esm', platform: 'node', target: 'node24' });
+  await build({ entryPoints: [join(gm, 'src', 'node', 'cli.js')], outdir: join(made, 'gm', 'src', 'node'), bundle: true, splitting: true, minify: true, format: 'esm', platform: 'node', target: 'node24' });
   for (const file of ['package.json', join('bin', 'gm.js')]) cpSync(join(gm, file), join(made, 'gm', file));
 };
 
