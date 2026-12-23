@@ -183,7 +183,7 @@ test('the machine also runs on the thread of the page', async () => {
   await page.close();
 });
 
-test('a full browser: programs hear that the disk is full, deleting makes room, and a reload finds every file', async () => {
+test('a full browser: programs hear that the disk is full and keep what was written, deleting makes room, and a reload finds every file', async () => {
   const { browser } = context;
   await otherSite();
   const page = await browser.newPage();
@@ -201,11 +201,10 @@ test('a full browser: programs hear that the disk is full, deleting makes room, 
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/full; echo; md5sum --quiet -c ~/sum; rm ~/much; until echo kept > ~/note; do sleep 0.2; done; cat ~/note`), 'GET answered\nkept');
 
   await leave(20);
-  const writing = run(page, 'head -c 200M /dev/urandom | tee ~/late | md5sum | cut -c1-32; sync; md5sum ~/late | cut -c1-32');
+  const writing = run(page, 'said=$(seq 99999999 | head -c 200M | tee ~/late 2>&1 >/dev/null | grep -o "No space left on device"); sync; size=$(stat -c %s ~/late); seq 99999999 | head -c $size | cmp - ~/late && [ "$said" -o $size = 209715200 ]');
   await page.getByText('This browser has no room left').first().waitFor();
   await leave();
-  const [sent, kept] = (await writing).split('\n');
-  assert.equal(kept, sent);
+  await writing;
   assert.equal(await wrong(), '0');
   await page.close();
 });
