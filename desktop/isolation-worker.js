@@ -7,8 +7,9 @@ const UNREACHED = `<!doctype html><meta name="viewport" content="width=device-wi
 <script>addEventListener('online', () => location.reload())</script>`;
 
 const isolated = async (request) => {
-  const response = await fetch(request).catch((error) => {
-    if (request.destination !== 'document') throw error;
+  const page = request.destination === 'document';
+  const response = await fetch(request, page ? { cache: 'no-cache' } : undefined).catch((error) => {
+    if (!page) throw error;
     return new Response(UNREACHED, { status: 503, headers: { 'content-type': 'text/html; charset=utf-8' } });
   });
   if (response.type === 'opaqueredirect') return response;

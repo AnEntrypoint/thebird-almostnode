@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -70,6 +70,41 @@ test('a file is still there after a reload', async () => {
   await run(page, 'sync');
   await visit(page);
   assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
+});
+
+test('a visit gets the newest version of the site, also while the browser still has the one before', async () => {
+  const page = await context.browser.newPage();
+  const address = `${context.pages.url}licenses.md`;
+  await page.goto(address);
+  appendFileSync(join(site, 'licenses.md'), '\nthe next version\n');
+  await page.goto('about:blank');
+  await page.goto(address);
+  assert.match(await page.textContent('body'), /the next version/);
+  await page.close();
+});
+
+test('a slow connection is waited for, and a script that cannot be loaded is reported', async (t) => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.clock.install();
+  const scripts = await Promise.all([/\/assets\/main-/, /\/assets\/boot-.*js/].map(async (script) => {
+    const { promise, resolve: arrive } = Promise.withResolvers();
+    await page.route(script, (route) => promise.then(() => route.continue()));
+    return { asked: page.waitForRequest(script), arrive };
+  }));
+  await page.goto(context.pages.url);
+  for (const { asked, arrive } of scripts) {
+    await asked;
+    await page.clock.fastForward('10:00');
+    assert.deepEqual(await page.evaluate(() => KW.errors), []);
+    arrive();
+  }
+  await page.waitForFunction(() => KW.started);
+  await page.unrouteAll();
+  await page.route(/\/assets\/main-/, (route) => route.abort());
+  await page.reload();
+  await page.locator('#boot-error').getByText("Couldn't start").waitFor();
 });
 
 test('the machine reads its whole disk and its tools from a site whose version tags differ from answer to answer', async () => {
