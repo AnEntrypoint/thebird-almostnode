@@ -65,7 +65,7 @@ In the machine, an agent works in the Linux windows through [Freefall](https://g
 - The model, the safety checker and how far the agent may go are in Freddie's settings, under Computer use.
 - `open-app <id>` in a terminal opens an app of the launcher; without an ID it lists them.
 
-Claude Code, Codex, Copilot and OpenCode come from npm when `claude`, `codex`, `copilot` or `opencode` is first used, also on the network of the page.
+Claude Code, Codex, Copilot and OpenCode come from npm when `claude`, `codex`, `copilot` or `opencode` is first used, also on the network of the page. On that network, Claude Code works with an API key (`ANTHROPIC_API_KEY`), and signing in with a Claude account needs a relay, because the page may not read the site it signs in at.
 
 These, Gemini, Cursor, fx and every other agent that [add-mcp](https://github.com/neondatabase/add-mcp) knows find the MCP server `desktop`. It has one tool each for the windows, a browser and the craft apps, and starts a program only when an agent uses it. `guest/mcp/servers.json` is its table. An agent that is not found gets the command `desktop-mcp`, and one that you take the entry from stays without it.
 
