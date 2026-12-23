@@ -269,6 +269,11 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   await act('type "Größe: ñ € 😀"', 'press ctrl+s', 'wait 500');
   assert.equal(await note(), 'first\nGröße: ñ € 😀');
 
+  const observe = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'windows', arguments: { tool: 'desktop', arguments: { op: 'observe' } } } });
+  const { result } = JSON.parse(await run(page, `coproc desktop-mcp; echo '${observe}' >&\${COPROC[1]}; head -1 <&\${COPROC[0]}`));
+  assert.deepEqual(result.content.map(({ type }) => type).sort(), ['image', 'text']);
+  assert.equal(await run(page, 'jq -r .mcpServers.desktop.command ~/.claude.json'), 'desktop-mcp');
+
   const [refused] = await Promise.all([act('type "one\\ntwo"', 'press ctrl+s', 'wait 500'), answer('Do not allow')]);
   assert.match(refused[0], /denied/);
   assert.equal(await note(), 'first\nGröße: ñ € 😀');
