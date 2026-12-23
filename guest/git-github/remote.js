@@ -18,7 +18,7 @@ const options = {};
 const commits = new Map();
 const types = new Map();
 let left = Infinity;
-let minutes = 0;
+let wait = '';
 
 const fail = (message, status) => {
   throw Object.assign(new Error(message), { status });
@@ -67,8 +67,9 @@ const api = (paths, { accept = 'application/vnd.github+json', names = paths.map(
     if (error) fail(`the page does not reach api.github.com: ${error}`);
     const [remaining, limit, reset, after] = ['x-ratelimit-remaining', 'x-ratelimit-limit', 'x-ratelimit-reset', 'retry-after'].map((header) => headers.get(header));
     left = Number(remaining ?? left);
-    minutes = Math.ceil((after ?? reset - Date.now() / 1000) / 60);
-    if ((after || left === 0) && [403, 429].includes(status)) fail(`GitHub's API takes ${limit ?? 'a limited number of'} requests an hour from ${visitor}, and the next one in ${minutes} minutes.`);
+    const minutes = Math.ceil((after ?? reset - Date.now() / 1000) / 60);
+    wait = `${minutes} minute${minutes === 1 ? '' : 's'}`;
+    if ((after || left === 0) && [403, 429].includes(status)) fail(`GitHub's API takes ${limit ?? 'a limited number of'} requests an hour from ${visitor}, and the next one in ${wait}.`);
     if (status === 401) fail('GitHub refuses the token that git has for github.com.');
     if (status === 404) fail(`GitHub shows nothing at ${decodeURIComponent(`${repo}${paths[number]}`)} to ${visitor}.`);
     if (status !== 200) fail(`GitHub answered ${status}: ${readFileSync(at(name), 'utf8').trim()}`, status);
@@ -171,7 +172,7 @@ const historyOf = (sha, alone) => {
   const reached = [...reach([sha], old)];
   const fresh = reached.filter((one) => !old.has(one) && commits.has(one));
   if (!reached.some((one) => old.has(one))) return [tip];
-  if (fresh.length > left) fail(`${fresh.length} new commits need as many requests, and GitHub's API takes ${left} more from ${visitor} in the next ${minutes} minutes. "git fetch --depth 1" gets the newest commit only.`);
+  if (fresh.length > left) fail(`${fresh.length} new commits need as many requests, and GitHub's API takes ${left} more from ${visitor} in the next ${wait}. "git fetch --depth 1" gets the newest commit only.`);
   return fresh.map((one) => commits.get(one));
 };
 

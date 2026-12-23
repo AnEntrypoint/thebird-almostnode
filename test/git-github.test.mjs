@@ -94,7 +94,7 @@ const server = createServer((request, response) => {
   const body = answer(request.headers, request.url);
   response.setHeader('x-ratelimit-limit', '60');
   response.setHeader('x-ratelimit-remaining', String(Math.max(0, state.limit - seen.length)));
-  response.setHeader('x-ratelimit-reset', String(Math.floor(Date.now() / 1000) + 1500));
+  response.setHeader('x-ratelimit-reset', String(Math.floor(Date.now() / 1000) + state.reset));
   if (typeof body === 'number') return response.writeHead(body).end('{"message":"no"}');
   return response.end(Buffer.isBuffer(body) ? body : JSON.stringify(body));
 });
@@ -163,7 +163,7 @@ before(async () => {
 
 beforeEach(() => {
   seen.length = 0;
-  state = { limit: 60, whole: 100_000 };
+  state = { limit: 60, reset: 1500, whole: 100_000 };
 });
 
 after(() => {
@@ -241,6 +241,7 @@ test('what cannot be had fails with one sentence and leaves nothing behind', asy
   const cases = [
     ['odd', {}, /^thebird: GitHub's API does not show the commit \w{40} exactly as git has it, so only a relay can fetch it\.$/],
     ['many', { limit: 2 }, /^thebird: GitHub's API takes 60 requests an hour from a visitor without a token, and the next one in 25 minutes\.$/],
+    ['many', { limit: 2, reset: 50 }, /, and the next one in 1 minute\.$/],
     ['none', {}, /^thebird: GitHub shows nothing at owner\/none to a visitor without a token\.$/],
   ];
   for (const [name, change, said] of cases) {
@@ -250,7 +251,7 @@ test('what cannot be had fails with one sentence and leaves nothing behind', asy
     assert.equal(code, 128);
     assert.match(stderr.split('\n').slice(1).join('\n').trimEnd(), said);
     assert.ok(!existsSync(at));
-    state.limit = 60;
+    Object.assign(state, { limit: 60, reset: 1500 });
   }
   const { code, stderr } = await cloned('empty');
   assert.equal(code, 0);
