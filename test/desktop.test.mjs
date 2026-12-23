@@ -12,7 +12,7 @@ const BASE = '/thebird-almostnode/';
 const OTHER_SITE = 'https://other.example';
 const work = mkdtempSync(join(tmpdir(), 'thebird-desktop-'));
 const site = join(work, 'site');
-const context = {};
+const context = { failures: [] };
 
 before(async () => {
   await buildPage({ ...await prepare(), base: BASE, out: site });
@@ -51,6 +51,7 @@ const launch = async (page, title) => {
 
 test('the old address boots the desktop to a shell on a server that sends no headers, and the old caches go', async () => {
   const page = context.page = await context.browser.newPage();
+  page.on('console', (message) => /\.erofs: .* failed/.test(message.text()) && context.failures.push(message.text()));
   await page.goto(`${context.pages.url}licenses.md`);
   await page.evaluate(() => caches.open('thebird-site-precache'));
   await visit(page, 'terminal.html');
@@ -71,6 +72,7 @@ test('a file is still there after a reload', async () => {
 test('the machine reads its whole disk from a site whose version tags differ from answer to answer', async () => {
   const [, digest] = /-(\w{16})\.erofs/.exec(readdirSync(join(site, 'distros')).join());
   assert.equal((await run(context.page, 'sudo sha256sum /dev/wda')).slice(0, 16), digest);
+  assert.deepEqual(context.failures, []);
 });
 
 test('the files of the earlier thebird are copied into the workspace once, and none is replaced', async () => {
