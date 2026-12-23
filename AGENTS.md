@@ -22,6 +22,7 @@ unkernel's desktop page with our apps, as a static site. [README.md](README.md) 
 | `desktop/sdk.js`, `desktop/network/` | The machine as the page starts it, and its network through the page |
 | `desktop/disk-room.js`, `desktop/room.js`, `guest/boot/room.sh` | How much of its disk the browser has room for, measured beside the disk, told to Linux |
 | `desktop/freefall/`, `guest/freefall/` | The screen that Freefall sees and uses: the Linux windows of the page |
+| `scripts/freefall/` | Freefall's search patterns, prepared by the site build because that takes seconds in the machine |
 | `desktop/seed.js`, `scripts/seed.mjs` | The started machine that a first visit gets from `seed/`, and how the site gets it |
 | `guest/<name>/` | Programs for the machine, read-only at `/opt/thebird/<name>/`. An executable `run` starts at boot |
 | `scripts/guest/<name>.mjs` | Fetches or builds what is not in the repository into `.thebird/guest/<name>/`, which appears in the same folder of the machine. Versions are pinned, with checksums |

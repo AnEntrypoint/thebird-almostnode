@@ -16,7 +16,8 @@ const out = join(root, '.thebird', 'guest', 'freefall');
 const source = join(root, '.thebird', 'freefall');
 const made = join(root, '.thebird', 'freefall-build');
 const stamp = join(source, 'packed');
-const recipe = createHash('sha256').update(readFileSync(import.meta.filename)).digest('hex');
+const quick = join(import.meta.dirname, '..', 'freefall');
+const recipe = [import.meta.filename, ...globSync(join(quick, '*.py')).sort()].reduce((hash, file) => hash.update(readFileSync(file)), createHash('sha256')).digest('hex');
 
 const run = (program, ...args) => execFileSync(program, args, { cwd: source, stdio: ['ignore', 'inherit', 'inherit'] });
 
@@ -36,6 +37,8 @@ if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== recipe) {
   cpSync(join(source, 'src', 'freefall'), join(made, 'freefall'), { recursive: true });
   cpSync(join(source, 'LICENSE'), join(made, 'freefall', 'LICENSE'));
   try {
+    run(`python${PYTHON}`, '-I', '-B', join(quick, 'patterns.py'), made);
+    cpSync(join(quick, 'sitecustomize.py'), join(made, 'sitecustomize.py'));
     run(`python${PYTHON}`, '-m', 'compileall', '-q', '-j', '0', '--invalidation-mode', 'unchecked-hash', '-s', made, made);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
