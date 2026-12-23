@@ -56,6 +56,13 @@ const EDITS = {
     [/\bfetch\(url, /g, 'fetchPieces(url, '],
     ['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);'],
   ],
+  'js/core/opfs-disk.ts': [
+    [/^/, `import { held, watchRoom } from ${JSON.stringify(join(desktop, 'disk-room.js'))};\n`],
+    ['this.onError = onError ?? null;', 'this.onError = onError ?? null;\n\t\tthis.grew = watchRoom(this);'],
+    ['if (!had) this.stats.creates++;', 'if (!had) {\n\t\t\tthis.stats.creates++;\n\t\t\tthis.grew();\n\t\t}'],
+    ['this.#ready(x, true) ? v.subarray', 'this.#ready(x, true) && at + e - s <= (this.#sizes.get(x) ?? 0) ? v.subarray'],
+    ['r = this.#serial(x, () => {\n\t\t\t\t\t\tconst f = this.#file(x, true);\n\t\t\t\t\t\treturn f instanceof Promise ? f.then(run) : run(f);\n\t\t\t\t\t});', 'r = this.#serial(x, () => held(() => {\n\t\t\t\t\t\tconst f = this.#file(x, true);\n\t\t\t\t\t\treturn f instanceof Promise ? f.then(run) : run(f);\n\t\t\t\t\t}));'],
+  ],
   'js/core/http.ts': [['if (req.body) {', 'if (req.body ?? init?.body) {']],
   'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
   'js/web/worker.ts': [['name: "unkernel"', 'name: globalThis.THEBIRD_SANDBOX'], [/^/, `import { hostNested } from ${nestedWorker};\n`], ['w.addEventListener("message", revoke, { once: true });', 'hostNested(w);\n\tw.addEventListener("message", revoke, { once: true });']],

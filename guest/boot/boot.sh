@@ -16,10 +16,10 @@ page_network() {
   ip -n page route add local default dev lo table main
   ip netns exec page nft 'table ip page { chain in { type nat hook prerouting priority dstnat; tcp dport != { 80, 443 } dnat to 10.0.2.2:80; }; }'
   mount --bind /usr/local/share/ca-certificates/thebird.crt /etc/ssl/certs/ca-certificates.crt
-  rm -f /etc/resolv.conf
-  echo 'nameserver 10.0.2.2' > /etc/resolv.conf
+  echo 'nameserver 10.0.2.2' > "$state/resolv.conf"
+  ln -sf "$state/resolv.conf" /etc/resolv.conf
   ln -sf "$here/git-github/git.cnf" "$state/git.cnf"
-  git config --system --replace-all include.path "$state/git.cnf" "^$state/git.cnf$"
+  git config --system --get-all include.path "^$state/git.cnf$" > "$state/included" || git config --system --add include.path "$state/git.cnf"
   touch "$state/page-network"
   setsid -f ip netns exec page bash -c 'while :; do node "$0"; sleep 1; done' "$here/network/network.js" > "$state/network.log" 2>&1 < /dev/null
 }

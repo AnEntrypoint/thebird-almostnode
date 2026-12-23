@@ -78,6 +78,6 @@ agent-browser eval "KW.vm.exec('bash', ['-lc', 'ls /workspace']).then((r) => r.s
 
 ## Files
 
-The whole system is kept, not only `/workspace`: a package from `apt install` is still there after a reload and after an update of the site. It is on a disk in the storage of the browser, one for each sandbox.
+The whole system is kept, not only `/workspace`: a package from `apt install` is still there after a reload and after an update of the site. It is on a disk in the storage of the browser, one for each sandbox. When that storage is full, programs in the machine say that the disk is full; delete files in the machine, or make room on the device.
 
 Licences: the site carries those of its parts in `licenses.md`, and each Debian package has its own in `/usr/share/doc`.
