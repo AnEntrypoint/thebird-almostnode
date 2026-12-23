@@ -9,9 +9,6 @@ on:
       repository:
         type: string
         required: true
-      merge:
-        type: boolean
-        required: true
 
 permissions:
   contents: read
@@ -26,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: main
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -75,6 +73,8 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
@@ -92,9 +92,8 @@ jobs:
         run: |
           npm ci --ignore-scripts
           bash scripts/linux-image/release.sh publish
-      - name: Open or update the refresh pull request
+      - name: Open the refresh pull request, merge it and deploy the site
         env:
           NAME: ${{ inputs.name }}
-          MERGE: ${{ inputs.merge }}
         run: |
-          bash scripts/open-refresh-pr.sh "chore/refresh-$NAME" "chore(deps): take the newest $NAME" "Scheduled refresh. The test suite passed with it." "$MERGE" package.json package-lock.json scripts/guest
+          bash scripts/open-refresh-pr.sh "chore/refresh-$NAME" "chore(deps): take the newest $NAME" "Scheduled refresh. The test suite passed with it." package.json package-lock.json scripts/guest
