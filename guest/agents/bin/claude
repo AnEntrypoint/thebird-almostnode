@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /opt/thebird/agents/start claude @anthropic-ai/claude-code-linux-arm64/latest claude "$@"

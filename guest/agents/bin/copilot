@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /opt/thebird/agents/start copilot @github/copilot-linux-arm64/latest copilot "$@"
