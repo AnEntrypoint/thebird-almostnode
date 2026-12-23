@@ -10,6 +10,7 @@ import { servePages } from './support/pages-site.mjs';
 
 const BASE = '/thebird-almostnode/';
 const OTHER_SITE = 'https://other.example';
+const otherSite = () => context.browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
 const work = mkdtempSync(join(tmpdir(), 'thebird-desktop-'));
 const site = join(work, 'site');
 const context = { failures: [] };
@@ -19,7 +20,6 @@ before(async () => {
   context.pages = await servePages(site, BASE);
   context.browser = await chromium.launchPersistentContext(join(work, 'profile'), { channel: 'chrome', viewport: { width: 1280, height: 800 } });
   context.browser.setDefaultTimeout(300_000);
-  await context.browser.route(`${OTHER_SITE}/**`, (route) => route.fulfill({ body: `${route.request().method()} answered`, headers: { 'access-control-allow-origin': '*' } }));
 });
 
 after(async () => {
@@ -72,9 +72,12 @@ test('a file is still there after a reload', async () => {
   assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
 });
 
-test('the machine reads its whole disk from a site whose version tags differ from answer to answer', async () => {
+test('the machine reads its whole disk and its tools from a site whose version tags differ from answer to answer', async () => {
   const [, digest] = /-(\w{16})\.erofs/.exec(pieces()[0]);
   assert.equal((await run(context.page, 'sudo sha256sum /dev/wda')).slice(0, 16), digest);
+  const tools = (await context.page.evaluate(() => fetch('opt/index.json').then((answer) => answer.json()))).filter(([, , size]) => size > 2 ** 20 && size < 2 ** 24);
+  assert.ok(tools.length > 0);
+  assert.equal(await run(context.page, `cd /opt/thebird && sha256sum ${tools.map(([path]) => path).join(' ')} | cut -c1-20`), tools.map(([, , , name]) => name.slice(0, 20)).join('\n'));
   assert.deepEqual(context.failures, []);
 });
 
@@ -112,6 +115,7 @@ test('a file of the tools is asked for again when the network drops', async () =
 
 test('a program in the machine reaches another site through the page', async () => {
   const { page } = context;
+  await otherSite();
   assert.equal(await run(page, `curl -sS ${OTHER_SITE}/a`), 'GET answered');
 });
 
@@ -135,6 +139,7 @@ test('the machine also runs on the thread of the page', async () => {
 
 test('a full browser: programs hear that the disk is full, deleting makes room, and a reload finds every file', async () => {
   const { browser } = context;
+  await otherSite();
   const page = await browser.newPage();
   await visit(page, '?sandbox=small');
   const quota = await browser.newCDPSession(page);
