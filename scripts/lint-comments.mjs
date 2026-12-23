@@ -26,7 +26,7 @@ const RULES = [
   [/\.html$/, page],
   [/\.md$/, markup],
   [/\.css$/, style],
-  [/\.(sh|yml)$|(^|\/)\.gitignore$/, hash],
+  [/\.(sh|yml|py)$|(^|\/)\.gitignore$/, hash],
   [/\.(json|txt|cnf)$/, () => []],
 ];
 const ruleOf = (file, text) => RULES.find(([pattern]) => pattern.test(file))?.[1] ?? (/^#!.*sh$/m.test(text.split('\n')[0]) ? hash : null);
