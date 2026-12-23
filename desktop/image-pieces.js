@@ -12,6 +12,14 @@ const joined = (responses) => {
   return readable;
 };
 
+const ranged = async (url, init, range) => {
+  const ask = (cache) => fetch(url, { ...init, headers: { range }, cache });
+  const answer = await ask(init.cache === 'no-store' ? 'no-store' : 'force-cache');
+  if (answer.status !== 200) return answer;
+  await answer.body.cancel();
+  return ask('reload');
+};
+
 export const fetchPieces = async (url, init) => {
   const size = import.meta.env.THEBIRD_IMAGE_SIZE;
   const [folder] = url.split('?');
@@ -20,7 +28,7 @@ export const fetchPieces = async (url, init) => {
   const start = Number(range[1]);
   const end = Math.min(size, Number(range[2]) + 1);
   const responses = await Promise.all(piecesOf(size).flatMap(([from, to], number) => (from < end && to > start
-    ? [fetch(`${folder}/${number}`, { ...init, headers: { range: `bytes=${Math.max(start, from) - from}-${Math.min(end, to) - from - 1}` } })]
+    ? [ranged(`${folder}/${number}`, init, `bytes=${Math.max(start, from) - from}-${Math.min(end, to) - from - 1}`)]
     : [])));
   const refused = responses.find(({ status }) => status !== 206);
   if (refused) return refused;
