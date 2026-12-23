@@ -27,6 +27,7 @@ after(async () => {
   rmSync(work, { recursive: true });
 });
 
+const pieces = () => readdirSync(join(site, 'distros'), { recursive: true }).filter((path) => /\/\d+$/.test(path));
 const screen = (page, text) => page.waitForFunction((wanted) => globalThis.KW?.screenText?.().includes(wanted), text);
 const booted = async (page) => {
   await screen(page, 'Welcome to Debian');
@@ -54,6 +55,7 @@ test('the old address boots the desktop to a shell on a server that sends no hea
   page.on('console', (message) => /\.erofs: .* failed/.test(message.text()) && context.failures.push(message.text()));
   await page.goto(`${context.pages.url}licenses.md`);
   await page.evaluate(() => caches.open('thebird-site-precache'));
+  await page.evaluate((pieces) => Promise.all(pieces.map(async (piece) => (await fetch(piece, { headers: { range: 'bytes=0-99999' } })).arrayBuffer())), pieces().map((piece) => `${context.pages.url}distros/${piece}`));
   await visit(page, 'terminal.html');
   assert.equal(page.url(), context.pages.url);
   assert.equal(await page.evaluate(() => crossOriginIsolated), true);
@@ -70,7 +72,7 @@ test('a file is still there after a reload', async () => {
 });
 
 test('the machine reads its whole disk from a site whose version tags differ from answer to answer', async () => {
-  const [, digest] = /-(\w{16})\.erofs/.exec(readdirSync(join(site, 'distros')).join());
+  const [, digest] = /-(\w{16})\.erofs/.exec(pieces()[0]);
   assert.equal((await run(context.page, 'sudo sha256sum /dev/wda')).slice(0, 16), digest);
   assert.deepEqual(context.failures, []);
 });
