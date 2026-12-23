@@ -1,23 +1,26 @@
 const PIECE = 4 * 1024 * 1024;
 const RANGE = /^bytes=(\d+)-(\d+)$/;
+const OPEN = { preventClose: true };
 
 export const piecesOf = (size) => Array.from({ length: Math.ceil(size / PIECE) }, (_, number) => [number * PIECE, Math.min(size, (number + 1) * PIECE)]);
 
-const joined = (responses) => {
-  const { readable, writable } = new TransformStream();
-  (async () => {
-    for (const { body } of responses) await body.pipeTo(writable, { preventClose: true });
-    await writable.close();
-  })().catch((error) => writable.abort(error).catch(() => {}));
-  return readable;
-};
+const pieceOf = async (url, init, size, from, to) => {
+  let at = from;
+  const ask = async (cache) => {
+    const answer = await fetch(url, { ...init, headers: { range: `bytes=${at}-${to - 1}` }, cache });
+    if (answer.status === 206 && answer.headers.get('content-range') === `bytes ${at}-${to - 1}/${size}`) return answer.body;
+    await answer.body?.cancel();
+    if (cache !== 'reload') return ask('reload');
+    throw new Error(`${url}: range ${at}-${to - 1}: HTTP ${answer.status}`);
+  };
+  const counted = () => new TransformStream({ transform(bytes, out) { at += bytes.length; out.enqueue(bytes); } });
+  const body = await ask(init.cache === 'no-store' ? 'no-store' : 'force-cache');
 
-const ranged = async (url, init, range) => {
-  const ask = (cache) => fetch(url, { ...init, headers: { range }, cache });
-  const answer = await ask(init.cache === 'no-store' ? 'no-store' : 'force-cache');
-  if (answer.status !== 200) return answer;
-  await answer.body.cancel();
-  return ask('reload');
+  return async (writable) => {
+    await body.pipeThrough(counted()).pipeTo(writable, OPEN);
+    if (at < to) await (await ask('reload')).pipeThrough(counted()).pipeTo(writable, OPEN);
+    if (at !== to) throw new Error(`${url}: ended at ${at} of ${to}`);
+  };
 };
 
 export const fetchPieces = async (url, init) => {
@@ -27,10 +30,13 @@ export const fetchPieces = async (url, init) => {
   if (!size || !range || !folder.endsWith('.erofs')) return fetch(url, init);
   const start = Number(range[1]);
   const end = Math.min(size, Number(range[2]) + 1);
-  const responses = await Promise.all(piecesOf(size).flatMap(([from, to], number) => (from < end && to > start
-    ? [ranged(`${folder}/${number}`, init, `bytes=${Math.max(start, from) - from}-${Math.min(end, to) - from - 1}`)]
+  const pieces = await Promise.all(piecesOf(size).flatMap(([from, to], number) => (from < end && to > start
+    ? [pieceOf(`${folder}/${number}`, init, to - from, Math.max(start, from) - from, Math.min(end, to) - from)]
     : [])));
-  const refused = responses.find(({ status }) => status !== 206);
-  if (refused) return refused;
-  return new Response(responses.length === 1 ? responses[0].body : joined(responses), { status: 206, headers: { 'content-range': `bytes ${start}-${end - 1}/${size}` } });
+  const { readable, writable } = new TransformStream();
+  (async () => {
+    for (const write of pieces) await write(writable);
+    await writable.close();
+  })().catch((error) => writable.abort(error).catch(() => {}));
+  return new Response(readable, { status: 206, headers: { 'content-range': `bytes ${start}-${end - 1}/${size}` } });
 };
