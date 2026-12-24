@@ -46,6 +46,7 @@ A service in the machine listens on `127.0.0.1` with a port of its own: 7270 Dri
 - No command or request of the machine has a default time limit. Do not add one.
 - The page network's key never leaves the browser, and its certificate is trusted only inside the machine.
 - The started machine in `seed/` is public. It holds no key, and a program that runs in it takes new random numbers and the new certificate after it is restored (`guest/freddie/restored.cjs`).
+- A page that is still open when the site gets a new version keeps working: a program whose file is gone from the site waits, and the page offers a reload. It never gets an I/O error for it.
 - When the browser's storage is full, programs get "No space left on device" and deleting files makes room. The disk never answers with an I/O error for it: Linux would then make the disk read-only until a reload, which cannot finish while the storage is full.
 - A tab in the background is held only when nothing works in the machine (`guest/boot/rest`).
 - No key or token is committed.
