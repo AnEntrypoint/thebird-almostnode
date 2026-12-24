@@ -14,7 +14,7 @@ const encode = (data) => {
 
 const decode = (bytes, [size, ...sizes]) => {
   let at = size;
-  const parts = sizes.map((length) => bytes.slice(at, at += length));
+  const parts = sizes.map((length) => bytes.subarray(at, at += length));
   return JSON.parse(textOf(bytes.subarray(0, size)), (_, value) => (value !== null && typeof value === 'object' && HELD in value ? parts[value[HELD]] : value));
 };
 
