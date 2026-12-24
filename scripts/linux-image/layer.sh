@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 share=/run/thebird-build
+lib=/usr/lib/aarch64-linux-gnu
 . "$share/settings"
 upper=/run/kw-lower/kw/tmp/upper
 layer=/run/kw-lower/kw/tmp/layer
@@ -41,6 +42,8 @@ export NODE_COMPILE_CACHE=/var/cache/node NODE_EXTRA_CA_CERTS=/usr/local/share/c
 export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 [ "$PWD" != "$HOME" ] || cd /workspace
 END
+gcc -shared -fPIC -Os -s -o $lib/mousepad/menus.so "$share/mousepad-menus.c"
+printf '#!/bin/sh\nLD_PRELOAD=%s exec /usr/bin/mousepad "$@"\n' $lib/mousepad/menus.so | install -m 755 /dev/stdin /usr/local/bin/mousepad
 rm /etc/apt/apt.conf.d/70debconf
 cat > /etc/apt/apt.conf.d/71thebird << 'END'
 Acquire::CompressionTypes::Order { "gz"; };
@@ -64,7 +67,6 @@ mount -t erofs -o ro /dev/wda "$image"
 mount -t overlay overlay -o "lowerdir=$layer:$image" "$merged"
 cd "$merged"
 tar -cf "$share/root.tar" --sort=name --numeric-owner --mtime="@$EPOCH" --clamp-mtime .
-lib=/usr/lib/aarch64-linux-gnu
 files_of() {
   local program
   {
@@ -77,7 +79,7 @@ files_of 'install ip nft openssl runuser head ln mv rm touch getent true node' /
   $lib/security/pam_{deny,keyinit,limits,permit,rootok,umask,unix}.so /etc/{profile.d,ssl/openssl.cnf,ssl/certs/ca-certificates.crt} > "$share/restore-files"
 files_of 'startpar mountpoint mount flock grep basename dirname mkdir stty env tar zstd update-desktop-database update-mime-database dbus-daemon' /usr/lib/init/rc /usr/lib/lsb /usr/local/bin/Xwayland \
   /usr/share/{dbus-1,glib-2.0/schemas/gschemas.compiled} $lib/gio/modules /etc/{gtk-3.0/settings.ini,gtk-4.0/settings.ini,init.d,inputrc,login.defs,pam.d,security} > "$share/warm-files"
-files_of 'mousepad thunar exo-open xfce4-mime-helper python3 gawk find xargs sort head cut tr mktemp /usr/libexec/dconf-service' $lib/{gdk-pixbuf-2.0,gtk-3.0,mousepad,thunarx-3,xfce4/xfconf,libdav1d.so.7,libenchant-2.so.2,libexif.so.12,libgspell-1.so.3,libicuuc.so.76,librsvg-2.so.2,libsqlite3.so.0} \
+files_of '/usr/bin/mousepad thunar exo-open xfce4-mime-helper python3 gawk find xargs sort head cut tr mktemp /usr/libexec/dconf-service' /usr/local/bin/mousepad $lib/{gdk-pixbuf-2.0,gtk-3.0,mousepad,thunarx-3,xfce4/xfconf,libdav1d.so.7,libenchant-2.so.2,libexif.so.12,libgspell-1.so.3,libicuuc.so.76,librsvg-2.so.2,libsqlite3.so.0} \
   /usr/share/{X11/xkb,applications,fontconfig,fonts/truetype/dejavu,gtksourceview-4,icons/Adwaita/cursors,mime/mime.cache,xfce4/helpers} /etc/fonts /var/cache/fontconfig \
   /usr/lib/python3.*/{__pycache__,asyncio,collections,concurrent,email,http,importlib,json,lib-dynload,logging,pathlib,re,tomllib,urllib,zipfile} > "$share/window-files"
 dpkg-query -W -f '${Package} ${Version}\n' > "$share/packages.list"

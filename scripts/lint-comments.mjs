@@ -9,6 +9,7 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: '
 const matches = (pattern) => (text) => [...text.matchAll(pattern)].map((match) => ({ at: match.index, value: match[0] }));
 const hash = matches(/^\s*#(?!!).*/gm);
 const style = matches(/\/\*[\s\S]*?\*\//g);
+const native = (text) => matches(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/.*|\/\*[\s\S]*?\*\//g)(text).filter(({ value }) => value.startsWith('/'));
 const markup = matches(/<!--[\s\S]*?-->/g);
 
 const code = (text) => {
@@ -26,6 +27,7 @@ const RULES = [
   [/\.html$/, page],
   [/\.md$/, markup],
   [/\.css$/, style],
+  [/\.[ch]$/, native],
   [/\.(sh|yml|py)$|(^|\/)\.gitignore$/, hash],
   [/\.(json|txt|cnf)$/, () => []],
 ];

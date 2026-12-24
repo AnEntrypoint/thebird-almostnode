@@ -46,7 +46,7 @@ const snapshotRoute = (snapshot, pool) => async ({ url }) => {
 const installPackages = async ({ source, share, pool, id }) => {
   rmSync(share, { recursive: true, force: true });
   mkdirSync(share, { recursive: true });
-  copyFileSync(join(here, 'layer.sh'), join(share, 'layer.sh'));
+  for (const name of ['layer.sh', 'mousepad-menus.c']) copyFileSync(join(here, name), join(share, name));
   writeFileSync(join(share, 'settings'), `PACKAGES='${packages.join(' ')}'\nNODE_VERSION=${NODE.version}\nNODE_SHA256=${NODE.sha256}\nUV_URL=${UV.url}\nUV_SHA256=${UV.sha256}\nIMAGE_ID=${id}\nEPOCH=${EPOCH}\n`);
   const routes = { 'deb.debian.org': snapshotRoute(listsOf(source), pool), 'nodejs.org': 'https://nodejs.org', 'files.pythonhosted.org': 'https://files.pythonhosted.org', 'registry.npmjs.org': 'https://registry.npmjs.org' };
   const machine = await createKernel({

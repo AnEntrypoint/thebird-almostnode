@@ -250,6 +250,26 @@ test('a program in the machine opens an app of the launcher, and a service shows
   assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
 });
 
+test('the text editor fills a menu when it is opened, and what is in it works', async () => {
+  const { page } = context;
+  const kept = (setting) => run(page, `until grep -q ${setting} ~/.config/dconf/user; do sleep 0.2; done`);
+  const press = async (...keys) => {
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(300);
+    }
+  };
+  await page.bringToFront();
+  await run(page, 'echo text > /workspace/menus.txt; setsid -f mousepad /workspace/menus.txt > /dev/null 2>&1 < /dev/null');
+  await page.waitForFunction(() => KW.wm.list().some(({ title }) => title.includes('menus.txt')));
+  await page.waitForTimeout(1500);
+  await press('Alt+d', 'w');
+  await kept('word-wrap');
+  await press('Alt+v', 'c', 'ArrowDown', 'Enter');
+  await kept('color-scheme');
+  await run(page, 'pkill -x mousepad');
+});
+
 test('an agent works in a window: it types, asks before it presses Enter, does a whole task and stops when told', async () => {
   const { page } = context;
   const desktop = (command) => run(page, `gm desktop ${command}`).then(JSON.parse);
