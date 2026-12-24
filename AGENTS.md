@@ -27,7 +27,7 @@ unkernel's desktop page with our apps, as a static site. [README.md](README.md) 
 | `guest/<name>/` | Programs for the machine, read-only at `/opt/thebird/<name>/`. An executable `run` starts at boot |
 | `guest/agents/`, `guest/mcp/`, `scripts/mcp/` | Coding agents from npm, fetched and unpacked by the page (`desktop/network/npm-package.js`), the one MCP server for all of them, and its entry in the settings of each agent |
 | `scripts/guest/<name>.mjs` | Fetches or builds what is not in the repository into `.thebird/guest/<name>/`, which appears in the same folder of the machine. Versions are pinned, with checksums |
-| `scripts/linux-image/` | The recipe of the Debian image. `mousepad-menus.c` makes the text editor fill a menu when it is first opened, which halves its start |
+| `scripts/linux-image/` | The recipe of the Debian image, with what makes slow programs start faster: `mousepad-menus.c` fills a menu of the text editor when it is first opened, `npm-in-one-file.mjs` makes npm one file whose code is compiled, `ensurepip.py` copies a prepared pip into a new Python environment, and `layer.sh` compiles `<iostream>` for g++. None changes what the program does |
 | `src/`, `bin/` | The relay and the lookup of the image |
 
 A service in the machine listens on `127.0.0.1` with a port of its own: 7270 Drive & status, 7272 Freddie.
@@ -38,7 +38,7 @@ A service in the machine listens on `127.0.0.1` with a port of its own: 7270 Dri
 - The site has to work under any base path, from a server that sends no headers: `desktop/isolation-worker.js` is served as `sw.js` and isolates the page. Keep that file name, because browsers hold older workers under it.
 - The relay binds `127.0.0.1` and must keep sending `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
 - `/__thebird/wisp` is the owner's decision (2026-11-28): public addresses only by default, loopback, private and local-port access only through the `THEBIRD_WISP_ALLOW_*` variables, and only for a page of the same origin under an address, `localhost` or a name in `THEBIRD_WISP_HOSTS`. Do not loosen it without asking.
-- Any edit to `scripts/linux-image/{build.mjs,layer.sh,mousepad-menus.c,pack.sh,packages.txt}`, and each new unkernel, means a new image, which CI builds and releases in about half an hour.
+- Any edit in `scripts/linux-image/` except to `release.sh`, and each new unkernel, means a new image, which CI builds and releases in about half an hour.
 
 ## Behaviour that must hold
 
@@ -46,6 +46,7 @@ A service in the machine listens on `127.0.0.1` with a port of its own: 7270 Dri
 - No command or request of the machine has a default time limit. Do not add one.
 - The page network's key never leaves the browser, and its certificate is trusted only inside the machine.
 - The started machine in `seed/` is public. It holds no key, and a program that runs in it takes new random numbers and the new certificate after it is restored (`guest/freddie/restored.cjs`).
+- A page that is still open when the site gets a new version keeps working: a program whose file is gone from the site waits, and the page offers a reload. It never gets an I/O error for it.
 - When the browser's storage is full, programs get "No space left on device" and deleting files makes room. The disk never answers with an I/O error for it: Linux would then make the disk read-only until a reload, which cannot finish while the storage is full.
 - A tab in the background is held only when nothing works in the machine (`guest/boot/rest`).
 - No key or token is committed.
