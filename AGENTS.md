@@ -25,7 +25,7 @@ unkernel's desktop page with our apps, as a static site. [README.md](README.md) 
 | `scripts/freefall/` | Freefall's search patterns, prepared by the site build because that takes seconds in the machine |
 | `desktop/seed.js`, `scripts/seed.mjs` | The started machine that a first visit gets from `seed/`, and how the site gets it |
 | `guest/<name>/` | Programs for the machine, read-only at `/opt/thebird/<name>/`. An executable `run` starts at boot |
-| `guest/agents/`, `guest/mcp/`, `scripts/mcp/` | Coding agents from npm, the one MCP server for all of them, and its entry in the settings of each agent |
+| `guest/agents/`, `guest/mcp/`, `scripts/mcp/` | Coding agents from npm, fetched and unpacked by the page (`desktop/network/npm-package.js`), the one MCP server for all of them, and its entry in the settings of each agent |
 | `scripts/guest/<name>.mjs` | Fetches or builds what is not in the repository into `.thebird/guest/<name>/`, which appears in the same folder of the machine. Versions are pinned, with checksums |
 | `scripts/linux-image/` | The recipe of the Debian image |
 | `src/`, `bin/` | The relay and the lookup of the image |

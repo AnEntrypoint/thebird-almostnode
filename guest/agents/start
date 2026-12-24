@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-name=$1 package=$2 program=$3 registry=${npm_config_registry:-https://registry.npmjs.org}
+name=$1 package=$2 program=$3
 shift 3
 kept=$HOME/.local/share/agents/$name
 link=$HOME/.local/bin/$name
@@ -9,14 +9,7 @@ if [ ! -x "$link" ]; then
   mkdir -p "${kept%/*}" "${link%/*}"
   fresh=$(mktemp -d "$kept.XXXXXX")
   trap 'rm -rf "$fresh"' EXIT
-  about=$(curl -fsS "${registry%/}/$package")
-  read -r url sum <<< "$(node -p 'const { dist } = JSON.parse(fs.readFileSync(0)); `${dist.tarball} ${dist.integrity}`' <<< "$about")"
-  exec 3> >(zstd -dcq | tar -xf - -C "$fresh" --strip-components=1)
-  unpacking=$!
-  got=$(curl -f# "$url" | tee /dev/fd/3 | openssl dgst -sha512 -binary | base64 -w0)
-  exec 3>&-
-  wait "$unpacking"
-  [ "sha512-$got" = "$sum" ] || { echo "$name: the download is damaged" >&2; exit 1; }
+  npm-package "$package" | tar -xf - -C "$fresh" --strip-components=1
   rm -rf "$kept"
   mv "$fresh" "$kept"
   ln -sfn "$kept/$program" "$link"

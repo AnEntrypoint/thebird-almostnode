@@ -4,9 +4,7 @@ import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createTcpServer, isIP } from 'node:net';
-import { Readable } from 'node:stream';
 import { arrayBuffer } from 'node:stream/consumers';
-import { pipeline } from 'node:stream/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { link } from './rpc.js';
@@ -17,6 +15,7 @@ const tls = () => process.getBuiltinModule('node:tls');
 const ADDRESS = [198, 18, 0, 1];
 const TYPE_A = 1;
 const TLS_HELLO = 0x16;
+const FASTEST = 'TLS_CHACHA20_POLY1305_SHA256:ECDHE-ECDSA-CHACHA20-POLY1305';
 const USERS_COMPUTER = /^host\.internal(?=:|$)/i;
 const PAGE = '/run/kw/bin/page-network';
 const AGAIN_MS = 100;
@@ -52,7 +51,8 @@ const identity = async () => {
 const certify = async (name) => {
   const { key, authority } = await trusted;
   const { stdout } = await run('openssl', ['req', '-x509', '-config', new URL('./site.cnf', import.meta.url).pathname, '-CA', `${folder}/ca.crt`, '-CAkey', `${folder}/ca.key`, '-key', SITE_KEY, '-days', '90', '-addext', `subjectAltName=${isIP(name) ? 'IP' : 'DNS'}:${name}`]);
-  return tls().createSecureContext({ key, cert: stdout + authority, ca: [] });
+  const { createSecureContext, DEFAULT_CIPHERS } = tls();
+  return createSecureContext({ key, cert: stdout + authority, ca: [], ciphers: `${FASTEST}:${DEFAULT_CIPHERS}`, honorCipherOrder: true });
 };
 
 const contextOf = (name) => {
@@ -93,8 +93,8 @@ const web = createServer(async (request, response) => {
     const page = await joined.promise;
     const { status, statusText, headers, stream } = await page.fetch({ url, method: request.method, headers: pairs(request.rawHeaders), body: new Uint8Array(await arrayBuffer(request)) }, call.signal);
     response.writeHead(status, statusText || undefined, headers.flat());
-    if (stream === null) response.end();
-    else await pipeline(Readable.from(chunksOf(page, stream, call.signal)), response);
+    if (stream !== null) for await (const bytes of chunksOf(page, stream, call.signal)) if (!response.write(bytes)) await once(response, 'drain', { signal: call.signal });
+    response.end();
   } catch (error) {
     if (call.signal.aborted) return;
     if (response.headersSent) response.destroy(error);
