@@ -264,6 +264,27 @@ test('a program in the machine opens an app of the launcher, and a service shows
   assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
 });
 
+test('npm and npx start with their code compiled, and a new Python environment has a pip that works', async () => {
+  const { page } = context;
+  const lib = '/usr/local/lib/node_modules/npm/lib';
+  const program = `const { readFileSync } = require("node:fs"); const { Script } = require("node:vm"); console.log(new Script(readFileSync("${lib}/all.js", "latin1"), { filename: "${lib}/all.js", cachedData: readFileSync("${lib}/all.bin") }).cachedDataRejected)`;
+  assert.equal(await run(page, `node -e '${program}'`), 'false');
+  const project = 'mkdir -p "/workspace/a project" && cd "/workspace/a project"';
+  assert.equal(await run(page, `${project} && npm init -y > /dev/null && npm pkg set scripts.say="echo \\$npm_package_name" && npm run -s say && npx -c 'npm pkg get version'`), 'a-project\n"1.0.0"');
+  const pip = 'site-packages/pip/__init__.py';
+  assert.match(await run(page, `${project} && python3 -m venv .venv && .venv/bin/pip --version`), /^pip \S+ from \/workspace\/a project\/\.venv\//);
+  assert.equal(await run(page, `${project} && stat -c %Y .venv/lib/python3*/${pip} /usr/share/python-wheels/pip-*/${pip} | uniq | wc -l`), '1');
+  assert.equal(await run(page, `${project} && .venv/bin/pip uninstall -y pip > /dev/null && find .venv -name '*pip*'`), '');
+});
+
+test('g++ takes the prepared iostream, and the program works', async () => {
+  const program = "printf '#include <iostream>\\nint main() { std::cout << __cplusplus; }' > /tmp/a.cc";
+  for (const [options, printed] of [['', 201703], ['-O2 -Wall', 201703], ['-std=c++17', 201703], ['-std=c++20 -O3', 202002], ['-std=c++23', 202302]]) {
+    const said = await run(context.page, `${program}; g++ ${options} -H /tmp/a.cc -o /tmp/a 2>&1 | grep -c '^! .*iostream.gch'; /tmp/a`);
+    assert.equal(said, `${options === '-std=c++23' ? 0 : 1}\n${printed}`);
+  }
+});
+
 test('the text editor fills a menu when it is opened, and what is in it works', async () => {
   const { page } = context;
   const kept = (setting) => run(page, `until grep -q ${setting} ~/.config/dconf/user; do sleep 0.2; done`);

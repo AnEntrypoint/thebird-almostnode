@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createKernel, fetchDistro, fetchRoutes, NetStack, nodeFs } from 'unkernel/node';
 import { fetchReleased, IMAGE, imageDir, imageKey, sdkVersion } from '../../src/linux-image.js';
+import { npmInOneFile } from './npm-in-one-file.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -45,8 +46,7 @@ const snapshotRoute = (snapshot, pool) => async ({ url }) => {
 
 const installPackages = async ({ source, share, pool, id }) => {
   rmSync(share, { recursive: true, force: true });
-  mkdirSync(share, { recursive: true });
-  for (const name of ['layer.sh', 'mousepad-menus.c']) copyFileSync(join(here, name), join(share, name));
+  cpSync(here, share, { recursive: true });
   writeFileSync(join(share, 'settings'), `PACKAGES='${packages.join(' ')}'\nNODE_VERSION=${NODE.version}\nNODE_SHA256=${NODE.sha256}\nUV_URL=${UV.url}\nUV_SHA256=${UV.sha256}\nIMAGE_ID=${id}\nEPOCH=${EPOCH}\n`);
   const routes = { 'deb.debian.org': snapshotRoute(listsOf(source), pool), 'nodejs.org': 'https://nodejs.org', 'files.pythonhosted.org': 'https://files.pythonhosted.org', 'registry.npmjs.org': 'https://registry.npmjs.org' };
   const machine = await createKernel({
@@ -54,6 +54,7 @@ const installPackages = async ({ source, share, pool, id }) => {
     memoryMiB: MEMORY_MIB,
     net: new NetStack({ backend: fetchRoutes(undefined, routes) }),
     mounts: { '/run/thebird-build': nodeFs(share) },
+    commands: { 'npm-in-one-file': () => npmInOneFile(join(share, 'npm')) },
   });
   const installing = await machine.spawn('bash', ['/run/thebird-build/layer.sh'], { user: 'root', pty: false });
   await Promise.all([installing.stdout, installing.stderr].map(async (stream) => {

@@ -47,7 +47,7 @@ The machine takes the first of these that is there:
 2. The relay of the server that serves the page: `npm start` and `npm run serve` have one, which reaches public addresses only.
 3. The page. Each HTTP and HTTPS request of the machine becomes a `fetch` of the page, so it reaches the sites that let other origins read them, such as npm, PyPI, GitHub's API and Google's. Any other site answers 502 with that reason.
 
-On the network of the page, `npm install` and `pip install` work, and `conda install -y <name>` gets programs from conda-forge. `apt` needs a relay, because Debian's servers refuse other sites.
+On the network of the page, `npm install` and `pip install` work (`uv pip install` does the same in a few seconds), and `conda install -y <name>` gets programs from conda-forge. `apt` needs a relay, because Debian's servers refuse other sites.
 
 On the network of the page, git reaches GitHub through its API (`guest/git-github`), and keeps an object only when it has the hash that git expects:
 
