@@ -26,20 +26,51 @@ install -D -m 644 /usr/local/LICENSE /usr/share/doc/nodejs/copyright
 rm /usr/local/LICENSE
 strip /usr/local/bin/node
 rm /usr/bin/*lto-dump*
+iostream=$(echo /usr/include/c++/*/iostream)
+mkdir "$iostream.gch"
+for standard in gnu++17 c++17 c++20; do
+  g++ -std=$standard -x c++-header "$iostream" -o "$iostream.gch/$standard" &
+  g++ -std=$standard -O2 -x c++-header "$iostream" -o "$iostream.gch/$standard-O2"
+  wait $!
+done
 printf 'update-notifier=false\nfund=false\naudit=false\n' | install -D -m 644 /dev/stdin /usr/local/etc/npmrc
 printf '[global]\nbreak-system-packages = true\ndisable-pip-version-check = true\nroot-user-action = ignore\n' > /etc/pip.conf
 fetch "$UV_URL" "/tmp/${UV_URL##*/}" "$UV_SHA256"
 pip install --no-index --no-compile "/tmp/${UV_URL##*/}"
-printf 'python-downloads = "manual"\n[pip]\nbreak-system-packages = true\n' | install -D -m 644 /dev/stdin /etc/uv/uv.toml
+wheel=$(echo /usr/share/python-wheels/pip-*.whl)
+python3 -m venv --without-pip /tmp/pip
+pip --python /tmp/pip/bin/python3 install --no-index --no-compile --find-links "${wheel%/*}" pip
+mkdir -p "${wheel%.whl}/bin"
+mv /tmp/pip/bin/pip* "${wheel%.whl}/bin"
+mv /tmp/pip/lib/python3.*/site-packages "${wheel%.whl}"
+find "${wheel%.whl}" -name '*.py' -exec touch -d "@$EPOCH" {} +
+python3 -m compileall -q "${wheel%.whl}"
+ensurepip=$(python3 -c 'import ensurepip; print(ensurepip.__path__[0])')/__main__.py
+dpkg-divert --local --rename --divert "${ensurepip%.py}.debian.py" "$ensurepip"
+install -m 644 "$share/ensurepip.py" "$ensurepip"
+printf 'python-downloads = "manual"\nlink-mode = "copy"\n[pip]\nbreak-system-packages = true\n' | install -D -m 644 /dev/stdin /etc/uv/uv.toml
 printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE"\n' | install -m 440 /dev/stdin /etc/sudoers.d/thebird
+npm=/usr/local/lib/node_modules/npm
+cp -r $npm "$share/npm"
+/run/kw/bin/npm-in-one-file > $npm/lib/all.js
+install -m 644 "$share/npm-cli.cjs" $npm/lib/cli.js
+printf "#!/usr/bin/env node\nrequire('../lib/cli.js').npx();\n" > $npm/bin/npx-cli.js
+node -e "
+  const { readFileSync, writeFileSync } = require('node:fs');
+  const { setFlagsFromString } = require('node:v8');
+  const { Script } = require('node:vm');
+  setFlagsFromString('--no-lazy');
+  const script = new Script(readFileSync('$npm/lib/all.js', 'latin1'), { filename: '$npm/lib/all.js' });
+  setFlagsFromString('--lazy');
+  writeFileSync('$npm/lib/all.bin', script.createCachedData());
+"
 install -d -o user -g user /var/cache/node
-sudo -u user env HOME=/tmp/warm NODE_COMPILE_CACHE=/var/cache/node npm install --registry http://registry.npmjs.org --prefix /tmp/warm ms
 install -D -m 644 /dev/null /usr/local/share/ca-certificates/thebird.crt
 install -d -o user -g user /workspace
 cat > /etc/profile.d/thebird.sh << 'END'
 export LANG=C.UTF-8 COLORTERM=truecolor BROWSER=open THEBIRD=1 NO_AT_BRIDGE=1
 export NODE_COMPILE_CACHE=/var/cache/node NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/thebird.crt
-export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt PIP_NO_COMPILE=0
 [ "$PWD" != "$HOME" ] || cd /workspace
 END
 gcc -shared -fPIC -Os -s -o $lib/mousepad/menus.so "$share/mousepad-menus.c"

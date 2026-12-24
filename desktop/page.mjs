@@ -53,9 +53,9 @@ const EDITS = {
   ],
   'web/src/style.css': [[/$/, `\n@source ${JSON.stringify(desktop)};\n`]],
   'js/core/block.ts': [
-    [/^/, `import { fetchPieces } from ${JSON.stringify(join(desktop, 'image-pieces.js'))};\n`],
+    [/^/, `import { fetchPieces } from ${JSON.stringify(join(desktop, 'image-pieces.js'))};\nimport { missing } from ${JSON.stringify(join(desktop, 'newer-site.js'))};\n`],
     [/\bfetch\(url, /g, 'fetchPieces(url, '],
-    ['else s.fail(err);', 'else if (/HTTP 4(?!08|29)|image changed/.test(String(err))) s.fail(err);\n\t\t\telse setTimeout(s.ok, 1000);'],
+    ['else s.fail(err);', 'else {\n\t\t\t\tif (/HTTP 4(?!08|29)|image changed/.test(String(err))) missing();\n\t\t\t\tsetTimeout(s.ok, 1000);\n\t\t\t}'],
   ],
   'js/core/opfs-disk.ts': [
     [/^/, `import { held, watchRoom } from ${JSON.stringify(join(desktop, 'disk-room.js'))};\n`],

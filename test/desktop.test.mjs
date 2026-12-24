@@ -148,6 +148,20 @@ test('a file of the tools is asked for again when the network drops', async () =
   assert.equal(asked, 3);
 });
 
+test('when the site has a newer version, a program whose file is gone waits, and the page offers a reload', async () => {
+  const { browser, page } = context;
+  const gone = /\/(distros|opt)\//;
+  const offer = page.locator('#toast[data-show]').filter({ hasText: 'newer version' });
+  for (const file of ['/opt/thebird/git-github/git.cnf', '/usr/share/perl/5.40.1/perl5db.pl']) {
+    await browser.route(gone, (route) => route.fulfill({ status: 404 }));
+    const read = run(page, `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches; wc -c < ${file}`);
+    await offer.getByRole('button', { name: 'Reload' }).waitFor();
+    await browser.unroute(gone);
+    assert.match(await read, /\n\d{3,}$/);
+    await offer.waitFor({ state: 'hidden' });
+  }
+});
+
 test('a program in the machine reaches another site through the page', async () => {
   const { page } = context;
   await otherSite();
@@ -248,6 +262,27 @@ test('a program in the machine opens an app of the launcher, and a service shows
   await run(page, 'open-app freddie');
   await page.frameLocator('iframe[title="Freddie"]').getByRole('textbox').first().waitFor();
   assert.match(await run(page, 'curl -sS http://127.0.0.1:7272/'), /<title>/);
+});
+
+test('npm and npx start with their code compiled, and a new Python environment has a pip that works', async () => {
+  const { page } = context;
+  const lib = '/usr/local/lib/node_modules/npm/lib';
+  const program = `const { readFileSync } = require("node:fs"); const { Script } = require("node:vm"); console.log(new Script(readFileSync("${lib}/all.js", "latin1"), { filename: "${lib}/all.js", cachedData: readFileSync("${lib}/all.bin") }).cachedDataRejected)`;
+  assert.equal(await run(page, `node -e '${program}'`), 'false');
+  const project = 'mkdir -p "/workspace/a project" && cd "/workspace/a project"';
+  assert.equal(await run(page, `${project} && npm init -y > /dev/null && npm pkg set scripts.say="echo \\$npm_package_name" && npm run -s say && npx -c 'npm pkg get version'`), 'a-project\n"1.0.0"');
+  const pip = 'site-packages/pip/__init__.py';
+  assert.match(await run(page, `${project} && python3 -m venv .venv && .venv/bin/pip --version`), /^pip \S+ from \/workspace\/a project\/\.venv\//);
+  assert.equal(await run(page, `${project} && stat -c %Y .venv/lib/python3*/${pip} /usr/share/python-wheels/pip-*/${pip} | uniq | wc -l`), '1');
+  assert.equal(await run(page, `${project} && .venv/bin/pip uninstall -y pip > /dev/null && find .venv -name '*pip*'`), '');
+});
+
+test('g++ takes the prepared iostream, and the program works', async () => {
+  const program = "printf '#include <iostream>\\nint main() { std::cout << __cplusplus; }' > /tmp/a.cc";
+  for (const [options, printed] of [['', 201703], ['-O2 -Wall', 201703], ['-std=c++17', 201703], ['-std=c++20 -O3', 202002], ['-std=c++23', 202302]]) {
+    const said = await run(context.page, `${program}; g++ ${options} -H /tmp/a.cc -o /tmp/a 2>&1 | grep -c '^! .*iostream.gch'; /tmp/a`);
+    assert.equal(said, `${options === '-std=c++23' ? 0 : 1}\n${printed}`);
+  }
 });
 
 test('the text editor fills a menu when it is opened, and what is in it works', async () => {

@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const recipe = join(root, 'scripts', 'linux-image');
-const PIECES = ['build.mjs', 'layer.sh', 'mousepad-menus.c', 'pack.sh', 'packages.txt'];
+const PIECES = readdirSync(recipe).filter((name) => name !== 'release.sh').sort();
 const RELEASES = 'https://github.com/AnEntrypoint/thebird-almostnode/releases/download';
 
 export const IMAGE = 'debian.erofs';

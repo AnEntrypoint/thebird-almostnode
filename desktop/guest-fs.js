@@ -1,3 +1,5 @@
+import { missing } from './newer-site.js';
+
 const CHUNK = 1024 ** 2;
 const CHUNKS_KEPT = 64;
 const AGAIN_MS = 1000;
@@ -14,7 +16,7 @@ const download = async (path, options) => {
 };
 
 const downloaded = (path, options) => download(path, options).catch(async (error) => {
-  if (error.final) throw error;
+  if (error.final) missing();
   await new Promise((resolve) => setTimeout(resolve, AGAIN_MS));
   return downloaded(path, options);
 });
