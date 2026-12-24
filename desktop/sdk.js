@@ -3,6 +3,7 @@ import { browserNet, browserNetSpec, DEFAULT_WISP_SERVERS } from 'unkernel-page/
 import { createKernel as create, openDistroDisk as open } from 'unkernel-page/sdk.ts';
 import { driveMachine } from './drive/machine.js';
 import { guestFs } from './guest-fs.js';
+import { npmPackage } from './network/npm-package.js';
 import { pageNetwork } from './network/serve.js';
 import { importOldWorkspace } from './old-workspace.js';
 import { keepRoom } from './room.js';
@@ -58,6 +59,7 @@ export const createKernel = async (options) => {
       ...commands,
       ...(throughPage && { 'page-network': pageNetwork(options.log) }),
       'open-app': ({ args: [id] }) => KW.openApp(id),
+      'npm-package': npmPackage,
       'freefall-screen': async (call) => (await import('./freefall/client.js')).attach(call),
     },
     mounts: { ...options.mounts, ...mounts, [TOOLS]: { fs, readOnly: true, requestTimeout: 0 } },
