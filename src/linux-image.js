@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const recipe = join(root, 'scripts', 'linux-image');
-const PIECES = ['build.mjs', 'layer.sh', 'pack.sh', 'packages.txt'];
+const PIECES = ['build.mjs', 'layer.sh', 'mousepad-menus.c', 'pack.sh', 'packages.txt'];
 const RELEASES = 'https://github.com/AnEntrypoint/thebird-almostnode/releases/download';
 
 export const IMAGE = 'debian.erofs';
