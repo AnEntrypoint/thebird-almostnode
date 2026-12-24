@@ -152,9 +152,9 @@ test('when the site has a newer version, a program whose file is gone waits, and
   const { browser, page } = context;
   const gone = /\/(distros|opt)\//;
   const offer = page.locator('#toast[data-show]').filter({ hasText: 'newer version' });
-  for (const file of ['/opt/thebird/git-github/git.cnf', '/usr/share/perl/5.40.1/perl5db.pl']) {
+  for (const file of ['/opt/thebird/conda/bin/conda', '/usr/share/perl/5.40.1/perl5db.pl']) {
     await browser.route(gone, (route) => route.fulfill({ status: 404 }));
-    const read = run(page, `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches; wc -c < ${file}`);
+    const read = run(page, `sync; echo 3 | sudo tee /proc/sys/vm/drop_caches; cat ${file} | wc -c`);
     await offer.getByRole('button', { name: 'Reload' }).waitFor();
     await browser.unroute(gone);
     assert.match(await read, /\n\d{3,}$/);
