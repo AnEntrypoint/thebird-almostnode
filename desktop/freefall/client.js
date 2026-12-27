@@ -1,7 +1,9 @@
 import { KW } from 'unkernel-page/kw.ts';
 import { websocketOver } from 'unkernel-page/../../js/core/ws.ts';
 import { createDesk, pause } from './desk.js';
+import { parse } from './lines.js';
 import { say } from './status.js';
+import { createReader, identity, place, under } from './tables.js';
 
 const AGAIN_MS = 300;
 const BUSY = { look: 250, repeat: 1000 };
@@ -10,6 +12,7 @@ const AFTER_MS = 5000;
 const SETTLED_MS = 1250;
 const TWICE_MS = 600;
 const AT_REST = new Set(['Listening', 'Paused', 'Idle']);
+const KEPT = 32;
 const NAME = 'the Linux windows of this page';
 
 const same = (one, other) => one?.length === other.length && one.every((byte, at) => byte === other[at]);
@@ -37,6 +40,10 @@ const work = async (port, signal) => {
   const clock = () => (performance.now() - began) / 1000;
   const send = (type, data) => socket.send(JSON.stringify({ type, ts: clock(), data }));
   const desk = createDesk();
+  const reader = createReader();
+  const tables = new Map();
+  let framed = { seq: 0 };
+  let reads = 0;
   let label = 'Listening';
   let turn = 0;
   let touched = 0;
@@ -55,11 +62,39 @@ const work = async (port, signal) => {
     const title = desk.field();
     return send('client.state', { held: desk.held(), pointer: { x: 0, y: 0 }, windows: desk.windows(), ...(title !== undefined && { ax_focus: { role: 'AXTextField', title, after_cmd: last } }) });
   };
-  const run = async ({ cmd_id, line }, mine) => {
+  const read = async () => place(desk.surfaces(), await reader.read());
+  const table = async () => {
+    const { seq, size } = framed;
+    const elements = await read();
+    const id = (reads += 1);
+    tables.set(id, { seq, elements });
+    tables.delete(id - KEPT);
+    await send('ax.elements', { table: String(id), frame_seq: seq, frame: size, elements });
+  };
+  const aimed = async (step, { element, frame_seq }) => {
+    if (step.n !== undefined) {
+      const named = identity(tables.get(Number(element?.table))?.elements.find(({ n }) => n === step.n));
+      const found = named && (await read()).find((each) => identity(each) === named);
+      if (!found) throw new Error('stale_target');
+      return { ...step, at: [found.x + found.w / 2, found.y + found.h / 2] };
+    }
+    const at = { click: step.at, drag: step.to, release: step.button && desk.pointed() }[step.verb];
+    if (!at) return step;
+    const now = identity(under(await read(), at));
+    for (const { seq, elements } of tables.values()) if (seq >= frame_seq && identity(under(elements, at)) !== now) throw new Error('stale_target');
+    return step;
+  };
+  const perform = async (command) => {
+    const step = await aimed(parse(command.line), command);
+    if (step.verb === 'type' && step.at) await desk.perform({ verb: 'click', at: step.at, button: 'left', times: 1 });
+    return desk.perform(step);
+  };
+  const run = async (command, mine) => {
+    const { cmd_id } = command;
     if (mine !== turn) return send('computer.command.results', { results: [{ cmd_id, ok: false, at: clock(), error: 'stopped' }] });
     const result = { cmd_id, ok: true, at: clock() };
     try {
-      result.observed = await desk.perform(line);
+      result.observed = await perform(command);
     } catch (error) {
       Object.assign(result, { ok: false, error: error.message });
     }
@@ -77,7 +112,7 @@ const work = async (port, signal) => {
       const pace = AT_REST.has(label) && performance.now() - touched > AFTER_MS ? IDLE : BUSY;
       if (document.hidden) KW.wayland.wland()?.engine.tick(performance.now());
       const captured = clock();
-      const { bytes, scale } = await desk.shot();
+      const { bytes, scale, size } = await desk.shot();
       if (!same(shown, bytes) || performance.now() - sent > pace.repeat) {
         const frame = new Uint8Array(13 + bytes.length);
         const head = new DataView(frame.buffer);
@@ -85,6 +120,7 @@ const work = async (port, signal) => {
         head.setFloat64(1, clock());
         head.setUint32(9, seq);
         frame.set(bytes, 13);
+        framed = { seq, size };
         await socket.send(frame);
         await send('media.frame.meta', { seq, display: 1, scale, captured });
         await tell();
@@ -98,6 +134,7 @@ const work = async (port, signal) => {
 
   const told = {
     'session.created': () => show().catch((error) => KW.report('warn', `freefall no longer sees the windows: ${error.message}`)),
+    'ax.wanted': () => table().catch((error) => KW.report('warn', `freefall could not say what is in the windows: ${error.message}`)),
     'computer.commands': ({ cmds }) => cmds.forEach((command) => {
       const mine = turn;
       queue = queue.then(() => run(command, mine));
@@ -139,6 +176,7 @@ const work = async (port, signal) => {
   } finally {
     over.abort();
     turn += 1;
+    reader.stop();
     desk.leave();
     say(null);
   }

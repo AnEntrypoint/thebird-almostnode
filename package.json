@@ -7,7 +7,7 @@
     "thebird-relay": "./bin/thebird-relay.js"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=24.20"
   },
   "scripts": {
     "start": "node scripts/dev.mjs",
@@ -16,6 +16,7 @@
     "seed": "node scripts/seed.mjs",
     "serve": "node bin/thebird-relay.js",
     "craft": "node scripts/mirror-craft.mjs",
+    "unkernel": "bash scripts/unkernel/build.sh",
     "image": "node scripts/linux-image/build.mjs",
     "check": "git ls-files -z '*.js' '*.mjs' '*.cjs' | xargs -0 -n1 -P4 node --check",
     "lint:comments": "node scripts/lint-comments.mjs",
@@ -29,10 +30,10 @@
     "esbuild": "0.28.2",
     "fzstd": "0.1.1",
     "mediabunny": "1.66.8",
-    "playwright-core": "1.66.1"
+    "playwright-core": "1.66.1",
+    "zstddec": "0.3.4"
   },
   "dependencies": {
-    "sirv": "3.0.2",
-    "unkernel": "0.3.0-261211-8c60aa6"
+    "sirv": "3.0.2"
   }
 }

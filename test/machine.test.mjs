@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
-import { createKernel, nodeFs } from 'unkernel/node';
 import { pageNetwork } from '../desktop/network/serve.js';
 import { IMAGE, imageDir } from '../src/linux-image.js';
+import { sdk } from '../src/unkernel.js';
 
+const { createKernel, nodeFs } = await sdk();
 const distro = join(imageDir(), IMAGE);
 const skip = existsSync(distro) ? false : 'the image is not built';
 const guest = { fs: nodeFs(join(import.meta.dirname, '..', 'guest')), readOnly: true };

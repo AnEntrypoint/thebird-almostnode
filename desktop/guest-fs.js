@@ -1,6 +1,7 @@
+import { ZSTDDecoder } from 'zstddec';
+import { GUEST_CHUNK as CHUNK } from './image-pieces.js';
 import { missing } from './newer-site.js';
 
-const CHUNK = 1024 ** 2;
 const CHUNKS_KEPT = 64;
 const AGAIN_MS = 1000;
 const base = new URL(`${import.meta.env.BASE_URL}opt/`, location.href);
@@ -21,6 +22,18 @@ const downloaded = (path, options) => download(path, options).catch(async (error
   return downloaded(path, options);
 });
 
+const decoder = new ZSTDDecoder();
+let decoding;
+
+const unpacked = async (packed, length, name) => {
+  await (decoding ??= decoder.init());
+  const bytes = decoder.decode(packed, length);
+  if (bytes.length !== length) throw new Error(`${name} has a damaged part`);
+  return bytes;
+};
+
+const range = (from, to) => ({ headers: { range: `bytes=${from}-${to - 1}` } });
+
 export const guestFs = async () => {
   const chunks = new Map();
   const tree = new Map([['/', { type: 'dir', mode: 0o755, names: new Map() }]]);
@@ -34,18 +47,23 @@ export const guestFs = async () => {
     folder(path.slice(0, at) || '/').names.set(path.slice(at + 1), node.type);
     tree.set(path, node);
   };
-  for (const [path, mode, size, name] of JSON.parse(new TextDecoder().decode(await downloaded('index.json', { cache: 'no-cache' })))) add(`/${path}`, { type: 'file', mode, size, uid: 0, gid: 0, from: name });
+  for (const [path, mode, size, name, frames] of JSON.parse(new TextDecoder().decode(await downloaded('index.json', { cache: 'no-cache' })))) {
+    let end = 0;
+    add(`/${path}`, { type: 'file', mode, size, uid: 0, gid: 0, from: name, ends: frames?.map((length) => (end += length)) });
+  }
 
   const nodeOf = (path) => {
     if (!tree.has(path)) throw fail('ENOENT');
     return tree.get(path);
   };
 
-  const chunkOf = (name, size, number) => {
+  const chunkOf = ({ from: name, size, ends }, number) => {
     const key = `${number} ${name}`;
     if (!chunks.has(key)) {
-      const range = size > CHUNK ? { headers: { range: `bytes=${number * CHUNK}-${Math.min(size, (number + 1) * CHUNK) - 1}` } } : {};
-      const bytes = downloaded(name, range);
+      const from = number * CHUNK;
+      const to = Math.min(size, from + CHUNK);
+      const stored = size <= CHUNK ? {} : ends ? range(ends[number - 1] ?? 0, ends[number]) : range(from, to);
+      const bytes = ends ? downloaded(name, stored).then((packed) => unpacked(packed, to - from, name)) : downloaded(name, stored);
       bytes.catch(() => chunks.delete(key));
       chunks.set(key, bytes);
       if (chunks.size > CHUNKS_KEPT) chunks.delete(chunks.keys().next().value);
@@ -55,17 +73,18 @@ export const guestFs = async () => {
 
   return {
     getattr: (path) => {
-      const { names, from, ...attributes } = nodeOf(path);
+      const { names, from, ends, ...attributes } = nodeOf(path);
       return attributes;
     },
     readdir: (path) => [...nodeOf(path).names].map(([name, type]) => ({ name, type })),
     open(path) {
-      const { size, from: name } = nodeOf(path);
+      const file = nodeOf(path);
+      const { size } = file;
       return {
         async read(offset, length) {
           const number = Math.floor(offset / CHUNK);
           const start = offset - number * CHUNK;
-          return offset >= size ? new Uint8Array(0) : (await chunkOf(name, size, number)).subarray(start, start + length);
+          return offset >= size ? new Uint8Array(0) : (await chunkOf(file, number)).subarray(start, start + length);
         },
       };
     },

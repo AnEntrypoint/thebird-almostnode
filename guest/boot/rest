@@ -6,7 +6,7 @@ sleep 5
 [ $(($(worked) - before)) -lt 50 ]
 connections=$(ss -Htn state established 'sport >= :32768 and not dst 127.0.0.0/8')
 [ -z "$connections" ]
-! pgrep -f page-fetch > /dev/null || exit 1
+! pgrep -f 'page-fetch|npm-package' > /dev/null || exit 1
 [ ! -e /run/thebird/drive-working ]
 for agent in $(pgrep -f /opt/thebird/freddie/freddie.cjs); do
   for child in $(pgrep -P "$agent"); do
