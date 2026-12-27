@@ -2,8 +2,8 @@ import { defineGroup } from 'unkernel-page/apps/types.ts';
 import { KW } from 'unkernel-page/kw.ts';
 import { desktop } from 'unkernel-page/wm.ts';
 import { APPS, appFor } from '../craft/apps.js';
-import { locate } from '../craft/files.js';
-import { craftUrl, idOf, metaOf, openCraft } from '../craft/window.js';
+import { list, locate } from '../craft/files.js';
+import { craftUrl, idOf, metaOf, openCraft, prefetch, served } from '../craft/window.js';
 
 const pathOf = (text) => (text.startsWith('file:') ? decodeURIComponent(new URL(text).pathname) : text);
 
@@ -34,12 +34,28 @@ const serveCommands = (vm) => {
 };
 
 let machine = null;
+const WORKSPACE = '/workspace';
+const PREFETCH_AFTER_MS = 20_000;
+
+const prefetchFor = async () => {
+  if (!['4g', undefined].includes(navigator.connection?.effectiveType)) return;
+  for (const app of new Set((await list(WORKSPACE)).map(appFor))) prefetch(app);
+};
+
 const attach = () => {
   if (desktop.vm === null || desktop.vm === machine) return;
   machine = desktop.vm;
   serveCommands(machine);
+  const late = (error) => console.warn(`the craft apps were not prepared: ${error.message}`);
+  (globalThis.requestIdleCallback ?? setTimeout)(() => served().catch(late));
+  setTimeout(() => prefetchFor().catch(late), PREFETCH_AFTER_MS);
 };
 desktop.machine$.subscribe(() => queueMicrotask(attach));
+
+addEventListener('pointerover', ({ target }) => {
+  const tile = target.closest?.('[data-app^="craft-"], [id^="dock-app-craft-"]');
+  if (tile) prefetch((tile.dataset.app ?? tile.id.slice('dock-app-'.length)).slice('craft-'.length));
+}, { capture: true, passive: true });
 
 export default defineGroup({ id: 'craft', title: 'Craft', desc: 'Documents, pictures, video and sound', icon: 'C', colors: ['#22c55e', '#1e3a8a'] }, Object.keys(APPS).map((app) => ({
   kind: 'page',

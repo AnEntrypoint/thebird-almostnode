@@ -9,17 +9,21 @@ on:
       repository:
         type: string
         required: true
+      file:
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
     outputs:
       changed: ${{ steps.newest.outputs.changed }}
       built: ${{ steps.image.outputs.built }}
+      unkernel: ${{ steps.unkernel.outputs.built }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -27,22 +31,24 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 24
+          node-version: '^24.20'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
       - run: npm ci
       - name: Take the newest version
         id: newest
         env:
-          NAME: ${{ inputs.name }}
+          FILE: ${{ inputs.file || format('scripts/guest/{0}.mjs', inputs.name) }}
           REPOSITORY: ${{ inputs.repository }}
         run: |
-          if [ -z "$REPOSITORY" ]; then
-            npm install --save-exact "$NAME@latest"
-          else
-            commit=$(git ls-remote "https://github.com/$REPOSITORY" refs/heads/main | grep -oE '^[0-9a-f]{40}')
-            sed -i "s/^const COMMIT = .*/const COMMIT = '$commit';/" "scripts/guest/$NAME.mjs"
-          fi
+          commit=$(git ls-remote "https://github.com/$REPOSITORY" refs/heads/main | grep -oE '^[0-9a-f]{40}')
+          sed -i -E "s/^((export )?const COMMIT = ).*/\1'$commit';/" "$FILE"
           git diff > refresh.patch
           [ ! -s refresh.patch ] || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/unkernel
+        id: unkernel
+        if: steps.newest.outputs.changed
       - name: Build its Linux image unless that is released
         id: image
         if: steps.newest.outputs.changed
@@ -54,6 +60,16 @@ jobs:
         with:
           name: refresh-${{ inputs.name }}
           path: refresh.patch
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: steps.unkernel.outputs.built
+        with:
+          name: unkernel-${{ steps.unkernel.outputs.built }}
+          path: |
+            .thebird/unkernel-package/${{ steps.unkernel.outputs.built }}/unkernel.tgz
+            .thebird/unkernel-package/${{ steps.unkernel.outputs.built }}/distros.json
+            .thebird/unkernel-package/${{ steps.unkernel.outputs.built }}/debian.erofs
+            .thebird/unkernel-package/${{ steps.unkernel.outputs.built }}/SHA256SUMS
+          compression-level: 0
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: steps.image.outputs.built
         with:
@@ -77,11 +93,19 @@ jobs:
           ref: main
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 24
+          node-version: '^24.20'
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
           name: refresh-${{ inputs.name }}
-      - run: git apply --include=package.json --include=package-lock.json --include='scripts/guest/*.mjs' refresh.patch
+      - run: git apply --include=src/unkernel.js --include='scripts/guest/*.mjs' refresh.patch
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        if: needs.test.outputs.unkernel
+        with:
+          name: unkernel-${{ needs.test.outputs.unkernel }}
+          path: .thebird/unkernel-package/${{ needs.test.outputs.unkernel }}
+      - name: Release its unkernel
+        if: needs.test.outputs.unkernel
+        run: bash scripts/unkernel/release.sh publish
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         if: needs.test.outputs.built
         with:
@@ -89,11 +113,9 @@ jobs:
           path: .thebird/linux/${{ needs.test.outputs.built }}
       - name: Release its Linux image
         if: needs.test.outputs.built
-        run: |
-          npm ci --ignore-scripts
-          bash scripts/linux-image/release.sh publish
+        run: bash scripts/linux-image/release.sh publish
       - name: Open the refresh pull request, merge it and deploy the site
         env:
           NAME: ${{ inputs.name }}
         run: |
-          bash scripts/open-refresh-pr.sh "chore/refresh-$NAME" "chore(deps): take the newest $NAME" "Scheduled refresh. The test suite passed with it." package.json package-lock.json scripts/guest
+          bash scripts/open-refresh-pr.sh "chore/refresh-$NAME" "chore(deps): take the newest $NAME" "Scheduled refresh. The test suite passed with it." src/unkernel.js scripts/guest

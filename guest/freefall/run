@@ -5,3 +5,4 @@ for skills in ~/.agents/skills ~/.claude/skills; do
   rm -f "$skills/agent-desktop"
   ln -sfn /opt/thebird/freefall/skill "$skills/desktop"
 done
+exec dbus-daemon --config-file=/usr/share/defaults/at-spi2/accessibility.conf --address="$AT_SPI_BUS_ADDRESS" --nofork --nopidfile

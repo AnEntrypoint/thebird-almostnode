@@ -38,7 +38,8 @@ gm desktop stop
 
 - Look first, act, then look again: a window can take a few seconds to redraw on this computer.
 - Prefer a command to a window when both do the job. Run commands in your own shell, never in a terminal window.
-- Freefall asks the person on the page before a step that sends, deletes, pays or closes something, before most uses of Enter, and before you type words when it does not know yet which field has the keyboard. It judges all steps of one `act` before it runs them. So end the `act` that clicks a field or opens a program with `wait 1500`, and type in the next one. No answer counts as no. Tell them that a question waits, and do not look for a way around it.
+- A `click` of `act` on a button, menu, tab or text field that the program names runs at once, unless the name says that it sends, deletes, pays or throws work away (Don't Save, Discard). Freefall asks the person on the page before every `drag` and `release mouse` of `act`, and before a `click` where it knows no control: a window's title bar, blank space, a terminal, the files in Thunar's icon view. There, use `open`, keys and shortcuts, or `run_task`, whose clicks are judged by the words of the task.
+- It also asks before a step that sends, deletes, pays or throws work away, before keys that quit or close, before most uses of Enter, and before you type words when it does not know yet which field has the keyboard. It judges all steps of one `act` before it runs them. So end the `act` that clicks a field or opens a program with `wait 1500`, and type in the next one. No answer counts as no. Tell them that a question waits, and do not look for a way around it.
 - They can stop you with Esc pressed twice, or with Stop in the top bar.
 - `open-app <id>` in a shell opens any app of the page's launcher, also those without a Linux window; `open-app` alone lists them.
 - For programs that need a whole desktop, `open "Xfce"` gives one in a window.
