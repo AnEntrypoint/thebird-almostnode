@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const REPOSITORY = 'https://github.com/AnEntrypoint/freddie.git';
-const COMMIT = '85a2e1f454e2bb94fab41d703b15ff845fbdf4f5';
+const COMMIT = '13ec0b6fcd09207cef397e6055105571af79a886';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = join(root, '.thebird', 'guest', 'freddie');
