@@ -106,7 +106,7 @@ const settled = async (agents, id) => {
   return agent;
 };
 
-test('the page host composes a roster: the standard preset carries the page tools and the superagent preset the seven dispatch tools', async () => {
+test('the page host composes a roster: the standard preset carries the page tools and the superagent preset the eight dispatch tools', async () => {
   const stub = await startProviderServer((body) => script(body));
   const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-'));
   for (const folder of ['a-a', 'a-b', 'b-a', 'b-b']) {
@@ -139,7 +139,7 @@ test('the page host composes a roster: the standard preset carries the page tool
     const agents = freddie.ctx.get('agents');
     await settled(agents, root.value.sessionId);
     const rootView = requestView(stub.requests.find((request) => firstUserOf(request.body).startsWith('ROOT-A') && request.body.tools?.length));
-    assert.deepEqual(rootView.tools.sort(), ['cycle', 'instruct', 'journal', 'list_projects', 'start', 'status', 'stop']);
+    assert.deepEqual(rootView.tools.sort(), ['cycle', 'instruct', 'journal', 'list_conversations', 'list_projects', 'start', 'status', 'stop']);
     const rootSystem = rootView.messages[0].text;
     assert.match(rootSystem, /superagent root dispatcher/);
     assert.doesNotMatch(rootSystem, /\bbash\b/i);
@@ -304,14 +304,14 @@ test('a superagent root starts a peer in a folder that does not exist yet, refus
     assert.match(results[3], /lowercase letters, digits and dashes.*My Project; try my-project/);
     assert.match(results[4], /no peer named ghost; peers: fresh/);
     assert.match(results[5], /peer fresh already exists in .*midi-adapter; instruct it/);
-    assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: cycle, instruct, journal, list_projects, start, status, stop"/);
+    assert.match(results[2], /unknown tool \\+"Bash\\+": this chat can call: cycle, instruct, journal, list_conversations, list_projects, start, status, stop"/);
   } finally {
     await freddie.dispose();
     await stub.close();
   }
 });
 
-test('a superagent root keeps exactly its seven dispatch tools after it starts a peer, while the peer gets the events and schedule tools', async () => {
+test('a superagent root keeps exactly its eight dispatch tools after it starts a peer, while the peer gets the events and schedule tools', async () => {
   const stub = await startProviderServer((body) => script(body));
   const dir = mkdtempSync(join(tmpdir(), 'freddie-superagent-tools-'));
   const freddie = await boot(fakeStore(fakeDirectory()), stub, dir, { events: true });
@@ -323,7 +323,7 @@ test('a superagent root keeps exactly its seven dispatch tools after it starts a
     const agents = freddie.ctx.get('agents');
     const rootAgent = await settled(agents, root.value.sessionId);
     const tools = freddie.ctx.get('tools');
-    assert.deepEqual([...tools.view(rootAgent).visible.keys()].sort(), ['cycle', 'instruct', 'journal', 'list_projects', 'start', 'status', 'stop']);
+    assert.deepEqual([...tools.view(rootAgent).visible.keys()].sort(), ['cycle', 'instruct', 'journal', 'list_conversations', 'list_projects', 'start', 'status', 'stop']);
     const peer = agents.list().find((agent) => agent.id !== rootAgent.id);
     assert.ok(tools.view(peer).visible.has('events_on'));
     assert.ok(tools.view(peer).visible.has('schedule_add'));
