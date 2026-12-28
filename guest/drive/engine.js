@@ -628,7 +628,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     const { entries, isLeft } = tree;
     const now = clock();
     for (const { id, gone, merged, parent, name, base } of [...items.values()]) {
-      const into = gone && base && items.get(merged);
+      const into = gone && base && items.get(lastOf(merged));
       if (!into || into.base || (into.gone && !into.merged)) continue;
       items.set(id, loose(items.get(id)));
       items.set(into.id, { ...into, base: { ...base, parent, name } });
@@ -754,7 +754,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
 
     for (const item of items.values()) {
       const above = items.get(item.parent);
-      const orphan = !item.gone && above?.gone && items.has(above.merged);
+      const orphan = !item.gone && above?.gone && above.merged && items.has(lastOf(above.merged));
       if (!item.check && !orphan) continue;
       held.add(item.id);
       if (item.folder && item.base) covered.push(basePath(item));

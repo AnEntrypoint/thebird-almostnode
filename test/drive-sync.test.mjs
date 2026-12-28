@@ -392,6 +392,27 @@ test('a file in a folder that was merged into a deleted one, which nobody has se
   assert.deepEqual(await box.local(), { kept: 'kept', 'x/deep/late': 'late' });
 });
 
+test('a file in a folder that was merged into one that is already gone arrives', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  for (const name of ['x', 'y', 'z']) {
+    await mkdir(box.path(name));
+    await writeFile(box.path(`${name}/${name}`), name);
+  }
+  await until(() => ['x/x', 'y/y', 'z/z'].every((path) => box.remote()[path]), box.describe);
+  await box.same();
+  const [x, y, z] = ['x', 'y', 'z'].map((name) => drive.find(`thebird/box/${name}`));
+  y.appProperties = { merged: z.id };
+  drive.trash('thebird/box/y');
+  await until(() => box.store.buried.has(y.id) && box.remote()['z/y'] === 'y', box.describe);
+  await box.same();
+  x.appProperties = { merged: y.id };
+  drive.trash('thebird/box/x');
+  await until(() => box.remote()['z/x'] === 'x', box.describe);
+  await box.same();
+  assert.deepEqual(await box.local(), { 'z/x': 'x', 'z/y': 'y', 'z/z': 'z' });
+});
+
 for (const deleted of [false, true]) {
   test(`files in folders that were merged one into the next arrive${deleted ? ' although the last one was deleted' : ''}`, async (t) => {
     const drive = createFakeDrive();
