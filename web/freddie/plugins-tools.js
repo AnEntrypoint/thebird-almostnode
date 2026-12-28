@@ -1,7 +1,10 @@
 import { schemaProblems } from 'gm-lib';
 import { SHELL_FACTS } from './shell-facts.js';
 
+const UNSEEN = '(the picture is not shown to this agent: use op run_task, which lets Freefall\'s own model look)';
+
 const textOf = (value) => {
+  if (value?.type === 'gm.tool-content') return value.blocks.map((block) => (block.type === 'text' ? block.text : UNSEEN)).join('\n');
   if (value?.type === 'gm.tool-result') return String(value.text ?? '');
   if (typeof value?.content === 'string') return value.content;
   return typeof value === 'string' ? value : JSON.stringify(value ?? null);

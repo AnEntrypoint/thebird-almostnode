@@ -15,13 +15,15 @@ const host = option('host', DEFAULT_HOST);
 const port = Number(option('port', DEFAULT_PORT));
 const root = option('root', DEFAULT_ROOT);
 const isolated = !argv.includes('--no-isolation');
-const managed = { projectRoot, host, port, root, isolated };
+const desktop = argv.includes('--desktop');
+const managed = { projectRoot, host, port, root, isolated, desktop };
 
 if (action === 'serve') {
-  const server = await startWebHost({ host, port, root, isolated, projectRoot });
+  const server = await startWebHost({ host, port, root, isolated, projectRoot, desktop });
   console.log(`thebird web host listening on ${server.url}`);
   console.log(`site root: ${server.root}`);
   console.log(`isolation: ${server.isolated ? 'coop-coep' : 'plain'}`);
+  if (desktop) console.log('desktop: the page may use Freefall on this computer');
   console.log(`pid: ${process.pid}`);
   keepServing('thebird web host');
   const shutdown = async () => {
@@ -41,6 +43,7 @@ if (action === 'serve') {
   if (!result.started) {
     console.log(`thebird web host already running on ${result.url}`);
     console.log(`pid: ${result.pid}`);
+    if (result.desktop) console.log('desktop: the page may use Freefall on this computer');
     process.exit(0);
   }
   console.log(`thebird web host listening on ${result.url}`);
@@ -48,6 +51,7 @@ if (action === 'serve') {
   console.log(`isolation: ${isolated ? 'coop-coep' : 'plain'}`);
   console.log(`pid: ${result.pid}`);
   console.log(`log: ${result.log}`);
+  if (result.desktop) console.log('desktop: the page may use Freefall on this computer');
 } else if (action === 'stop') {
   const pid = await stopManagedHost(managed);
   console.log(pid === null ? 'no managed web host is running' : `stopped web host pid ${pid}`);
@@ -60,6 +64,6 @@ if (action === 'serve') {
   console.log('stopped');
   process.exit(1);
 } else {
-  console.error('usage: thebird-web-host.js start|stop|status|serve [--host H] [--port P] [--root R] [--no-isolation]');
+  console.error('usage: thebird-web-host.js start|stop|status|serve [--host H] [--port P] [--root R] [--no-isolation] [--desktop]');
   process.exit(2);
 }

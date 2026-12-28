@@ -10,10 +10,11 @@ const environmentPrompt = () => `${pageHostDefaults().environmentPrompt}\n\n${CA
 
 export const pageSystemPrompt = () => systemPromptFor({ ...pageHostDefaults(), ...PAGE_OPTIONS, environmentPrompt: environmentPrompt() });
 
-export const createGmHost = ({ client, ask, localState }) => createBrowserHost({
+export const createGmHost = ({ client, ask, localState, desktop: computer }) => createBrowserHost({
   client,
   ask,
   localState,
+  ...(computer && { desktop: computer }),
   ...PAGE_OPTIONS,
   environmentPrompt: environmentPrompt(),
   extraTools: (host) => thebirdGmTools(host),
