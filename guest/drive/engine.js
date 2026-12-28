@@ -108,7 +108,7 @@ const hashOf = async (file) => {
 
 export const createEngine = ({ root, google, store, changed, log, room, ...options }) => {
   const { pollMs, quietMs, mostMs, gitQuietMs, retryMs, fullMs, secondLookMs, least: worth } = { ...DEFAULTS, ...options };
-  const { items, settings, sending, together } = store;
+  const { items, settings, sending, buried, together } = store;
   const work = join(root, WORK);
   const busy = new Map();
   const retries = new Map();
@@ -174,27 +174,38 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     }
   });
 
+  const drop = (id) => {
+    const { gone, version, removed } = items.get(id) ?? {};
+    if (gone) buried.set(id, { version, removed, at: Date.now() });
+    items.delete(id);
+  };
+  const outdated = (file) => {
+    const was = buried.get(file.id);
+    return Boolean(was) && Number(file.version) < was.version + (was.removed ? 1 : 0);
+  };
+  const listed = async (query) => (await google.list(query)).filter((file) => !outdated(file));
+
   const forget = (path) => together(() => {
     for (const item of [...items.values()]) {
       const at = basePath(item);
       if (at !== path && !(at && within(at, path))) continue;
-      if (item.gone) items.delete(item.id);
+      if (item.gone) drop(item.id);
       else items.set(item.id, loose(item));
     }
   });
 
-  const arrived = (item, { trashed }) => {
+  const arrived = (item, landed, { trashed }) => {
     const tried = sending.get(item.id);
-    if (!tried || !(item.folder || tried.sent.includes(item.md5))) return item;
+    if (!tried || !(item.folder || tried.sent.includes(landed.md5))) return item;
     const { base, check } = item;
     const { parent, name, sent } = tried;
     const path = base?.path ?? placeOf(parent, name) ?? tried.path;
-    const now = item.md5 === (sent.at(-1) ?? null);
+    const now = landed.md5 === (sent.at(-1) ?? null);
     if (!busy.has(item.id)) sending.delete(item.id);
     if ([...items.values()].some((other) => other.id !== item.id && basePath(other) === path)) return item;
     return {
       ...item,
-      base: { parent, name, ...base, path, md5: item.md5, revision: item.revision, ...marksOf(tried), ...(now ? {} : { tag: '' }) },
+      base: { parent, name, ...base, path, md5: landed.md5, revision: landed.revision, ...marksOf(tried), ...(now ? {} : { tag: '' }) },
       ...(trashed || base?.md5 ? { check: { ...check, ...(trashed ? { dead: true } : {}), ...(base?.md5 ? overwrote(item, sent, true) : {}) } } : {}),
     };
   };
@@ -203,17 +214,17 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   const doubt = (id, why) => items.has(id) && items.set(id, { ...items.get(id), check: { ...items.get(id).check, [why]: true } });
   const vanished = (id) => {
     sending.delete(id);
-    items.set(id, { ...without(items.get(id), 'check'), gone: 'missing' });
+    items.set(id, { ...without(items.get(id), 'check'), gone: 'missing', removed: true });
   };
   const prune = (id) => {
     const { gone, base, merged, check } = items.get(id) ?? {};
-    if (gone && !base && !merged && !check) items.delete(id);
+    if (gone && !base && !merged && !check) drop(id);
   };
 
   const learn = (file) => {
     const facts = factsOf(file);
     const { base, check, version = 0 } = items.get(file.id) ?? {};
-    return facts.version < version ? items.get(file.id) : together(() => items.set(file.id, arrived({ ...facts, ...(base ? { base } : {}), ...(check ? { check } : {}) }, file)));
+    return facts.version < version ? items.get(file.id) : together(() => items.set(file.id, arrived({ ...facts, ...(base ? { base } : {}), ...(check ? { check } : {}) }, facts, file)));
   };
 
   const took = (file) => {
@@ -315,6 +326,9 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
       const whole = !sending.has(id) || sending.get(id).sent.includes(file.md5Checksum);
       took(file);
       if (!whole) throw problem('changed', 'the copy on Google Drive differs');
+      const landed = factsOf(file);
+      const known = items.get(id);
+      if (known.version > landed.version && known.base?.revision !== landed.revision) items.set(id, arrived(known, landed, file));
       sending.delete(id);
       note(item ? 'updated' : 'saved', path, { size: source.size });
       setting('savedAt', state.savedAt = Date.now());
@@ -361,7 +375,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   };
 
   const install = (item, path, part, marks) => {
-    if (!matches(path, marks) || (byPath().get(path) ?? item).id !== item.id) throw problem('changed', 'it changed here while it was fetched');
+    if ((byPath().get(path) ?? item).id !== item.id || !matches(path, marks)) throw problem('changed', 'it changed here while it was fetched');
     renameSync(part, tree.full(path));
     return tree.refresh(path);
   };
@@ -474,7 +488,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   };
 
   const merge = async (item, into) => {
-    for (const { id } of await google.list(`'${item.id}' in parents and trashed=false`)) await adopt(id, item.id, into.id);
+    for (const { id } of await listed(`'${item.id}' in parents and trashed=false`)) await adopt(id, item.id, into.id);
     if ((await google.get(into.id)).trashed) await dead();
     learn(await google.update(item.id, { trashed: true, appProperties: { merged: into.id } }));
   };
@@ -490,7 +504,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
 
   const newsAt = async (item, path) => {
     const folders = [...items.values()].filter((other) => other.folder && (other.id === item.id || within(basePath(other) ?? '', path))).map(({ id }) => `'${id}' in parents`);
-    for (let from = 0; from < folders.length; from += ASKED) for (const file of await google.list(folders.slice(from, from + ASKED).join(' or '))) if (learn(file).folder && !file.explicitlyTrashed && !basePath(items.get(file.id))) await below(file.id);
+    for (let from = 0; from < folders.length; from += ASKED) for (const file of await listed(folders.slice(from, from + ASKED).join(' or '))) if (learn(file).folder && !file.explicitlyTrashed && !basePath(items.get(file.id))) await below(file.id);
     return newsIn(item, path);
   };
 
@@ -564,16 +578,24 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     return undefined;
   };
 
-  const erase = (path) => {
-    if (!tree.settled(path) || altered(path)) throw problem('changed', 'it changed here');
-    const unsaved = [...tree.left].some(([at, why]) => within(at, path) && !['reproducible', 'temporary'].includes(why));
+  const takeAway = (path, unsaved) => {
     renameSync(tree.full(path), join(trashPlace(unsaved), nameOf(path)));
     tree.remove(path);
     forget(path);
     note('deleted on Drive', path);
   };
 
+  const erase = (path) => {
+    if (!tree.settled(path) || altered(path)) throw problem('changed', 'it changed here');
+    takeAway(path, [...tree.left].some(([at, why]) => within(at, path) && !['reproducible', 'temporary'].includes(why)));
+  };
+
   const duplicate = async (entry, path) => {
+    if (!await google.find(entry.id)) {
+      if (!items.has(entry.id) && !buried.has(entry.id)) throw problem('refused', 'Google Drive has no file behind this link');
+      if (!matches(path, entry)) throw problem('changed', 'it changed here');
+      return takeAway(path);
+    }
     const item = took(await google.copy(entry.id, { name: nameOf(path), parents: [parentIdOf(path)] }));
     linked(item, path, archiveLink(item, path), entry);
   };
@@ -588,9 +610,13 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   const old = (used) => days() > 0 && Date.now() - used > days() * DAY;
   const worthArchiving = (path, size) => size >= worth && !/(^|\/)\.git\//.test(path);
 
+  const lastOf = (id) => {
+    for (const seen = new Set([id]); items.get(id)?.gone && items.get(id).merged && !seen.has(items.get(id).merged); seen.add(id)) id = items.get(id).merged;
+    return id;
+  };
   const stranded = ({ gone, parent }) => {
     const above = items.get(parent);
-    const into = items.get(above?.merged);
+    const into = items.get(lastOf(above?.merged));
     return !gone && above?.gone && above.merged && (!into || (into.gone && !into.merged));
   };
 
@@ -686,6 +712,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     const isKnown = (path) => path === '' || known.get(path)?.folder;
     const inPlace = ({ parent }, path) => hasFolder(parentOf(path)) && (parent === top() || basePath(items.get(parent)) === parentOf(path));
     const isCovered = (path) => covered.some((folder) => within(path, folder));
+    const stuck = ({ id }) => !busy.has(id) && !held.has(id) && paths.get(id) !== null && !inPlace(items.get(id), paths.get(id));
     const fresh = (path) => altered(path, known) || [...entries].some(([below, { kind }]) => kind !== 'folder' && within(below, path) && (known.get(below).check || known.get(below).gone === 'missing' || paths.get(known.get(below).id)));
     const apart = (one, two, path, options) => {
       const { id } = older(one, two) ? two : one;
@@ -728,7 +755,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
       held.add(item.id);
       if (item.folder && item.base) covered.push(basePath(item));
       if (item.check) act(item.id, 'check', basePath(item) ?? item.name, (job) => recheck(item, job));
-      else act(item.id, 'move', above.name, () => adopt(item.id, above.id, above.merged), { alone: true });
+      else act(item.id, 'move', above.name, () => adopt(item.id, above.id, lastOf(above.merged)), { alone: true });
     }
 
     for (const item of [...known.values()].sort((a, b) => basePath(a).length - basePath(b).length)) {
@@ -758,7 +785,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
         if (lost(item) !== 'missing' && item.mime !== GIT && !fresh(path)) {
           claimed.add(path);
           if (gitSettled(path)) act(item.id, 'remove', path, () => erase(path), { alone: true });
-        } else items.delete(item.id);
+        } else drop(item.id);
         known.delete(path);
         if (item.folder) covered.push(path);
         soonAgain();
@@ -776,6 +803,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
         else if (!onDisk(there) && (holder || claimed.has(there))) soonAgain();
         else if (!onDisk(there)) act(item.id, 'move', there, () => moveHere(item, there), { alone: true });
         else if (!holder) atOnce(item.id, 'move', there, () => keepBoth(there));
+        else if (stuck(holder)) act(holder.id, 'move', there, () => moveHere(holder, beside(there, 'moving', onDisk)), { alone: true });
         else if (!path.includes(' (moving')) act(item.id, 'move', there, () => moveHere(item, beside(there, 'moving', onDisk)), { alone: true });
         if (actions.at(-1)?.alone) return { actions, wake, waiting, waitingBytes, coming, comingBytes, settling: true };
         continue;
@@ -938,7 +966,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   };
 
   const below = async (id) => {
-    const files = await google.list(`'${id}' in parents`).catch((error) => {
+    const files = await listed(`'${id}' in parents`).catch((error) => {
       if (error.kind !== 'missing') throw error;
       return [];
     });
@@ -951,9 +979,21 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     if (file) await climb(learn(file).parent);
   };
 
+  const above = (id) => {
+    const found = new Set();
+    for (; id && !found.has(id); id = items.get(id)?.parent) found.add(id);
+    return found;
+  };
   const revive = async (files) => {
     const back = new Set();
-    for (const file of files) if (file && !file.explicitlyTrashed && !items.has(file.id)) for (let id = file.parents?.[0]; id; id = items.get(id)?.parent) if (discarded()[id]) back.add(id);
+    for (const file of files) {
+      if (!file || file.explicitlyTrashed) continue;
+      const known = items.get(file.id);
+      if (known && Number(file.version) <= known.version) continue;
+      const written = !known || ((file.md5Checksum ?? null) !== known.md5 && !sending.get(file.id)?.sent.includes(file.md5Checksum));
+      const before = above(written ? null : known.parent);
+      for (const id of above(file.parents?.[0])) if (discarded()[id] && !before.has(id)) back.add(id);
+    }
     for (const id of back) {
       if (await google.find(id)) learn(await google.update(id, { trashed: false }));
       await below(id);
@@ -968,7 +1008,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
 
   const lookAtAll = async (id) => {
     const root = await google.find(id) ?? { trashed: true };
-    const files = await google.list();
+    const files = await listed();
     await revive(files);
     const merged = new Set(files.filter(({ appProperties }) => appProperties?.merged).map((file) => file.id));
     const seen = new Set(files.map((file) => file.id));
@@ -980,6 +1020,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
       }
       for (const item of [...items.values()]) if (!seen.has(item.id) && !item.gone) doubt(item.id, 'lost');
       else prune(item.id);
+      for (const [one, { at }] of [...buried.entries()]) if (Date.now() - at > DAY) buried.delete(one);
       for (const [one, { at }] of [...sending.entries()]) if (Date.now() - at > FORGET_MS) sending.delete(one);
       rooted(id, root.name ?? settings.get('root')?.name, root.trashed);
     });
@@ -1094,7 +1135,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
       google.stop();
       while (busy.size || polling) await new Promise((resolve) => setTimeout(resolve, TICK_MS));
       together(() => {
-        for (const held of [items, sending]) held.clear();
+        for (const held of [items, sending, buried]) held.clear();
         for (const key of ['root', 'token', 'conflicts', 'home']) settings.delete(key);
       });
       for (const held of [retries, hot, due]) held.clear();

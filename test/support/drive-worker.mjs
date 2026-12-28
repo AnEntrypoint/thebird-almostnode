@@ -21,7 +21,11 @@ const fetch = (url, { method, headers, body } = {}) => new Promise((resolve, rej
 });
 
 let box = null;
-parentPort.on('message', ({ answer, error, status, headers, body, cut, clock, look }) => {
+parentPort.on('message', ({ answer, error, status, headers, body, cut, clock, look, hold }) => {
+  if (hold) {
+    parentPort.postMessage({ held: true });
+    Atomics.wait(hold, 0, 0);
+  }
   if (clock !== undefined) step = clock;
   if (look) {
     const { state, busy } = box?.engine ?? { state: {}, busy: [] };

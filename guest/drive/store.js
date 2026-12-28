@@ -65,5 +65,5 @@ export const openStore = (file, log = console.error) => {
     };
   };
 
-  return { items: map('item'), settings: map('setting'), sending: map('sending'), together, save, close: () => db.close() };
+  return { items: map('item'), settings: map('setting'), sending: map('sending'), buried: map('buried'), together, save, close: () => db.close() };
 };

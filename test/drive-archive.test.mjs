@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { appendFile, lstat, mkdir, readFile, readlink, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, readFile, readlink, rename, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { test } from 'node:test';
 import { createArchive } from '../desktop/drive/archive-fs.js';
@@ -167,6 +167,28 @@ test('the page watches Google Drive until its token or its place is refused, and
   await until(() => good.heard.length === 1, () => 'nothing heard');
   drive.write('x.bin', 'changed');
   await until(() => good.heard.length === 2, () => 'nothing heard');
+});
+
+test('links to files that were deleted on Google Drive for good leave the machine', async (t) => {
+  const drive = createFakeDrive();
+  const paths = ['old.bin', 'a/old.bin'];
+  for (const path of paths) drive.write(`thebird/box/${path}`, randomBytes(2 * MiB), new Date(Date.now() - 90 * DAY));
+  const box = await openSandbox(t, drive);
+  const links = () => Promise.all(paths.map((path) => isLink(box, path).catch(() => false)));
+  await until(async () => (await links()).every(Boolean), box.describe);
+  drive.destroy('thebird/box/old.bin');
+  drive.destroy('thebird/box/a');
+  await until(async () => !(await links()).some(Boolean), box.describe);
+  await until(() => box.engine.busy.size === 0 && box.engine.state.waiting === 0 && !box.engine.state.settling, box.describe);
+  assert.deepEqual(box.engine.problems(), []);
+});
+
+test('a link to a file that this sync never held stays where it is', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  await symlink(`${archiveFolder}/of-another-account/10-1/stray.bin`, box.path('stray.bin'));
+  await until(() => box.engine.problems().some(({ path }) => path === 'stray.bin'), box.describe);
+  assert.equal(await isLink(box, 'stray.bin'), true);
 });
 
 test('appending to a file while it is being archived keeps what was appended', async (t) => {

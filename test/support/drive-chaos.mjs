@@ -101,6 +101,26 @@ const machine = async ({ home, fetch, clock, folder, token, options }) => {
       }
     }));
   };
+  box.held = async (act) => {
+    const { worker } = box;
+    if (!worker) return act();
+    const gate = new Int32Array(new SharedArrayBuffer(4));
+    await new Promise((resolve) => {
+      const heard = ({ held }) => {
+        if (!held) return;
+        worker.off('message', heard).off('exit', resolve);
+        resolve();
+      };
+      worker.on('message', heard).once('exit', resolve);
+      worker.postMessage({ hold: gate });
+    });
+    try {
+      return act();
+    } finally {
+      Atomics.store(gate, 0, 1);
+      Atomics.notify(gate, 0);
+    }
+  };
   box.kill = async () => {
     const { worker } = box;
     box.worker = null;
@@ -239,6 +259,7 @@ export const chaos = async (seed, { only, engine = {}, say = () => {}, ...how } 
     const file = drive.find(path);
     return !file ? [] : file.bytes ? [show(file)] : below(file.id);
   };
+  const throughAFile = (where) => where.split('/').some((_, at, all) => at > 2 && !(drive.find(all.slice(0, at).join('/'))?.mimeType.endsWith('.folder') ?? true));
   const there = ({ what, from, to, large }) => {
     const path = `${TOP}/${from}`;
     const target = `${TOP}/${to}`;
@@ -246,13 +267,12 @@ export const chaos = async (seed, { only, engine = {}, say = () => {}, ...how } 
     const folder = file?.mimeType.endsWith('.folder');
     const parent = target.slice(0, target.lastIndexOf('/'));
     const write = (where) => {
-      if (where.split('/').some((_, at, all) => at > 2 && drive.find(all.slice(0, at).join('/'))?.bytes) || drive.find(where)?.mimeType.endsWith('.document')) return;
+      if (throughAFile(where) || drive.find(where)?.mimeType.endsWith('.document')) return;
       replace(textAt(where));
       drive.write(where, text(large), new Date(), { mimeType: 'text/plain' });
     };
     const move = () => {
-      if (!file || drive.find(target) || `${target}/`.startsWith(`${path}/`)) return;
-      for (let at = parent; at.length > TOP.length; at = at.slice(0, at.lastIndexOf('/'))) if (drive.find(at)?.bytes) return;
+      if (!file || drive.find(target) || `${target}/`.startsWith(`${path}/`) || throughAFile(target)) return;
       drive.folder(parent);
       if (!drive.find(path)) return;
       const { id } = drive.move(path, parent);
@@ -280,7 +300,7 @@ export const chaos = async (seed, { only, engine = {}, say = () => {}, ...how } 
         const { id } = drive.write(`${path} twin`, text(large));
         drive.files.get(id).name = file.name;
       },
-      document: () => file || (from.includes('/') && !drive.find(path.slice(0, path.lastIndexOf('/')))) || drive.document(path),
+      document: () => file || throughAFile(path) || (from.includes('/') && !drive.find(path.slice(0, path.lastIndexOf('/')))) || drive.document(path),
       toFolder() {
         if (folder || !file) return;
         remove();
@@ -317,7 +337,7 @@ export const chaos = async (seed, { only, engine = {}, say = () => {}, ...how } 
       say(step);
       if (step.who === 'event') await events[step.what](step);
       else if (step.who === 'drive') there(step);
-      else await here(boxes[step.who], step);
+      else await boxes[step.who].held(() => here(boxes[step.who], step));
       if (step.rest) await wait(step.rest);
     }
     await Promise.all(open);
