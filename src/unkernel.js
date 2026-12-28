@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 export const COMMIT = 'd2489fc27c5853fcf9c4b174d7c8b3e1229e6c88';
 export const REPOSITORY = 'https://github.com/pithings/unkernel';
 const RELEASES = 'https://github.com/AnEntrypoint/thebird-almostnode/releases/download';
+const ATTEMPTS = 4;
 const root = join(import.meta.dirname, '..');
 
 export const digest = (seed, recipe) => readdirSync(recipe).filter((name) => name !== 'release.sh').sort()
@@ -17,14 +19,26 @@ export const unkernelKey = () => digest(COMMIT, join(root, 'scripts', 'unkernel'
 
 const built = () => join(root, '.thebird', 'unkernel-package', unkernelKey());
 
-export const download = async (tag, name, file) => {
-  const response = await fetch(`${RELEASES}/${tag}/${name}`);
+const fetched = async (url, file) => {
+  const response = await fetch(url);
   if (response.status === 404) return false;
   if (!response.ok) throw new Error(`${response.url} answered ${response.status}`);
   mkdirSync(dirname(file), { recursive: true });
   await pipeline(response.body, createWriteStream(`${file}.part`));
   renameSync(`${file}.part`, file);
   return true;
+};
+
+export const download = async (tag, name, file) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fetched(`${RELEASES}/${tag}/${name}`, file);
+    } catch (error) {
+      if (attempt === ATTEMPTS) throw error;
+      console.warn(`${name} of ${tag}: ${error.cause?.message ?? error.message}, asking again`);
+      await sleep(attempt * 1000);
+    }
+  }
 };
 
 const released = async (name) => {
