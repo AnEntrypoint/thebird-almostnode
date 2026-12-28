@@ -9,6 +9,7 @@ import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
+import { type } from './opencode/host.js';
 
 const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -51,7 +52,7 @@ try {
     if (changes.length) page.post.files(changes);
   });
   const limit = windowFromUrl(self.location.search);
-  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit });
+  const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit, terminal: true });
   let toolShell = null;
   let toolBoot = null;
   const toolReady = () => {
@@ -116,6 +117,7 @@ try {
       return { killed: sent.killed, ...(await job.settle()) };
     },
     cancel: () => shell.cancel(),
+    typed: (text) => type(text),
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => shell.resize({ cols, rows }),
     bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),

@@ -130,7 +130,7 @@ const HASH_SHIM = 'hash() { local n; if [ "$1" = -t ]; then for n in "${@:2}"; d
 
 export const withHashShim = (line) => (HASH_T.test(line) ? `${HASH_SHIM}${line}` : line);
 
-const SELF_VERSIONED = new Set(['node', 'npm', 'npx', 'qjs', 'git', 'python3', 'pip', 'gm']);
+const SELF_VERSIONED = new Set(['node', 'npm', 'npx', 'qjs', 'git', 'python3', 'pip', 'gm', 'opencode']);
 const VERSION_FLAGS = { rg: ['--version', '-V'] };
 
 export const versionProbe = (version = JUST_BASH_VERSION) => (name, execute) => {

@@ -21,7 +21,7 @@ const heredocOpen = (src) => {
 
 const empty = { ok: true, exitCode: 0, signal: null, output: '' };
 
-export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {}) => {
+export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, terminal = false } = {}) => {
   let status = 0;
   const heredocs = createHeredocCollector();
   let quotePending = null;
@@ -53,7 +53,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs } = {})
     }, Math.min(commandTimeoutMs, 2147483647)) : null;
     let result;
     try {
-      result = await executor.exec(command, { signal: controller.signal, status: last, run, env: { COLUMNS: String(columns), LINES: String(rows) } });
+      result = await executor.exec(command, { signal: controller.signal, status: last, run, env: { COLUMNS: String(columns), LINES: String(rows), ...(terminal && { THEBIRD_TERMINAL: '1' }) } });
     } finally {
       clearTimeout(timer);
     }

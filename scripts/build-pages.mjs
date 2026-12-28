@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { vendor, verify } from './vendor.mjs';
+import { execFileSync } from 'node:child_process';
 import { packSiteBrotli, verifySiteBrotli } from './pack-site-brotli.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,9 +25,10 @@ const siteBuildId = (out) => {
 export async function buildPages(out = join(root, '_site')) {
   if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendor('floosie');
   for (const name of ['engine-deps', 'sqlite']) verify(name);
+  execFileSync(process.execPath, [join(root, 'scripts', 'build-opencode.mjs')], { stdio: 'inherit' });
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  cpSync(join(root, 'web'), join(out, 'web'), { recursive: true, filter: (source) => !source.startsWith(join(root, 'web', 'vendor', 'floosie')) });
+  cpSync(join(root, 'web'), join(out, 'web'), { recursive: true, filter: (source) => !source.startsWith(join(root, 'web', 'vendor', 'floosie')) && !source.startsWith(join(root, 'web', 'opencode', 'worker')) });
   cpSync(join(root, 'sdk'), join(out, 'sdk'), { recursive: true });
   copyFileSync(join(root, 'web', 'terminal.html'), join(out, 'index.html'));
   writeFileSync(join(out, 'package.json'), '{"sideEffects": true}\n');
