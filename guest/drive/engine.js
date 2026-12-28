@@ -175,8 +175,8 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   });
 
   const drop = (id) => {
-    const { gone, version, removed } = items.get(id) ?? {};
-    if (gone) buried.set(id, { version, removed, at: Date.now() });
+    const { gone, version, removed, merged } = items.get(id) ?? {};
+    if (gone) buried.set(id, { version, removed, merged, at: Date.now() });
     items.delete(id);
   };
   const outdated = (file) => {
@@ -610,8 +610,12 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   const old = (used) => days() > 0 && Date.now() - used > days() * DAY;
   const worthArchiving = (path, size) => size >= worth && !/(^|\/)\.git\//.test(path);
 
+  const mergedInto = (id) => {
+    const held = items.get(id);
+    return held ? held.gone && held.merged : buried.get(id)?.merged;
+  };
   const lastOf = (id) => {
-    for (const seen = new Set([id]); items.get(id)?.gone && items.get(id).merged && !seen.has(items.get(id).merged); seen.add(id)) id = items.get(id).merged;
+    for (const seen = new Set(); id && !seen.has(id) && mergedInto(id); id = mergedInto(id)) seen.add(id);
     return id;
   };
   const stranded = ({ gone, parent }) => {
