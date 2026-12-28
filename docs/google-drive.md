@@ -39,6 +39,6 @@ The sign-in stays in the sandbox, in `~/.local/state/thebird`, and requests go f
 
 - **Two places change the same file.** Both versions stay. The one of this sandbox gets a name like `notes (from this sandbox, 2026-12-22 20.30).txt`. A version of Google Drive that was replaced before anybody saw it comes back as `notes (from Google Drive, …).txt`; thebird marks that version "Keep forever" on Google Drive, because Google gives out no other old versions. Two files with one name in a folder get different names with `(other)`.
 - **A file is deleted on Google Drive.** The copy here moves to `/workspace/.thebird-drive/trash` and stays there for 7 days, or until the disk is nearly full. What was never saved is not removed for a full disk.
-- **A file or folder is deleted here.** It goes to the trash of Google Drive, where Google keeps it for 30 days. When another machine put a new file into the folder at the same moment, the folder comes back.
+- **A file or folder is deleted here.** It goes to the trash of Google Drive, where Google keeps it for 30 days. When another machine put a file into the folder, or changed one in it, at the same moment, the folder comes back.
 - **Files that are not saved.** What git ignores, and folders that a program makes again, like `node_modules` or a Python environment. A file that was saved before it was ignored stays on Google Drive.
 - **Names.** A name that no Linux disk takes, for example one longer than 255 bytes, is changed here only.

@@ -63,6 +63,32 @@ test('renaming a folder is one request in both directions', async (t) => {
   assert.equal(drive.requests.slice(before).filter(({ url }) => !url.includes('/changes')).length, 0);
 });
 
+test('folders that trade places on Google Drive, one of them moving into the other, arrive', async (t) => {
+  const drive = createFakeDrive();
+  for (const [path, content] of [['x/z/f', 'one'], ['y/g', 'two'], ['p/1', '1'], ['q/2', '2'], ['r/3', '3'], ['s/4', '4']]) drive.write(`thebird/box/${path}`, content);
+  const box = await openSandbox(t, drive);
+  await box.same();
+  const meanwhile = async (change) => {
+    drive.offline = true;
+    await wait(300);
+    change();
+    drive.offline = false;
+    await box.same();
+  };
+  await meanwhile(() => {
+    drive.move('thebird/box/y', 'thebird/box/x/z');
+    drive.rename('thebird/box/x/z/y', 'deep');
+    drive.move('thebird/box/x/z', 'thebird/box');
+    drive.rename('thebird/box/z', 'y');
+  });
+  await meanwhile(() => {
+    drive.move('thebird/box/p', 'thebird/box/s');
+    drive.rename('thebird/box/r', 'p');
+    drive.move('thebird/box/q', 'thebird/box/p');
+    drive.rename('thebird/box/s', 'q');
+  });
+});
+
 test('a file changed on both sides is kept twice, under a clear name', async (t) => {
   const drive = createFakeDrive();
   const box = await openSandbox(t, drive);
@@ -365,3 +391,48 @@ test('a file in a folder that was merged into a deleted one, which nobody has se
   await box.same();
   assert.deepEqual(await box.local(), { kept: 'kept', 'x/deep/late': 'late' });
 });
+
+test('a file in a folder that was merged into one that is already gone arrives', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  for (const name of ['x', 'y', 'z']) {
+    await mkdir(box.path(name));
+    await writeFile(box.path(`${name}/${name}`), name);
+  }
+  await until(() => ['x/x', 'y/y', 'z/z'].every((path) => box.remote()[path]), box.describe);
+  await box.same();
+  const [x, y, z] = ['x', 'y', 'z'].map((name) => drive.find(`thebird/box/${name}`));
+  y.appProperties = { merged: z.id };
+  drive.trash('thebird/box/y');
+  await until(() => box.store.buried.has(y.id) && box.remote()['z/y'] === 'y', box.describe);
+  await box.same();
+  x.appProperties = { merged: y.id };
+  drive.trash('thebird/box/x');
+  await until(() => box.remote()['z/x'] === 'x', box.describe);
+  await box.same();
+  assert.deepEqual(await box.local(), { 'z/x': 'x', 'z/y': 'y', 'z/z': 'z' });
+});
+
+for (const deleted of [false, true]) {
+  test(`files in folders that were merged one into the next arrive${deleted ? ' although the last one was deleted' : ''}`, async (t) => {
+    const drive = createFakeDrive();
+    const box = await openSandbox(t, drive);
+    for (const name of ['x', 'y', 'z']) {
+      await mkdir(box.path(name));
+      await writeFile(box.path(`${name}/${name}`), name);
+    }
+    await until(() => ['x/x', 'y/y', 'z/z'].every((path) => box.remote()[path]), box.describe);
+    await box.same();
+    const [x, y, z] = ['x', 'y', 'z'].map((name) => drive.find(`thebird/box/${name}`));
+    x.appProperties = { merged: y.id };
+    y.appProperties = { merged: z.id };
+    drive.trash('thebird/box/x');
+    drive.trash('thebird/box/y');
+    if (deleted) drive.trash('thebird/box/z');
+    const all = deleted ? { 'x/x': 'x', 'y/y': 'y' } : { 'z/x': 'x', 'z/y': 'y', 'z/z': 'z' };
+    await until(async () => Object.entries(all).every(([path, content]) => box.remote()[path] === content), box.describe);
+    await box.same();
+    assert.deepEqual(await box.local(), all);
+    assert.deepEqual(box.engine.problems(), []);
+  });
+}

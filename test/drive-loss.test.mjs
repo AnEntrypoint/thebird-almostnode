@@ -15,6 +15,16 @@ const put = (box, path, content) => {
   writeFileSync(box.path(path), content);
 };
 const passed = (how) => ({ ...how, headers: Object.fromEntries(how.headers) });
+const hiding = (drive, hidden) => {
+  const hide = drive.intercept = async (url, how) => {
+    if (how.method !== 'GET' || url.searchParams.get('alt') || /files\/./.test(url.pathname)) return undefined;
+    drive.intercept = null;
+    const news = await (await drive.fetch(url, passed(how))).json();
+    drive.intercept = hide;
+    if (news.changes?.some(({ fileId }) => hidden.includes(fileId))) return Response.json({ changes: [], newStartPageToken: url.searchParams.get('pageToken') });
+    return Response.json({ ...news, ...(news.files ? { files: news.files.filter(({ id }) => !hidden.includes(id)) } : {}) });
+  };
+};
 
 test('a folder that cannot be read, is left out or holds a Python environment takes nothing off Google Drive', async (t) => {
   const drive = createFakeDrive();
@@ -292,18 +302,125 @@ test('a folder deleted here comes back only when a file that somebody had just p
   await wait(400);
   assert.equal(existsSync(box.path('y')) || Boolean(drive.find('thebird/box/y')), false);
   const hidden = [];
-  const hide = drive.intercept = async (url, how) => {
-    if (how.method !== 'GET' || url.searchParams.get('alt') || /files\/./.test(url.pathname)) return undefined;
-    drive.intercept = null;
-    const news = await (await drive.fetch(url, passed(how))).json();
-    drive.intercept = hide;
-    if (news.changes?.some(({ fileId }) => hidden.includes(fileId))) return Response.json({ changes: [], newStartPageToken: url.searchParams.get('pageToken') });
-    return Response.json({ ...news, ...(news.files ? { files: news.files.filter(({ id }) => !hidden.includes(id)) } : {}) });
-  };
+  hiding(drive, hidden);
   hidden.push(drive.write('thebird/box/x/deep/new', 'new').id);
   rmSync(box.path('x'), { recursive: true });
   await until(() => !drive.find('thebird/box/x'), box.describe);
   drive.intercept = null;
   await until(() => existsSync(box.path('x/deep/new')), box.describe);
   await box.same();
+});
+
+test('a folder deleted here comes back when a change to a file in it, or a file moved into it, shows up late', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  for (const path of ['x/deep/known', 'y/known', 'moved', 'other']) put(box, path, path);
+  await box.same();
+  for (const [folder, change] of [['x', () => drive.write('thebird/box/x/deep/known', 'changed')], ['y', () => drive.move('thebird/box/moved', 'thebird/box/y')]]) {
+    hiding(drive, [change().id]);
+    rmSync(box.path(folder), { recursive: true });
+    await until(() => !drive.find(`thebird/box/${folder}`), box.describe);
+    drive.intercept = null;
+    await until(() => existsSync(box.path(folder)), box.describe);
+    await box.same();
+  }
+  assert.equal(readFileSync(box.path('x/deep/known'), 'utf8'), 'changed');
+  assert.equal(readFileSync(box.path('y/moved'), 'utf8'), 'moved');
+});
+
+test('a folder deleted here stays deleted although the answer about a file saved in it comes late', async (t) => {
+  const drive = createFakeDrive();
+  let armed = false;
+  let release = null;
+  const fetch = async (url, how) => {
+    if (!armed || !url.includes('/upload/')) return drive.fetch(url, how);
+    armed = false;
+    const answer = await drive.fetch(url, how);
+    await new Promise((resolve) => (release = resolve));
+    return answer;
+  };
+  const box = await openSandbox(t, drive, { fetch });
+  for (const path of ['x/known', 'other']) put(box, path, path);
+  await box.same();
+  hiding(drive, [drive.find('thebird/box/x/known').id]);
+  armed = true;
+  put(box, 'x/known', 'changed');
+  await until(() => release, box.describe);
+  rmSync(box.path('x'), { recursive: true });
+  await until(() => !drive.find('thebird/box/x'), box.describe).finally(() => (drive.intercept = null));
+  await wait(800);
+  release();
+  await wait(800);
+  assert.deepEqual([existsSync(box.path('x')), Boolean(drive.find('thebird/box/x'))], [false, false]);
+});
+
+test('a version overwritten unseen is kept, also when a later one is known before the upload is answered', async (t) => {
+  const drive = createFakeDrive();
+  let armed = false;
+  const fetch = async (url, how) => {
+    if (!armed || !url.includes('/upload/')) return drive.fetch(url, how);
+    armed = false;
+    drive.write('thebird/box/x.txt', 'theirs');
+    const answer = await drive.fetch(url, how);
+    drive.write('thebird/box/x.txt', 'later');
+    await wait(600);
+    return answer;
+  };
+  const box = await openSandbox(t, drive, { fetch });
+  put(box, 'x.txt', 'first');
+  await box.same();
+  armed = true;
+  put(box, 'x.txt', 'mine');
+  await until(() => Object.values(box.remote()).includes('theirs'), box.describe);
+  await box.same();
+  assert.equal(box.remote()['x.txt'], 'later');
+});
+
+test('what is saved here while a download is put into place is kept', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  put(box, 'x.txt', 'first');
+  await box.same();
+  const { values } = box.store.items;
+  let saved = false;
+  box.store.items.values = () => {
+    if (!saved && /\bat install /.test(new Error().stack)) {
+      saved = true;
+      put(box, 'x.txt', 'saved here');
+    }
+    return values();
+  };
+  drive.write('thebird/box/x.txt', 'from Drive');
+  await until(() => saved, box.describe);
+  await box.same();
+  assert.ok(Object.values(box.remote()).includes('saved here'), JSON.stringify(box.remote()));
+});
+
+test('what was deleted here stays deleted when the list from Google Drive is behind', async (t) => {
+  const drive = createFakeDrive();
+  const box = await openSandbox(t, drive);
+  mkdirSync(box.path('folder'));
+  put(box, 'gone.txt', 'gone');
+  put(box, 'kept.txt', 'kept');
+  put(box, 'purged.txt', 'purged');
+  await until(() => ['folder', 'gone.txt', 'kept.txt', 'purged.txt'].every((path) => drive.find(`thebird/box/${path}`)), box.describe);
+  await box.same();
+  drive.listLag = () => 60_000;
+  rmSync(box.path('folder'), { recursive: true });
+  rmSync(box.path('gone.txt'));
+  const purged = drive.find('thebird/box/purged.txt').id;
+  drive.destroy('thebird/box/purged.txt');
+  await until(() => !drive.find('thebird/box/folder') && !drive.find('thebird/box/gone.txt') && drive.find('thebird/box/purged.txt') && drive.find('thebird/box/purged.txt').id !== purged && box.engine.state.settling === false, box.describe);
+  await wait(500);
+  let asked = false;
+  let listed = false;
+  drive.intercept = (url) => {
+    listed ||= asked && url.pathname === '/drive/v3/files' && !url.searchParams.has('q');
+    if (asked || !url.pathname.endsWith('/drive/v3/changes')) return undefined;
+    asked = true;
+    return Response.json({ error: { errors: [{ reason: 'invalid' }] } }, { status: 400 });
+  };
+  await until(() => listed, box.describe);
+  await wait(1000);
+  assert.deepEqual(readdirSync(box.root).filter((name) => name !== '.thebird-drive').sort(), ['kept.txt', 'purged.txt']);
 });
