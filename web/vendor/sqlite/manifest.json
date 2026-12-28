@@ -1,0 +1,26 @@
+{
+  "generator": "scripts/vendor-sqlite.mjs",
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "bundle": {
+    "name": "sqlite.js",
+    "bytes": 57733,
+    "sha256": "a53e6a797f37ed5ae4eed70a73bb1999a78f16ae6a8a60e685a1e089bef762ee"
+  },
+  "assets": [
+    {
+      "name": "sql-wasm.wasm",
+      "bytes": 688280,
+      "sha256": "6918fd54c1192011b85af0365a819411285bb5579b9ae6a7308778a1750a2765"
+    }
+  ],
+  "packages": [
+    {
+      "name": "sql.js",
+      "version": "1.17.0",
+      "integrity": "sha512-HNdo5+2eSTEm7iLcfXUd2mjZX3Oe+5mJ0uDgIpirS7gSLHhZIw9kWDWxNcDVeFGEIBxJlkgo525g0CZJoH8GgA==",
+      "license": "MIT"
+    }
+  ]
+}

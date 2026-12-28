@@ -1,6 +1,0 @@
-[url "github::https://github.com/"]
-	insteadOf = https://github.com/
-	insteadOf = git@github.com:
-	insteadOf = ssh://git@github.com/
-[protocol "github"]
-	allow = always

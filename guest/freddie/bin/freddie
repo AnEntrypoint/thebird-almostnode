@@ -1,2 +1,0 @@
-#!/bin/bash
-exec node /opt/thebird/freddie/freddie.cjs "$@"

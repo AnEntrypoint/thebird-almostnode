@@ -1,2 +1,0 @@
-#!/bin/bash
-exec /opt/thebird/agents/start codex @openai/codex/linux-arm64 vendor/aarch64-unknown-linux-musl/bin/codex -c check_for_update_on_startup=false "$@"

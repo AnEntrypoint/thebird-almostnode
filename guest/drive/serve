@@ -1,5 +1,0 @@
-#!/bin/bash
-while :; do
-  node /opt/thebird/drive/main.js
-  sleep 5
-done

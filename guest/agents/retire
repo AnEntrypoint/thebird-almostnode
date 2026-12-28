@@ -1,9 +1,0 @@
-#!/bin/bash
-set -eu
-for home; do
-  kept=$home/.local/share/agents
-  [ ! -d "$home/.local/bin" ] || find "$home/.local/bin" -maxdepth 1 -lname "$kept/*" -delete
-  for old in "$kept"/{claude,codex,copilot,opencode,opencode-upstream}{.??????,/package.json}; do
-    [ ! -e "$old" ] || rm -rf "${old%/package.json}"
-  done
-done
