@@ -6,6 +6,7 @@ import { CRAFT_APPS, craftFolder, ensureCraftApps, readCraftConfig, craftDescrip
 import { proxyHttp, proxyUpgrade } from './port-proxy.js';
 import { WISP_PATH, handleWispUpgrade } from './wisp.js';
 import { createThebirdMcp } from './thebird-mcp.js';
+import { createDesktopRoute, DESKTOP_PATH, nodeDesktop } from './desktop-host.js';
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 4173;
@@ -50,7 +51,8 @@ async function sendFile(req, res, siteRoot, pathname, isolated) {
   const stream = createReadStream(file); stream.on('error', () => res.destroy()); stream.pipe(res);
 }
 
-export async function createThebirdHandler({ projectRoot, isolated = true } = {}) {
+export async function createThebirdHandler({ projectRoot, isolated = true, desktop = null } = {}) {
+  const desktopRoute = createDesktopRoute(desktop);
   await ensureCraftApps(projectRoot);
   const thebirdMcp = createThebirdMcp();
   const api = async (req, res, pathname) => {
@@ -97,6 +99,10 @@ export async function createThebirdHandler({ projectRoot, isolated = true } = {}
     return true;
   };
   const route = async (req, res, pathname) => {
+    if (pathname === DESKTOP_PATH) {
+      await desktopRoute(req, res, (value, status) => json(res, value, status, isolated));
+      return true;
+    }
     if (await thebirdMcp.handle(req, res, pathname)) return true;
     if (portProxy(req, res, pathname)) return true;
     return api(req, res, pathname);
@@ -112,12 +118,12 @@ export async function createThebirdHandler({ projectRoot, isolated = true } = {}
   return { route, upgrade };
 }
 
-export async function startWebHost({ host = DEFAULT_HOST, port = DEFAULT_PORT, root = DEFAULT_ROOT, cwd = process.cwd(), isolated = true, projectRoot = cwd } = {}) {
+export async function startWebHost({ host = DEFAULT_HOST, port = DEFAULT_PORT, root = DEFAULT_ROOT, cwd = process.cwd(), isolated = true, projectRoot = cwd, desktop = false } = {}) {
   const siteRoot = resolveSiteRoot(root, cwd);
   const info = await stat(siteRoot).catch(() => null);
   if (!info?.isDirectory()) throw new Error('site root is not a directory: ' + siteRoot);
   if (isolated) if (!(await stat(join(siteRoot, 'thebird-package.json')).catch(() => null))?.isFile()) throw new Error('canonical site is stale or incomplete: thebird-package.json is missing; run node scripts/build-pages.mjs');
-  const handler = await createThebirdHandler({ projectRoot, isolated });
+  const handler = await createThebirdHandler({ projectRoot, isolated, desktop: desktop === true ? nodeDesktop() : desktop || null });
   const route = handler.route;
   const upgradeApp = handler.upgrade;
   const server = createServer((req, res) => {

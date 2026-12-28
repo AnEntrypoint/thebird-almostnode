@@ -7,6 +7,7 @@ import { createProcesses, RIPGREP } from './processes.js';
 const RELEVANT = /^(HOME|PATH|SHELL|USER|LANG|TMPDIR|XDG_\w+|OPENCODE_\w+|(AWS|GOOGLE|AZURE|CLOUDFLARE)_\w+|\w*(KEY|TOKEN|SECRET|URL|ENDPOINT|REGION|PROJECT|LOCATION)\w*)$/;
 const USER = { uid: 1000, gid: 1000, name: 'user' };
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 const running = { server: null, typed: null };
 
 const asset = (name) => new URL(`vendor/opencode/${name}`, self.location.href).href;
@@ -39,20 +40,37 @@ const boot = (key, { env, cwd }) => {
     if (fits) held = undefined;
   };
 
-  const sync = async ({ shared, op, args, body }) => {
+  const packed = async (op, args, body) => {
     const { result, error, body: bytes } = await files(op, args, body);
     const head = encoder.encode(JSON.stringify({ result, error }));
-    held = new Uint8Array(4 + head.length + bytes.length);
-    new DataView(held.buffer).setUint32(0, head.length, true);
-    held.set(head, 4);
-    held.set(bytes, 4 + head.length);
+    const reply = new Uint8Array(4 + head.length + bytes.length);
+    new DataView(reply.buffer).setUint32(0, head.length, true);
+    reply.set(head, 4);
+    reply.set(bytes, 4 + head.length);
+    return reply;
+  };
+
+  const sync = async ({ shared, op, args, body }) => {
+    held = await packed(op, args, body);
     deliver(shared);
   };
+
+  const instance = crypto.randomUUID();
+  const requests = typeof SharedArrayBuffer === 'function' ? null : new BroadcastChannel(`thebird-opencode-fs:${instance}`);
+  if (requests) {
+    requests.onmessage = async ({ data: { id, call } }) => {
+      if (!call) return;
+      const length = new DataView(call.buffer, call.byteOffset).getUint32(0, true);
+      const { op, args } = JSON.parse(decoder.decode(call.subarray(4, 4 + length)));
+      requests.postMessage({ id, reply: await packed(op, args, call.subarray(4 + length)) });
+    };
+  }
 
   const stop = (message) => {
     failure = message;
     if (running.server === server) running.server = null;
     worker?.terminate();
+    requests?.close();
     processes.stop();
     for (const run of runs.values()) run.end(1, message);
   };
@@ -80,7 +98,7 @@ const boot = (key, { env, cwd }) => {
       else if (type === 'exit') runs.get(rid)?.end(data.code);
       else processes[type]?.(data);
     };
-    post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}` });
+    post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: requests && new URL(`../__thebird/opencode-fs/${instance}`, self.location.href).href });
   }));
   ready.catch((error) => stop(error.message));
 

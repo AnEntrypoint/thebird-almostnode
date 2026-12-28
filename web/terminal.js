@@ -24,6 +24,7 @@ import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES } from 'gm-lib/browser';
 import { attachEventHub, createGmHost, pageSystemPrompt, startEventHub } from './gm-host.js';
+import { desktopCall, desktopOffered } from './freefall.js';
 import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-events.js';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
@@ -72,6 +73,8 @@ const gmTerminals = {
   },
 };
 
+const computer = (await desktopOffered()) ? desktopCall : undefined;
+
 const mountSession = ({ box, primary, key }) => {
   const term = new Terminal({
     cursorBlink: true,
@@ -112,6 +115,7 @@ const mountSession = ({ box, primary, key }) => {
   controlSession(key, { stop: (port) => client.stopServer(port) });
   const gmHost = createGmHost({
     client,
+    desktop: computer,
     ask: createPageAsk(),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });

@@ -8,9 +8,15 @@ let next = 0;
 const calls = new Map();
 const children = new Map();
 const text = new TextDecoder();
+const encoder = new TextEncoder();
+let syncUrl;
 
 export const attach = (value) => {
   port = value;
+};
+
+export const syncOverRequests = (url) => {
+  syncUrl = url;
 };
 
 export const post = (message, transfer) => port.postMessage(message, transfer);
@@ -23,26 +29,44 @@ export const call = (op, args, body) => new Promise((resolve, reject) => {
   port.postMessage({ type: 'fs', id, op, args, body });
 });
 
-export const callSync = (op, args, body) => {
+const unpack = (op, path, reply) => {
+  const headerLength = new DataView(reply.buffer, reply.byteOffset).getUint32(0, true);
+  const header = JSON.parse(text.decode(reply.subarray(4, 4 + headerLength)));
+  if (header.error) throw failure(header.error, op, path);
+  return { result: header.result, body: reply.subarray(4 + headerLength) };
+};
+
+const unanswered = (op, args) => new Error(`the shell did not answer ${op} of ${args.path ?? args.fd ?? ''}`);
+
+const overMemory = (op, args, body) => {
   let message = { type: 'fs-sync', op, args, body };
   for (let size = FIRST_REPLY; ;) {
     const shared = new SharedArrayBuffer(HEADER + size);
     const state = new Int32Array(shared, 0, 2);
     port.postMessage({ ...message, shared });
-    if (Atomics.wait(state, 0, 0, WAIT_MS) === 'timed-out') throw new Error(`the shell did not answer ${op} of ${args.path ?? args.fd ?? ''}`);
+    if (Atomics.wait(state, 0, 0, WAIT_MS) === 'timed-out') throw unanswered(op, args);
     const length = Atomics.load(state, 1);
-    if (Atomics.load(state, 0) === OVERSIZE) {
-      message = { type: 'fs-held' };
-      size = length;
-      continue;
-    }
-    const reply = new Uint8Array(shared, HEADER, length).slice();
-    const headerLength = new DataView(reply.buffer).getUint32(0, true);
-    const header = JSON.parse(text.decode(reply.subarray(4, 4 + headerLength)));
-    if (header.error) throw failure(header.error, op, args.path);
-    return { result: header.result, body: reply.subarray(4 + headerLength) };
+    if (Atomics.load(state, 0) !== OVERSIZE) return new Uint8Array(shared, HEADER, length).slice();
+    message = { type: 'fs-held' };
+    size = length;
   }
 };
+
+const overRequest = (op, args, body) => {
+  const header = encoder.encode(JSON.stringify({ op, args }));
+  const packed = new Uint8Array(4 + header.length + (body?.byteLength ?? 0));
+  new DataView(packed.buffer).setUint32(0, header.length, true);
+  packed.set(header, 4);
+  if (body) packed.set(body, 4 + header.length);
+  const request = new XMLHttpRequest();
+  request.open('POST', syncUrl, false);
+  request.responseType = 'arraybuffer';
+  request.send(packed);
+  if (request.status !== 200) throw unanswered(op, args);
+  return new Uint8Array(request.response);
+};
+
+export const callSync = (op, args, body) => unpack(op, args.path, (syncUrl ? overRequest : overMemory)(op, args, body));
 
 export const startChild = (spec, listeners) => {
   const cid = ++next;

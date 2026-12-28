@@ -1,11 +1,12 @@
-import { answered, attach, post } from './bridge.js';
+import { answered, attach, post, syncOverRequests } from './bridge.js';
 import { createFetch } from './net.js';
 import { process } from './shims/process.js';
 
 const runs = new Map();
 let server;
 
-const boot = ({ user, env: { OPENCODE_PAGE_RAW, ...env }, cwd, wasmUrl, directory }) => {
+const boot = ({ user, env: { OPENCODE_PAGE_RAW, ...env }, cwd, wasmUrl, directory, syncUrl }) => {
+  if (syncUrl) syncOverRequests(syncUrl);
   process.user = user;
   process.directory = cwd;
   Object.assign(process.env, env);

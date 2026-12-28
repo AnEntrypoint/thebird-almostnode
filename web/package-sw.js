@@ -153,7 +153,7 @@ self.addEventListener('fetch', (event) => {
   const scope = new URL(self.registration.scope).pathname;
   if (url.origin !== self.location.origin || !url.pathname.startsWith(scope)) return;
   const path = url.pathname.slice(scope.length);
-  if (path.startsWith('__thebird/craft/native/')) return;
+  if (path.startsWith('__thebird/craft/native/') || path === '__thebird/desktop') return;
   if (path === '__thebird' || path.startsWith('__thebird/')) {
     event.respondWith(serveThebird(event.request, path.slice('__thebird/'.length), scope === '/').then(isolated));
     return;

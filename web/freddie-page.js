@@ -1,4 +1,4 @@
-import { createFileTools } from 'gm-lib';
+import { createDesktopTool, createFileTools } from 'gm-lib';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
 import { freddieMount, sandboxId } from './shims/sandbox.js';
@@ -14,7 +14,7 @@ const SEARCH_TOOLS = new Set(['glob_files', 'grep_files']);
 const pageTools = new WeakMap();
 
 export const freddiePageTools = (gmHost) => {
-  if (!pageTools.has(gmHost)) pageTools.set(gmHost, [...thebirdGmTools(gmHost), ...createFileTools(gmHost).filter((tool) => SEARCH_TOOLS.has(tool.name))]);
+  if (!pageTools.has(gmHost)) pageTools.set(gmHost, [...thebirdGmTools(gmHost), ...createFileTools(gmHost).filter((tool) => SEARCH_TOOLS.has(tool.name)), ...(gmHost.desktop ? [createDesktopTool(gmHost)] : [])]);
   return pageTools.get(gmHost);
 };
 

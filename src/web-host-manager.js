@@ -31,7 +31,7 @@ export async function buildSite(projectRoot) {
   await run(process.execPath, [join(projectRoot, 'scripts', 'build-pages.mjs')], { cwd: projectRoot, maxBuffer: 64 * 1024 * 1024 });
 }
 
-const managed = ({ projectRoot, host = DEFAULT_HOST, port = DEFAULT_PORT, root = DEFAULT_ROOT, isolated = true }) => {
+const managed = ({ projectRoot, host = DEFAULT_HOST, port = DEFAULT_PORT, root = DEFAULT_ROOT, isolated = true, desktop = false }) => {
   const siteRoot = resolveSiteRoot(root, projectRoot);
   const identity = createHash('sha256').update(`${host}\0${port}\0${siteRoot}`).digest('hex').slice(0, 12);
   const stateDir = join(projectRoot, '.thebird', 'web-host');
@@ -40,6 +40,7 @@ const managed = ({ projectRoot, host = DEFAULT_HOST, port = DEFAULT_PORT, root =
     host,
     port,
     isolated,
+    desktop,
     siteRoot,
     identity,
     url: `http://${host}:${port}/`,
@@ -102,7 +103,10 @@ export async function managedHostStatus(options) {
 export async function startManagedHost(options) {
   const m = managed(options);
   const existing = await record(m);
-  if (await ownsRecord(m, existing)) return { started: false, pid: existing.pid, url: existing.url, root: existing.root, log: m.logFile };
+  if (await ownsRecord(m, existing)) {
+    if (!m.desktop || existing.desktop) return { started: false, pid: existing.pid, url: existing.url, root: existing.root, desktop: existing.desktop, log: m.logFile };
+    await stopManagedHost(options);
+  }
   const problem = await siteProblem(m.projectRoot, m.siteRoot);
   if (problem && m.isolated) throw new Error(`canonical site is stale or incomplete: ${problem}; run node scripts/build-pages.mjs`);
   await removeRecord(m);
@@ -110,6 +114,7 @@ export async function startManagedHost(options) {
   const log = await open(m.logFile, 'w');
   const childArgs = [join(m.projectRoot, 'bin', 'thebird-web-host.js'), 'serve', '--host', m.host, '--port', String(m.port), '--root', m.siteRoot];
   if (!m.isolated) childArgs.push('--no-isolation');
+  if (m.desktop) childArgs.push('--desktop');
   const child = spawn(process.execPath, childArgs, {
     cwd: m.projectRoot,
     detached: true,
@@ -119,13 +124,13 @@ export async function startManagedHost(options) {
   });
   child.unref();
   await log.close();
-  await writeFile(m.pidFile, `${JSON.stringify({ pid: child.pid, url: m.url, root: m.siteRoot, identity: m.identity, startedAt: new Date().toISOString() })}\n`);
+  await writeFile(m.pidFile, `${JSON.stringify({ pid: child.pid, url: m.url, root: m.siteRoot, identity: m.identity, desktop: m.desktop, startedAt: new Date().toISOString() })}\n`);
   if (!(await waitForUrl(m.url, child))) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     await rm(m.pidFile, { force: true });
     throw new Error(`web host failed to answer ${m.url}${child.exitCode === null ? '' : ` (exited with code ${child.exitCode})`}; see ${m.logFile}`);
   }
-  return { started: true, pid: child.pid, url: m.url, root: m.siteRoot, log: m.logFile };
+  return { started: true, pid: child.pid, url: m.url, root: m.siteRoot, desktop: m.desktop, log: m.logFile };
 }
 
 export async function stopManagedHost(options) {
