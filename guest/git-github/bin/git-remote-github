@@ -1,3 +1,0 @@
-#!/bin/bash
-export PATH=$PATH:/run/kw/bin
-exec node "$(dirname "$(realpath "$0")")/../remote.js" "$@"

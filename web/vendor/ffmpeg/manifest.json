@@ -1,0 +1,27 @@
+{
+  "generator": "scripts/vendor-ffmpeg.mjs",
+  "wrapper": {
+    "package": "@ffmpeg/ffmpeg",
+    "version": "0.12.15",
+    "license": "MIT",
+    "transform": "comments removed, nothing else",
+    "files": {
+      "classes.js": "171ef600ee19b4b7ee52ca74c2d80c4a92c33e1fb39ae360b081705ce77fc40f",
+      "const.js": "9e3bc9dd84781c81daf459e2c46eeec815edac35089832681d9a9a0f383060d0",
+      "errors.js": "619310d7ef5fe5fefa0a31927db862b7c291713cfef4d71753fa8aafd18f4db6",
+      "index.js": "cad19572420f7ead17272082d9582ebaed7f2856e19875542f83daf8d25d3b5d",
+      "types.js": "72f80e6fd44fcd18b55c9a0deb3bc70b9bb37480cf969045ca4521f5a11300f5",
+      "utils.js": "7902ea97ca67b8e68386705d7245806c7e68da788f032f7e9bc4a6342858f5eb",
+      "worker.js": "932b68369a0c6eff0d4eb275863e873974ae798a47e2a9456825b094725859f0"
+    }
+  },
+  "core": {
+    "package": "@ffmpeg/core",
+    "version": "0.12.10",
+    "license": "GPL-2.0-or-later",
+    "sha256": {
+      "ffmpeg-core.js": "67a48f11645f85439f3fde4f2119042c16b374b910206b7a7a24f342e28dcae3",
+      "ffmpeg-core.wasm": "9f57947a5bd530d8f00c5b3f2cb2a3492faa7e5d823315342d6a8656d0a6b7b7"
+    }
+  }
+}
