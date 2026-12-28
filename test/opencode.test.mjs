@@ -63,3 +63,12 @@ test('opencode commands run in the page shell, with ripgrep options the built-in
   assert.deepEqual(events.filter((event) => event.cid === 1).map((event) => event.event), ['spawn', 'data', 'exit', 'close']);
   assert.equal(events.find((event) => event.event === 'exit').code, 0);
 });
+
+test('where shared memory is missing, the service worker carries a file request to the shell and its answer back', async (t) => {
+  const { serveThebird } = await import('../web/thebird-sw-routes.js');
+  const shell = new BroadcastChannel('thebird-opencode-fs:one');
+  t.after(() => shell.close());
+  shell.onmessage = ({ data: { id, call } }) => call && shell.postMessage({ id, reply: text(`answer to ${read(call)}`) });
+  const response = await serveThebird(new Request('http://127.0.0.1/__thebird/opencode-fs/one', { method: 'POST', body: text('stat') }), 'opencode-fs/one', false);
+  assert.equal(read(new Uint8Array(await response.arrayBuffer())), 'answer to stat');
+});

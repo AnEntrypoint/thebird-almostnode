@@ -37,9 +37,22 @@ const bridge = async (port, request, rest) => {
   return json({ error: failure }, 502);
 };
 
+const opencodeFile = async (request, instance) => {
+  const call = new Uint8Array(await request.arrayBuffer());
+  const channel = new BroadcastChannel(`thebird-opencode-fs:${instance}`);
+  const id = crypto.randomUUID();
+  const reply = await new Promise((resolve) => {
+    channel.onmessage = ({ data }) => data.id === id && data.reply && resolve(data.reply);
+    channel.postMessage({ id, call });
+  });
+  channel.close();
+  return new Response(reply, { headers: { ...NO_STORE, 'content-type': 'application/octet-stream' } });
+};
+
 const mirror = (url, method, text) => fetch(url, { method, headers: { 'content-type': 'application/json' }, body: text }).catch(() => {});
 
 export async function serveThebird(request, path, mirrored) {
+  if (path.startsWith('opencode-fs/')) return opencodeFile(request, path.slice('opencode-fs/'.length));
   const write = request.method !== 'GET' && request.method !== 'HEAD';
   const text = write ? await request.text() : '';
   const body = write ? parseBody(text) : null;
