@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { constants, zstdCompress } from 'node:zlib';
 import sirv from 'sirv';
+import { unkernelDir } from '../src/unkernel.js';
 import { serveWisp, WISP_PATH } from '../src/wisp.js';
 import { appletEdits } from './applets.js';
-import { piecesOf } from './image-pieces.js';
+import { GUEST_CHUNK, piecesOf } from './image-pieces.js';
 
 const desktop = import.meta.dirname;
 const root = join(desktop, '..');
@@ -15,6 +18,9 @@ const PAGES = { 'sw.js': 'isolation-worker.js', 'terminal.html': 'terminal.html'
 const IMAGE_NOTES = ['image.json', 'packages.list'];
 const DROPPED = /^(nitro|unkernel:distro-images)/;
 const DROPPED_PAGES = ['llms.txt', 'og.png', 'reset.html'];
+const AS_IS = /^(opencode|craft\/parts)\/|\.(zst|gz|gzip|png|webp|woff2)$/;
+const PACKED_FROM = 64 * 1024;
+const PACKED_AT_MOST = 0.9;
 const ABSOLUTE = /(["'`(])\/(vm\/|vm-sw\.js|vm-ws\.js|licenses\.md|distros\/|icon-|apple-touch-icon)/g;
 const TITLES = [[/<title>unkernel<\/title>/, '<title>thebird</title>'], [/(name="apple-mobile-web-app-title" content=)"unkernel"/, '$1"thebird"'], [/^<(meta property="og:|meta name="twitter:|link rel="alternate").*\n/gm, '']];
 const TIME_LIMIT = [/\tsetTimeout\(\(\) => \{\s*if \(!KW\.ui\) KW\.report\("watchdog"[\s\S]*?\}, 8000\);\n/, ''];
@@ -28,14 +34,19 @@ const EDITS = {
     ['export const GROUPS: Group[] = [', `export const GROUPS: Group[] = [${apps.map((_, at) => `thebird${at}, `).join('')}`],
   ],
   'web/src/apps/media/index.ts': [['camera, filmcraft, radio', 'camera, radio'], ['mpv, FilmCraft, internet radio and speech', 'mpv, internet radio and speech']],
+  'web/src/apps/agents/opencode.ts': [
+    ['The opencode coding agent, installed into ~/.opencode/bin on first use', 'The opencode coding agent, its server on the engine of the browser'],
+    [/commands: \[\n[\s\S]*?\n\t\],/, 'commands: ["cd /workspace && opencode"],'],
+  ],
   'web/src/autosuspend.ts': [['mobile ? AUTO_SUSPEND_NOW : AUTO_SUSPEND_OFF', 'mobile ? AUTO_SUSPEND_NOW : "30"']],
   'web/src/boot.ts': [
-    [/^/, `import { atRest } from ${JSON.stringify(join(desktop, 'rest.js'))};\nimport { seeded } from ${JSON.stringify(join(desktop, 'seed.js'))};\n`],
+    [/^/, `import { atRest } from ${JSON.stringify(join(desktop, 'rest.js'))};\nimport { dropSeed, seeded } from ${JSON.stringify(join(desktop, 'seed.js'))};\n`],
     ['async suspend() {\n\t\t\t// What', 'async suspend() {\n\t\t\tif (cfg.autosuspend) await atRest(vm!);\n\t\t\t// What'],
     ['async function boot() {\n\t\tawait claimDisk();', `let seed: Awaited<ReturnType<typeof seeded>> = null;
 	async function boot() {
 		await claimDisk();
-		if (cfg.data && !otherTab) seed = await seeded({ config: cfg, kernelUrl, distro: distroRef, devices: sessionDevices(), progress: ui.download }).catch((e: Error) => (ui.hostLog(\`[thebird] no started machine: \${e.message}\`), null));`],
+		if (cfg.data && !otherTab) seed = await seeded({ config: cfg, kernelUrl, distro: distroRef, devices: sessionDevices(), progress: ui.download }).catch((e: Error) => (ui.hostLog(\`[thebird] no started machine: \${e.message}\`), null));
+		else dropSeed();`],
     ['\t\tdropLegacyScope();', '\t\t'],
     ['const session = sessionInfo();', 'const session = seed ? Promise.resolve(seed.meta) : sessionInfo();'],
     ['const snap = await loadSession();', 'const snap = seed?.snapshot ?? await loadSession();'],
@@ -61,8 +72,9 @@ const EDITS = {
     [/^/, `import { held, watchRoom } from ${JSON.stringify(join(desktop, 'disk-room.js'))};\n`],
     ['this.onError = onError ?? null;', 'this.onError = onError ?? null;\n\t\tthis.grew = watchRoom(this);'],
     ['if (!had) this.stats.creates++;', 'if (!had) {\n\t\t\tthis.stats.creates++;\n\t\t\tthis.grew();\n\t\t}'],
-    ['this.#ready(x, true) ? v.subarray', 'this.#ready(x, true) && at + e - s <= (this.#sizes.get(x) ?? 0) ? v.subarray'],
-    ['r = this.#serial(x, () => {\n\t\t\t\t\t\tconst f = this.#file(x, true);\n\t\t\t\t\t\treturn f instanceof Promise ? f.then(run) : run(f);\n\t\t\t\t\t});', 'r = this.#serial(x, () => held(() => {\n\t\t\t\t\t\tconst f = this.#file(x, true);\n\t\t\t\t\t\treturn f instanceof Promise ? f.then(run) : run(f);\n\t\t\t\t\t}));'],
+    ['const saved = write && !this.#ready(x, true)', 'const saved = write && !(this.#ready(x, true) && at + len <= (this.#sizes.get(x) ?? 0))'],
+    ['return this.#serial(x, () => {\n\t\t\tconst f = this.#file(x, write);\n\t\t\treturn f instanceof Promise ? f.then(run) : run(f);\n\t\t});', 'return this.#serial(x, () => held(() => {\n\t\t\tconst f = this.#file(x, write);\n\t\t\treturn f instanceof Promise ? f.then(run) : run(f);\n\t\t}));'],
+    ['if (!this.#tails.has(x)) {', 'if (!this.#tails.has(x) && (!write || at + single.length <= (this.#sizes.get(x) ?? 0))) {'],
   ],
   'js/core/http.ts': [['if (req.body) {', 'if (req.body ?? init?.body) {']],
   'js/web/disk.ts': [['DATA_DISK_NAME = "kwdata"', 'DATA_DISK_NAME = `thebird-${globalThis.THEBIRD_SANDBOX ?? self.name}`']],
@@ -87,24 +99,51 @@ const filesOf = (name) => SERVED[name].filter((folder) => existsSync(folder)).fl
 
 const guestIndex = (nameOf) => JSON.stringify(filesOf('opt').map(({ file, path }) => {
   const { mode, size } = statSync(file);
-  return [path, mode & 0o777, size, nameOf(file, path)];
+  return [path, mode & 0o777, size, ...nameOf(file, path)];
 }));
+
+const hashed = (bytes, extension) => `${createHash('sha256').update(bytes).digest('hex').slice(0, 20)}${extension}`;
+
+const framesOf = (bytes) => Promise.all(Array.from({ length: Math.ceil(bytes.length / GUEST_CHUNK) }, (_, at) => promisify(zstdCompress)(bytes.subarray(at * GUEST_CHUNK, (at + 1) * GUEST_CHUNK), { params: { [constants.ZSTD_c_compressionLevel]: 19 } })));
+
+const storeGuest = async (out) => {
+  const stored = new Map();
+  for (const { file, path } of filesOf('opt')) {
+    const bytes = readFileSync(file);
+    const twin = join(out, 'craft', 'store', basename(path));
+    if (path.startsWith('craft/parts/') && existsSync(twin) && readFileSync(twin).equals(bytes)) {
+      stored.set(path, [`../craft/store/${basename(path)}`]);
+      continue;
+    }
+    const frames = bytes.length >= PACKED_FROM && !AS_IS.test(path) ? await framesOf(bytes) : [];
+    const packed = Buffer.concat(frames);
+    const small = frames.length > 0 && packed.length <= bytes.length * PACKED_AT_MOST;
+    const name = small ? hashed(packed, '.zst') : hashed(bytes, extname(file));
+    writeFileSync(join(out, 'opt', name), small ? packed : bytes);
+    stored.set(path, small ? [name, frames.map((frame) => frame.length)] : [name]);
+  }
+  return stored;
+};
 
 const based = (base) => {
   const escaped = base.replaceAll('/', '\\/');
   return (text) => text.replace(ABSOLUTE, `$1${base}$2`).replaceAll('^\\/vm\\/', `^${escaped}vm\\/`);
 };
 
-const edited = ({ source, base }) => {
+const real = (file) => (existsSync(file) ? realpathSync(file) : file);
+
+const edited = ({ source, base, applied }) => {
   const rebase = based(base);
+  const targets = new Map(Object.keys(EDITS).map((path) => [real(join(source, path)), path]));
   return {
     name: 'thebird:edits',
     enforce: 'pre',
     transform(code, id) {
-      const path = relative(source, id.split('?')[0]).split(sep).join('/');
-      const edits = EDITS[path];
-      if (!edits && !path.startsWith('web/src/') && !id.startsWith('\0virtual:unkernel-kernel')) return null;
-      return rebase(edits ? replaced(code, edits) : code);
+      const file = real(id.split('?')[0]);
+      const target = targets.get(file);
+      if (!target && !relative(source, file).split(sep).join('/').startsWith('web/src/') && !id.startsWith('\0virtual:unkernel-kernel')) return null;
+      if (target) applied.add(target);
+      return rebase(target ? replaced(code, EDITS[target]) : code);
     },
   };
 };
@@ -126,28 +165,29 @@ const extended = ({ page }) => {
     transformIndexHtml: { order: 'pre', handler: (html) => replaced(html, [...TITLES, TIME_LIMIT, ['src="/src/main.tsx"', `src="/@fs${join(desktop, 'main.js')}"`]]) },
     configureServer(server) {
       serveWisp(server.httpServer);
-      server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex((file, path) => path)));
-      for (const [name, folders] of Object.entries(SERVED)) for (const folder of folders) server.middlewares.use(`/${name}`, sirv(folder, { dev: true }));
+      server.middlewares.use('/opt/index.json', (request, response) => response.end(guestIndex((file, path) => [path])));
+      for (const [name, folders] of Object.entries(SERVED)) for (const folder of folders) server.middlewares.use(`/${name}`, sirv(folder, { dev: true, setHeaders: (response) => response.setHeader('cross-origin-embedder-policy', 'require-corp') }));
       const pages = sirv(desktop, { dev: true });
       for (const [name, file] of Object.entries(PAGES)) server.middlewares.use(`/${name}`, (request, ...rest) => pages(Object.assign(request, { url: `/${file}` }), ...rest));
     },
   };
 };
 
-const load = async ({ source, image, command, base }) => {
+const load = async ({ source: folder, image, command, base }) => {
+  const source = realpathSync(folder);
   const web = join(source, 'web');
-  const kernel = join(root, 'node_modules', 'unkernel', 'dist');
+  const kernel = join(unkernelDir(), 'dist');
   Object.assign(process.env, { KW_KERNEL: join(kernel, 'unkernel.wasm'), KW_GL: kernel, KW_VK: kernel, KW_DISTROS: image, KW_WISP: WISP_PATH });
   const { pageSource, servedName } = await import(pathToFileURL(join(web, 'scripts', 'kernel.ts')));
   const { distros: [distro] } = await pageSource(command === 'serve');
-  return { source, web, command, base, distro, served: servedName(distro), vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
+  return { source, web, command, base, applied: new Set(), distro, served: servedName(distro), vite: await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite'))) };
 };
 
-const configOf = async ({ source, web, vite, command, base, distro }) => {
+const configOf = async ({ source, web, vite, command, base, applied, distro }) => {
   const { config } = await vite.loadConfigFromFile({ command, mode: command === 'build' ? 'production' : 'development' }, join(web, 'vite.config.ts'), web, undefined, undefined, 'native');
   const plugins = (await Promise.all(config.plugins.flat(Infinity))).flat(Infinity).filter((plugin) => plugin && !DROPPED.test(plugin.name));
   const { pages, ...environments } = config.environments;
-  const own = () => edited({ source, base });
+  const own = () => edited({ source, base, applied });
   const define = { ...config.define, 'import.meta.env.THEBIRD_IMAGE': JSON.stringify(distro.sha256), 'import.meta.env.THEBIRD_IMAGE_SIZE': command === 'build' ? statSync(distro.file).size : 'undefined' };
   return { ...config, define, environments, configFile: false, root: web, base, worker: { ...config.worker, plugins: () => [own()] }, plugins: [extended({ page: join(web, 'src') }), own(), ...plugins] };
 };
@@ -155,7 +195,7 @@ const configOf = async ({ source, web, vite, command, base, distro }) => {
 export const servePage = async ({ source, image, port, host = '127.0.0.1' }) => {
   const loaded = await load({ source, image, command: 'serve', base: '/' });
   const config = await configOf(loaded);
-  const server = await loaded.vite.createServer({ ...config, server: { ...config.server, host, port, strictPort: true, fs: { allow: [source, root] } } });
+  const server = await loaded.vite.createServer({ ...config, server: { ...config.server, host, port, strictPort: true, fs: { allow: [loaded.source, root] } } });
   await server.listen();
   return server;
 };
@@ -164,6 +204,8 @@ export const buildPage = async ({ source, image, base, out }) => {
   const loaded = await load({ source, image, command: 'build', base });
   const config = await configOf(loaded);
   await loaded.vite.build({ ...config, build: { ...config.build, outDir: out, emptyOutDir: true } });
+  const unapplied = Object.keys(EDITS).filter((path) => !loaded.applied.has(path));
+  if (unapplied.length > 0) throw new Error(`desktop/page.mjs did not edit ${unapplied.join(', ')}: the build of ${loaded.source} never read ${unapplied.length > 1 ? 'these files' : 'this file'}`);
 
   const rebase = based(base);
   const change = (name, edit) => writeFileSync(join(out, name), edit(rebase(readFileSync(join(out, name), 'utf8'))));
@@ -178,10 +220,7 @@ export const buildPage = async ({ source, image, base, out }) => {
   for (const name of IMAGE_NOTES) cpSync(join(image, name), join(out, 'distros', name));
 
   for (const { file, path } of filesOf('craft')) cpSync(file, join(out, 'craft', path));
-  const byContent = (file) => {
-    const name = `${createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 20)}${extname(file)}`;
-    cpSync(file, join(out, 'opt', name));
-    return name;
-  };
-  writeFileSync(join(out, 'opt', 'index.json'), guestIndex(byContent));
+  mkdirSync(join(out, 'opt'), { recursive: true });
+  const stored = await storeGuest(out);
+  writeFileSync(join(out, 'opt', 'index.json'), guestIndex((file, path) => stored.get(path)));
 };

@@ -33,6 +33,8 @@ sys.modules.update({name: MagicMock() for name in ['PIL', 'PIL.Image', 'PIL.Imag
 import freefall.cli
 import freefall.server
 
+freefall.server.session.load_task_modules()
+
 with open(f'{sys.argv[1]}/patterns', 'wb') as file:
     marshal.dump(((_sre.MAGIC, MAGIC_NUMBER), known, methods), file)
 print(f'{len(known)} patterns, the methods of {len(methods)} classes')

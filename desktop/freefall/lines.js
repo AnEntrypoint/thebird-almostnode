@@ -24,7 +24,13 @@ export const parse = (line) => {
   const name = word.toLowerCase();
   const verb = SAME[name] ?? name;
   if (SILENT.has(verb)) return { verb: 'none' };
-  if (rest.startsWith('#')) throw bad('this screen has no numbered elements');
+  if (rest.startsWith('#')) {
+    const [, n, text] = /^#(\d+)\s*(.*)$/s.exec(rest) ?? [];
+    if (verb === 'press' && n && !text) return { verb: 'click', n: Number(n), button: 'left', times: 1 };
+    if (verb === 'focus' && n && !text) return { verb: 'click', n: Number(n), button: 'left', times: 1 };
+    if (verb === 'type' && n && text) return { verb: 'type', n: Number(n), text: unquoted(text) };
+    throw bad(`${verb} does not take an element number`);
+  }
   const words = rest.split(/[\s,()]+/).filter(Boolean);
   const numbers = (count) => Array.from({ length: count }, (_, at) => {
     if (!/^-?\d+(\.\d+)?$/.test(words[at])) throw bad(`${verb} needs ${count} numbers`);

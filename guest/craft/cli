@@ -9,6 +9,7 @@ if [ ! -x "$program" ]; then
   mkdir -p "$kept"
   fresh=$(mktemp "$kept/.$name.XXXXXX")
   trap 'rm -f "$fresh"' EXIT
+  (cd "$craft/parts" && xargs -P 8 -n 1 cat) < "$parts" > /dev/null 2>&1 &
   (cd "$craft/parts" && xargs cat) < "$parts" | zstd -dcq > "$fresh"
   chmod 755 "$fresh"
   rm -f "$kept/$name"-*

@@ -1,0 +1,118 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
+import { dirname, join, sep } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { build } from 'esbuild';
+
+const root = join(import.meta.dirname, '..', '..');
+const source = join(root, 'desktop', 'opencode');
+const shims = join(source, 'shims');
+const made = join(root, '.thebird', 'opencode-build');
+const out = join(root, '.thebird', 'guest', 'opencode');
+const LOCKED = ['package.json', 'package-lock.json'];
+
+const SHIMS = {
+  assert: undefined,
+  async_hooks: 'async_hooks',
+  buffer: 'buffer',
+  child_process: 'child_process',
+  crypto: 'crypto',
+  events: 'events',
+  fs: 'fs',
+  'fs/promises': 'fs-promises',
+  module: 'module',
+  os: 'os',
+  path: 'path',
+  'path/posix': 'path',
+  'path/win32': 'path-win32',
+  process: 'process',
+  stream: 'stream',
+  'stream/consumers': 'stream-consumers',
+  'stream/promises': 'stream-promises',
+  'stream/web': 'stream-web',
+  url: 'url',
+  util: 'util',
+  worker_threads: 'worker_threads',
+};
+const PACKAGES = { string_decoder: 'string_decoder' };
+const ABSENT = /^(redis|@npmcli\/arborist|bun:.*|bun)$/;
+
+const hashOf = (files) => files.reduce((hash, file) => hash.update(file).update(readFileSync(file)), createHash('sha256')).digest('hex');
+const sources = () => [import.meta.filename, ...readdirSync(source, { recursive: true }).map((name) => join(source, name)).filter((file) => statSync(file).isFile()).sort(), join(root, 'desktop', 'network', 'page-fetch.js'), join(root, 'desktop', 'network', 'reply-streams.js'), join(root, 'guest', 'network', 'bytes.js')];
+const stamped = (file, value) => existsSync(file) && readFileSync(file, 'utf8') === value;
+
+const install = () => {
+  const lock = hashOf(LOCKED.map((name) => join(source, name)));
+  const stamp = join(made, 'lock');
+  if (stamped(stamp, lock)) return;
+  rmSync(made, { recursive: true, force: true });
+  mkdirSync(made, { recursive: true });
+  for (const name of LOCKED) copyFileSync(join(source, name), join(made, name));
+  execFileSync('npm', ['ci', '--ignore-scripts', '--omit=optional', '--legacy-peer-deps', '--no-audit', '--no-fund'], { cwd: made, stdio: ['ignore', 'inherit', 'inherit'] });
+  writeFileSync(stamp, lock);
+};
+
+const page = {
+  name: 'page',
+  setup(bundle) {
+    const modules = join(made, 'node_modules');
+    const installed = (path, kind) => bundle.resolve(path, { kind, resolveDir: made, pluginData: 'installed' });
+    bundle.onResolve({ filter: /.*/ }, async ({ path, kind, importer, resolveDir, pluginData }) => {
+      if (pluginData === 'installed' || path.startsWith('.') || path.startsWith('/')) return undefined;
+      if (path.startsWith('npm:')) return installed(path.slice(4), kind);
+      if (path.startsWith('unenv:')) return installed(`unenv/node/${path.slice(6)}`, kind);
+      if (path.startsWith('shim:')) return { path: join(shims, `${path.slice(5)}.js`) };
+      if (ABSENT.test(path)) return { path, namespace: 'absent' };
+      if (path === '#global-roots') return { path: join(modules, '@opencode', 'util', 'dist', 'global-roots.js') };
+      if (path === 'opencode-sdk-promise') return { path: join(modules, '@opencode', 'sdk', 'dist', 'internal', 'promise.js') };
+      const bare = path.replace(/^node:/, '').replace(/\/$/, '');
+      const builtin = path.startsWith('node:') || (builtinModules.includes(bare) && !(path.endsWith('/') && bare in PACKAGES));
+      if (!builtin) return importer.startsWith(modules + sep) || resolveDir.startsWith(modules + sep) ? undefined : installed(path, kind);
+      if (bare in PACKAGES) return installed(`${PACKAGES[bare]}/`, kind);
+      const shim = SHIMS[bare];
+      if (kind === 'require-call' || kind === 'require-resolve') return { path: shim ? `shim:${shim}` : `unenv:${bare}`, namespace: 'required' };
+      return shim ? { path: join(shims, `${shim}.js`) } : installed(`unenv/node/${bare}`, kind);
+    });
+    bundle.onLoad({ filter: /.*/, namespace: 'required' }, ({ path }) => ({ contents: `const all = require(${JSON.stringify(path)}); module.exports = all.default ?? all;`, resolveDir: shims }));
+    bundle.onLoad({ filter: /.*/, namespace: 'absent' }, ({ path }) => ({ contents: `const absent = () => { throw new Error(${JSON.stringify(`${path} is not part of the page's opencode`)}); }; module.exports = new Proxy(absent, { get: (target, key) => (key === '__esModule' ? false : absent) });` }));
+  },
+};
+
+const bundle = async () => {
+  const built = `${out}.next`;
+  rmSync(built, { recursive: true, force: true });
+  mkdirSync(built, { recursive: true });
+  await build({
+    entryPoints: [join(source, 'worker.js')],
+    outfile: join(built, 'worker.js'),
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    conditions: ['workerd', 'browser'],
+    inject: [join(shims, 'globals.js')],
+    define: { global: 'globalThis', 'import.meta.url': 'self.name', __dirname: '"/opt/thebird/opencode"', __filename: '"/opt/thebird/opencode/worker.js"' },
+    minify: true,
+    keepNames: true,
+    legalComments: 'none',
+    logLevel: 'warning',
+    plugins: [page],
+  });
+  writeFileSync(join(built, 'worker.gzip'), gzipSync(readFileSync(join(built, 'worker.js')), { level: 9 }));
+  rmSync(join(built, 'worker.js'));
+  copyFileSync(join(made, 'node_modules', '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm'), join(built, 'sqlite3.wasm'));
+  return built;
+};
+
+const whole = () => hashOf(sources());
+const stamp = join(made, 'built');
+
+install();
+if (!existsSync(join(out, 'worker.gzip')) || !stamped(stamp, whole())) {
+  const built = await bundle();
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(dirname(out), { recursive: true });
+  renameSync(built, out);
+  writeFileSync(stamp, whole());
+}

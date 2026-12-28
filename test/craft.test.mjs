@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { after, before, test } from 'node:test';
+import { gzipSync, zstdDecompressSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
+import { CHUNK } from '../desktop/craft/apps.js';
 import { buildPage } from '../desktop/page.mjs';
 import { finish, packNative, packWeb } from '../scripts/mirror-craft.mjs';
 import { prepare } from '../scripts/prepare.mjs';
@@ -16,8 +18,15 @@ const site = join(work, 'site');
 const places = { site: join(site, 'craft'), guest: join(work, 'guest') };
 const context = { asked: [] };
 
-const publish = async (version) => {
-  const packed = { version, ...await packWeb('gridcraft', webBuild(join(work, `web-${version}`), version), places) };
+const put = (folder, files) => {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), content);
+  }
+  return folder;
+};
+const publish = async (version, extra = {}) => {
+  const packed = { version, ...await packWeb('gridcraft', put(webBuild(join(work, `web-${version}`), version), extra), places) };
   await finish({ gridcraft: packed }, places);
   return packed;
 };
@@ -54,7 +63,7 @@ const taken = () => context.asked.splice(0).sort();
 const namesOf = ({ files }, paths) => paths.map((path) => files[path][0]).sort();
 const again = async (shown, file = 'notes.csv') => {
   await context.page.evaluate(() => KW.wm.close('craft-gridcraft-1'));
-  await context.page.locator('iframe[title="GridCraft"]').waitFor({ state: 'detached' });
+  await context.page.locator('iframe[title="GridCraft"]').waitFor({ state: 'hidden' });
   await run(`gridcraft ${file}`);
   await shows(shown);
 };
@@ -64,9 +73,16 @@ before(async () => {
   await packNative('gridcraft', '1.0', nativeBuild(join(work, 'native')), places);
   context.packed = await publish('1.0');
   listGuest();
-  context.pages = await servePages(site, '/thebird-almostnode/');
+  context.pages = await servePages(site, '/thebird-almostnode/', (url) => !(context.offline && url.includes('/craft/')));
   context.browser = await chromium.launchPersistentContext(join(work, 'profile'), { channel: 'chrome', viewport: { width: 1280, height: 800 } });
   context.browser.setDefaultTimeout(300_000);
+  await context.browser.addInitScript(() => {
+    const { getContext } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.getContext = function (kind, options) {
+      return options?.failIfMajorPerformanceCaveat ? null : getContext.call(this, kind, options);
+    };
+    if (navigator.gpu) navigator.gpu.requestAdapter = async () => null;
+  });
   context.browser.on('request', (request) => request.url().includes('/craft/store/') && context.asked.push(request.url().split('/').pop()));
   context.page = await context.browser.newPage();
   await context.page.goto(context.pages.url);
@@ -94,6 +110,14 @@ test('nothing is loaded before a program in the machine opens a file, and then o
   await shows('a,1\n');
   await titled('notes.csv');
   assert.deepEqual(taken(), namesOf(context.packed, context.packed.start));
+});
+
+test('a browser that draws without the graphics card is told how to turn it on, until the line is dismissed', async () => {
+  const line = context.page.locator('p', { hasText: 'Use graphics acceleration when available' });
+  await line.waitFor();
+  assert.equal(await context.page.locator('.wm-body[data-app="terminal"]').evaluate((element) => getComputedStyle(element).backdropFilter), 'none');
+  await line.getByRole('button', { name: 'Dismiss' }).click();
+  await line.waitFor({ state: 'detached' });
 });
 
 test('a change is saved to the file that was opened', async () => {
@@ -242,6 +266,22 @@ test('the next start takes nothing from the site', async () => {
   assert.deepEqual(taken(), []);
 });
 
+test('a window that is opened again goes on where it was', async () => {
+  await app().locator('body').evaluate(() => (window.marked = 'kept'));
+  await again('a,3\n');
+  assert.equal(await app().locator('body').evaluate(() => window.marked), 'kept');
+  assert.equal(await context.page.locator('iframe[title="GridCraft"]').count(), 1);
+  await again('b,2\n', 'more/other.csv');
+  assert.equal(await app().locator('body').evaluate(() => window.marked), undefined);
+  await again('a,3\n');
+  await context.page.evaluate(() => {
+    KW.wm.close('craft-gridcraft-1');
+    return KW.openApp('craft-gridcraft');
+  });
+  await text().waitFor();
+  await again('a,3\n');
+});
+
 test('an update takes only what changed, and the open window keeps its version', async () => {
   const packed = await publish('1.1');
   await again('a,3\n');
@@ -257,6 +297,89 @@ test('an update takes only what changed, and the open window keeps its version',
     return await version() === '1.1';
   }, 'the start of the new version');
   assert.deepEqual(taken(), []);
+});
+
+test('a file longer than a part arrives whole', async () => {
+  const big = Buffer.concat([Buffer.alloc(CHUNK, 1), Buffer.alloc(CHUNK, 2), Buffer.alloc(5, 3)]);
+  const { files } = await publish('1.2', { 'help/big.bin': big });
+  assert.equal(files['help/big.bin'][3].length, 3);
+  await until(async () => {
+    await again('a,4\n');
+    return await version() === '1.2';
+  }, 'the start of the version with the long file');
+  const [length, ends] = await app().locator('body').evaluate(async () => {
+    const bytes = new Uint8Array(await (await fetch('help/big.bin')).arrayBuffer());
+    return [bytes.length, [bytes[0], bytes[bytes.length >> 1], bytes.at(-1)]];
+  });
+  assert.deepEqual([length, ends], [big.length, [1, 2, 3]]);
+});
+
+test('what an older worker cached is taken from the site again, and still starts when the site cannot be reached', async () => {
+  const cached = (older) => context.page.evaluate(async (older) => {
+    const cache = await caches.open('craft');
+    const address = new URL('craft/gridcraft/', location.href).href;
+    const { version } = await (await cache.match(address)).json();
+    return Promise.all([address, `${address}${version}/`].map(async (key) => {
+      const build = await (await cache.match(key)).json();
+      if (older) {
+        for (const file of Object.values(build.files)) file.length = 3;
+        await cache.put(key, Response.json(build));
+      }
+      return Object.values(build.files).every((file) => file.length === 4);
+    }));
+  }, older);
+  const asks = (path) => app().locator('body').evaluate(async (_, path) => {
+    const response = await fetch(path);
+    return [response.status, await response.text()];
+  }, path);
+
+  context.offline = true;
+  assert.deepEqual(await cached(true), [false, false]);
+  await again('b,2\n', 'more/other.csv');
+  assert.equal((await asks('help/one.txt'))[0], 503);
+  assert.deepEqual(await cached(), [false, false]);
+  context.offline = false;
+  assert.deepEqual(await asks('help/one.txt'), [200, 'the same text']);
+  assert.deepEqual(await cached(), [true, true]);
+  await cached(true);
+  await again('a,4\n');
+  assert.deepEqual(await cached(), [true, true]);
+  assert.deepEqual(await asks('help/last.txt'), [200, 'help of 1.2']);
+});
+
+test('a page that unpacks its program itself gets it unpacked by the mirror, without the names in it', async () => {
+  const section = (name, size) => Buffer.from([0, name.length + size + 1, name.length, ...Buffer.from(name), ...Buffer.alloc(size, 'x')]);
+  const module = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
+  const wasm = Buffer.concat([module, section('name', 40), section('kept', 4)]);
+  const lean = Buffer.concat([module, section('kept', 4)]);
+  const site = join(work, 'unpacked');
+  const held = ({ files }, path) => Buffer.concat(files[path][3].map((part) => zstdDecompressSync(readFileSync(join(site, 'store', part)))));
+
+  const inline = await packWeb('figcraft', put(join(work, 'inline'), {
+    'index.html': `<!doctype html><script type="module">await init({ module_or_path: new Response((await fetch('./app_bg.wasm.bin', {integrity: 'sha384-x'})).body.pipeThrough(new DecompressionStream('gzip')), {headers: {'Content-Type': 'application/wasm'}}) });</script><link rel="preload" href="./app_bg.wasm.bin" integrity="sha384-x" as="fetch">`,
+    'app_bg.wasm.bin': gzipSync(wasm),
+  }), { site });
+  assert.deepEqual(Object.keys(inline.files).sort(), ['app_bg.wasm', 'index.html']);
+  assert.deepEqual(inline.start.sort(), ['app_bg.wasm', 'index.html']);
+  assert.deepEqual(held(inline, 'app_bg.wasm'), lean);
+  assert.equal(held(inline, 'index.html').toString(), `<!doctype html><script type="module">await init({ module_or_path: './app_bg.wasm' });</script><link rel="preload" href="./app_bg.wasm" as="fetch">`);
+
+  const packed = gzipSync(wasm);
+  const split = await packWeb('photocraft', put(join(work, 'split'), {
+    'index.html': `<!doctype html><link rel="preload" href="./app-web-boot-ab12_bg.wasm"><script type="module">\nimport init, * as bindings from './app-web-boot-ab12.js';\nconst wasm = await init({ module_or_path: './app-web-boot-ab12_bg.wasm' });\n</script>`,
+    'app-web-boot-ab12.js': 'boot',
+    'app-web-boot-ab12_bg.wasm': module,
+    'app/parts.txt': 'parts 1\napp-web-0f.part-aa\napp-web-0f.part-ab\n',
+    'app/app-web-0f.part-aa': packed.subarray(0, 10),
+    'app/app-web-0f.part-ab': packed.subarray(10),
+    'app/app-web.js': 'app',
+  }), { site });
+  assert.deepEqual(Object.keys(split.files).sort(), ['app/app-web.js', 'app/app-web_bg.wasm', 'index.html']);
+  assert.deepEqual(held(split, 'app/app-web_bg.wasm'), lean);
+  assert.match(held(split, 'index.html').toString(), /from '\.\/app\/app-web\.js';\nconst wasm = await init\(\{ module_or_path: '\.\/app\/app-web_bg\.wasm' \}\)/);
+  assert.doesNotMatch(held(split, 'index.html').toString(), /boot/);
+
+  await assert.rejects(packWeb('figcraft', put(join(work, 'unknown'), { 'index.html': "<script>new DecompressionStream('gzip')</script>" }), { site }), /new way/);
 });
 
 test('the machine knows the app, and unpacks its command line program when it is first used', async () => {

@@ -20,6 +20,8 @@ jobs:
       matrix:
         include:
           - name: unkernel
+            repository: pithings/unkernel
+            file: src/unkernel.js
           - name: freefall
             repository: walidboulanouar/freefall
           - name: freddie
@@ -27,7 +29,8 @@ jobs:
     uses: ./.github/workflows/refresh-one.yml
     with:
       name: ${{ matrix.name }}
-      repository: ${{ matrix.repository || '' }}
+      repository: ${{ matrix.repository }}
+      file: ${{ matrix.file || '' }}
     permissions:
       actions: write
       contents: write

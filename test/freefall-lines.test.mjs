@@ -20,6 +20,9 @@ test('each step of freefall is read as it is written', () => {
     ['wait 999999', { verb: 'wait', ms: 10000 }],
     ['open "/workspace/a b.txt"', { verb: 'open', name: '/workspace/a b.txt' }],
     ['say "hello"', { verb: 'none' }],
+    ['press #3', { verb: 'click', n: 3, button: 'left', times: 1 }],
+    ['focus #1', { verb: 'click', n: 1, button: 'left', times: 1 }],
+    ['type #2 "a b"', { verb: 'type', n: 2, text: 'a b' }],
   ];
   for (const [line, step] of steps) assert.deepEqual(parse(line), step, line);
 });

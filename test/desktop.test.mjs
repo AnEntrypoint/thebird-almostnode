@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -28,6 +29,7 @@ after(async () => {
   rmSync(work, { recursive: true });
 });
 
+const digestOf = (path) => createHash('sha256').update(readFileSync(['guest', '.thebird/guest'].map((folder) => join(import.meta.dirname, '..', folder, path)).find(existsSync))).digest('hex').slice(0, 20);
 const pieces = () => readdirSync(join(site, 'distros'), { recursive: true }).filter((path) => /\/\d+$/.test(path));
 const screen = (page, text) => page.waitForFunction((wanted) => globalThis.KW?.screenText?.().includes(wanted), text);
 const booted = async (page) => {
@@ -72,6 +74,15 @@ test('a file is still there after a reload', async () => {
   assert.equal(await run(page, 'cat /workspace/kept'), '42 from Linux');
 });
 
+test('a reload takes away what the earlier agent scripts left in front of the programs of the site', async () => {
+  const { page } = context;
+  const old = '~/.local/share/agents/opencode';
+  await run(page, `mkdir -p ~/.local/bin ${old}/bin && touch ${old}/package.json && printf '#!/bin/sh\\n' > ${old}/bin/opencode && chmod +x ${old}/bin/opencode && ln -s ${old}/bin/opencode ~/.local/bin/opencode && sync`);
+  assert.equal(await run(page, 'command -v opencode'), '/home/user/.local/bin/opencode');
+  await visit(page);
+  assert.equal(await run(page, `for i in $(seq 100); do [ -e ${old} ] || break; sleep 0.2; done; command -v opencode; [ -e ${old} ] || [ -L ~/.local/bin/opencode ] || echo gone`), '/usr/local/bin/opencode\ngone');
+});
+
 test('a visit gets the newest version of the site, also while the browser still has the one before', async () => {
   const page = await context.browser.newPage();
   const address = `${context.pages.url}licenses.md`;
@@ -84,27 +95,33 @@ test('a visit gets the newest version of the site, also while the browser still 
 });
 
 test('a slow connection is waited for, and a script that cannot be loaded is reported', async (t) => {
+  const held = [/\/assets\/main-/, /\/assets\/boot-.*js/].map((script) => ({ script, asked: Promise.withResolvers(), arrive: Promise.withResolvers() }));
+  let refused;
+  const network = await servePages(site, BASE, async (url) => {
+    const waited = held.find(({ script }) => script.test(url));
+    waited?.asked.resolve();
+    await waited?.arrive.promise;
+    return !refused?.test(url);
+  });
   const browser = await chromium.launch({ channel: 'chrome' });
-  t.after(() => browser.close());
+  t.after(async () => {
+    await browser.close();
+    await network.close();
+  });
   const page = await browser.newPage();
   await page.clock.install();
-  const scripts = await Promise.all([/\/assets\/main-/, /\/assets\/boot-.*js/].map(async (script) => {
-    const { promise, resolve: arrive } = Promise.withResolvers();
-    await page.route(script, (route) => promise.then(() => route.continue()));
-    return { asked: page.waitForRequest(script), arrive };
-  }));
-  await page.goto(context.pages.url);
-  for (const { asked, arrive } of scripts) {
-    await asked;
+  await page.goto(network.url, { waitUntil: 'commit' });
+  for (const { asked, arrive } of held) {
+    await asked.promise;
     await page.clock.fastForward('10:00');
     assert.deepEqual(await page.evaluate(() => KW.errors), []);
-    arrive();
+    arrive.resolve();
   }
   await page.waitForFunction(() => KW.started);
-  await page.unrouteAll();
-  await page.route(/\/assets\/main-/, (route) => route.abort());
-  await page.reload();
-  await page.locator('#boot-error').getByText("Couldn't start").waitFor();
+  refused = /\/assets\/main-/;
+  const newcomer = await browser.newPage();
+  await newcomer.goto(network.url, { waitUntil: 'commit' });
+  await newcomer.locator('#boot-error').getByText("Couldn't start").waitFor();
 });
 
 test('the machine reads its whole disk and its tools from a site whose version tags differ from answer to answer', async () => {
@@ -112,7 +129,7 @@ test('the machine reads its whole disk and its tools from a site whose version t
   assert.equal((await run(context.page, 'sudo sha256sum /dev/wda')).slice(0, 16), digest);
   const tools = (await context.page.evaluate(() => fetch('opt/index.json').then((answer) => answer.json()))).filter(([, , size]) => size > 2 ** 20 && size < 2 ** 24);
   assert.ok(tools.length > 0);
-  assert.equal(await run(context.page, `cd /opt/thebird && sha256sum ${tools.map(([path]) => path).join(' ')} | cut -c1-20`), tools.map(([, , , name]) => name.slice(0, 20)).join('\n'));
+  assert.equal(await run(context.page, `cd /opt/thebird && sha256sum ${tools.map(([path]) => path).join(' ')} | cut -c1-20`), tools.map(([path]) => digestOf(path)).join('\n'));
   assert.deepEqual(context.failures, []);
 });
 
@@ -182,6 +199,20 @@ while rest(): pass
 outside = socket.create_connection(("10.0.2.2", 80))
 print(rest())`;
   assert.equal(await run(context.page, `python3 -c '${program}'`), '1');
+});
+
+test('a machine that the page is downloading for is not at rest', async (t) => {
+  const { browser, page } = context;
+  const { promise, resolve: answer } = Promise.withResolvers();
+  await browser.route('https://registry.npmjs.org/**', (route) => promise.then(() => route.abort()));
+  t.after(async () => {
+    answer();
+    await browser.unroute('https://registry.npmjs.org/**');
+  });
+  const rest = 'sudo /opt/thebird/boot/rest; echo $?';
+  assert.equal(await run(page, `until [ $(${rest}) = 0 ]; do :; done; n=npm; setsid $n-package waiting > /dev/null 2>&1 < /dev/null & echo $! > /tmp/taking; sleep 1; ${rest}`), '1');
+  answer();
+  assert.equal(await run(page, `while kill -0 $(cat /tmp/taking) 2> /dev/null; do sleep 0.2; done; until [ $(${rest}) = 0 ]; do :; done; echo rested`), 'rested');
 });
 
 test('a suspended machine goes on with its programs, its tools and its network', async () => {
@@ -305,12 +336,26 @@ test('the text editor fills a menu when it is opened, and what is in it works', 
   await run(page, 'pkill -x mousepad');
 });
 
-test('an agent works in a window: it types, asks before it presses Enter, does a whole task and stops when told', async () => {
+test('an agent works in a window: it types and clicks what it can name, asks before it presses Enter, deletes, discards or clicks the unknown, does a whole task and stops when told', async () => {
   const { page } = context;
   const desktop = (command) => run(page, `gm desktop ${command}`).then(JSON.parse);
   const act = async (...lines) => (await desktop(`act ${lines.map((line) => `'${line}'`).join(' ')}`)).lines;
   const note = () => run(page, 'cat /workspace/note.txt');
   const answer = (name) => page.locator('dialog[open]', { hasText: 'An agent asks' }).getByRole('button', { name, exact: true }).click();
+  const allowed = async (...lines) => (await Promise.all([act(...lines), answer('Allow')]))[0];
+  const unasked = async (...lines) => {
+    for (const line of await act(...lines)) assert.match(line, / \(ok\)$/);
+  };
+  const spot = async (title) => {
+    const tops = JSON.parse(await run(page, 'echo | python3 -I /opt/thebird/freefall/elements.py'));
+    const surfaces = await page.locator('canvas[data-wland]').evaluateAll((canvases) => canvases.map((canvas) => canvas.getBoundingClientRect().toJSON()));
+    for (const top of tops) {
+      const element = top.elements.find((each) => each.title === title);
+      const fitting = element && surfaces.filter(({ width, height }) => width >= top.w - 1 && height >= top.h - 1 && width <= top.w + 64 && height <= top.h + 64).sort((one, other) => one.width - other.width)[0];
+      if (fitting) return `${Math.round(fitting.x + element.x + element.w / 2)} ${Math.round(fitting.y + element.y + element.h / 2)}`;
+    }
+    return assert.fail(`no element ${title} in ${JSON.stringify(tops)}`);
+  };
   const PLAN = 'press ctrl+a\nwait 1500\n---\ntype "by the planner"\npress ctrl+s\nwait 500\n---\ndone "saved"\n';
 
   await page.bringToFront();
@@ -339,13 +384,26 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   const drag = (...at) => `drag ${at.map(Math.round).join(' ')}`;
   const before = await place();
   await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
-  await act(`click ${Math.round(before.x + 60)} ${Math.round(before.y + 98)}`, 'wait 1500', 'press home', 'type "0"', 'press ctrl+s', 'wait 500');
+  await unasked(`click ${Math.round(before.x + 60)} ${Math.round(before.y + 98)}`, 'wait 1500', 'press home', 'type "0"', 'press ctrl+s', 'wait 500');
+  assert.equal(await note(), '0first\nGröße: ñ € 😀one\ntwo');
+  const menu = await spot('Edit');
+  await unasked(`click ${menu}`, 'wait 1500');
+  const [deleting] = await Promise.all([act(`click ${await spot('Delete Selection')}`), answer('Do not allow')]);
+  assert.match(deleting[0], /denied/);
+  await unasked('press escape', 'wait 500');
+  await unasked(`click ${Math.round(before.x + 60)} ${Math.round(before.y + 98)}`, 'wait 1500');
+  await unasked('type "x"', 'wait 500');
+  await unasked(`click ${await spot('Close')}`, 'wait 1500');
+  const [discarding] = await Promise.all([act(`click ${await spot("Don't Save")}`), answer('Do not allow')]);
+  assert.match(discarding[0], /denied: target is/);
+  await unasked(`click ${await spot('Cancel')}`, 'wait 1000');
+  await unasked('press ctrl+z', 'press ctrl+s', 'wait 500');
   assert.equal(await note(), '0first\nGröße: ñ € 😀one\ntwo');
   const title = [before.x + before.width / 2, before.y + 41];
-  await act(drag(...title, title[0] + 60, title[1] + 30), 'wait 500');
+  await allowed(drag(...title, title[0] + 60, title[1] + 30), 'wait 500');
   const { x, y, width, height } = await place();
   assert.deepEqual([x - before.x, y - before.y], [60, 30]);
-  await act(drag(x + width / 2, y + height / 2, x, y), 'press ctrl+x', 'press ctrl+s', 'wait 500');
+  await allowed(drag(x + width / 2, y + height / 2, x, y), 'press ctrl+x', 'press ctrl+s', 'wait 500');
   assert.equal(await note(), '');
 
   const { task_id: id } = await desktop('run_task "write it again"');
@@ -365,6 +423,6 @@ test('an agent works in a window: it types, asks before it presses Enter, does a
   assert.ok(Date.now() - began < 20_000, 'a file that opens in a tab is noticed');
   const view = await place();
   const middle = `${Math.round(view.x + view.width / 2)} ${Math.round(view.y + view.height / 2)}`;
-  await act(`scroll ${middle} 0 1200`, 'wait 500', `click ${middle}`, 'wait 1000', 'press home', 'hold shift', 'press end', 'release shift', 'press ctrl+x', 'press ctrl+s', 'wait 500');
+  await unasked(`scroll ${middle} 0 1200`, 'wait 500', `click ${middle}`, 'wait 1000', 'press home', 'hold shift', 'press end', 'release shift', 'press ctrl+x', 'press ctrl+s', 'wait 500');
   assert.ok(Number(await run(page, `sed -n '/^$/=' /workspace/long.txt`)) > 30, 'the line in the middle after scrolling is cut');
 });

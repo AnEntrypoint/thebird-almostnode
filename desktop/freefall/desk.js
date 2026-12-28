@@ -4,7 +4,6 @@ import { KW } from 'unkernel-page/kw.ts';
 import { texts } from 'unkernel-page/wayland.ts';
 import { isVisible, wm, wm$ } from 'unkernel-page/wm.ts';
 import { EVDEV } from 'wland/engine';
-import { parse } from './lines.js';
 
 const EDGE = 1280;
 const QUALITY = 0.8;
@@ -61,6 +60,19 @@ export const createDesk = () => {
     order = [...order.filter((other) => other !== key), key];
   };
 
+  const layers = () => stack().flatMap(({ element, title, decorated }) => {
+    const box = element.getBoundingClientRect();
+    const canvases = [...element.querySelectorAll('canvas[data-wland]')].filter((canvas) => canvas.width > 0 && canvas.checkVisibility()).sort((one, other) => one.style.zIndex - other.style.zIndex);
+    return [
+      ...(decorated ? [{ title, box: { left: box.left, top: box.top - TITLE.height, width: box.width, height: TITLE.height } }] : []),
+      ...canvases.map((canvas) => ({ title, canvas, box: canvas.getBoundingClientRect(), ...wland().view.surfaceOf(canvas) })),
+    ];
+  });
+  const lying = (drawn) => {
+    const { left, top } = area();
+    return drawn.map(({ title, canvas, box, surface, root, role }) => ({ x: (box.left - left) * scale, y: (box.top - top) * scale, w: box.width * scale, h: box.height * scale, width: box.width, height: box.height, ...(canvas && (role === POPUP ? { popup: true } : surface === root && { title })) }));
+  };
+
   const shot = async () => {
     const { left, top, width, height } = area();
     scale = Math.min(1, EDGE / Math.max(width, height));
@@ -69,27 +81,24 @@ export const createDesk = () => {
     pen.fillStyle = BACK;
     pen.fillRect(0, 0, paper.width, paper.height);
     pen.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
-    for (const { element, title, decorated } of stack()) {
-      const box = element.getBoundingClientRect();
-      if (decorated) {
+    const drawn = layers();
+    for (const { title, canvas, box, conn, surface } of drawn) {
+      if (!canvas) {
         pen.fillStyle = TITLE.back;
-        pen.fillRect(box.left, box.top - TITLE.height, box.width, TITLE.height);
+        pen.fillRect(box.left, box.top, box.width, box.height);
         pen.fillStyle = TITLE.text;
         pen.font = TITLE.font;
-        pen.fillText(title, box.left + 8, box.top - 8, box.width - 16);
+        pen.fillText(title, box.left + 8, box.top + TITLE.height - 8, box.width - 16);
+        continue;
       }
-      const surfaces = [...element.querySelectorAll('canvas[data-wland]')].filter((canvas) => canvas.width > 0 && canvas.checkVisibility()).sort((one, other) => one.style.zIndex - other.style.zIndex);
-      for (const canvas of surfaces) {
-        const place = canvas.getBoundingClientRect();
-        const { conn, surface } = wland().view.surfaceOf(canvas);
-        if (canvas.getContext('2d') === null) wland().view.readPixels(conn, surface);
-        pen.drawImage(canvas, place.left, place.top, place.width, place.height);
-      }
+      if (canvas.getContext('2d') === null) wland().view.readPixels(conn, surface);
+      pen.drawImage(canvas, box.left, box.top, box.width, box.height);
     }
     const picture = await paper.convertToBlob({ type: 'image/jpeg', quality: QUALITY });
-    return { bytes: new Uint8Array(await picture.arrayBuffer()), scale };
+    return { bytes: new Uint8Array(await picture.arrayBuffer()), scale, size: [paper.width, paper.height] };
   };
 
+  let pointed = [0, 0];
   const onPage = ([x, y]) => {
     const { left, top } = area();
     return { x: left + x / scale, y: top + y / scale };
@@ -178,8 +187,9 @@ export const createDesk = () => {
   const act = {
     none: () => 'noop',
     wait: ({ ms }) => pause(ms),
-    move: ({ at }) => void goTo(onPage(at)),
+    move: ({ at }) => void goTo(onPage((pointed = at))),
     async click({ at, button: name, times }) {
+      pointed = at;
       const target = goTo(onPage(at));
       if (!target) return;
       if (target.role !== POPUP) for (const canvas of KW.wayland.popupKeys().map((key) => document.querySelector(`canvas[data-wland="${key}"]`))) {
@@ -197,6 +207,7 @@ export const createDesk = () => {
       giveBack(conn);
     },
     async drag({ at, to }) {
+      pointed = to;
       const [from, until] = [onPage(at), onPage(to)];
       const target = under(from);
       const element = target ? wland().view.canvas(target.conn, target.surface) : document.elementsFromPoint(from.x, from.y).find((each) => each.closest(WINDOW));
@@ -223,6 +234,7 @@ export const createDesk = () => {
       if (front) wm.focus(front);
     },
     async scroll({ at, by }) {
+      pointed = at;
       const target = goTo(onPage(at));
       if (!target) return;
       for (const [axis, distance] of [[0, by[1]], [1, by[0]]]) {
@@ -295,6 +307,8 @@ export const createDesk = () => {
   return {
     shot,
     letGo,
+    pointed: () => pointed,
+    surfaces: () => lying(layers()),
     async openable() {
       const { stdout } = await opener();
       return { how_to_open: 'open "..." with a name of programs or windows, a path of a file or folder, or a web address. It is the only way: this computer has no start menu, no search key and no taskbar.', programs: stdout.split('\n').filter(Boolean) };
@@ -302,8 +316,7 @@ export const createDesk = () => {
     windows: () => (wland()?.view.windows() ?? []).map(({ title }) => title),
     held: () => [...down.keys.keys(), ...[...down.buttons].map((name) => `mouse_${name}`)],
     field: () => (typing && texts.has(typing.conn) ? wland()?.view.window(typing.conn, typing.surface)?.title : undefined),
-    async perform(line) {
-      const step = parse(line);
+    async perform(step) {
       const done = await act[step.verb](step);
       if (step.verb === 'open') return { via: 'pid-events', open: done };
       return { via: done ?? 'pid-events' };

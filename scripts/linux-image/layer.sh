@@ -21,7 +21,7 @@ fetch() {
   echo "$3  $2" | sha256sum -c -
 }
 fetch "http://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-arm64.tar.xz" /tmp/node.tar.xz "$NODE_SHA256"
-tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclude='*/include' --exclude='*/share' --exclude='*/CHANGELOG.md' --exclude='*/README.md'
+tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclude='*/share' --exclude='*/CHANGELOG.md' --exclude='*/README.md'
 install -D -m 644 /usr/local/LICENSE /usr/share/doc/nodejs/copyright
 rm /usr/local/LICENSE
 strip /usr/local/bin/node
@@ -43,14 +43,16 @@ pip --python /tmp/pip/bin/python3 install --no-index --no-compile --find-links "
 mkdir -p "${wheel%.whl}/bin"
 mv /tmp/pip/bin/pip* "${wheel%.whl}/bin"
 mv /tmp/pip/lib/python3.*/site-packages "${wheel%.whl}"
-find "${wheel%.whl}" -name '*.py' -exec touch -d "@$EPOCH" {} +
-python3 -m compileall -q "${wheel%.whl}"
 ensurepip=$(python3 -c 'import ensurepip; print(ensurepip.__path__[0])')/__main__.py
 dpkg-divert --local --rename --divert "${ensurepip%.py}.debian.py" "$ensurepip"
 install -m 644 "$share/ensurepip.py" "$ensurepip"
 printf 'python-downloads = "manual"\nlink-mode = "copy"\n[pip]\nbreak-system-packages = true\n' | install -D -m 644 /dev/stdin /etc/uv/uv.toml
-printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE"\n' | install -m 440 /dev/stdin /etc/sudoers.d/thebird
+printf 'Defaults env_keep += "NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE SSL_CERT_FILE npm_package_config_node_gyp_nodedir"\n' | install -m 440 /dev/stdin /etc/sudoers.d/thebird
 npm=/usr/local/lib/node_modules/npm
+compiled=("${wheel%.whl}" "$ensurepip" /usr/local/lib/python3.*/dist-packages "$npm/node_modules/node-gyp/gyp/pylib")
+find "${compiled[@]}" -name '*.py' -exec touch -d "@$EPOCH" {} +
+python3 -m compileall -q "${compiled[@]}"
+rm /usr/lib/python3.*/config-*/libpython3*.a /usr/lib/*/libpython3*.a
 cp -r $npm "$share/npm"
 /run/kw/bin/npm-in-one-file > $npm/lib/all.js
 install -m 644 "$share/npm-cli.cjs" $npm/lib/cli.js
@@ -68,8 +70,8 @@ install -d -o user -g user /var/cache/node
 install -D -m 644 /dev/null /usr/local/share/ca-certificates/thebird.crt
 install -d -o user -g user /workspace
 cat > /etc/profile.d/thebird.sh << 'END'
-export LANG=C.UTF-8 COLORTERM=truecolor BROWSER=open THEBIRD=1 NO_AT_BRIDGE=1
-export NODE_COMPILE_CACHE=/var/cache/node NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/thebird.crt
+export LANG=C.UTF-8 COLORTERM=truecolor BROWSER=open THEBIRD=1
+export NODE_COMPILE_CACHE=/var/cache/node NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/thebird.crt npm_package_config_node_gyp_nodedir=/usr/local
 export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt PIP_NO_COMPILE=0
 [ "$PWD" != "$HOME" ] || cd /workspace
 END

@@ -3,11 +3,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createKernel, nodeFs } from 'unkernel/node';
 import { driveHost, PORT } from '../desktop/drive/host.js';
 import { IMAGE, imageDir } from '../src/linux-image.js';
+import { sdk } from '../src/unkernel.js';
 import { createFakeDrive } from './support/fake-drive.mjs';
 
+const { createKernel, nodeFs } = await sdk();
 const MiB = 1024 ** 2;
 const image = join(imageDir(), IMAGE);
 const md5 = (bytes) => createHash('md5').update(bytes).digest('hex');

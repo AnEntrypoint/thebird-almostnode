@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BlockList, connect, isIP } from 'node:net';
 
@@ -66,17 +66,25 @@ const packet = (type, stream, payload = Buffer.alloc(0)) => {
 const CONTINUE_PAYLOAD = Buffer.alloc(4);
 CONTINUE_PAYLOAD.writeUInt32LE(BUFFER_PACKETS);
 
-const allowed = ({ headers: { host = '', origin } }, hosts) => {
+const digest = (text) => createHash('sha256').update(text).digest();
+
+const paired = ({ url, headers: { origin } }, pair) => pair !== undefined && origin === pair.origin && timingSafeEqual(digest(new URL(url, 'http://relay').searchParams.get('pair') ?? ''), digest(pair.token));
+
+const rulesFor = (request, policy, pair) => {
+  const { host = '', origin } = request.headers;
   const name = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-  return (isIP(name) !== 0 || /(^|\.)localhost$/.test(name) || hosts.includes(name)) && (origin === undefined || origin === `http://${host}` || origin === `https://${host}`);
+  if (isIP(name) === 0 && !/(^|\.)localhost$/.test(name) && !(policy.hosts ?? []).includes(name)) return undefined;
+  if (origin === undefined || origin === `http://${host}` || origin === `https://${host}`) return policy;
+  return paired(request, pair) ? {} : undefined;
 };
 
-export const serveWisp = (server) => server.on('upgrade', (request, socket, head) => request.url.split('?')[0] === WISP_PATH && handleWispUpgrade(request, socket, head));
+export const serveWisp = (server, options) => server.on('upgrade', (request, socket, head) => request.url.split('?')[0] === WISP_PATH && handleWispUpgrade(request, socket, head, options));
 
-export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(), resolve = (host) => lookup(host).then((entry) => entry.address) } = {}) {
+export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(), pair, resolve = (host) => lookup(host).then((entry) => entry.address) } = {}) {
   const key = req.headers['sec-websocket-key'];
   if (req.method !== 'GET' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') return socket.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n');
-  if (!allowed(req, policy.hosts ?? [])) return socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n');
+  const rules = rulesFor(req, policy, pair);
+  if (!rules) return socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n');
   const accept = createHash('sha1').update(key + GUID).digest('base64');
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);
   const streams = new Map();
@@ -113,7 +121,7 @@ export function handleWispUpgrade(req, socket, head, { policy = defaultPolicy(),
       return closeStream(id, REASON.unreachable);
     }
     if (streams.get(id) !== entry) return;
-    if (port === 0 || !permitted(classify(address), policy, port)) return closeStream(id, REASON.blocked);
+    if (port === 0 || !permitted(classify(address), rules, port)) return closeStream(id, REASON.blocked);
     entry.target = connect({ host: address, port });
     entry.target.on('data', (chunk) => sendPacket(PACKET.data, id, chunk) || entry.target.pause());
     entry.target.on('end', () => closeStream(id, REASON.voluntary));

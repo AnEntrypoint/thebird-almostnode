@@ -15,23 +15,35 @@ Open it at <https://anentrypoint.github.io/thebird-almostnode/>. It needs a brow
 
 ## Run it yourself
 
-With Node 24 or later:
+With Node 24.20 or later:
 
 ```bash
 npm ci
 npm start
 ```
 
-That serves the page from its source at <http://127.0.0.1:4173/> (`PORT` changes the port) and reloads it when a file changes. The first start fetches unkernel's page, the Linux image and Freddie into `.thebird/`.
+That serves the page from its source at <http://127.0.0.1:4173/> (`PORT` changes the port) and reloads it when a file changes. The first start fetches unkernel (its package and its page), the Linux image and Freddie into `.thebird/`.
 
 | Command | What it does |
 | --- | --- |
 | `npm run craft` | fetches the newest craft apps, which the page then offers |
 | `npm run build` | writes the site to `_site`; `-- --base /thebird/` for a site below a path |
 | `npm run seed` | starts the machine of the built site once and adds it to `_site/seed`; with the same `--base` as the build |
-| `npm run serve` | serves `_site` with the network relay; `-- --host`, `--port` and `--site` |
+| `npm run serve` | serves `_site` with the network relay; `-- --host`, `--port`, `--site`, and `--pair` with `--app` |
 | `npm test` | builds the site, boots it in Chrome and tests it |
 | `npm run image` | builds the Linux image, in about half an hour |
+| `npm run unkernel` | builds the pinned unkernel; only needed when it is not released |
+
+### Build unkernel
+
+CI builds the commit of unkernel that `src/unkernel.js` pins and releases it here; `npm start`, `npm run build` and `npm test` download that release, and stop at once when there is none. To build it yourself, run `npm run unkernel` on Linux. It needs:
+
+- Node 24.20 or later
+- clang, lld and the LLVM tools, version 22. On Ubuntu these are `clang-22`, `lld-22` and `llvm-22` from <https://apt.llvm.org>, with `/usr/lib/llvm-22/bin` on `PATH`
+- `cmake ninja gcc make flex bison bc m4 meson pkg-config python3 perl patch git curl tar gzip bzip2 xz zstd` and e2fsprogs
+- rustup, for the `wasm32-unknown-unknown` target
+
+It downloads the rest, among it Zig, Emscripten and the sources of LLVM, Linux and Debian, into `.thebird/`.
 
 ## Start
 
@@ -44,8 +56,8 @@ That serves the page from its source at <http://127.0.0.1:4173/> (`PORT` changes
 The machine takes the first of these that is there:
 
 1. The Wisp relay or the Tailscale network named in the settings.
-2. The relay of the server that serves the page: `npm start` and `npm run serve` have one, which reaches public addresses only.
-3. The page. Each HTTP and HTTPS request of the machine becomes a `fetch` of the page, so it reaches the sites that let other origins read them, such as npm, PyPI, GitHub's API and Google's. Any other site answers 502 with that reason.
+2. A relay on your computer that you have [paired](#a-relay-on-your-computer) with the page, or the relay of the server that serves the page: `npm start` and `npm run serve` have one. Both reach public addresses only.
+3. The page. Each HTTP and HTTPS request of the machine becomes a `fetch` of the page, so it reaches the sites that let other origins read them, such as npm, PyPI, GitHub's API, Google's, and the APIs of Anthropic, OpenAI and OpenRouter. Any other site answers 502 with that reason. When a site refuses only some headers of a request, such as those with which an agent names its session, the request goes without them.
 
 On the network of the page, `npm install` and `pip install` work (`uv pip install` does the same in a few seconds), and `conda install -y <name>` gets programs from conda-forge. `apt` needs a relay, because Debian's servers refuse other sites.
 
@@ -56,16 +68,28 @@ On the network of the page, git reaches GitHub through its API (`guest/git-githu
 - A token for github.com in git's credential helper raises the limit and opens private repositories.
 - A push needs a relay.
 
+### A relay on your computer
+
+Some sites let no web page read them: among them the models of opencode Zen and Go, signing in with a Claude or ChatGPT account, and Debian's servers. A relay that you run reaches them, for the page at <https://anentrypoint.github.io/thebird-almostnode/> too. With Node 24 or later:
+
+```bash
+npx --yes github:AnEntrypoint/thebird-almostnode --pair
+```
+
+Open the link that it prints in Chrome, Edge or Firefox, and allow the page to reach your device when the browser asks. A machine that was already started uses the relay after a restart. The page keeps the link and takes it out of the address. The relay lets in that page's origin with the token of this run only, reaches public addresses only, and sees where the machine connects, not what it sends over HTTPS. Stop it with Ctrl+C. Each start prints a new link, and `#relay=off` at the end of the page's address forgets it. Safari does not let a page of the internet reach your computer: there, run thebird from your computer with `npm run build` and `npm run serve`.
+
 ## Let an agent use the desktop
 
 In the machine, an agent works in the Linux windows through [Freefall](https://github.com/walidboulanouar/freefall): it sees a picture of them, clicks, types and drags, or hands a whole task to a planning model. Freddie and gm have it as the tool `desktop`, any other agent as `gm desktop` with a skill, and a web page is the tool `browser` or the program `agent-browser`.
 
 - The arrow in the top bar shows what the agent does and has a Stop button. Pressing Esc twice stops it too.
-- Freefall asks on the page before it sends, deletes, pays or closes something. No answer counts as no.
+- Freefall asks on the page before it sends, deletes or pays, before a click that throws unsaved work away, before keys that quit or close, and before an agent's own drag or its click on a spot where it can name no control. No answer counts as no.
 - The model, the safety checker and how far the agent may go are in Freddie's settings, under Computer use.
 - `open-app <id>` in a terminal opens an app of the launcher; without an ID it lists them.
 
-Claude Code, Codex, Copilot and OpenCode come from npm when `claude`, `codex`, `copilot` or `opencode` is first used, also on the network of the page. On that network, Claude Code works with an API key (`ANTHROPIC_API_KEY`), and signing in with a Claude account needs a relay, because the page may not read the site it signs in at.
+Claude Code, Codex and Copilot come from npm when `claude`, `codex` or `copilot` is first used, also on the network of the page. On that network, Claude Code works with an API key (`ANTHROPIC_API_KEY`), and signing in with a Claude account needs a relay, because the page may not read the site it signs in at.
+
+`opencode` is opencode's own full-screen interface. Its server is not emulated: it runs in a worker of the page, on the browser's own JavaScript engine, and its commands and files are those of the machine. The interface is compiled ahead of time for the machine and put together on the first run, which downloads about 95 MB, most of it Bun from npm. `opencode run "..."` answers one prompt, `opencode chat` is a line-by-line chat, and sessions stay when the page is reloaded. With a key of your own in the terminal's environment, or saved with `opencode auth login`, it reaches the providers that allow web pages, among them OpenRouter, Anthropic, OpenAI and Synthetic; its own Zen and Go models need a relay on your computer. `opencode upstream` runs all of the program from npm in the machine, much slower.
 
 These, Gemini, Cursor, fx and every other agent that [add-mcp](https://github.com/neondatabase/add-mcp) knows find the MCP server `desktop`. It has one tool each for the windows, a browser and the craft apps, and starts a program only when an agent uses it. `guest/mcp/servers.json` is its table. An agent that is not found gets the command `desktop-mcp`, and one that you take the entry from stays without it.
 
