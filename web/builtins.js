@@ -3,10 +3,11 @@ import { pythonBuiltin, pipBuiltin } from './python-in-page.js';
 import { curlBuiltin } from './curl-in-page.js';
 import { gmBuiltin } from './gm-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
+import { runOpencode } from './opencode/host.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
 
-export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
+export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
 
 const RUNNERS = {
   git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
@@ -17,6 +18,7 @@ const RUNNERS = {
   curl: ({ argv, cwd, signal }) => curlBuiltin('curl', argv, cwd, signal),
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
   gm: ({ argv, signal, stdin }) => gmBuiltin(argv, { signal, stdin }),
+  opencode: ({ argv, cwd, env, stdin, signal, exec }) => runOpencode(argv, { cwd, env, stdin, signal, exec }),
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
   uname: ({ argv }) => unameCommand(argv),
   id: ({ argv }) => idCommand(argv),

@@ -186,9 +186,14 @@ const mountSession = ({ box, primary, key }) => {
     if (primary) delete document.body.dataset.tui;
     return code;
   } });
+  let raw = false;
+  client.serve({ raw: (on) => {
+    raw = on;
+  } });
   term.onData((data) => {
-    if (!takingOver) pty.onData(data);
-    else feedGmTui(data);
+    if (takingOver) feedGmTui(data);
+    else if (raw) client.typed(data);
+    else pty.onData(data);
   });
   term.onResize(({ cols, rows }) => {
     pty.resize(cols);

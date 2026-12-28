@@ -10,3 +10,4 @@ _site/
 .playwriter/
 .gm/
 web/vendor/npm-cli/
+web/vendor/opencode/
