@@ -7,11 +7,12 @@
 - `opencode run "message"`: one turn. On a terminal, when nothing printed before it on the command line and its output goes to the screen (no pipe, redirection, subshell or function around it), the answer and tool notes appear as they arrive; otherwise the output is collected and appears when the turn ends.
 - Its file tools read and write the shell's files. Its shell tool and its search run in the page's bash (just-bash), so what that shell lacks, opencode lacks too.
 - Keys and the default model come from the page's Settings ([providers.md](providers.md)), the environment (`export OPENROUTER_API_KEY=...`) or `opencode auth login`. A page reaches only providers that accept web pages; opencode's own Zen and Go models do not.
-- Sessions are kept by the browser, one opencode per sandbox at a time.
+- Sessions are kept by the browser. Every terminal and browser tab of one sandbox shares one opencode: the first to use it runs it and the others talk to it. When that terminal closes, the next takes over; an answer it was streaming stops, so ask again. It keeps the keys, variables and Settings it started with while it is busy, and a `run` from a terminal with other ones says so.
+- opencode is told what this shell can and cannot do, and about the `desktop` command, through `/opt/thebird/shell.md`, added to its `instructions`. Your own instructions and config stay as they are.
 - In a frame whose page is not cross-origin isolated (web-xfce's terminal) there is no shared memory: the worker then reads files through a synchronous request that the service worker forwards to the shell. It needs no setup.
 
-The full-screen interface draws with OpenTUI's library compiled to WebAssembly. Code is highlighted for JavaScript, TypeScript, Markdown, Zig, Python, Bash, JSON, YAML, Rust and Go; other languages show plain. It has no sounds, image previews or interface plugins.
+The full-screen interface draws with OpenTUI's library compiled to WebAssembly. Code is highlighted for JavaScript, TypeScript, Markdown, Zig, Bash, C, C++, C#, CSS, diff, Go, HTML, Java, JSON, Kotlin, Lua, Make, PHP, Python, Ruby, Rust, Scala, Swift, TOML, XML and YAML (grammars and queries pinned in `scripts/opentui-wasm/source.json`); other languages show plain. It has no sounds, image previews or interface plugins.
 
 The bundles carry no `using` declarations and define `Symbol.dispose` where the browser has none, because Safari before 27.3 has neither.
 
-The first `opencode` downloads about 7 MB; a grammar follows when its language first appears. A relay serving `web/` unbuilt needs `npm run opencode` once.
+About 7 MB is fetched in the background once the page is idle, unless the browser reports data saver, a cellular or a 2G/3G connection, and is kept, so the first `opencode` starts at once and works offline. A grammar is fetched when its language first appears, then kept too. A relay serving `web/` unbuilt needs `npm run opencode` once.
