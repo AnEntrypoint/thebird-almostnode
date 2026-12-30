@@ -8,13 +8,14 @@ import { WORK } from './tree.js';
 const { join } = posix;
 const SAY_MS = 250;
 const ROOM_MS = 10_000;
+const WATCH_MS = 5000;
 const SHOWN = 100;
 const HOMES = "appProperties has { key='thebird' and value='home' } and trashed=false";
 const SANDBOXES = "appProperties has { key='thebird' and value='sandbox' } and trashed=false";
 const CHECKING = { label: 'AI', value: 'Checking', level: 'busy' };
 const CLIENT_ID = /^[\w.-]+\.apps\.googleusercontent\.com$/;
 
-export const createService = ({ root, store, fetch, estimate, seed, online = () => true, publish, log, engineOptions }) => {
+export const createService = ({ root, store, fetch, estimate, seed, online = () => true, publish, log, engineOptions, watchMs = WATCH_MS }) => {
   const { settings } = store;
   const facts = { ai: CHECKING, sandbox: 'Sandbox', hidden: false, code: null, failed: null, sandboxes: null, opening: false };
   const client = () => settings.get('client') ?? settings.get('site');
@@ -173,7 +174,27 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     pick: ({ ids }) => engine.take(ids),
   };
 
+  let seen = null;
+  let looking = false;
+  const watch = async () => {
+    const folder = settings.get('root')?.id;
+    if (looking || !folder || !settings.get('token') || settings.get('paused') || engine.state.blocked || !engine.state.online) return;
+    looking = true;
+    try {
+      if (seen?.folder !== folder) seen = { folder, token: settings.get('token') };
+      const { changes, token } = await google.changes(seen.token);
+      seen.token = token ?? seen.token;
+      if (changes.length) engine.poll();
+    } catch (error) {
+      seen = null;
+      log(`Google Drive was not reached: ${error.message}`);
+    } finally {
+      looking = false;
+    }
+  };
+
   const measuring = setInterval(() => measure().catch((error) => log(error.message)), ROOM_MS);
+  const watching = setInterval(watch, watchMs);
 
   return {
     engine,
@@ -212,6 +233,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     },
     async stop() {
       clearInterval(measuring);
+      clearInterval(watching);
       clearTimeout(saying);
       await engine.stop();
       await store.close();

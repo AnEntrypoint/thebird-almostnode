@@ -9,7 +9,7 @@ import { createFakeDrive } from './support/fake-drive.mjs';
 
 const SEED = '{\n  "name": "workspace"\n}\n';
 
-const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' }, home = sandboxHome(), engineOptions } = {}) => {
+const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' }, home = sandboxHome(), engineOptions, watchMs } = {}) => {
   const root = `${home}/workspace`;
   mkdirSync(root, { recursive: true });
   const seed = { path: `${root}/package.json`, text: SEED };
@@ -18,7 +18,7 @@ const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' 
   const logged = [];
   const log = (line) => line.startsWith('Google Drive was not reached') || logged.push(line);
   const store = openStore({ journal: journalOf(home), durable: flushFs, unwritten: pendingWrites, log });
-  const service = createService({ root, seed, store, log, fetch: drive.fetch, estimate: async () => ({ quota: 1e12, usage: 0 }), publish: (status) => lines.at(-1) !== status.line && lines.push(status.line), engineOptions: { pollMs: 100, quietMs: 50, ...engineOptions } });
+  const service = createService({ root, seed, store, log, fetch: drive.fetch, estimate: async () => ({ quota: 1e12, usage: 0 }), publish: (status) => lines.at(-1) !== status.line && lines.push(status.line), watchMs, engineOptions: { pollMs: 100, quietMs: 50, ...engineOptions } });
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -159,4 +159,11 @@ test('an old large file can leave the browser and is brought back on request', a
   assert.equal(existsSync(`${root}/old.bin`), false);
   await act('fetch', { id: status().archived.list[0].id });
   assert.equal(readFileSync(`${root}/old.bin`, 'utf8').length, 2 * 1024 ** 2);
+});
+
+test('a change made on Google Drive is noticed long before the slow look at everything', async (t) => {
+  const drive = createFakeDrive();
+  const { root } = await connected(t, drive, { watchMs: 50, engineOptions: { pollMs: 300_000 } });
+  drive.write('thebird/default/from-there.txt', 'there');
+  await until(() => existsSync(`${root}/from-there.txt`), () => 'the file did not arrive', 8000);
 });
