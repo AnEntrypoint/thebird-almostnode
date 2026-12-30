@@ -1,8 +1,10 @@
+import { serveFetch } from '../tui/serve.js';
 import { answered, attach, post, syncOverRequests } from './bridge.js';
 import { createFetch } from './net.js';
 import { process } from './shims/process.js';
 
 const runs = new Map();
+const screens = new Map();
 let server;
 
 const boot = ({ user, env: { OPENCODE_PAGE_RAW, ...env }, cwd, wasmUrl, directory, syncUrl }) => {
@@ -53,6 +55,14 @@ self.addEventListener('message', ({ data }) => {
   if (answered(data)) return;
   if (data.type === 'boot') boot(data);
   else if (data.type === 'run') run(data);
+  else if (data.type === 'serve') screens.set(data.sid, server.then(async ({ fetch, ready }) => {
+    await ready(data.cwd);
+    return serveFetch(data.port, fetch);
+  }));
+  else if (data.type === 'unserve') {
+    screens.get(data.sid)?.then((close) => close(), (error) => console.error('[opencode]', error));
+    screens.delete(data.sid);
+  }
   else if (data.type === 'chunk') runs.get(data.rid)?.take(data.chunk);
   else if (data.type === 'abort') runs.get(data.rid)?.stop.abort();
 });

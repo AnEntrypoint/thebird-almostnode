@@ -205,7 +205,7 @@ const mountSession = ({ box, primary, key }) => {
   });
   new ResizeObserver(() => fit.fit()).observe(box);
   box.addEventListener('paste', (event) => {
-    if (takingOver) return;
+    if (takingOver || raw) return;
     event.preventDefault();
     event.stopPropagation();
     pty.paste(event.clipboardData?.getData('text/plain') ?? '');

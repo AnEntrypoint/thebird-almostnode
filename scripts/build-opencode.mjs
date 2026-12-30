@@ -5,6 +5,7 @@ import { builtinModules } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
+import { bundleScreen } from './opencode-tui.mjs';
 
 const root = join(import.meta.dirname, '..');
 const source = join(root, 'web', 'opencode', 'worker');
@@ -13,6 +14,7 @@ const shims = join(source, 'shims');
 const made = join(root, '.thebird', 'opencode-build');
 const out = join(root, 'web', 'vendor', 'opencode');
 const LOCKED = ['package.json', 'package-lock.json'];
+const SCREEN = ['opencode-tui.mjs', 'opentui.mjs', 'opentui-wasm'];
 
 const SHIMS = {
   assert: undefined,
@@ -41,7 +43,8 @@ const PACKAGES = { string_decoder: 'string_decoder' };
 const ABSENT = /^(redis|@npmcli\/arborist|bun:.*|bun)$/;
 
 const hashOf = (files) => files.reduce((hash, file) => hash.update(file).update(readFileSync(file)), createHash('sha256')).digest('hex');
-const sources = () => [import.meta.filename, ...LOCKED.map((name) => join(pin, name)), ...readdirSync(source, { recursive: true }).map((name) => join(source, name)).filter((file) => statSync(file).isFile()).sort()];
+const under = (path) => (statSync(path).isFile() ? [path] : readdirSync(path, { recursive: true }).map((name) => join(path, name)).filter((file) => statSync(file).isFile()).sort());
+const sources = () => [import.meta.filename, ...LOCKED.map((name) => join(pin, name)), ...SCREEN.flatMap((name) => under(join(import.meta.dirname, name))), ...under(source), ...under(join(root, 'web', 'opencode', 'tui'))];
 const stamped = (file, value) => existsSync(file) && readFileSync(file, 'utf8') === value;
 
 const install = () => {
@@ -85,9 +88,7 @@ const bundle = async () => {
   const built = `${out}.next`;
   rmSync(built, { recursive: true, force: true });
   mkdirSync(built, { recursive: true });
-  await build({
-    entryPoints: [join(source, 'worker.js')],
-    outfile: join(built, 'worker.js'),
+  const shared = {
     bundle: true,
     format: 'esm',
     platform: 'browser',
@@ -99,7 +100,10 @@ const bundle = async () => {
     legalComments: 'none',
     logLevel: 'warning',
     plugins: [page],
-  });
+  };
+  await build({ ...shared, entryPoints: [join(source, 'worker.js')], outfile: join(built, 'worker.js') });
+  await bundleScreen({ made, out: built, shared });
+  rmSync(join(built, 'tui.js'));
   writeFileSync(join(built, 'worker.gzip'), gzipSync(readFileSync(join(built, 'worker.js')), { level: 9 }));
   rmSync(join(built, 'worker.js'));
   copyFileSync(join(made, 'node_modules', '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm'), join(built, 'sqlite3.wasm'));

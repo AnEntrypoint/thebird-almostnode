@@ -267,7 +267,7 @@ export const main = async (io, { client, ready }) => {
 
   const commands = { run, models, session: sessions, sessions, auth, providers: auth, agent: agents, agents, chat };
   const chosen = commands[command];
-  if (!chosen) return fail(`the page's opencode has no ${command}`);
+  if (!chosen) return fail(`the page's opencode has no command or directory ${command}`);
   try {
     return await chosen();
   } catch (error) {

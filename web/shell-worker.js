@@ -9,7 +9,7 @@ import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
-import { type } from './opencode/host.js';
+import { resize, type } from './opencode/host.js';
 
 const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -119,7 +119,10 @@ try {
     cancel: () => shell.cancel(),
     typed: (text) => type(text),
     cancelTool: () => toolShell?.cancel(),
-    resize: (cols, rows) => shell.resize({ cols, rows }),
+    resize: (cols, rows) => {
+      shell.resize({ cols, rows });
+      resize(cols, rows);
+    },
     bridge: ({ port, method, path, headers, body }) => shell.engine.request(port, { method, path, headers, body }),
     fsOp: flushed(fsOp),
     runCode(payload) {
