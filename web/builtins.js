@@ -1,4 +1,4 @@
-import { gitBuiltin } from './git-in-page.js';
+import { ghBuiltin, gitBuiltin } from './git-in-page.js';
 import { pythonBuiltin, pipBuiltin } from './python-in-page.js';
 import { curlBuiltin } from './curl-in-page.js';
 import { gmBuiltin } from './gm-in-page.js';
@@ -8,10 +8,11 @@ import { desktopCommand } from './desktop-command.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
 
-export const BUILTIN_NAMES = ['git', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
+export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
 
 const RUNNERS = {
-  git: ({ argv, cwd }) => gitBuiltin(argv, cwd),
+  git: ({ argv, cwd, env, signal }) => gitBuiltin(argv, cwd, { env, signal }),
+  gh: ({ argv, cwd, env, signal }) => ghBuiltin(argv, cwd, { env, signal }),
   sqlite3: ({ argv, cwd, stdin, signal }) => sqliteBuiltin(argv, { cwd, stdin, signal }),
   python3: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
   python: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
