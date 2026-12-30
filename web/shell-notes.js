@@ -20,6 +20,8 @@ export const desktopNote = (offered) => {
   return `The \`desktop\` command operates a desktop through Freefall, either this web desktop's own windows when the page is open inside it, or the user's computer when the thebird host was started with --desktop: ${USE}. Elsewhere it says it is not available.`;
 };
 
+export const BIRDMAN_NOTE = 'The `birdman` command drives the other tabs of the user\'s browser through the Birdman extension: birdman status, tabs, open <url>, read <target>, click <target> <selector>, type <target> <selector> <text>, screenshot <target>; `birdman` alone lists the rest. status says what to do when the extension is not active.';
+
 export const gmNote = (offered) => `${SHELL_LIMITS[1]} ${desktopNote(offered)}`;
 
-export const shellNote = (offered) => ['# This computer', '', ...[...SHELL_LIMITS, CRAFT_NOTE, desktopNote(offered)].map((line) => `- ${line}`), ''].join('\n');
+export const shellNote = (offered) => ['# This computer', '', ...[...SHELL_LIMITS, CRAFT_NOTE, BIRDMAN_NOTE, desktopNote(offered)].map((line) => `- ${line}`), ''].join('\n');
