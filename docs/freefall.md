@@ -1,8 +1,23 @@
 # Freefall
 
-Agents in the page can see and operate the programs of your computer through [Freefall](https://github.com/walidboulanouar/freefall). A web page cannot connect to Freefall itself, so the page has to be served by the local host.
+Agents in the page can see and operate a desktop through [Freefall](https://github.com/walidboulanouar/freefall). It is one of two:
 
-## Start
+- inside the web desktop ([web-xfce](https://github.com/AnEntrypoint/web-xfce)), the web desktop's own windows, with nothing to install;
+- the programs of your computer, when the page is served by the local host. A web page cannot connect to a Freefall installed there by itself.
+
+## In the web desktop
+
+Open thebird inside web-xfce. gm, Freddie and the `desktop` command then see and drive the web desktop's windows.
+
+Freefall's brain is the upstream Python program at the commit in `web/freefall-pin.js`, run in the page by Pyodide in its own worker. Pyodide and the source come from jsDelivr on first use; the page applies the edit listed in the pin, which adds the numbered elements to `observe` answers. The web desktop is its client: it draws the screenshot, lists the elements, performs the pointer and keyboard input and shows Freefall's questions to you. The two talk over `postMessage` (`web/freefall-seat.js`).
+
+The brain uses the model, key and address in the page's Settings, both to plan and to check each step, so the model has to accept pictures. The provider `fake:demo` is Freefall's offline demo: it follows one fixed script and runs in Dry run only.
+
+What agents may do is chosen in the desktop's Freefall window: Dry run (nothing is pressed), Act (the default) or Drive (asked for before it starts). Freefall asks you before it sends, deletes, pays or runs a line in a terminal. Esc twice stops it.
+
+## On your computer
+
+### Start
 
 ```bash
 npm ci
@@ -20,7 +35,7 @@ Open the address it prints. On Linux the command installs the pinned Freefall if
 
 Stop Freefall at any time by pressing Esc twice or with `freefall-linux stop`. Freefall asks you before it sends, deletes or pays.
 
-## Install
+### Install
 
 `scripts/freefall-pin.mjs` names the version, the commit and the checksums of the release files. On Linux the script fetches that commit, applies the edits listed in the same file, installs the brain into a virtual environment from Freefall's own lock file (every package checked against its hash) and builds the Linux client with cargo. It all goes into `~/.local/share/thebird-freefall/`, with `freefall` and `freefall-linux` linked from `~/.local/bin`.
 
@@ -30,11 +45,11 @@ The edits are needed because the released Linux client stays connected to the br
 
 On macOS and Windows the script installs nothing: it prints which file to download and the checksum it must have. On macOS, open the Freefall app before using the desktop. The Windows preview connects only while it runs a task typed into it, so `observe` and `act` cannot use it yet.
 
-## In the page
+## In the page, either way
 
 - the gm agent and Freddie have a `desktop` tool and see the pictures;
 - the shell has a `desktop` command for you, opencode and the agents (`desktop` alone lists it). `observe` and `act` print the numbered elements and save the picture to `/workspace/.gm/desktop.jpg`, which opencode can read.
 
-With Freefall already running you can serve the page alone with `node bin/thebird-web-host.js start --desktop`. Freefall's planning model and keys come from the host's environment (`GM_API_KEY`, `GM_DESKTOP_MODEL`), not from the page's settings; `GM_DESKTOP_MODEL=auto` starts the brain without a planner, and `FREEFALL_PROVIDER=fake:demo` gives its offline demo, which `run_task` can use in dry run only.
+For your computer, with Freefall already running you can serve the page alone with `node bin/thebird-web-host.js start --desktop`. Freefall's planning model and keys come from the host's environment (`GM_API_KEY`, `GM_DESKTOP_MODEL`), not from the page's settings; `GM_DESKTOP_MODEL=auto` starts the brain without a planner, and `FREEFALL_PROVIDER=fake:demo` gives its offline demo, which `run_task` can use in dry run only.
 
-Without `--desktop`, and on the public site, there is no desktop tool. With it, the host answers only its own page on this computer (loopback address, same origin, JSON requests). Everything served from that origin counts as the page, including a local server you open through `__thebird/port/<n>/`.
+Outside the web desktop there is no desktop tool without `--desktop`, and none on the public site. With it, the host answers only its own page on this computer (loopback address, same origin, JSON requests). Everything served from that origin counts as the page, including a local server you open through `__thebird/port/<n>/`.

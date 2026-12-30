@@ -9,7 +9,7 @@ const USAGE = `usage: desktop observe                    write the screen to a J
        desktop set_mode ${DESKTOP_MODES.join(' | ')}
 options: --image <file> for observe and act (default /workspace/.gm/desktop.jpg), --mode <mode> for run_task`;
 
-const NEEDS_HOST = 'only a page served by the thebird host on this computer reaches Freefall: run `node bin/thebird-web-host.js start --desktop` and open the address it prints';
+const NEEDS_HOST = 'Freefall is reached from the web desktop, or from a page served by the thebird host on this computer: run `node bin/thebird-web-host.js start --desktop` and open the address it prints';
 const INPUT = {
   observe: () => ({}),
   act: (words) => ({ lines: words }),

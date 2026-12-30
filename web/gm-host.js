@@ -9,15 +9,15 @@ const PAGE_OPTIONS = { surface: 'all', auditor: true };
 const TICK_LOCK = 'thebird-event-hub';
 const environmentPrompt = (desktopOffered) => `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}\n\n${gmNote(desktopOffered)}`;
 
-export const pageSystemPrompt = () => systemPromptFor({ ...pageHostDefaults(), ...PAGE_OPTIONS, environmentPrompt: environmentPrompt() });
+export const pageSystemPrompt = (offered) => systemPromptFor({ ...pageHostDefaults(), ...PAGE_OPTIONS, environmentPrompt: environmentPrompt(offered) });
 
-export const createGmHost = ({ client, ask, localState, desktop: computer }) => createBrowserHost({
+export const createGmHost = ({ client, ask, localState, desktop: computer, offered }) => createBrowserHost({
   client,
   ask,
   localState,
   ...(computer && { desktop: computer }),
   ...PAGE_OPTIONS,
-  environmentPrompt: environmentPrompt(Boolean(computer)),
+  environmentPrompt: environmentPrompt(offered),
   extraTools: (host) => thebirdGmTools(host),
   bashStart: (command) => client.toolStart(command),
   bashWait: (id) => client.toolWait(id),

@@ -1,6 +1,6 @@
 import { link } from './rpc.js';
+import { PYODIDE_HOSTS } from './pyodide-hosts.js';
 const WORKSPACE = '/workspace';
-const PYODIDE_HOSTS = ['https://cdn.jsdelivr.net/pyodide/v314.0.7/full/', 'https://fastly.jsdelivr.net/pyodide/v314.0.7/full/'];
 const INDEX_URL = 'https://pyodide.invalid/v314.0.7/';
 const MICROPIP_WHEEL = 'micropip-0.11.1-py3-none-any.whl';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;

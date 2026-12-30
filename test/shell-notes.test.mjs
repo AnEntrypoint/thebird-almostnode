@@ -11,5 +11,6 @@ test('the agents are told what this shell lacks and whether the desktop command 
   assert.doesNotMatch(offered, /only when the page is served/);
   assert.match(desktopNote(false), /is not available in this page/);
   assert.doesNotMatch(desktopNote(false), /run_task/);
-  assert.match(desktopNote(), /only when the page is served by the thebird host started with --desktop/);
+  assert.match(desktopNote(), /this web desktop's own windows when the page is open inside it.*started with --desktop.*Elsewhere it says it is not available/);
+  assert.match(desktopNote('page'), /operates this web desktop's own windows/);
 });
