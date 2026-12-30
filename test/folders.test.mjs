@@ -83,6 +83,32 @@ test('a connected folder is read in, its changes are written back and outside ch
   assert.equal((await shell.run('cat site/readme.txt site/new.txt; ls site/out')).output, 'edited outside\nnew outside\n');
 });
 
+test('an agent read sees what changed on the computer without a shell command running first', async () => {
+  const { withFolderReads } = await import('../web/fresh-fs-op.js');
+  const fsOp = withFolderReads(async ({ op, path }) => (op === 'list' ? fs.readdirSync(path) : fs.readFileSync(path, 'utf8')), fs.refreshFolderPath);
+  await put(disk, 'readme.txt', 'saved by an editor\n');
+  await put(disk, 'src/added.txt', 'added\n');
+  assert.equal(await fsOp({ op: 'read', path: '/workspace/site/readme.txt' }), 'saved by an editor\n');
+  assert.deepEqual(await fsOp({ op: 'list', path: '/workspace/site/src' }), ['added.txt', 'go.sh']);
+  await (await disk.getDirectoryHandle('src')).removeEntry('added.txt');
+  assert.deepEqual(await fsOp({ op: 'list', path: '/workspace/site/src' }), ['go.sh']);
+  await disk.removeEntry('new.txt');
+  await assert.rejects(fsOp({ op: 'read', path: '/workspace/site/new.txt' }), /ENOENT/);
+  await put(disk, 'new.txt', 'new outside\n');
+  await put(disk, 'readme.txt', 'edited outside\n');
+  await fs.syncFolders();
+});
+
+test('opencode reads see what changed on the computer without a shell command running first', async () => {
+  const { createFiles } = await import('../web/opencode/files.js');
+  const files = createFiles();
+  await put(disk, 'readme.txt', 'changed for opencode\n');
+  const got = await files('readfile', { path: '/workspace/site/readme.txt' });
+  assert.equal(new TextDecoder().decode(got.body), 'changed for opencode\n');
+  await put(disk, 'readme.txt', 'edited outside\n');
+  await fs.syncFolders();
+});
+
 test('the connected folder itself cannot be removed or renamed, and nothing in it is touched by trying', async () => {
   const shell = await createShell();
   for (const command of ['rm -rf /workspace/site', 'rm -rf /workspace/*', 'mv site elsewhere', 'rmdir site', 'rm -rf /workspace']) {

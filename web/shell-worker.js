@@ -1,8 +1,8 @@
 import { Buffer } from './shims/buffer.js';
-import { existsSync, flushFs, hydrate, listFolders, mkdirSync, onFlush, readdirSync, refreshFromDisk, syncFolders, takeWriteFailures, writeFileSync } from './shims/fs.js';
+import { existsSync, flushFs, hydrate, listFolders, mkdirSync, onFlush, readdirSync, refreshFolderPath, refreshFromDisk, syncFolders, takeWriteFailures, writeFileSync } from './shims/fs.js';
 import { connectPicked, receiveFiles } from './shell-files.js';
 import { exportSandbox, importSandbox } from './sandbox-archive.js';
-import { withFreshReads } from './fresh-fs-op.js';
+import { withFolderReads, withFreshReads } from './fresh-fs-op.js';
 import { createShell } from './bash-shell.js';
 import { setAmbientEnv } from './node-engine.js';
 import { baseHref } from './thebird-base.js';
@@ -14,7 +14,7 @@ import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 import { configureOpencode, resize, type } from './opencode/host.js';
 
-const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
+const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
 const seedWorkspace = (origin) => {

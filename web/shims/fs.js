@@ -795,15 +795,15 @@ function dropPath(path) {
 
 const sameBytes = (left, right) => left.byteLength === right.byteLength && left.every((byte, at) => byte === right[at]);
 
-async function scanFolder(at, folder) {
-  const seen = new Set([at]);
+async function scanFolder(folder, from, handle, deep = true) {
+  const seen = new Set([from]);
   const skipped = [];
   const walk = async (handle, prefix) => {
     for await (const [name, entry] of handle.entries()) {
       const full = `${prefix}/${name}`;
       seen.add(full);
       if (dirty.has(full)) {
-        if (dirty.get(full) !== 'delete' && entry.kind === 'directory') await walk(entry, full);
+        if (deep && dirty.get(full) !== 'delete' && entry.kind === 'directory') await walk(entry, full);
         continue;
       }
       if (entry.kind === 'directory') {
@@ -813,7 +813,7 @@ async function scanFolder(at, folder) {
           meta.set(full, { mtimeMs: Date.now() });
           revisions.set(full, ++revision);
         }
-        await walk(entry, full);
+        if (deep) await walk(entry, full);
         continue;
       }
       try {
@@ -832,10 +832,12 @@ async function scanFolder(at, folder) {
       }
     }
   };
-  await walk(folder.handle, at);
-  const gone = (path) => path.startsWith(at + '/') && !seen.has(path) && !dirty.has(path);
+  await walk(handle, from);
+  const listed = (path) => path.startsWith(from + '/') && (deep || !path.slice(from.length + 1).includes('/'));
+  const gone = (path) => listed(path) && !seen.has(path) && !dirty.has(path);
+  const unsaved = (dir) => [...dirty.keys()].some((path) => path.startsWith(dir + '/'));
   for (const file of [...files.keys()]) if (gone(file)) dropPath(file);
-  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (gone(dir) && !childrenOf(dir).length) dropPath(dir);
+  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (gone(dir) && !unsaved(dir)) dropPath(dir);
   return skipped;
 }
 
@@ -851,7 +853,7 @@ async function connect(at, handle) {
   meta.set(at, { mtimeMs: Date.now() });
   touchParent(at);
   try {
-    const skipped = await scanFolder(at, folder);
+    const skipped = await scanFolder(folder, at, handle);
     waiting.delete(at);
     return skipped;
   } catch (error) {
@@ -926,10 +928,30 @@ export async function detachFolder(path) {
 
 export async function syncFolders() {
   await hydrate();
-  for (const [at, folder] of folders) await scanFolder(at, folder);
+  for (const [at, folder] of folders) await scanFolder(folder, at, folder.handle);
 }
 
 export const takeWriteFailures = () => writeFailures.splice(0);
+
+export async function refreshFolderPath(path, deep = false) {
+  if (!folders.size) return;
+  const target = resolvePath(path);
+  const under = folderOf(target);
+  if (!under || dirty.has(target)) return;
+  const { parts, base } = diskPlace(target);
+  let dir = base;
+  for (const part of parts) if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(unlessMissing);
+  if (dir?.kind === 'directory') {
+    holdDirs(target, Date.now());
+    await scanFolder(under.folder, target, dir, deep);
+    return;
+  }
+  if (dirs.has(target)) dropPath(target);
+  const parent = await parentHandle(base, parts);
+  const file = parent && await parent.getFileHandle(parts.at(-1)).then((handle) => handle.getFile()).catch(unlessMissing);
+  if (!file) dropPath(target);
+  else if (!files.has(target) || under.folder.stamps.get(target) !== stampOf(file)) await refreshFromDisk(target);
+}
 
 let hydration = null;
 
