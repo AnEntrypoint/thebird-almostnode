@@ -14,6 +14,7 @@ const HTML = /\.html$/;
 const MARKDOWN = /\.md$/;
 const YAML = /\.ya?ml$/;
 const C_SOURCE = /\.(c|h|cpp|hpp|css)$/;
+const ZIG = /\.zig$/;
 const DOTFILE_HASH = '.gitignore';
 const NO_COMMENT_SYNTAX = /\.(json|wasm|tsv)$|(^|\/)(LICENSE|NOTICE)$|(^|\/)fixtures\/.*\.txt$/;
 const PROVENANCE = {
@@ -69,6 +70,11 @@ function cComments(text) {
   return [...text.matchAll(pattern)].filter((match) => match[0].startsWith('/')).map((match) => ({ start: match.index, value: match[0] }));
 }
 
+function zigComments(text) {
+  const pattern = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\\\\[^\n]*|\/\/[^\n]*/g;
+  return [...text.matchAll(pattern)].filter((match) => match[0].startsWith('//')).map((match) => ({ start: match.index, value: match[0] }));
+}
+
 const hashComments = (text) => text.split('\n').flatMap((line, index) => (/^\s*#/.test(line) ? [{ start: index, value: line, line: index + 1 }] : []));
 
 function commentsOf(file) {
@@ -77,6 +83,7 @@ function commentsOf(file) {
   if (HTML.test(file)) return htmlComments(text);
   if (MARKDOWN.test(file)) return markdownComments(text);
   if (C_SOURCE.test(file)) return cComments(text);
+  if (ZIG.test(file)) return zigComments(text);
   if (HOOK.test(file)) return hashComments(text).filter((entry) => !(entry.line === 1 && text.startsWith('#!')));
   if (basename(file) === DOTFILE_HASH || YAML.test(file)) return hashComments(text);
   return [];
@@ -84,7 +91,7 @@ function commentsOf(file) {
 
 const HOOK = /(^|\/)git-hooks\/[^/.]+$/;
 
-const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKDOWN.test(file) || C_SOURCE.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
+const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKDOWN.test(file) || C_SOURCE.test(file) || ZIG.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
 
 const GENERATED_MANIFESTS = { 'web/vendor/floosie/': 'web/vendor/floosie/manifest.json', 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json', 'web/vendor/almostnode/': 'web/vendor/almostnode/manifest.json', 'web/vendor/sqlite/': 'web/vendor/sqlite/manifest.json' };
 const manifestOf = (file) => Object.entries(GENERATED_MANIFESTS).find(([prefix]) => file.startsWith(prefix))?.[1];
