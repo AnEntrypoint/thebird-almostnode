@@ -23,6 +23,7 @@
     "host:stop": "node bin/thebird-web-host.js stop",
     "host:status": "node bin/thebird-web-host.js status",
     "host:check": "node scripts/check-web-host.mjs",
+    "freefall": "node scripts/freefall.mjs",
     "craft": "node bin/thebird-craft.js",
     "craft:ensure": "node bin/thebird-craft.js ensure",
     "craft:samples": "node bin/thebird-craft.js sample",
