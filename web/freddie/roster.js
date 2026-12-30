@@ -45,13 +45,13 @@ const CONFIGS = {
   'subagent-spawn-in-process': () => ({ providerName: 'spawn' }),
 };
 
-const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'settings', 'tools', 'tool-thebird', 'events', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'jobs', 'tool-bash', 'tool-jobs', 'agent-loop', 'agent-gm', 'llm-gm'];
+const PAGE_IDS = ['llm', 'session', 'agent', 'agent-default-model', 'credentials', 'settings', 'attachments', 'tools', 'tool-thebird', 'events', 'system-prompt', 'fs', 'fs-observation-policy', 'tool-fs', 'shell', 'shell-env', 'jobs', 'tool-bash', 'tool-jobs', 'agent-loop', 'agent-gm', 'llm-gm'];
 
 const AGENT_IDS = ['tool-thebird', 'events', 'tool-fs', 'tool-bash', 'tool-jobs'];
 
 const SERVICE_IDS = PAGE_IDS.filter((id) => !AGENT_IDS.includes(id));
 
-const UI_IDS = ['storage', 'session-persistence', 'attachments', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'workspace', 'api-gateway', 'typert', 'typert-gateway', 'connection', 'typert-manifests', 'commands', 'session-artifacts', 'plugin-inventory', 'workspace-files', 'token-meter', 'cordis-host-runner', 'session-projection-cache', 'session-title', 'subagent-spawn-in-process', 'agent-presets', 'presets', 'superagent'];
+const UI_IDS = ['storage', 'session-persistence', 'session-projection', 'subagent', 'session-query', 'terminal', 'user-questions', 'directory-picker', 'workspace', 'api-gateway', 'typert', 'typert-gateway', 'connection', 'typert-manifests', 'commands', 'session-artifacts', 'plugin-inventory', 'workspace-files', 'token-meter', 'cordis-host-runner', 'session-projection-cache', 'session-title', 'subagent-spawn-in-process', 'agent-presets', 'presets', 'superagent'];
 
 const row = (id, name, config) => ({ id, name, ...(config ? { config } : {}) });
 

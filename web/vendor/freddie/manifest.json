@@ -1,7 +1,7 @@
 {
   "generator": "scripts/vendor-freddie.mjs",
   "source": "freddie",
-  "commit": "efa4144282fc8e2d05497af19c833fbd68a5a3de",
+  "commit": "7a3da844250c4b9618fbf45f76a884be366edc30",
   "dirty": false,
   "builder": {
     "esbuild": "0.28.2"
@@ -13,6 +13,7 @@
     "@freddie/freddie-agent-default-model",
     "@thebird/freddie-credentials",
     "@thebird/freddie-settings",
+    "@thebird/freddie-attachments",
     "@freddie/freddie-tools",
     "@freddie/freddie-system-prompt",
     "@thebird/freddie-fs",
@@ -25,7 +26,6 @@
     "@freddie/freddie-llm-gm",
     "@thebird/freddie-storage",
     "@thebird/freddie-session-persistence",
-    "@thebird/freddie-attachments",
     "@freddie/freddie-session-projection",
     "@freddie/freddie-subagent",
     "@freddie/freddie-session-query",
@@ -90,7 +90,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1126377,
-    "sha256": "3bae7cad6fc77ef25cc6c16830939067038c88e6d76a8e18fcc3350a6b495392"
+    "bytes": 1128474,
+    "sha256": "a33dc161d7ae1d1ff0de64ac447f335bc408509a4bf2b4a4438a7fcf3a7a5f35"
   }
 }

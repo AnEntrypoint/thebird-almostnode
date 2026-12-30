@@ -197,23 +197,44 @@ export class PageSessionPersistence extends SessionPersistence {
 
 const IMAGE_LIMITS = { maxImagesPerMessage: 4, maxMessageImageBytes: 8 * 1024 * 1024, mediaTypes: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] };
 
+const sizeOf = (bytes) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const word = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (word(0) === '\x89PNG') return { width: view.getUint32(16), height: view.getUint32(20) };
+  if (word(0) === 'GIF8') return { width: view.getUint16(6, true), height: view.getUint16(8, true) };
+  if (word(12) === 'VP8X') return { width: (view.getUint32(24, true) & 0xffffff) + 1, height: (view.getUint32(26, true) >>> 8) + 1 };
+  if (word(12) === 'VP8L') return { width: (view.getUint32(21, true) & 0x3fff) + 1, height: ((view.getUint32(21, true) >>> 14) & 0x3fff) + 1 };
+  if (word(12) === 'VP8 ') return { width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
+  for (let at = 2; at + 9 < bytes.length && bytes[at] === 0xff; at += 2 + view.getUint16(at + 2)) {
+    const marker = bytes[at + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
+  }
+  throw new Error('the image bytes are not a PNG, JPEG, GIF or WebP picture');
+};
+
 export class PageAttachments extends AttachmentStore {
   static inject = ['thebirdHost'];
 
   imageLimits = IMAGE_LIMITS;
 
+  unstored = new Map();
+
   validateImage() {}
 
   async saveImage(input) {
-    const id = AttachmentId(`att-${crypto.randomUUID()}`);
-    await this.ctx.thebirdHost.store.write(`attachments/${id}`, input.data);
-    return { id, mediaType: input.mediaType, byteLength: input.data.byteLength };
+    const attachmentId = AttachmentId(`att-${crypto.randomUUID()}`);
+    const ref = { attachmentId, mediaType: input.mediaType, bytes: input.data.byteLength, ...sizeOf(input.data), ...(input.name && { name: input.name }) };
+    const { store } = this.ctx.thebirdHost;
+    if (store) await store.write(`attachments/${attachmentId}`, input.data);
+    else this.unstored.set(attachmentId, input.data);
+    return ref;
   }
 
   async readImage(ref, signal) {
     signal?.throwIfAborted();
-    const found = await this.ctx.thebirdHost.store.read(`attachments/${ref.id}`);
-    if (found === undefined) throw new Error(`attachment ${ref.id} is not stored in this page`);
-    return { data: found.bytes, mediaType: ref.mediaType };
+    const { store } = this.ctx.thebirdHost;
+    const data = store ? (await store.read(`attachments/${ref.attachmentId}`))?.bytes : this.unstored.get(ref.attachmentId);
+    if (data === undefined) throw new Error(`attachment ${ref.attachmentId} is not stored in this page`);
+    return { ref, data };
   }
 }
