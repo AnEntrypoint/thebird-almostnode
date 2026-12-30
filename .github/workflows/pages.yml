@@ -56,6 +56,7 @@ jobs:
         run: |
           node scripts/vendor-engine-deps.mjs --verify
           node scripts/vendor-sqlite.mjs --verify
+          node scripts/vendor-file-tools.mjs --verify
       - name: Build floosie browser bundle from latest floosie main
         env:
           FLOOSIE_REPO: ${{ github.workspace }}/floosie

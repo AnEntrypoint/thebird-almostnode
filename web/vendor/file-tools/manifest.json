@@ -1,0 +1,31 @@
+{
+  "generator": "scripts/vendor-file-tools.mjs",
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "bundle": {
+    "name": "file-tools.js",
+    "bytes": 32155,
+    "sha256": "9051584cf9cf2b696c2c389ee25968e80a27b1bac449d55e8e00bf524c11c667"
+  },
+  "packages": [
+    {
+      "name": "fflate",
+      "version": "0.8.4",
+      "integrity": "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==",
+      "license": "MIT"
+    },
+    {
+      "name": "modern-tar",
+      "version": "0.7.7",
+      "integrity": "sha512-t9VmxaqrmANnEOBhpSDI6HD192Ge48k8vmWqQQL7hSFEqHEYwZbbsu49+aKLWZeRvFs3j1pMhXOqqF4kPlvjkQ==",
+      "license": "MIT"
+    },
+    {
+      "name": "diff",
+      "version": "8.0.4",
+      "integrity": "sha512-DPi0FmjiSU5EvQV0++GFDOJ9ASQUVFh5kD+OzOnYdi7n3Wpm9hWWGfB/O2blfHcMVTL5WkQXSnRiK9makhrcnw==",
+      "license": "BSD-3-Clause"
+    }
+  ]
+}
