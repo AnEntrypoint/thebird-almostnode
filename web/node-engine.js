@@ -10,6 +10,8 @@ import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-script
 import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
+import { tarCommand, unzipCommand, zipCommand } from './shell-archive.js';
+import { patchCommand } from './shell-patch.js';
 import { nohupCommand } from './shell-nohup.js';
 import { umaskCommand } from './shell-umask.js';
 import { BACKGROUND_COMMAND, JOB_COMMANDS, LAST_PID, jobControl, noJobs } from './shell-jobs.js';
@@ -71,6 +73,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       defineCommand('date', async (args, ctx) => result(await runDate(args, envObject(ctx)))),
       defineCommand('cmp', async (args, ctx) => result(await cmpCommand(args, ctx))),
       defineCommand('xxd', async (args, ctx) => result(await xxdCommand(args, ctx))),
+      ...Object.entries({ tar: tarCommand, zip: zipCommand, unzip: unzipCommand, patch: patchCommand }).map(([name, run]) => defineCommand(name, async (args, ctx) => result(await run(args, ctx)))),
       defineCommand('nohup', async (args, ctx) => result(await nohupCommand(args, ctx))),
       defineCommand('umask', async (args) => result(await umaskCommand(args))),
       ...Object.entries(JOB_COMMANDS).map(([name, internal]) => defineCommand(internal, async ([scope, ...args]) => result(await jobs.control(name, scope, args)))),

@@ -5,8 +5,8 @@
   },
   "bundle": {
     "name": "file-tools.js",
-    "bytes": 32155,
-    "sha256": "9051584cf9cf2b696c2c389ee25968e80a27b1bac449d55e8e00bf524c11c667"
+    "bytes": 29177,
+    "sha256": "4b2bf54a41ec023cd38a037c6140a994f9222a2d9a3af60836acf1bd7cd4416b"
   },
   "packages": [
     {
