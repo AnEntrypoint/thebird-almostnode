@@ -12,7 +12,7 @@ import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
-import { configureOpencode, resize, type } from './opencode/host.js';
+import { configureOpencode, provideShell, resize, type } from './opencode/host.js';
 import { warmPython } from './python-in-page.js';
 
 const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
@@ -57,6 +57,7 @@ try {
   });
   const limit = windowFromUrl(self.location.search);
   const shell = await createShell({ cwd: WORKSPACE, commandTimeoutMs: limit, terminal: true });
+  provideShell(shell.engine);
   let toolShell = null;
   let toolBoot = null;
   const toolReady = () => {

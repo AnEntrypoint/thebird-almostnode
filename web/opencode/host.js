@@ -1,6 +1,7 @@
 import { posix } from 'gm-lib';
-import { flushFs, mkdirSync, statSync, writeFileSync } from '../shims/fs.js';
+import { flushFs, mkdirSync, peersApplied, statSync, writeFileSync } from '../shims/fs.js';
 import { sandboxId } from '../shims/sandbox.js';
+import { createSharing } from './shared.js';
 import { page } from '../page-link.js';
 import { desktopOffered } from '../freefall.js';
 import { SHELL_NOTE_PATH, shellNote } from '../shell-notes.js';
@@ -22,6 +23,25 @@ export const configureOpencode = (config) => {
   configured = config ?? {};
 };
 let offered;
+let shell;
+let sharing;
+
+export const provideShell = (engine) => {
+  shell = engine;
+};
+
+const runTool = async (line, { cwd, env = {}, stdin, signal }) => {
+  const { THEBIRD_TERMINAL, [LIVE_VARIABLE]: live, ...own } = env;
+  const engine = shell.fork({ cwd, env: own });
+  await engine.ready();
+  try {
+    return await engine.exec(line, { stdin, signal });
+  } finally {
+    await flushFs();
+  }
+};
+
+const shared = () => (sharing ??= createSharing({ name: `thebird-opencode:${sandboxId()}`, local: serverFor, settled: peersApplied }));
 
 const serveFiles = (post) => {
   const files = createFiles();
@@ -80,14 +100,13 @@ const serveFiles = (post) => {
 
 const boot = (key, { env, cwd }) => {
   const runs = new Map();
-  const screens = new Set();
+  const screens = new Map();
   let worker;
-  let exec;
   let next = 0;
   let failure;
 
   const post = (message, transfer) => worker.postMessage(message, transfer);
-  const processes = createProcesses(() => exec, post);
+  const processes = createProcesses(() => runTool, post);
   const files = serveFiles(post);
 
   const stop = (message) => {
@@ -97,7 +116,7 @@ const boot = (key, { env, cwd }) => {
     files.close();
     processes.stop();
     for (const run of runs.values()) run.end(1, message);
-    for (const screen of screens) screen.fail(message);
+    for (const fail of screens.values()) fail(message);
   };
 
   const ready = unpacked(asset('worker.gzip')).then((script) => new Promise((resolve, reject) => {
@@ -125,7 +144,6 @@ const boot = (key, { env, cwd }) => {
 
   const run = async (invocation) => {
     const rid = ++next;
-    exec = invocation.exec;
     let settle;
     const ended = new Promise((resolve) => (settle = resolve));
     const abort = () => post({ type: 'abort', rid });
@@ -154,28 +172,30 @@ const boot = (key, { env, cwd }) => {
     return ended;
   };
 
-  const screen = (invocation) => {
-    exec = invocation.exec;
+  const connect = (port, cwd, fail) => {
     const sid = (next += 1);
-    const channel = new MessageChannel();
-    const opened = openScreen(invocation, { user: USER, port: channel.port2, serveFiles, createProcesses });
-    screens.add(opened);
-    ready.then(() => screens.has(opened) && post({ type: 'serve', sid, cwd: invocation.cwd, port: channel.port1 }, [channel.port1]), (error) => opened.fail(failure ?? error.message));
-    return opened.ended.finally(() => {
-      screens.delete(opened);
-      if (!failure) post({ type: 'unserve', sid });
-    });
+    screens.set(sid, fail);
+    ready.then(() => screens.has(sid) && post({ type: 'serve', sid, cwd, port }, [port]), (error) => fail(failure ?? error.message));
+    return () => {
+      if (screens.delete(sid) && !failure) post({ type: 'unserve', sid });
+    };
   };
 
-  const server = { key, run, screen, busy: () => runs.size > 0 || screens.size > 0 };
+  const server = { key, run, connect, busy: () => runs.size > 0 || screens.size > 0 };
   server.stop = () => stop('opencode restarted');
   return server;
 };
 
 const serverFor = (invocation) => {
-  const key = JSON.stringify([configured, ...Object.keys(invocation.env).filter((name) => RELEVANT.test(name)).sort().map((name) => [name, invocation.env[name]])]);
-  if (running.server && running.server.key !== key && !running.server.busy()) running.server.stop();
-  running.server ??= boot(key, invocation);
+  const names = Object.keys(invocation.env).filter((name) => RELEVANT.test(name)).sort();
+  const fingerprint = (chosen) => JSON.stringify([configured, ...chosen.map((name) => [name, invocation.env[name]])]);
+  const key = fingerprint(names);
+  const settings = fingerprint(names.filter((name) => name !== 'PATH'));
+  if (running.server && running.server.key !== key) {
+    if (!running.server.busy()) running.server.stop();
+    else if (running.server.settings !== settings) invocation.write?.(1, 'opencode: it is already running with other settings, which apply here too until it is closed everywhere\n');
+  }
+  running.server ??= Object.assign(boot(key, invocation), { settings });
   return running.server;
 };
 
@@ -221,11 +241,15 @@ export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...
     const shown = { argv: screen.words, cwd: directory, env: opencodeEnv, exec, signal, output: (text) => page.post.output(text) };
     page.post.raw(true);
     try {
-      const opened = serverFor(shown).screen({ ...shown, listen: ({ type: typed, resize: resized }) => {
+      const link = await shared().link();
+      const channel = new MessageChannel();
+      const listen = ({ type: typed, resize: resized }) => {
         running.typed = { type: typed };
         running.resize = resized;
-      } });
-      return { stdout: '', ...(await opened) };
+      };
+      const opened = openScreen({ ...shown, listen }, { user: USER, port: channel.port2, serveFiles, createProcesses });
+      const disconnect = link.connect(channel.port1, shown, opened.fail);
+      return { stdout: '', ...(await opened.ended.finally(disconnect)) };
     } finally {
       running.typed = null;
       running.resize = null;
@@ -262,7 +286,7 @@ export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...
     page.post.raw(true);
   }
   try {
-    const exitCode = await serverFor(invocation).run(invocation);
+    const exitCode = await (await shared().link()).run(invocation);
     return { stdout: collected[0], stderr: collected[1], exitCode };
   } finally {
     if (terminal) {

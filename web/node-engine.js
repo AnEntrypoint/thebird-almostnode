@@ -176,7 +176,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     async ready() {
       await loadNames();
     },
-    async exec(line, { signal, env = {}, status = state.status, run = createRun(signal) } = {}) {
+    async exec(line, { signal, env = {}, stdin, status = state.status, run = createRun(signal) } = {}) {
       const prefix = status === 0 ? '' : `(exit ${status})\n`;
       let response;
       run.inherited = Object.fromEntries(Object.entries(ambient).filter(([name]) => !state.unset.has(name)));
@@ -185,6 +185,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
           cwd: state.cwd,
           env: { ...run.inherited, ...state.env, ...env, PATH: pathFor(state.cwd) },
           signal: run.signal,
+          ...(stdin !== undefined && { stdin }),
         }), run.hardStop]);
       } finally {
         run.release();

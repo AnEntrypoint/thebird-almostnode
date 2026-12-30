@@ -1045,6 +1045,8 @@ function loadSidecars() {
 let peers = null;
 let applying = Promise.resolve();
 
+export const peersApplied = () => applying;
+
 function openPeers() {
   if (!globalThis.BroadcastChannel) return null;
   const channel = new BroadcastChannel(`thebird-fs:${MOUNT}`);
