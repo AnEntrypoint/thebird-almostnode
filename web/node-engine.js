@@ -7,6 +7,7 @@ import { runNpm, runNpx } from './node-npm.js';
 import { posix } from 'gm-lib';
 import { notifyLocalServers, registerLocalServers } from './local-servers.js';
 import { PATH_COMMAND, pathCommand, scriptPaths, untraced } from './shell-scripts.js';
+import { liveOutput } from './shell-live.js';
 import { EXIT_ENV_COMMAND, exitEnvCommand, trapCommand, trapFunctions, withExitTraps } from './shell-trap.js';
 import { cmpCommand } from './shell-cmp.js';
 import { xxdCommand } from './shell-xxd.js';
@@ -155,6 +156,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     bash.registerCommand(defineCommand(EXIT_ENV_COMMAND, exitEnvCommand(frames)));
     bash.registerTransformPlugin(scriptPaths);
     bash.registerTransformPlugin(trapFunctions(frames));
+    bash.registerTransformPlugin(liveOutput(interactive));
     bash.registerTransformPlugin(jobControl(interactive));
     return bash;
   };

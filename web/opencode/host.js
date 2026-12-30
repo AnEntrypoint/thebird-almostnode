@@ -2,6 +2,7 @@ import { posix } from 'gm-lib';
 import { flushFs, mkdirSync, statSync, writeFileSync } from '../shims/fs.js';
 import { sandboxId } from '../shims/sandbox.js';
 import { page } from '../page-link.js';
+import { LIVE_VARIABLE } from '../shell-live.js';
 import { createFiles } from './files.js';
 import { createProcesses, RIPGREP } from './processes.js';
 import { asset, unpacked } from './assets.js';
@@ -202,7 +203,7 @@ const keyboard = () => {
 export const type = (text) => running.typed?.type(text);
 export const resize = (cols, rows) => running.resize?.(cols, rows);
 
-export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
+export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...env }, stdin, signal, exec }) => {
   mkdirSync('/tmp', { recursive: true });
   mkdirSync('/opt/thebird', { recursive: true });
   writeFileSync(RIPGREP, '');
@@ -228,6 +229,7 @@ export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
   }
   const terminal = interactive(argv, stdin, env);
   const collected = ['', ''];
+  const streamed = env.THEBIRD_TERMINAL === '1' ? { all: [0, 1], out: [0] }[live] ?? [] : [];
   const keys = terminal ? keyboard() : null;
   let piped = stdin ? encoder.encode(stdin) : null;
   const invocation = {
@@ -236,11 +238,11 @@ export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
     env: opencodeEnv,
     exec,
     signal,
-    tty: { stdin: terminal, stdout: terminal },
+    tty: { stdin: terminal, stdout: terminal || streamed.length === 2 },
     cols: Number(env.COLUMNS) || 80,
     raw: terminal,
     write: (stream, text) => {
-      if (terminal) page.post.output(text);
+      if (terminal || streamed.includes(stream)) page.post.output(text);
       else collected[stream] += text;
     },
     read: async () => {
