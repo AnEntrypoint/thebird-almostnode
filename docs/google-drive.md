@@ -47,6 +47,7 @@ Requests go from the browser to Google directly. The sign-in stays in this brows
 ## What happens to the files
 
 - **Two places change the same file.** Both versions stay. The one of this sandbox gets a name like `notes (from this sandbox, 2026-12-22 20.30).txt`. A version of Google Drive that was replaced before anybody saw it comes back as `notes (from Google Drive, …).txt`; thebird marks that version "Keep forever" on Google Drive, because Google gives out no other old versions. Two files with one name in a folder get different names with `(other)`.
+- **The files of a sandbox are erased in this browser** by something other than its own programs, while the sign-in stays (another page of the same site deletes the sandbox, say). They come back from Google Drive, and nothing is deleted there.
 - **A file is deleted on Google Drive.** The copy here moves to `/workspace/.thebird-drive/trash` and stays there for 7 days, or until the browser storage is nearly full. What was never saved is not removed for full storage.
 - **A file or folder is deleted here.** It goes to the trash of Google Drive, where Google keeps it for 30 days. When another browser put a file into the folder, or changed one in it, at the same moment, the folder comes back.
 - **Names.** A name longer than 255 bytes, or `..`, is changed here only.

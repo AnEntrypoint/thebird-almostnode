@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { flushFs, pendingWrites } from '../web/shims/fs.js';
 import { createService } from '../web/drive/service.js';
 import { openStore } from '../web/drive/store.js';
-import { existsSync, mkdirSync, readFileSync, sandboxHome, writeFileSync } from './support/drive-disk.mjs';
-import { journalOf, treeOf, until } from './support/drive-sandbox.mjs';
+import { existsSync, mkdirSync, readFileSync, rmSync, sandboxHome, writeFileSync } from './support/drive-disk.mjs';
+import { journalOf, treeOf, until, wait } from './support/drive-sandbox.mjs';
 import { createFakeDrive } from './support/fake-drive.mjs';
 
 const SEED = '{\n  "name": "workspace"\n}\n';
@@ -166,4 +166,24 @@ test('a change made on Google Drive is noticed long before the slow look at ever
   const { root } = await connected(t, drive, { watchMs: 50, engineOptions: { pollMs: 300_000 } });
   drive.write('thebird/default/from-there.txt', 'there');
   await until(() => existsSync(`${root}/from-there.txt`), () => 'the file did not arrive', 8000);
+});
+
+test('a sandbox whose files were erased beside what is known about Google Drive gets them back, and nothing is deleted there', async (t) => {
+  const drive = createFakeDrive();
+  const home = sandboxHome();
+  const one = await connected(t, drive, { home });
+  writeFileSync(`${one.root}/a.txt`, 'a');
+  await until(() => drive.tree('thebird/default')['a.txt'] === 'a', () => one.status().line);
+  await one.stop();
+  rmSync(one.root, { recursive: true, force: true });
+  await flushFs();
+
+  drive.offline = true;
+  const two = await start(t, drive, { home, watchMs: 50 });
+  await wait(300);
+  drive.offline = false;
+  await until(() => existsSync(`${two.root}/a.txt`), () => two.status().line);
+  await two.says(/^Everything is saved to Google Drive\.$/);
+  assert.deepEqual(Object.keys(drive.tree('thebird/default')).sort(), ['a.txt', 'package.json']);
+  assert.deepEqual(Object.keys(await treeOf(two.root)).sort(), ['a.txt', 'package.json']);
 });

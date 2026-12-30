@@ -1,5 +1,5 @@
 import { posix } from 'gm-lib';
-import { existsSync, readdirSync, readFileSync, rmSync } from './disk.js';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from './disk.js';
 import { createEngine } from './engine.js';
 import { createGoogle, FOLDER, problem } from './google.js';
 import { describe } from './status.js';
@@ -51,6 +51,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     client: client(),
     ownClient: Boolean(settings.get('client')),
     picker: client()?.picker ?? null,
+    opening: facts.opening || Boolean(settings.get('rejoin')),
     account: settings.get('account'),
     root: settings.get('root'),
     link: settings.get('root') ? `https://drive.google.com/drive/folders/${settings.get('root').id}` : null,
@@ -92,12 +93,22 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
   const untouched = (name) => name === WORK || (seed && join(root, name) === seed.path && readFileSync(seed.path, 'utf8') === seed.text);
   const unused = () => !existsSync(root) || readdirSync(root).every(untouched);
 
+  const marker = join(root, WORK, 'sandbox');
+  const mark = () => {
+    if (!settings.get('mark')) settings.set('mark', crypto.randomUUID());
+    mkdirSync(join(root, WORK), { recursive: true });
+    writeFileSync(marker, settings.get('mark'));
+  };
+  const erased = () => Boolean(settings.get('mark')) && !(existsSync(marker) && String(readFileSync(marker, 'utf8')) === settings.get('mark'));
+
   const open = async (id) => {
     facts.opening = true;
     say();
     try {
       if (seed && existsSync(seed.path) && unused() && (await google.list(`'${id}' in parents and name='${posix.basename(seed.path)}' and trashed=false`)).length) rmSync(seed.path);
+      mark();
       await engine.open(id);
+      settings.delete('rejoin');
       facts.sandboxes = null;
     } finally {
       facts.opening = false;
@@ -119,6 +130,17 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     if (facts.sandboxes?.length === 0) await open((await makeSandbox(facts.sandbox)).id);
   };
 
+  let rejoining = null;
+  const rejoin = () => (rejoining ??= (async () => {
+    if (settings.get('rejoin') && settings.get('account')) await open(settings.get('rejoin'));
+  })().catch((error) => {
+    if (error.kind === 'signed-out') google.leave();
+    log(`Google Drive was not reached: ${error.message}`);
+  }).finally(() => {
+    rejoining = null;
+    say();
+  }));
+
   const connect = async () => {
     if (facts.code?.expires > Date.now()) return;
     if (!client()) throw problem('refused', 'Google Drive needs a client ID first');
@@ -128,6 +150,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
       if (!allowed) return;
       facts.code = null;
       if (settings.get('root')) await engine.resume();
+      else if (settings.get('rejoin')) await rejoin();
       else await choose();
     }).catch((error) => {
       if (facts.code === mine) facts.code = null;
@@ -163,6 +186,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
       await engine.close();
       google.leave();
       settings.delete('about');
+      settings.delete('rejoin');
     },
     tidy: async () => ({ freed: await engine.tidy({ least: Infinity }) }),
     days: ({ days }) => settings.set('archiveDays', Math.max(0, Math.min(3650, Math.round(Number(days)) || 0))),
@@ -177,6 +201,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
   let seen = null;
   let looking = false;
   const watch = async () => {
+    if (settings.get('rejoin')) return rejoin();
     const folder = settings.get('root')?.id;
     if (looking || !folder || !settings.get('token') || settings.get('paused') || engine.state.blocked || !engine.state.online) return;
     looking = true;
@@ -227,8 +252,13 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     },
     async start() {
       await measure().catch((error) => log(error.message));
+      if (settings.get('root') && erased()) {
+        settings.set('rejoin', settings.get('root').id);
+        await engine.close();
+      }
       await engine.start();
-      if (settings.get('account') && !settings.get('root')) await choose();
+      await rejoin();
+      if (settings.get('account') && !settings.get('root') && !settings.get('rejoin')) await choose();
       say();
     },
     async stop() {
