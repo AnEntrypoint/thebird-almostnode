@@ -2,7 +2,7 @@ const STYLE = `
 .thebird-files-card { position: fixed; z-index: 40; left: 50%; bottom: 1.5rem; transform: translateX(-50%); width: min(32rem, calc(100vw - 2rem)); box-sizing: border-box; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .75rem; background: #101820; border: 1px solid #6fe1c6; border-radius: 10px; color: #edf5f7; font: 13px Inter, ui-sans-serif, system-ui, sans-serif }
 .thebird-files-card span { flex: 1 1 12rem }
 .thebird-files-card button { border: 1px solid #31515a; border-radius: 6px; padding: 4px 12px; background: #183c40; color: #edf5f7; font: inherit; cursor: pointer }
-#terminal[data-drop], .term-box[data-drop] { outline: 2px dashed #6fe1c6; outline-offset: -2px }
+#terminal[data-drop]::after, .term-box[data-drop]::after { content: "Drop to copy into the current directory"; position: absolute; inset: 0; z-index: 20; box-sizing: border-box; display: flex; align-items: center; justify-content: center; pointer-events: none; border: 2px dashed #6fe1c6; background: rgba(16, 24, 32, .75); color: #6fe1c6; font: 14px Inter, ui-sans-serif, system-ui, sans-serif }
 `;
 const TOAST_MS = 8000;
 
