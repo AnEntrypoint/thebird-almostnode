@@ -64,8 +64,11 @@ export const keepFirstStart = async (base, network) => {
 };
 
 export const unpacked = async (url, read = cachedAssets((input, init) => fetch(input, init))) => {
-  const response = await read(url);
+  const unreadable = (error) => {
+    throw new Error(`could not load ${url} (${error.message || error.name}). Check the connection and the free disk space, then run opencode again.`);
+  };
+  const response = await read(url).catch(unreadable);
   if (!response.ok) throw new Error(`this site was built without opencode (${url} answered ${response.status})`);
-  const script = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const script = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer().catch(unreadable);
   return URL.createObjectURL(new Blob([script], { type: 'text/javascript' }));
 };

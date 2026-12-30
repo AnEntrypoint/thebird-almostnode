@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fakeCaches } from './support/fake-caches.mjs';
 
 globalThis.self ??= globalThis;
-const { cachedAssets, keepFirstStart } = await import('../web/opencode/assets.js');
+const { cachedAssets, keepFirstStart, unpacked } = await import('../web/opencode/assets.js');
 const { mayFetchAhead, opencodeAhead, warmInBackground } = await import('../web/idle-warm.js');
 
 const BASE = 'https://site.test/web/vendor/opencode/';
@@ -91,4 +91,11 @@ test('nothing is fetched ahead on a data-saving, metered or slow connection', as
   ], { idle: async () => {}, allowed: () => allowed });
   assert.deepEqual(ran, ['first', 'second']);
   assert.deepEqual(done.map(([name]) => name), ['first', 'second']);
+});
+
+test('a file opencode cannot load is named, with what to check', async () => {
+  const offline = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await assert.rejects(unpacked(`${BASE}worker.gzip`, offline), /could not load .*worker\.gzip \(Failed to fetch\)\. Check the connection and the free disk space/);
 });
