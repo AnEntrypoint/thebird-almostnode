@@ -8,6 +8,7 @@ import { createFsOps } from 'gm-lib';
 import { requestView, startProviderServer } from 'gm-lib/testing';
 import { fakeStore } from './support/fake-opfs.mjs';
 import { applyGm, onGmChange } from '../web/settings-panel.js';
+import { followProtocol } from '../web/freddie-page.js';
 import { start } from '../web/vendor/freddie/host.js';
 
 const BASE = 'http://freddie.internal';
@@ -214,6 +215,29 @@ test('choosing a fallback model as the default promotes it to the gm model and k
       const selection = await namespaceOf(call, 'agent-default-model');
       assert.deepEqual({ model: selection.value.model, reasoningEffort: selection.value.reasoningEffort }, { model: 'model-c', reasoningEffort: 'high' });
       assert.deepEqual(JSON.parse(await store.text('settings.json')), { 'agent-default-model': { reasoningEffort: 'high' } });
+    } finally {
+      await freddie.dispose();
+      await stub.close();
+    }
+  });
+});
+
+test('the protocol chosen in Settings is the one the next Freddie turn speaks', async () => {
+  const stub = await startProviderServer(() => ({ usage, text: 'ok' }));
+  await withGm({ apiKey: 'made-up-anthropic', model: 'model-a', provider: 'acme', baseUrl: stub.url, fallbackModels: '' }, async () => {
+    const { freddie, call } = await boot({});
+    try {
+      followProtocol(freddie.ctx.get('agentEngine').routes);
+      applyGm({ protocol: 'anthropic-messages' });
+      const workspace = await call('workspace.create', { path: '/workspace' });
+      const created = await call('session.create', { cwd: '/workspace', workspaceId: workspace.value.workspace?.id ?? workspace.value.id });
+      await call('session.prompt', { sessionId: created.value.sessionId, content: [{ type: 'text', text: 'hello' }] });
+      for (let waited = 0; stub.requests.length === 0; waited += 10) {
+        assert.ok(waited < 10000, 'no model request');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.match(stub.requests[0].url, /\/messages$/);
+      assert.equal(stub.requests[0].headers['x-api-key'], 'made-up-anthropic');
     } finally {
       await freddie.dispose();
       await stub.close();

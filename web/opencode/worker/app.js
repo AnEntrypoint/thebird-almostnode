@@ -20,10 +20,23 @@ const withoutZen = (content = '{}') => {
   return JSON.stringify({ ...own, policies: [...(own.policies ?? []), ...WEB_ONLY] });
 };
 
-export const createServer = async ({ wasmUrl, directory, content }) => {
+const preferredModels = (preferred) => ({
+  id: 'thebird.default-model',
+  setup: async (context) => {
+    await context.model.transform((models) => {
+      for (const { providerID, modelID } of preferred) {
+        if (models.get(providerID, modelID)) models.update(providerID, modelID, (model) => {
+          model.time.released = Date.now();
+        });
+      }
+    });
+  },
+});
+
+export const createServer = async ({ wasmUrl, directory, content, settingsFile, preferred }) => {
   const storage = await openStorage(wasmUrl, directory);
   const { sdk, host } = await PromiseSdk.createWithHost(
-    { app: { name: 'thebird' }, config: { content: withoutZen(content) }, events: { persist: true }, fs: { filewatcher: false }, models: { fetch: false }, database: { path: ':memory:' }, log: { level: 'warn', emit: ({ level, message, cause }) => console.warn(`[opencode] ${level}: ${message}`, cause ?? '') } },
+    { app: { name: 'thebird' }, config: { content: withoutZen(content), file: settingsFile }, plugins: [preferredModels(preferred)], events: { persist: true }, fs: { filewatcher: false }, models: { fetch: false }, database: { path: ':memory:' }, log: { level: 'warn', emit: ({ level, message, cause }) => console.warn(`[opencode] ${level}: ${message}`, cause ?? '') } },
     {
       overrides: [
         Database.node.replace(Database.configuredClient(sqliteLayer({ storage }))),

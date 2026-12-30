@@ -22,10 +22,15 @@ const LIST_COMMAND = '__thebird_commands';
 
 const envObject = (ctx) => Object.fromEntries(ctx.env);
 
+let ambient = {};
+export const setAmbientEnv = (next) => {
+  ambient = { ...next };
+};
+
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
 
-export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, jobs = noJobs, interactive = true } = {}) => {
-  const state = { cwd, env: { ...env }, status: 0 };
+export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, unset = [], jobs = noJobs, interactive = true } = {}) => {
+  const state = { cwd, env: { ...env }, unset: new Set(unset), status: 0 };
   const servers = new Set();
 
   setServerListenCallback((port) => {
@@ -77,7 +82,13 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }),
       defineCommand(STATE_COMMAND, async (args, ctx) => {
         state.cwd = ctx.cwd;
-        state.env = envObject(ctx);
+        const seen = envObject(ctx);
+        for (const name of state.unset) if (name in seen) state.unset.delete(name);
+        for (const [name, value] of Object.entries(run.inherited ?? {})) {
+          if (!(name in seen)) state.unset.add(name);
+          else if (seen[name] === value) delete seen[name];
+        }
+        state.env = seen;
         return result({ exitCode: Number(args[0]) || 0 });
       }),
       defineCommand('which', async (args, ctx) => {
@@ -162,10 +173,11 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     async exec(line, { signal, env = {}, status = state.status, run = createRun(signal) } = {}) {
       const prefix = status === 0 ? '' : `(exit ${status})\n`;
       let response;
+      run.inherited = Object.fromEntries(Object.entries(ambient).filter(([name]) => !state.unset.has(name)));
       try {
         response = await Promise.race([build(run).exec(`${prefix}${withHashShim(line)}\n${STATE_COMMAND} $?`, {
           cwd: state.cwd,
-          env: { ...state.env, ...env, PATH: pathFor(state.cwd) },
+          env: { ...run.inherited, ...state.env, ...env, PATH: pathFor(state.cwd) },
           signal: run.signal,
         }), run.hardStop]);
       } finally {
@@ -182,7 +194,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }
     },
     cwd: () => state.cwd,
-    fork: (at = {}) => createEngine({ cwd: at.cwd ?? state.cwd, builtins, extraNames, vfs, env: at.env ?? state.env, jobs, interactive: false }),
+    fork: (at = {}) => createEngine({ cwd: at.cwd ?? state.cwd, builtins, extraNames, vfs, env: at.env ?? state.env, unset: state.unset, jobs, interactive: false }),
     setCwd(next) {
       state.cwd = next;
     },

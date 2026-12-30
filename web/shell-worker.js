@@ -2,6 +2,7 @@ import { Buffer } from './shims/buffer.js';
 import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, refreshFromDisk, writeFileSync } from './shims/fs.js';
 import { withFreshReads } from './fresh-fs-op.js';
 import { createShell } from './bash-shell.js';
+import { setAmbientEnv } from './node-engine.js';
 import { baseHref } from './thebird-base.js';
 import { createFsOps, posix } from 'gm-lib';
 import * as shimFs from './shims/fs.js';
@@ -9,7 +10,7 @@ import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
-import { resize, type } from './opencode/host.js';
+import { configureOpencode, resize, type } from './opencode/host.js';
 
 const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -78,6 +79,10 @@ try {
     }
   };
   Object.assign(page.table, {
+    settings: ({ env, opencode }) => {
+      setAmbientEnv(env);
+      configureOpencode(opencode);
+    },
     run: serial(flushed(async (command, gm) => {
       globalThis.THEBIRD_GM = gm;
       return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });

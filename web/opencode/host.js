@@ -6,12 +6,18 @@ import { createFiles } from './files.js';
 import { createProcesses, RIPGREP } from './processes.js';
 import { asset, unpacked } from './assets.js';
 import { openScreen, screened } from './screen.js';
+import { OPENCODE_SETTINGS_FILE, PROVIDERS } from '../providers.js';
 
 const RELEVANT = /^(HOME|PATH|SHELL|USER|LANG|TMPDIR|XDG_\w+|OPENCODE_\w+|(AWS|GOOGLE|AZURE|CLOUDFLARE)_\w+|\w*(KEY|TOKEN|SECRET|URL|ENDPOINT|REGION|PROJECT|LOCATION)\w*)$/;
 const USER = { uid: 1000, gid: 1000, name: 'user' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const PREFERRED = PROVIDERS.map(({ id, model }) => ({ providerID: id, modelID: model }));
 const running = { server: null, typed: null, resize: null };
+let configured = {};
+export const configureOpencode = (config) => {
+  configured = config ?? {};
+};
 
 const serveFiles = (post) => {
   const files = createFiles();
@@ -109,7 +115,7 @@ const boot = (key, { env, cwd }) => {
       else if (type === 'exit') runs.get(rid)?.end(data.code);
       else processes[type]?.(data);
     };
-    post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: files.syncUrl });
+    post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: files.syncUrl, settingsFile: OPENCODE_SETTINGS_FILE, preferred: PREFERRED });
   }));
   ready.catch((error) => stop(error.message));
 
@@ -163,7 +169,7 @@ const boot = (key, { env, cwd }) => {
 };
 
 const serverFor = (invocation) => {
-  const key = JSON.stringify(Object.keys(invocation.env).filter((name) => RELEVANT.test(name)).sort().map((name) => [name, invocation.env[name]]));
+  const key = JSON.stringify([configured, ...Object.keys(invocation.env).filter((name) => RELEVANT.test(name)).sort().map((name) => [name, invocation.env[name]])]);
   if (running.server && running.server.key !== key && !running.server.busy()) running.server.stop();
   running.server ??= boot(key, invocation);
   return running.server;
@@ -200,6 +206,7 @@ export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
   mkdirSync('/tmp', { recursive: true });
   mkdirSync('/opt/thebird', { recursive: true });
   writeFileSync(RIPGREP, '');
+  writeFileSync(OPENCODE_SETTINGS_FILE, `${JSON.stringify(configured, null, 2)}\n`);
   await flushFs();
   const opencodeEnv = { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP };
   const screen = screened(argv, stdin, env);

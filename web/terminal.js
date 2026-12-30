@@ -28,7 +28,7 @@ import { desktopCall, desktopOffered } from './freefall.js';
 import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-events.js';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
-import { mountSettings, restoreGm } from './settings-panel.js';
+import { mountSettings, restoreGm, workerSettings } from './settings-panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
@@ -104,7 +104,7 @@ const mountSession = ({ box, primary, key }) => {
   fit.fit();
   if (primary) document.body.dataset.renderer = 'dom';
 
-  const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined }), { onFinish: terminalRunReporter(agentEvents, key) });
+  const observed = observeRuns(shellClient({ commandTimeoutMs: params.get('commandTimeoutMs') ?? undefined, settings: workerSettings }), { onFinish: terminalRunReporter(agentEvents, key) });
   const client = observed.client;
   client.serve({
     servers: (ports) => setSessionServers(key, ports),
