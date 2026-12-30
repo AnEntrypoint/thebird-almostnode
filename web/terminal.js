@@ -336,6 +336,11 @@ panelsButton.addEventListener('click', () => {
 });
 tabBar.prepend(newTab, newSessionButton, craftButton, panelsButton);
 filesUi.mountControls({ tabBar, settings: settingsPanel, control, active: () => tabs[activeTab].session });
+const driveToggle = document.getElementById('drive-toggle');
+const narrowScreen = matchMedia('(max-width: 700px)');
+const placeDriveToggle = () => (narrowScreen.matches ? tabBar : document.body).append(driveToggle);
+narrowScreen.addEventListener('change', placeDriveToggle);
+placeDriveToggle();
 
 const tabs = [];
 let activeTab = 0;

@@ -5,6 +5,7 @@ export const PANEL_STYLE = `
 #drive-toggle[data-level="busy"] .dot { background: #7cb7ff; }
 #drive-toggle[data-level="attention"] .dot { background: #f5a524; }
 #drive-toggle[data-level="error"] .dot { background: #ff7a7e; }
+#tabs #drive-toggle { position: static; flex: none; }
 html[data-embed] #drive-toggle, html[data-embed] #drive-panel { display: none !important; }
 #drive-panel { position: fixed; right: 8px; bottom: 72px; z-index: 19; box-sizing: border-box; width: min(28rem, calc(100vw - 16px)); max-height: calc(100vh - 128px); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #111; color: #ddd; border: 1px solid #444; font: 13px/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
 #drive-panel[hidden], #drive-panel [hidden] { display: none !important; }
