@@ -14,6 +14,7 @@ const S_IFREG = 0o100000;
 const S_IFLNK = 0o120000;
 const BLOCK = 4096;
 const CHANGING = new Set(['writefile', 'writeall', 'mkdir', 'mkdtemp', 'rm', 'rmdir', 'unlink', 'rename', 'copy', 'cp', 'link', 'symlink', 'chmod', 'fchmod', 'chown', 'fchown', 'utimes', 'futimes', 'truncate', 'ftruncate', 'fsync', 'close']);
+const READING = new Set(['stat', 'lstat', 'access', 'readdir', 'readfile', 'open']);
 const NOTHING = new Uint8Array();
 
 const refuse = (code, message, path = '') => Object.assign(new Error(`${code}: ${message} '${path}'`), { code });
@@ -225,6 +226,7 @@ export const createFiles = ({ flush = fs.flushFs } = {}) => {
 
   return async (op, args, body) => {
     try {
+      if (READING.has(op) && typeof args?.path === 'string') await fs.refreshFolderPath(args.path, args.recursive === true);
       if (Object.hasOwn(bytes, op)) return { result: null, body: new Uint8Array(bytes[op](args)) };
       if (op === 'writeall') pwrite(args.fd, body, null);
       else if (op === 'writefile') writefile(args, body);

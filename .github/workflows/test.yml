@@ -46,4 +46,5 @@ jobs:
         run: |
           node scripts/vendor-engine-deps.mjs --verify
           node scripts/vendor-sqlite.mjs --verify
+          node scripts/vendor-file-tools.mjs --verify
       - run: npm test

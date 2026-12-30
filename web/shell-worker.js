@@ -1,6 +1,8 @@
 import { Buffer } from './shims/buffer.js';
-import { existsSync, flushFs, hydrate, mkdirSync, onFlush, readdirSync, refreshFromDisk, writeFileSync } from './shims/fs.js';
-import { withFreshReads } from './fresh-fs-op.js';
+import { existsSync, flushFs, hydrate, listFolders, mkdirSync, onFlush, readdirSync, refreshFolderPath, refreshFromDisk, syncFolders, takeWriteFailures, writeFileSync } from './shims/fs.js';
+import { connectPicked, receiveFiles } from './shell-files.js';
+import { exportSandbox, importSandbox } from './sandbox-archive.js';
+import { withFolderReads, withFreshReads } from './fresh-fs-op.js';
 import { createShell } from './bash-shell.js';
 import { setAmbientEnv } from './node-engine.js';
 import { baseHref } from './thebird-base.js';
@@ -12,7 +14,7 @@ import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 import { configureOpencode, resize, type } from './opencode/host.js';
 
-const fsOp = withFreshReads(createFsOps(shimFs), refreshFromDisk);
+const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
 const seedWorkspace = (origin) => {
@@ -78,26 +80,39 @@ try {
       await flushFs();
     }
   };
+  const withWarnings = (result) => {
+    const failed = takeWriteFailures();
+    return failed.length ? { ...result, output: `${result.output}warning: not written to your computer: ${failed.join('; ')}\n` } : result;
+  };
+  const runInShell = flushed(async (command, gm) => {
+    globalThis.THEBIRD_GM = gm;
+    await syncFolders();
+    return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
+  });
   Object.assign(page.table, {
     settings: ({ env, opencode }) => {
       setAmbientEnv(env);
       configureOpencode(opencode);
     },
-    run: serial(flushed(async (command, gm) => {
-      globalThis.THEBIRD_GM = gm;
-      return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
-    })),
+    run: serial(async (command, gm) => withWarnings(await runInShell(command, gm))),
+    receiveFiles: flushed((entries) => receiveFiles(shell.cwd(), entries)),
+    folderList: () => listFolders(),
+    folderAttach: flushed((picked) => connectPicked(picked)),
+    sandboxExport: flushed(() => exportSandbox()),
+    sandboxImport: serial(flushed((bytes) => importSandbox(bytes))),
     complete: serial(flushed((prefix, { command = false } = {}) => (command ? shell.commands().filter((name) => name.startsWith(prefix)) : completions(prefix, shell.cwd())))),
     cwd: serial(flushed(() => shell.cwd())),
     async tool(command) {
       page.post.stage(this.id, 'received', Math.round(performance.now()));
+      await syncFolders();
       const result = await (await toolReady()).run(command);
       await flushFs();
       page.post.stage(this.id, 'flushed', Math.round(performance.now()));
-      return result;
+      return withWarnings(result);
     },
     async toolStart(command) {
       const shell = await toolReady();
+      await syncFolders();
       toolJobCount += 1;
       toolJobs.set(toolJobCount, shell.spawn(command));
       return toolJobCount;
