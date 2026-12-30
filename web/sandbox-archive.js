@@ -33,16 +33,20 @@ const directoryAt = async (names, create = false) => {
 
 const entry = (header, body) => ({ header: { uid: 1000, gid: 1000, uname: 'user', gname: 'user', size: body?.length ?? 0, ...header }, ...(body && { body }) });
 
+const unlessGone = (error) => {
+  if (error?.name !== 'NotFoundError') throw error;
+};
+
 const rawEntries = async (dir, prefix, out) => {
   for await (const [name, handle] of dir.entries()) {
     const path = `${prefix}/${name}`;
     if (handle.kind === 'directory') {
       out.push(entry({ name: `${path}/`, type: 'directory', mode: 0o755, mtime: new Date() }));
-      await rawEntries(handle, path, out);
+      await rawEntries(handle, path, out).catch(unlessGone);
       continue;
     }
-    const file = await handle.getFile();
-    out.push(entry({ name: path, type: 'file', mode: 0o644, mtime: new Date(file.lastModified) }, new Uint8Array(await file.arrayBuffer())));
+    const read = await handle.getFile().then(async (file) => ({ file, bytes: new Uint8Array(await file.arrayBuffer()) })).catch(unlessGone);
+    if (read) out.push(entry({ name: path, type: 'file', mode: 0o644, mtime: new Date(read.file.lastModified) }, read.bytes));
   }
 };
 

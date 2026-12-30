@@ -909,7 +909,7 @@ async function scanFolder(folder, from, handle, deep = true) {
       const full = `${prefix}/${name}`;
       seen.add(full);
       if (dirty.has(full)) {
-        if (deep && dirty.get(full) !== 'delete' && entry.kind === 'directory') await walk(entry, full);
+        if (deep && dirty.get(full) !== 'delete' && entry.kind === 'directory') await walk(entry, full).catch(unlessMissing);
         continue;
       }
       if (entry.kind === 'directory') {
@@ -920,7 +920,7 @@ async function scanFolder(folder, from, handle, deep = true) {
           revisions.set(full, ++revision);
           changed(full);
         }
-        if (deep) await walk(entry, full);
+        if (deep) await walk(entry, full).catch(unlessMissing);
         continue;
       }
       try {
@@ -1106,11 +1106,12 @@ async function loadTree() {
       const full = prefix + '/' + name;
       if (entry.kind === 'directory') {
         dirs.add(full);
-        await walk(entry, full);
+        await walk(entry, full).catch(unlessMissing);
       } else {
-        const { file, bytes } = await readStable(entry);
-        files.set(full, bytes);
-        meta.set(full, { mtimeMs: file.lastModified });
+        const read = await readStable(entry).catch(unlessMissing);
+        if (!read) continue;
+        files.set(full, read.bytes);
+        meta.set(full, { mtimeMs: read.file.lastModified });
         revisions.set(full, ++revision);
       }
     }
