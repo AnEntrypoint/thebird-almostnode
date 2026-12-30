@@ -263,7 +263,17 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
 
   async rm(path, options) {
     if (fs.holdsFolder(path)) fs.rmSync(path);
+    if (fs.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return fs.unlinkSync(path);
     return super.rm(path, options);
+  }
+
+  async rmRecursive(path) {
+    for (const entry of fs.readdirSync(path, { withFileTypes: true })) {
+      const child = `${path === '/' ? '' : path}/${entry.name}`;
+      if (entry.isDirectory()) await this.rmRecursive(child);
+      else fs.unlinkSync(child);
+    }
+    fs.rmdirSync(path);
   }
 
   async chmod(path, mode) {
