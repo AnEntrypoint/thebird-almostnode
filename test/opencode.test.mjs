@@ -72,3 +72,57 @@ test('where shared memory is missing, the service worker carries a file request 
   const response = await serveThebird(new Request('http://127.0.0.1/__thebird/opencode-fs/one', { method: 'POST', body: text('stat') }), 'opencode-fs/one', false);
   assert.equal(read(new Uint8Array(await response.arrayBuffer())), 'answer to stat');
 });
+
+test('a bare opencode, its flags and one folder open the full-screen interface; subcommands and pipes do not', async () => {
+  const { screened } = await import('../web/opencode/screen.js');
+  const terminal = { THEBIRD_TERMINAL: '1' };
+  assert.deepEqual(screened([], '', terminal), { words: [], directory: undefined });
+  assert.deepEqual(screened(['-c', '-m', 'a/b', 'sub', '--prompt=hi there'], '', terminal), { words: ['-c', '-m', 'a/b', '--prompt=hi there'], directory: 'sub' });
+  assert.deepEqual(screened(['-s'], '', terminal), { words: ['-s'], directory: undefined });
+  for (const argv of [['run', 'hello'], ['chat'], ['auth', 'login'], ['models'], ['--help'], ['--version'], ['one', 'two']]) assert.equal(screened(argv, '', terminal), null, argv.join(' '));
+  assert.equal(screened([], 'piped in', terminal), null);
+  assert.equal(screened([], '', {}), null);
+});
+
+test('the interface reaches the server across a message port, streaming and cancelling as fetch does', async (t) => {
+  const { remoteFetch, ORIGIN } = await import('../web/opencode/tui/remote-fetch.js');
+  const { serveFetch } = await import('../web/opencode/tui/serve.js');
+  const { port1, port2 } = new MessageChannel();
+  let cancelled;
+  const dropped = new Promise((resolve) => (cancelled = resolve));
+  const close = serveFetch(port2, async (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === '/echo') return new Response(`${request.method} ${request.headers.get('x-word')} ${await request.text()}`, { status: 201 });
+    if (path === '/broken') throw new Error('the server broke');
+    let sent = 0;
+    return new Response(new ReadableStream({
+      pull: (controller) => controller.enqueue(text(`event ${(sent += 1)}\n`)),
+      cancel: () => cancelled('cancelled'),
+    }));
+  });
+  const fetched = remoteFetch(port1, async () => new Response('from the network'));
+  t.after(() => {
+    close();
+    port1.close();
+  });
+
+  const echoed = await fetched(`${ORIGIN}/echo`, { method: 'POST', headers: { 'x-word': 'two' }, body: 'three' });
+  assert.equal(echoed.status, 201);
+  assert.equal(await echoed.text(), 'POST two three');
+  assert.equal(await (await fetched('https://elsewhere.invalid/')).text(), 'from the network');
+  await assert.rejects(fetched(`${ORIGIN}/broken`), { message: 'the server broke' });
+
+  const stream = (await fetched(`${ORIGIN}/events`)).body.getReader();
+  assert.equal(read((await stream.read()).value), 'event 1\n');
+  assert.equal(read((await stream.read()).value), 'event 2\n');
+  await stream.cancel();
+  assert.equal(await dropped, 'cancelled');
+
+  const stopped = new AbortController();
+  const aborted = (await fetched(`${ORIGIN}/events`, { signal: stopped.signal })).body.getReader();
+  await aborted.read();
+  stopped.abort();
+  await assert.rejects(async () => {
+    for (;;) if ((await aborted.read()).done) return;
+  }, { name: 'AbortError' });
+});

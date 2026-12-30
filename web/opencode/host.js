@@ -1,34 +1,21 @@
-import { flushFs, mkdirSync, writeFileSync } from '../shims/fs.js';
+import { posix } from 'gm-lib';
+import { flushFs, mkdirSync, statSync, writeFileSync } from '../shims/fs.js';
 import { sandboxId } from '../shims/sandbox.js';
 import { page } from '../page-link.js';
 import { createFiles } from './files.js';
 import { createProcesses, RIPGREP } from './processes.js';
+import { asset, unpacked } from './assets.js';
+import { openScreen, screened } from './screen.js';
 
 const RELEVANT = /^(HOME|PATH|SHELL|USER|LANG|TMPDIR|XDG_\w+|OPENCODE_\w+|(AWS|GOOGLE|AZURE|CLOUDFLARE)_\w+|\w*(KEY|TOKEN|SECRET|URL|ENDPOINT|REGION|PROJECT|LOCATION)\w*)$/;
 const USER = { uid: 1000, gid: 1000, name: 'user' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const running = { server: null, typed: null };
+const running = { server: null, typed: null, resize: null };
 
-const asset = (name) => new URL(`vendor/opencode/${name}`, self.location.href).href;
-
-const unpacked = async (url) => {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`this site was built without opencode (${url} answered ${response.status})`);
-  return URL.createObjectURL(await new Response(response.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'text/javascript' } }).blob());
-};
-
-const boot = (key, { env, cwd }) => {
-  const runs = new Map();
+const serveFiles = (post) => {
   const files = createFiles();
-  let worker;
-  let exec;
   let held;
-  let next = 0;
-  let failure;
-
-  const post = (message, transfer) => worker.postMessage(message, transfer);
-  const processes = createProcesses(() => exec, post);
 
   const deliver = (shared) => {
     const state = new Int32Array(shared, 0, 2);
@@ -66,13 +53,41 @@ const boot = (key, { env, cwd }) => {
     };
   }
 
+  return {
+    syncUrl: requests && new URL(`../__thebird/opencode-fs/${instance}`, self.location.href).href,
+    close: () => requests?.close(),
+    take: async (data) => {
+      if (data.type === 'fs') {
+        const reply = await files(data.op, data.args, data.body);
+        post({ type: 'fs-reply', id: data.id, ...reply });
+      } else if (data.type === 'fs-sync') await sync(data);
+      else if (data.type === 'fs-held') deliver(data.shared);
+      else return false;
+      return true;
+    },
+  };
+};
+
+const boot = (key, { env, cwd }) => {
+  const runs = new Map();
+  const screens = new Set();
+  let worker;
+  let exec;
+  let next = 0;
+  let failure;
+
+  const post = (message, transfer) => worker.postMessage(message, transfer);
+  const processes = createProcesses(() => exec, post);
+  const files = serveFiles(post);
+
   const stop = (message) => {
     failure = message;
     if (running.server === server) running.server = null;
     worker?.terminate();
-    requests?.close();
+    files.close();
     processes.stop();
     for (const run of runs.values()) run.end(1, message);
+    for (const screen of screens) screen.fail(message);
   };
 
   const ready = unpacked(asset('worker.gzip')).then((script) => new Promise((resolve, reject) => {
@@ -84,21 +99,17 @@ const boot = (key, { env, cwd }) => {
     };
     worker.onmessage = async ({ data }) => {
       const { type, rid } = data;
+      if (await files.take(data)) return;
       if (type === 'ready') resolve(URL.revokeObjectURL(script));
       else if (type === 'failed') {
         reject(new Error(data.message));
         stop(data.message);
-      } else if (type === 'fs') {
-        const reply = await files(data.op, data.args, data.body);
-        post({ type: 'fs-reply', id: data.id, ...reply });
-      } else if (type === 'fs-sync') await sync(data);
-      else if (type === 'fs-held') deliver(data.shared);
-      else if (type === 'out') runs.get(rid)?.write(data.stream, data.text);
+      } else if (type === 'out') runs.get(rid)?.write(data.stream, data.text);
       else if (type === 'pull') runs.get(rid)?.pull();
       else if (type === 'exit') runs.get(rid)?.end(data.code);
       else processes[type]?.(data);
     };
-    post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: requests && new URL(`../__thebird/opencode-fs/${instance}`, self.location.href).href });
+    post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: files.syncUrl });
   }));
   ready.catch((error) => stop(error.message));
 
@@ -133,7 +144,20 @@ const boot = (key, { env, cwd }) => {
     return ended;
   };
 
-  const server = { key, run, busy: () => runs.size > 0 };
+  const screen = (invocation) => {
+    exec = invocation.exec;
+    const sid = (next += 1);
+    const channel = new MessageChannel();
+    const opened = openScreen(invocation, { user: USER, port: channel.port2, serveFiles, createProcesses });
+    screens.add(opened);
+    ready.then(() => screens.has(opened) && post({ type: 'serve', sid, cwd: invocation.cwd, port: channel.port1 }, [channel.port1]), (error) => opened.fail(failure ?? error.message));
+    return opened.ended.finally(() => {
+      screens.delete(opened);
+      if (!failure) post({ type: 'unserve', sid });
+    });
+  };
+
+  const server = { key, run, screen, busy: () => runs.size > 0 || screens.size > 0 };
   server.stop = () => stop('opencode restarted');
   return server;
 };
@@ -170,12 +194,31 @@ const keyboard = () => {
 };
 
 export const type = (text) => running.typed?.type(text);
+export const resize = (cols, rows) => running.resize?.(cols, rows);
 
 export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
   mkdirSync('/tmp', { recursive: true });
   mkdirSync('/opt/thebird', { recursive: true });
   writeFileSync(RIPGREP, '');
   await flushFs();
+  const opencodeEnv = { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP };
+  const screen = screened(argv, stdin, env);
+  const directory = screen && posix.resolve(cwd, screen.directory ?? '.');
+  if (screen && statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
+    const shown = { argv: screen.words, cwd: directory, env: opencodeEnv, exec, signal, output: (text) => page.post.output(text) };
+    page.post.raw(true);
+    try {
+      const opened = serverFor(shown).screen({ ...shown, listen: ({ type: typed, resize: resized }) => {
+        running.typed = { type: typed };
+        running.resize = resized;
+      } });
+      return { stdout: '', ...(await opened) };
+    } finally {
+      running.typed = null;
+      running.resize = null;
+      page.post.raw(false);
+    }
+  }
   const terminal = interactive(argv, stdin, env);
   const collected = ['', ''];
   const keys = terminal ? keyboard() : null;
@@ -183,7 +226,7 @@ export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
   const invocation = {
     argv,
     cwd,
-    env: { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP },
+    env: opencodeEnv,
     exec,
     signal,
     tty: { stdin: terminal, stdout: terminal },
