@@ -14,7 +14,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "check": "node --check bin/thebird-relay.js && node --check src/*.js && node --check scripts/*.mjs && node --check web/*.js && node --check web/freddie/*.js web/freddie/stubs/*.js && node --check web/engine/*.js web/engine/shims/*.js && node --check web/shims/*.js && node --check web/drive/*.js && node --check web/opencode/*.js web/opencode/worker/*.js web/opencode/worker/shims/*.js web/opencode/worker/network/*.js web/opencode/tui/*.js",
+    "check": "node scripts/check-syntax.mjs",
     "hooks:install": "git config core.hooksPath scripts/git-hooks",
     "lint:comments": "node scripts/lint-comments.mjs",
     "start": "node scripts/start-thebird.mjs",
