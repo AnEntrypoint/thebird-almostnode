@@ -22,6 +22,13 @@ const siteBuildId = (out) => {
   return hash.digest('hex').slice(0, 16);
 };
 
+const writeDriveClient = (out, { THEBIRD_GOOGLE_CLIENT_ID: id, THEBIRD_GOOGLE_CLIENT_SECRET: secret, THEBIRD_GOOGLE_PICKER_CLIENT_ID: picker }) => {
+  if (!id) return;
+  if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(id)) throw new Error('THEBIRD_GOOGLE_CLIENT_ID is not a client ID of Google: see docs/google-drive.md');
+  if (!secret) throw new Error('THEBIRD_GOOGLE_CLIENT_SECRET is missing: see docs/google-drive.md');
+  writeFileSync(join(out, 'web', 'drive', 'client.json'), `${JSON.stringify({ id, secret, picker: picker || undefined })}\n`);
+};
+
 export async function buildPages(out = join(root, '_site')) {
   if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendor('floosie');
   for (const name of ['engine-deps', 'sqlite', 'file-tools']) verify(name);
@@ -30,6 +37,7 @@ export async function buildPages(out = join(root, '_site')) {
   mkdirSync(out, { recursive: true });
   cpSync(join(root, 'web'), join(out, 'web'), { recursive: true, filter: (source) => !source.startsWith(join(root, 'web', 'vendor', 'floosie')) && !source.startsWith(join(root, 'web', 'opencode', 'worker')) });
   cpSync(join(root, 'sdk'), join(out, 'sdk'), { recursive: true });
+  writeDriveClient(out, process.env);
   copyFileSync(join(root, 'web', 'terminal.html'), join(out, 'index.html'));
   writeFileSync(join(out, 'package.json'), '{"sideEffects": true}\n');
   await build({

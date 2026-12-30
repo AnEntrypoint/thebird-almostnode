@@ -12,3 +12,4 @@ test-results/
 .gm/
 web/vendor/npm-cli/
 web/vendor/opencode/
+web/drive/client.json
