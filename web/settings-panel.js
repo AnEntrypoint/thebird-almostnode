@@ -113,6 +113,11 @@ export const providerFields = (id) => {
   return { ...offered, apiKey: held?.apiKey ?? '', model: held?.model ?? base.model ?? '', githubToken: current.githubToken ?? '' };
 };
 
+export const providerPresets = () => PROVIDERS.map(({ id, name }) => {
+  const { baseUrl, model } = providerFields(id);
+  return { id, name, baseUrl, model };
+});
+
 const describeKey = (gm) => `API key: ${maskKey(gm.apiKey)}${gm.apiKey && originOf(gm.baseUrl) ? `, $${envNameOf(gm)} in the shell` : ''}`;
 
 export const restoreGm = () => {
@@ -263,6 +268,7 @@ export const mountSettings = (doc = document, { focusTerminal = () => focusActiv
     get: () => ({ apiKey: maskKey(globalThis.THEBIRD_GM?.apiKey), model: globalThis.THEBIRD_GM?.model ?? null, provider: globalThis.THEBIRD_GM?.provider ?? null, baseUrl: globalThis.THEBIRD_GM?.baseUrl ?? null, protocol: globalThis.THEBIRD_GM?.protocol ?? null, fallbackModels: globalThis.THEBIRD_GM?.fallbackModels ?? null, githubToken: maskKey(globalThis.THEBIRD_GM?.githubToken) }),
     save: (patch) => applyGm(patch),
     subscribe: onGmChange,
+    providers: providerPresets,
   };
   return { panel, status };
 };

@@ -9,7 +9,7 @@ export const PROVIDERS = [
   { id: 'xai', name: 'xAI', baseUrl: 'https://api.x.ai/v1', env: 'XAI_API_KEY', model: 'grok-4.7' },
   { id: 'togetherai', name: 'Together AI', baseUrl: 'https://api.together.xyz/v1', env: 'TOGETHER_API_KEY', model: 'moonshotai/Kimi-K3.1-Pro' },
   { id: 'cerebras', name: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', env: 'CEREBRAS_API_KEY', model: 'gpt-oss-120b' },
-  { id: 'synthetic', name: 'Synthetic', baseUrl: 'https://api.synthetic.new/openai/v1', env: 'SYNTHETIC_API_KEY', model: 'hf:zai-org/GLM-5.3' },
+  { id: 'synthetic', name: 'Synthetic', baseUrl: 'https://api.synthetic.new/openai/v1', env: 'SYNTHETIC_API_KEY', model: 'syn:large:vision' },
 ];
 
 export const CUSTOM = 'custom';
