@@ -12,6 +12,6 @@
 
 The full-screen interface draws with OpenTUI's library compiled to WebAssembly. Code is highlighted for JavaScript, TypeScript, Markdown, Zig, Python, Bash, JSON, YAML, Rust and Go; other languages show plain. It has no sounds, image previews or interface plugins.
 
-The bundles carry no `using` declarations and define `Symbol.dispose` where the browser has none, because Safari has neither.
+The bundles carry no `using` declarations and define `Symbol.dispose` where the browser has none, because Safari before 27.3 has neither.
 
 The first `opencode` downloads about 7 MB; a grammar follows when its language first appears. A relay serving `web/` unbuilt needs `npm run opencode` once.
