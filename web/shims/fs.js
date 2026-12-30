@@ -1182,8 +1182,6 @@ function openPeers() {
   return channel;
 }
 
-export const peersApplied = () => applying;
-
 function dropTree(path) {
   for (const file of [...files.keys()]) {
     if ((file === path || file.startsWith(path + '/')) && !dirty.has(file)) {
