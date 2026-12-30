@@ -960,6 +960,20 @@ export function hydrate() {
   return hydration;
 }
 
+const READ_ATTEMPTS = 20;
+
+async function readStable(entry) {
+  for (let attempt = 1; ; attempt += 1) {
+    const file = await entry.getFile();
+    try {
+      return { file, bytes: Buffer.from(await file.arrayBuffer()) };
+    } catch (error) {
+      if (error?.name !== 'NotReadableError' || attempt === READ_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt));
+    }
+  }
+}
+
 async function loadTree() {
   const opfs = await globalThis.navigator.storage.getDirectory();
   root = await opfs.getDirectoryHandle(MOUNT, { create: true });
@@ -980,8 +994,8 @@ async function loadTree() {
         dirs.add(full);
         await walk(entry, full);
       } else {
-        const file = await entry.getFile();
-        files.set(full, Buffer.from(await file.arrayBuffer()));
+        const { file, bytes } = await readStable(entry);
+        files.set(full, bytes);
         meta.set(full, { mtimeMs: file.lastModified });
         revisions.set(full, ++revision);
       }
@@ -1072,15 +1086,18 @@ export async function refreshFromDisk(path) {
   const { under, parts, base } = diskPlace(target);
   if (!parts.length) return;
   const dir = await parentHandle(base, parts).catch(() => null);
-  const file = dir === null ? null : await dir.getFileHandle(parts.at(-1)).then((handle) => handle.getFile()).catch(() => null);
-  if (file === null) {
+  const read = dir === null ? null : await dir.getFileHandle(parts.at(-1)).then(readStable).catch((error) => {
+    if (error?.name === 'NotReadableError') throw error;
+    return null;
+  });
+  if (read === null) {
     if (files.delete(target)) {
       meta.delete(target);
       revisions.set(target, ++revision);
     }
     return;
   }
-  const bytes = Buffer.from(await file.arrayBuffer());
+  const { file, bytes } = read;
   under?.folder.stamps.set(target, stampOf(file));
   const held = files.get(target);
   if (held && sameBytes(held, bytes)) return;
