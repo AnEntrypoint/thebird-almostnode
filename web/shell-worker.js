@@ -10,6 +10,7 @@ import { createFsOps, posix } from 'gm-lib';
 import * as shimFs from './shims/fs.js';
 import { page } from './page-link.js';
 import { useDesktop } from './freefall.js';
+import { useCraft } from './craft-command.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
@@ -23,6 +24,7 @@ useDesktop({
   offered: () => page.request({ name: 'desktop', op: 'offered' }),
   call: (op, args, { signal } = {}) => page.request({ name: 'desktop', op, args }, signal),
 });
+useCraft((input, signal) => page.request({ name: 'craft', input }, signal));
 const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = `${JSON.stringify({ name: 'workspace', private: true, scripts: {} }, null, 2)}\n`;

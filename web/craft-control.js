@@ -2,7 +2,8 @@ import { gifToMp4 } from './craft-video.js';
 import { encodeGif } from './craft-ffmpeg.js';
 const CHANNEL = { commands: 'ui.commands', execute: 'ui.command', docInspect: 'ui.state', uiInspect: 'ui.inspect', screenshot: 'ui.screenshot' };
 const CALLABLE = ['request', 'execute', 'commands', 'command'];
-const OPENS_FILE = /^file\.(open|newFromTemplate)$/;
+const OPENS_FILE = /^(?:open|recover|compare|file\.(?:open|openBytes|newFromTemplate|import\w*))$/;
+const BYTE_KEYS = ['data', 'base64', 'dataBase64'];
 const SAVES_FILE = /^file\.(save|export)/;
 const NO_FILE_SYSTEM = /no file system/i;
 const NO_ENCODER = /thread pool|operation not supported on this platform|no encoder registered|is not available/i;
@@ -84,6 +85,18 @@ const paramNames = (command) => {
   const props = declared?.properties ?? declared;
   return props && typeof props === 'object' ? Object.keys(props) : [];
 };
+const signatureOf = (command) => {
+  const declared = command?.params ?? command?.parameters ?? command?.schema;
+  if (typeof declared === 'string') return declared;
+  return declared ? JSON.stringify(declared) : '';
+};
+const bytesShape = (signature) => {
+  if (/dataBase64/.test(signature)) return (name, data) => ({ name, dataBase64: data });
+  if (/\{name, base64\}/.test(signature)) return (name, data) => ({ name, base64: data });
+  if (/data \(base64\) \+ name|\{name, data|data: base64, name/.test(signature)) return (name, data) => ({ name, data });
+  if (/\bdata\b/.test(signature)) return (name, data) => ({ path: name, data });
+  return null;
+};
 const workspacePaths = (args) => [args.path, ...(Array.isArray(args.paths) ? args.paths : [])].filter((value) => typeof value === 'string' && value.startsWith('/'));
 const extensionOf = (path) => (/\.([A-Za-z0-9]+)$/.exec(String(path ?? ''))?.[1] ?? '').toLowerCase();
 
@@ -107,7 +120,11 @@ const ticked = (win, ms) => new Promise((done) => {
   });
 });
 
-export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS, transcode = gifToMp4, encode = encodeGif } = {}) => {
+export const createCraftControl = ({ doc = globalThis.document, fsOp = null, show = () => {}, probeMs = PROBE_MS, captureMs = CAPTURE_MS, startupMs = STARTUP_MS, settleMs = SETTLE_MS, layoutMs = LAYOUT_MS, paintMs = PAINT_MS, renderMs = RENDER_MS, engineMs = ENGINE_MS, stallMs = STALL_MS, teardownMs = TEARDOWN_MS, transcode = gifToMp4, encode = encodeGif, surface = null } = {}) => {
+  const place = surface ? 'desktop window' : 'craft panel';
+  const bring = surface ? 'thebird_craft open {app} brings the window forward' : 'thebird_layout show panel:craft';
+  const watched = new WeakSet();
+  let releaseCapture = null;
   let fallback = null;
   const born = new WeakMap();
   const seen = new WeakMap();
@@ -243,7 +260,10 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     mine.tail = result.catch(() => {});
     return result;
   };
-  const view = () => doc?.getElementById('craft-view') ?? (fallback ??= Object.assign(doc.body.appendChild(doc.createElement('iframe')), { id: 'craft-control-frame', style: 'position:fixed;left:-10000px;top:0;width:1000px;height:720px;border:0' }));
+  const view = () => {
+    if (surface) return surface.frame() ?? (fallback ??= doc.createElement('iframe'));
+    return doc?.getElementById('craft-view') ?? (fallback ??= Object.assign(doc.body.appendChild(doc.createElement('iframe')), { id: 'craft-control-frame', style: 'position:fixed;left:-10000px;top:0;width:1000px;height:720px;border:0' }));
+  };
   const appWindow = () => view()?.contentWindow ?? null;
   const shownApp = () => PANEL_APP.exec(view()?.getAttribute?.('src') ?? '')?.[1] ?? null;
   const bornAt = (frame) => {
@@ -261,6 +281,17 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     return next;
   };
   const rebuild = async (frame, src, app) => {
+    if (surface) {
+      const own = bare(frame.getAttribute('src'));
+      release(frame);
+      await pause(teardownMs);
+      seen.delete(windowOf(frame));
+      frame.setAttribute('src', own);
+      born.set(frame, Date.now());
+      lane = { tail: Promise.resolve() };
+      watch(frame, app);
+      return frame;
+    }
     const level = Math.min(strikes, TEARDOWN_STEPS.length - 1);
     strikes++;
     release(frame);
@@ -416,18 +447,21 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     if (win.__thebirdSaves) return win.__thebirdSaves;
     const saves = [];
     const blobs = new Map();
+    const capturing = () => !surface || win.__thebirdCapturing === true;
     const create = win.URL.createObjectURL.bind(win.URL);
     win.URL.createObjectURL = (object) => {
       const url = create(object);
-      blobs.set(url, object);
+      if (capturing()) blobs.set(url, object);
       return url;
     };
     const click = win.HTMLAnchorElement.prototype.click;
     win.HTMLAnchorElement.prototype.click = function captured() {
-      if (this.download && blobs.has(this.href)) return void saves.push({ name: this.download, blob: blobs.get(this.href) });
+      if (capturing() && this.download && blobs.has(this.href)) return void saves.push({ name: this.download, blob: blobs.get(this.href) });
       return click.call(this);
     };
+    const picker = win.showSaveFilePicker;
     win.showSaveFilePicker = async (options = {}) => {
+      if (!capturing()) return picker.call(win, options);
       const name = win.__thebirdSaveName || options.suggestedName || 'Untitled';
       return {
         kind: 'file',
@@ -464,7 +498,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     const frame = view();
     const age = frame?.getAttribute?.('src') && !replaced ? Date.now() - bornAt(frame) : 0;
     const stuck = age > startupMs ? ' The frame was loaded ' + Math.round(age / 1000) + ' s ago and the app never started: call open again, which reloads it in a fresh frame.' : '';
-    return new Error(app + ' is not running in the craft panel yet: call thebird_craft open, then wait.' + replaced + stuck + (frame?.getAttribute?.('src') ? tail() : ''));
+    return new Error(app + ' is not running in the ' + place + ' yet: call thebird_craft open, then wait.' + replaced + stuck + (frame?.getAttribute?.('src') ? tail() : ''));
   };
   const dispatch = async (app, method, args, limit = 0) => {
     const api = target(app);
@@ -543,8 +577,8 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     const state = layout(frame);
     const panic = panicOf(frame);
     const engineOnly = win.__thebirdAnswered === app;
-    const what = engineOnly ? 'answers commands but not execute (engine.execute, a no-op unknown command, did not reply within ' + engineMs / 1000 + ' s, repeatedly; its update loop is not running' : 'is loaded in the craft panel but its command channel does not answer (no reply within ' + probeMs / 1000 + ' s, repeatedly';
-    return new Error(app + ' ' + what + ', ' + Math.round((Date.now() - (seen.get(win) ?? Date.now())) / 1000) + ' s after its API appeared; the frame is ' + describe(state, frame) + (panic ? '; the app crashed: ' + panic : '') + ')' + tail() + ' It paints and answers only while its craft panel is on screen with a real size: call thebird_layout show panel:craft, then thebird_craft wait {app}; if it still does not answer, call thebird_craft open {app} again, which reloads it in a fresh frame.');
+    const what = engineOnly ? 'answers commands but not execute (engine.execute, a no-op unknown command, did not reply within ' + engineMs / 1000 + ' s, repeatedly; its update loop is not running' : 'is loaded in the ' + place + ' but its command channel does not answer (no reply within ' + probeMs / 1000 + ' s, repeatedly';
+    return new Error(app + ' ' + what + ', ' + Math.round((Date.now() - (seen.get(win) ?? Date.now())) / 1000) + ' s after its API appeared; the frame is ' + describe(state, frame) + (panic ? '; the app crashed: ' + panic : '') + ')' + tail() + ' It paints and answers only while its ' + place + ' is on screen with a real size (' + bring + '): then call thebird_craft wait {app}; if it still does not answer, call thebird_craft open {app} again, which reloads it in a fresh frame.');
   };
   const gate = async (app, needEngine = false) => {
     if (!target(app)) throw notRunning(app);
@@ -565,6 +599,18 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     await gate(app, method === 'execute');
     return dispatch(app, method, args);
   };
+  const openForm = async (app, id) => {
+    const listed = await call(app, 'commands');
+    const all = Array.isArray(listed) ? listed : listed?.commands ?? [];
+    const find = (key) => all.find((entry) => (entry?.id ?? entry) === key);
+    const assumed = { id, shape: (name, data) => ({ path: name, data }) };
+    const candidates = [id, id + 'Bytes', ...(id === 'file.open' ? ['file.newFromTemplate'] : [])];
+    for (const key of candidates) {
+      const shape = bytesShape(signatureOf(find(key)));
+      if (shape) return { id: key, shape };
+    }
+    return surface && signatureOf(find(id)) ? null : assumed;
+  };
   const needFs = () => {
     if (typeof fsOp !== 'function') throw new Error('file access is not available on this page');
     return fsOp;
@@ -573,6 +619,17 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
   const api = {
     async mount(app, url, { recover = false } = {}) {
       await recreating;
+      if (surface) {
+        const frame = await surface.open(startupMs);
+        if (!born.has(frame)) born.set(frame, Date.now());
+        if (!watched.has(frame)) {
+          watched.add(frame);
+          watch(frame, app);
+        }
+        const reloaded = recover && Boolean(panicOf(frame) || (target(app) ? !(await probe(app)) : Date.now() - bornAt(frame) > startupMs));
+        if (reloaded) await fresh(frame, frame.getAttribute('src'), app);
+        return { url: frame.getAttribute('src'), ready: answered(app), window: 'desktop', ...(reloaded ? { reloaded } : {}) };
+      }
       const wanted = url + '?control';
       try {
         show(app);
@@ -643,9 +700,9 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         frame: where,
         url: view()?.getAttribute('src'),
         ...(revived ? { recreated: revived } : {}),
-        ...(answered && executes && !shown ? { error: app + ' answers commands but has not painted a frame (the craft panel is ' + where + '); it must be on screen with a real size (thebird_layout show panel:craft). commands and execute may still work, render needs a painted frame. Call wait again.' } : {}),
-        ...(answered && !executes ? { error: app + ' answers commands but not execute: a no-op engine.execute got no reply within ' + engineMs / 1000 + ' s, so its update loop is not running and a real command would hang (the frame is ' + where + '). The craft panel must be on screen and focused (thebird_layout show panel:craft). Call wait again, or open {app} to reload it.' + tail() } : {}),
-        ...(callable && !answered ? { error: app + ' is loaded but its command channel does not answer yet (the frame is ' + where + '); the craft panel must be on screen and focused (thebird_layout show panel:craft). Call wait again, or open {app} to reload it.' + tail() } : {}),
+        ...(answered && executes && !shown ? { error: app + ' answers commands but has not painted a frame (the ' + place + ' is ' + where + '); it must be on screen with a real size (' + bring + '). commands and execute may still work, render needs a painted frame. Call wait again.' } : {}),
+        ...(answered && !executes ? { error: app + ' answers commands but not execute: a no-op engine.execute got no reply within ' + engineMs / 1000 + ' s, so its update loop is not running and a real command would hang (the frame is ' + where + '). The ' + place + ' must be on screen and focused (' + bring + '). Call wait again, or open {app} to reload it.' + tail() } : {}),
+        ...(callable && !answered ? { error: app + ' is loaded but its command channel does not answer yet (the frame is ' + where + '); the ' + place + ' must be on screen and focused (' + bring + '). Call wait again, or open {app} to reload it.' + tail() } : {}),
         ...(!(answered && executes) && frameLines().length ? { frameConsole: frameLines() } : {}),
       };
     },
@@ -664,13 +721,24 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     },
     async execute({ app, id, params = {} }) {
       let sent = params;
-      if (OPENS_FILE.test(id) && String(params.path ?? '').startsWith('/') && params.data === undefined) {
-        const { base64 } = await needFs()({ op: 'readBase64', path: params.path });
-        sent = { ...params, path: baseName(params.path), data: base64 };
+      let command = id;
+      const opens = OPENS_FILE.test(id) && BYTE_KEYS.every((key) => params[key] === undefined);
+      const sandboxed = SAVES_FILE.test(id) ? [] : workspacePaths(params);
+      if (opens && sandboxed.length === 1) {
+        const form = await openForm(app, id);
+        if (form) {
+          const { path, paths, ...rest } = params;
+          sent = { ...rest, ...form.shape(baseName(sandboxed[0]), (await needFs()({ op: 'readBase64', path: sandboxed[0] })).base64) };
+          command = form.id;
+        }
       }
-      const sandboxed = OPENS_FILE.test(id) || SAVES_FILE.test(id) ? [] : workspacePaths(params);
+      if (surface && opens && sandboxed.length && sent === params) {
+        await gate(app, true);
+        for (const path of sandboxed) await surface.openFile(path);
+        return { result: null, opened: sandboxed, via: 'desktop', note: id + ' takes a path the app cannot read, so the desktop handed the file to the app; check with inspect' };
+      }
       let declared = [];
-      if (sandboxed.length) {
+      if (sandboxed.length && sent === params) {
         const listed = await call(app, 'commands');
         declared = paramNames((Array.isArray(listed) ? listed : listed?.commands ?? []).find((command) => (command?.id ?? command) === id));
         const loaded = declared.includes('files') || (declared.includes('data') && sandboxed.length === 1)
@@ -683,6 +751,14 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       }
       const win = await gate(app, true);
       const saves = instrument(win);
+      if (surface) {
+        win.__thebirdCapturing = true;
+        const release = surface.capture((name, bytes) => saves.push({ name, blob: new win.Blob([bytes]) }));
+        releaseCapture = () => {
+          win.__thebirdCapturing = false;
+          release();
+        };
+      }
       win.__thebirdSaveName = params.path ? baseName(params.path) : '';
       const saving = SAVES_FILE.test(id);
       const asked = saving && Boolean(params.path);
@@ -716,7 +792,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         }
         return outcome;
       };
-      let outcome = await perform(id, sent);
+      let outcome = await perform(command, sent);
       if (outcome.error && sandboxed.length && sent === params && STALE_IMPORT.test(String(outcome.error.message ?? outcome.error))) {
         throw new Error(String(outcome.error.message ?? outcome.error) + ' (' + sandboxed.join(', ') + ' is in the sandbox file system, which the app cannot read; ' + id + ' declares ' + (declared.length ? declared.join(', ') : 'no parameters') + ', none of which takes file bytes. Use a command that takes bytes, found with commands filter "import" or "open", or the app\'s file picker.)');
       }
@@ -783,7 +859,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
     },
     async render({ app, path }) {
       const state = await present(app);
-      if (!state.ok) throw new Error('render: the craft panel has no layout after show and focus (' + describe(state, view()) + '), so ' + app + ' cannot paint. Show it (thebird_layout show panel:craft) and call render again.');
+      if (!state.ok) throw new Error('render: the ' + place + ' has no layout after show and focus (' + describe(state, view()) + '), so ' + app + ' cannot paint. Show it (' + bring + ') and call render again.');
       const win = await gate(app);
       let shot = null;
       let failure = null;
@@ -801,7 +877,7 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
         await needFs()({ op: 'write', path: out, base64: drawn.data.replace(/^data:[^,]*,/, '') });
         return { path: out, width: drawn.width, height: drawn.height, mime: 'image/png', via: 'canvas', note: 'the frame is not painting (' + String(failure.message ?? failure) + '), so this is the last picture drawn on the largest canvas, which may be older than the document' };
       }
-      if (!shot) throw new Error(String(failure.message ?? failure) + ': ' + app + ' paints only while its craft panel is on screen and focused. Show it (thebird_layout show panel:craft, or focus the craft panel) and call render again.' + tail());
+      if (!shot) throw new Error(String(failure.message ?? failure) + ': ' + app + ' paints only while its ' + place + ' is on screen and focused. Show it (' + bring + ') and call render again.' + tail());
       const out = inWorkspace(path, app + '-render.png');
       const data = shot?.base64 ?? String(shot?.data ?? '').replace(/^data:[^,]*,/, '');
       await needFs()({ op: 'write', path: out, base64: data });
@@ -814,6 +890,8 @@ export const createCraftControl = ({ doc = globalThis.document, fsOp = null, sho
       try {
         return await run(input);
       } finally {
+        releaseCapture?.();
+        releaseCapture = null;
         unfit();
       }
     });
