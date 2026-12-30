@@ -4,6 +4,7 @@ import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from '.
 import { freddieMount, sandboxId } from './shims/sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
 import { CHAT_PROTOCOL } from './providers.js';
+import { followTurns, work } from './page-work.js';
 
 Symbol.dispose ??= Symbol.for('Symbol.dispose');
 Symbol.asyncDispose ??= Symbol.for('Symbol.asyncDispose');
@@ -82,6 +83,7 @@ const handOver = async (ui, booting, store, freddie, state) => {
   if (started.get(ui) !== booting) return;
   started.delete(ui);
   await Promise.race([Promise.resolve().then(() => freddie.dispose()).catch(() => {}), new Promise((done) => setTimeout(done, RELEASE_WAIT_MS))]);
+  work.drop(ui ? 'window' : 'agent');
   await store.close();
   store.lease.release();
   announce(state, state === 'moved' ? new FreddieBusyError(sandboxId(), 'moved') : undefined);
@@ -93,6 +95,7 @@ const boot = (gmHost, ui, takeover, using) => {
   const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
     const freddie = await start({ host: gmHost, tools: freddiePageTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
     followProtocol(freddie.ctx.get('agentEngine').routes);
+    followTurns(freddie.ctx, ui ? 'window' : 'agent');
     store?.lease.answer({ takeover: () => handOver(ui, booting, store, freddie, wanted() ? 'moved' : 'yielded'), yield: () => !wanted() && handOver(ui, booting, store, freddie, 'yielded') });
     return freddie;
   });
