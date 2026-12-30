@@ -1115,11 +1115,11 @@ async function loadTree() {
       }
     }
   }
+  peers ??= openPeers();
   await walk(root, '');
   deriveDirTimes(Date.now());
   loadSidecars();
   await restoreFolders();
-  peers ??= openPeers();
 }
 
 function deriveDirTimes(now) {
@@ -1177,10 +1177,12 @@ function openPeers() {
   const channel = new BroadcastChannel(`thebird-fs:${MOUNT}`);
   channel.unref?.();
   channel.onmessage = ({ data }) => {
-    if (Array.isArray(data)) applying = applying.then(() => applyPeerChanges(data)).catch(() => {});
+    if (Array.isArray(data)) applying = applying.then(hydrate).then(() => applyPeerChanges(data)).catch(() => {});
   };
   return channel;
 }
+
+export const peersApplied = () => applying;
 
 function dropTree(path) {
   for (const file of [...files.keys()]) {
