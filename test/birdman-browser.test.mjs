@@ -277,6 +277,19 @@ test('open reuses a tab the agent already opened at the same url, so repeated ch
   assert.equal(tabs.tabs.filter((tab) => tab.owned).length, 1);
 });
 
+test('open answers once the new tab has loaded, with where it ended up', async () => {
+  const fake = fakeBrowser();
+  fake.location.href = 'about:blank';
+  fake.doc.title = '';
+  setTimeout(() => {
+    fake.location.href = 'https://example.test/landed';
+    fake.doc.title = 'Landed';
+  }, 60);
+  const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
+  const opened = await browser.run({ action: 'open', url: 'https://example.test/start' });
+  assert.deepEqual([opened.url, opened.title, opened.reused], ['https://example.test/landed', 'Landed', false]);
+});
+
 test('close owned closes exactly the tabs the agent opened and leaves the others', async () => {
   const fake = fakeBrowser();
   const browser = createBirdmanBrowser({ fsOp: fsRecorder([]), probe: fastProbe, storage: memoryStorage() });
