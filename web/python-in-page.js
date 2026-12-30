@@ -14,6 +14,7 @@ export class UsageError extends Error {
 }
 
 let python = null;
+let loaded = null;
 const known = new Map();
 const knownDirs = new Set();
 let synced = 0;
@@ -32,13 +33,27 @@ function spawn(bundle) {
   const worker = new Worker(new URL('./python-worker.js', import.meta.url), { type: 'module' });
   worker.onerror = (event) => stop(new Error(event.message || 'python worker failed'));
   python = link(worker, { exec: runChild });
-  python.load(bundle).catch(() => {});
+  loaded = python.load(bundle);
+  loaded.catch(() => {});
   return python;
 }
 
+export async function warmPython() {
+  const target = spawn(await pythonBundle());
+  await loaded.catch((error) => {
+    if (python === target) stop(error);
+    throw error;
+  });
+}
+
+const untilAborted = (work, signal) => {
+  if (!signal) return work;
+  return Promise.race([work, new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error(CANCELLED)), { once: true }))]);
+};
+
 async function bundleFor(signal) {
   try {
-    return await pythonBundle({ signal });
+    return await untilAborted(pythonBundle({ signal }), signal);
   } catch (err) {
     if (signal?.aborted) throw new Error(CANCELLED);
     throw err;

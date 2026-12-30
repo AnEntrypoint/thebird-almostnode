@@ -38,6 +38,7 @@ import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers, stopLocalServer } from './local-servers.js';
 import { withSandbox } from './shims/sandbox.js';
 import { createFilesUi } from './page-files.js';
+import { opencodeAhead, warmInBackground } from './idle-warm.js';
 restoreGm();
 const settingsPanel = mountSettings(document);
 const filesUi = createFilesUi();
@@ -428,4 +429,9 @@ primarySession.engineBoot.then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';
   primarySession.term.focus();
+  if (!embed) {
+    warmInBackground([['opencode', opencodeAhead], ['python', () => primarySession.client.warmPython()]]).then((done) => {
+      document.body.dataset.ahead = done.map(([name]) => name).join(' ');
+    });
+  }
 });

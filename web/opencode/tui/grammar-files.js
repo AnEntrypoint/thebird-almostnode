@@ -1,3 +1,6 @@
+import { cachedAssets } from '../assets.js';
+
+globalThis.fetch = cachedAssets(globalThis.fetch.bind(globalThis));
 const text = new TextDecoder();
 
 export class DownloadUtils {

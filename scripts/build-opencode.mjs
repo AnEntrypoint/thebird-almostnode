@@ -15,6 +15,8 @@ const made = join(root, '.thebird', 'opencode-build');
 const out = join(root, 'web', 'vendor', 'opencode');
 const LOCKED = ['package.json', 'package-lock.json'];
 const SCREEN = ['opencode-tui.mjs', 'opentui.mjs', 'opentui-wasm'];
+const IMPORTED = ['opencode/assets.js'];
+const FIRST_START = /^(worker|tui|parser|opentui)\.gzip$|^sqlite3\.wasm$|^grammars\/(tree-sitter\.wasm$|assets\/markdown)/;
 
 const SHIMS = {
   assert: undefined,
@@ -44,7 +46,7 @@ const ABSENT = /^(redis|@npmcli\/arborist|bun:.*|bun)$/;
 
 const hashOf = (files) => files.reduce((hash, file) => hash.update(file).update(readFileSync(file)), createHash('sha256')).digest('hex');
 const under = (path) => (statSync(path).isFile() ? [path] : readdirSync(path, { recursive: true }).map((name) => join(path, name)).filter((file) => statSync(file).isFile()).sort());
-const sources = () => [import.meta.filename, ...LOCKED.map((name) => join(pin, name)), ...SCREEN.flatMap((name) => under(join(import.meta.dirname, name))), ...under(source), ...under(join(root, 'web', 'opencode', 'tui'))];
+const sources = () => [import.meta.filename, ...LOCKED.map((name) => join(pin, name)), ...SCREEN.flatMap((name) => under(join(import.meta.dirname, name))), ...under(source), ...under(join(root, 'web', 'opencode', 'tui')), ...IMPORTED.map((name) => join(root, 'web', ...name.split('/')))];
 const stamped = (file, value) => existsSync(file) && readFileSync(file, 'utf8') === value;
 
 const install = () => {
@@ -84,6 +86,11 @@ const page = {
   },
 };
 
+const listed = (directory) => {
+  const names = readdirSync(directory, { recursive: true }).map((name) => name.split(sep).join('/')).filter((name) => statSync(join(directory, name)).isFile()).sort();
+  return { version: hashOf(names.map((name) => join(directory, name))).slice(0, 16), first: names.filter((name) => FIRST_START.test(name)) };
+};
+
 const bundle = async () => {
   const built = `${out}.next`;
   rmSync(built, { recursive: true, force: true });
@@ -109,6 +116,7 @@ const bundle = async () => {
   writeFileSync(join(built, 'worker.gzip'), gzipSync(readFileSync(join(built, 'worker.js')), { level: 9 }));
   rmSync(join(built, 'worker.js'));
   copyFileSync(join(made, 'node_modules', '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm'), join(built, 'sqlite3.wasm'));
+  writeFileSync(join(built, 'files.json'), `${JSON.stringify(listed(built))}\n`);
   return built;
 };
 

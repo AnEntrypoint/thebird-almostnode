@@ -1,4 +1,4 @@
-import { unpacked } from '../assets.js';
+import { cachedAssets, unpacked } from '../assets.js';
 import { answered, attach, post, syncOverRequests } from '../worker/bridge.js';
 import { createFetch } from '../worker/net.js';
 import { attach as attachNative } from './ffi.js';
@@ -39,9 +39,10 @@ const boot = async ({ user, env, cwd, syncUrl, wasmUrl, port, cols, rows, words 
     post({ type: 'exit', code: code ?? 0 });
     throw new Error('opencode has closed');
   };
-  globalThis.fetch = remoteFetch(port, createFetch(globalThis.fetch.bind(globalThis)));
+  const fetchAssets = cachedAssets(globalThis.fetch.bind(globalThis));
+  globalThis.fetch = remoteFetch(port, createFetch(fetchAssets));
   tty = openTty({ cols, rows, output: (data) => post({ type: 'out', data }) });
-  process.env.OTUI_TREE_SITTER_WORKER_PATH = await unpacked(new URL('parser.gzip', self.name).href);
+  process.env.OTUI_TREE_SITTER_WORKER_PATH = await unpacked(new URL('parser.gzip', self.name).href, fetchAssets);
   leaveChildWorkersToDieWithThisOne();
   await loadOpenTui(wasmUrl);
   const app = await import('./app.js');

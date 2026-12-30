@@ -13,6 +13,7 @@ import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 import { configureOpencode, resize, type } from './opencode/host.js';
+import { warmPython } from './python-in-page.js';
 
 const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -137,6 +138,7 @@ try {
       return { killed: sent.killed, ...(await job.settle()) };
     },
     cancel: () => shell.cancel(),
+    warmPython: () => warmPython(),
     typed: (text) => type(text),
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => {
