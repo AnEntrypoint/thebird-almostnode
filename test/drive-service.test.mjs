@@ -1,46 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flushFs, pendingWrites } from '../web/shims/fs.js';
-import { createService } from '../web/drive/service.js';
-import { openStore } from '../web/drive/store.js';
+import { attachFolder, detachFolder, flushFs, listFolders, MOUNT } from '../web/shims/fs.js';
+import { saveFolder } from '../web/shims/folder-store.js';
+import { memoryDirectory } from '../web/freddie/memory-directory.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, sandboxHome, writeFileSync } from './support/drive-disk.mjs';
-import { journalOf, treeOf, until, wait } from './support/drive-sandbox.mjs';
+import { treeOf, until, wait } from './support/drive-sandbox.mjs';
+import { connected, SEED, start } from './support/drive-service.mjs';
 import { createFakeDrive } from './support/fake-drive.mjs';
-
-const SEED = '{\n  "name": "workspace"\n}\n';
-
-const start = async (t, drive, { site = { id: 'test.apps.googleusercontent.com' }, home = sandboxHome(), engineOptions, watchMs } = {}) => {
-  const root = `${home}/workspace`;
-  mkdirSync(root, { recursive: true });
-  const seed = { path: `${root}/package.json`, text: SEED };
-  if (!existsSync(seed.path)) writeFileSync(seed.path, SEED);
-  const lines = [];
-  const logged = [];
-  const log = (line) => line.startsWith('Google Drive was not reached') || logged.push(line);
-  const store = openStore({ journal: journalOf(home), durable: flushFs, unwritten: pendingWrites, log });
-  const service = createService({ root, seed, store, log, fetch: drive.fetch, estimate: async () => ({ quota: 1e12, usage: 0 }), publish: (status) => lines.at(-1) !== status.line && lines.push(status.line), watchMs, engineOptions: { pollMs: 100, quietMs: 50, ...engineOptions } });
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    await service.stop();
-  };
-  t.after(stop);
-  service.heard({ sandbox: 'default', site: site ?? undefined, ai: { label: 'AI', value: 'No model is set up', level: 'attention' } });
-  await service.start();
-  const status = () => service.status();
-  const act = (name, options) => service.act(name, options);
-  const says = (line) => until(() => line.test(status().line), () => status().line);
-  return { home, root, service, status, act, says, lines, logged, stop, read: (path) => readFileSync(`${root}/${path}`, 'utf8') };
-};
-
-const connected = async (t, drive, how) => {
-  const made = await start(t, drive, how);
-  await made.act('connect');
-  drive.allowed = true;
-  await made.says(/^Everything is saved to Google Drive\.$/);
-  return made;
-};
 
 test('without a client the panel says what is missing, and a person can enter their own', async (t) => {
   const drive = createFakeDrive();
@@ -186,4 +152,53 @@ test('a sandbox whose files were erased beside what is known about Google Drive 
   await two.says(/^Everything is saved to Google Drive\.$/);
   assert.deepEqual(Object.keys(drive.tree('thebird/default')).sort(), ['a.txt', 'package.json']);
   assert.deepEqual(Object.keys(await treeOf(two.root)).sort(), ['a.txt', 'package.json']);
+});
+
+test('a folder connected from the computer is not saved to Google Drive, and nothing from there is put into it', async (t) => {
+  const drive = createFakeDrive();
+  const one = await connected(t, drive, { watchMs: 50 });
+  const saved = () => drive.tree('thebird/default');
+  writeFileSync(`${one.root}/a.txt`, 'a');
+  await until(() => saved()['a.txt'] === 'a', () => one.status().line);
+
+  const computer = memoryDirectory();
+  const own = await (await computer.getFileHandle('private.txt', { create: true })).createWritable();
+  await own.write('private');
+  await own.close();
+  const onComputer = async () => {
+    const names = [];
+    for await (const name of computer.keys()) names.push(name);
+    return names.sort();
+  };
+  await attachFolder(`${one.root}/site`, computer);
+  writeFileSync(`${one.root}/site/made-here.txt`, 'made');
+  drive.write('thebird/default/site/from-drive.txt', 'from drive');
+  drive.move('thebird/default/a.txt', 'thebird/default/site');
+  writeFileSync(`${one.root}/b.txt`, 'b');
+  await until(() => saved()['b.txt'] === 'b' && saved()['a.txt'] === 'a', () => JSON.stringify(saved()));
+  await wait(600);
+  await flushFs();
+  assert.deepEqual(saved(), { 'a.txt': 'a', 'b.txt': 'b', 'package.json': SEED, 'site/a.txt': 'a', 'site/from-drive.txt': 'from drive' });
+  assert.deepEqual(await onComputer(), ['made-here.txt', 'private.txt']);
+  assert.equal(one.read('a.txt'), 'a');
+  assert.deepEqual(one.status().problems, []);
+
+  const asleep = `${one.root}/asleep`;
+  await saveFolder(MOUNT, asleep, Object.assign(memoryDirectory(), { queryPermission: async () => 'prompt' }));
+  const windows = new BroadcastChannel(`thebird-fs:${MOUNT}`);
+  t.after(() => windows.close());
+  windows.postMessage([{ op: 'folders' }]);
+  await until(() => listFolders().some(({ path }) => path === asleep), () => 'the folder was not held');
+  drive.write('thebird/default/asleep/there.txt', 'there');
+  drive.write('thebird/default/c.txt', 'c');
+  await until(() => existsSync(`${one.root}/c.txt`), () => one.status().line);
+  await wait(300);
+  assert.equal(existsSync(asleep), false);
+  await detachFolder(asleep);
+
+  await detachFolder(`${one.root}/site`);
+  await until(() => existsSync(`${one.root}/site/from-drive.txt`) && existsSync(`${asleep}/there.txt`), () => one.status().line);
+  assert.deepEqual(await onComputer(), ['made-here.txt', 'private.txt']);
+  assert.equal(saved()['site/private.txt'], undefined);
+  assert.equal(saved()['site/made-here.txt'], undefined);
 });

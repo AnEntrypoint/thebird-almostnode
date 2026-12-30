@@ -1,6 +1,6 @@
 import { createHash } from '../shims/crypto.js';
 import { posix } from 'gm-lib';
-import { existsSync, lstatSync, mkdirSync, onChange, readdirSync, readFileSync, readlinkSync } from './disk.js';
+import { existsSync, inFolder, lstatSync, mkdirSync, onChange, readdirSync, readFileSync, readlinkSync } from './disk.js';
 import { ignoreRules } from './ignore.js';
 
 const { join } = posix;
@@ -82,6 +82,7 @@ export const watchTree = ({ root, changed, log }) => {
 
   const full = (path) => join(root, path);
   const childrenOf = (path) => [...(children.get(path) ?? [])];
+  const mounted = (path) => inFolder(full(path));
   const soon = (path) => {
     dirty.add(path);
     timer ??= setTimeout(() => queue(rescan), SETTLE_MS);
@@ -107,6 +108,7 @@ export const watchTree = ({ root, changed, log }) => {
     for (const held of [entries, children, repositories, left]) held.delete(path);
   };
   const isLeft = (path) => {
+    if (mounted(path)) return true;
     for (let at = path; at; at = parentOf(at)) if (left.has(at) || at === WORK) return true;
     return false;
   };
@@ -169,6 +171,7 @@ export const watchTree = ({ root, changed, log }) => {
   };
 
   const scanned = async (path, deep) => {
+    if (path && mounted(path)) return remove(path);
     try {
       await scan(path, deep);
     } catch (error) {
@@ -186,7 +189,7 @@ export const watchTree = ({ root, changed, log }) => {
     for (const name of names) {
       const child = joined(path, name);
       const entry = look(full(child));
-      const reason = reasonFor(path, name, entry);
+      const reason = mounted(child) ? 'mounted' : reasonFor(path, name, entry);
       if (reason === null) found.push([child, entry]);
       else {
         if (entries.has(child)) remove(child);
@@ -266,6 +269,7 @@ export const watchTree = ({ root, changed, log }) => {
     entries,
     left,
     isLeft,
+    mounted,
     full,
     childrenOf,
     ready: queue(scanAll),
@@ -273,7 +277,7 @@ export const watchTree = ({ root, changed, log }) => {
       for (const path of paths) await (path ? scanned(historyOf(path) ?? path) : scan(''));
     }),
     refresh(path) {
-      const entry = look(full(path));
+      const entry = mounted(path) ? null : look(full(path));
       if (entry) put(path, { ...entry, repository: repositoryOf(path) !== null });
       else remove(path);
       if (entry?.kind === 'folder') soon(path);

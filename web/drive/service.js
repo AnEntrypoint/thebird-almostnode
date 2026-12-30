@@ -1,7 +1,8 @@
 import { posix } from 'gm-lib';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from './disk.js';
+import { existsSync, inFolder, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from './disk.js';
 import { createEngine } from './engine.js';
 import { createGoogle, FOLDER, problem } from './google.js';
+import { forgetAbandoned, restoring } from './restore.js';
 import { describe } from './status.js';
 import { WORK } from './tree.js';
 
@@ -35,7 +36,8 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     }, SAY_MS);
   };
 
-  const engine = createEngine({ root, google, store, changed: say, log, room: () => space, archiveDays: 0, ...engineOptions });
+  let held = false;
+  const engine = createEngine({ root, google, store, changed: say, log, room: () => space, archiveDays: 0, may: () => mayPlan(), ...engineOptions });
 
   const archive = () => {
     if (performance.now() - archived.at > SAY_MS * 4) {
@@ -132,7 +134,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
 
   let rejoining = null;
   const rejoin = () => (rejoining ??= (async () => {
-    if (settings.get('rejoin') && settings.get('account')) await open(settings.get('rejoin'));
+    if (settings.get('rejoin') && settings.get('account') && !restoring()) await open(settings.get('rejoin'));
   })().catch((error) => {
     if (error.kind === 'signed-out') google.leave();
     log(`Google Drive was not reached: ${error.message}`);
@@ -140,6 +142,24 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     rejoining = null;
     say();
   }));
+
+  const startOver = async () => {
+    settings.set('rejoin', settings.get('root').id);
+    await engine.close();
+  };
+
+  let returning = null;
+  const bringBack = () => (returning ??= startOver().then(rejoin).catch((error) => log(error.stack)).finally(() => {
+    returning = null;
+  }));
+
+  const mayPlan = () => {
+    held = restoring();
+    if (held || inFolder(root)) return false;
+    if (!settings.get('root') || !erased()) return true;
+    bringBack();
+    return false;
+  };
 
   const connect = async () => {
     if (facts.code?.expires > Date.now()) return;
@@ -201,6 +221,11 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
   let seen = null;
   let looking = false;
   const watch = async () => {
+    await forgetAbandoned();
+    if (held && !restoring()) {
+      held = false;
+      engine.pump();
+    }
     if (settings.get('rejoin')) return rejoin();
     const folder = settings.get('root')?.id;
     if (looking || !folder || !settings.get('token') || settings.get('paused') || engine.state.blocked || !engine.state.online) return;
@@ -252,10 +277,8 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     },
     async start() {
       await measure().catch((error) => log(error.message));
-      if (settings.get('root') && erased()) {
-        settings.set('rejoin', settings.get('root').id);
-        await engine.close();
-      }
+      await forgetAbandoned();
+      if (settings.get('root') && erased()) await startOver();
       await engine.start();
       await rejoin();
       if (settings.get('account') && !settings.get('root') && !settings.get('rejoin')) await choose();

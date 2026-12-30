@@ -42,12 +42,14 @@ Requests go from the browser to Google directly. The sign-in stays in this brows
 - Each sandbox (`?sandbox=`) signs in and syncs on its own, to `thebird/<sandbox name>` in Drive. One tab of a sandbox does the saving; when it is closed another open tab takes over.
 - Saving runs while thebird is open in a tab. A change made on Google Drive arrives here within seconds.
 - Every file in `/workspace` (the home folder) is saved a moment after it changes. Git repositories are saved whole, with their history.
-- Not saved: what git ignores, folders that a program makes again such as `node_modules` or a Python environment, files outside `/workspace`, and Freddie's sessions. A file that was saved before it was ignored stays on Google Drive.
+- Not saved: what git ignores, folders that a program makes again such as `node_modules` or a Python environment, files outside `/workspace`, folders connected from your computer (`folder open`), and Freddie's sessions. A file that was saved before it was ignored stays on Google Drive.
+- Nothing from Google Drive is put into a connected folder, also while the folder waits for permission after a reload. What Google Drive has under that name arrives after `folder close`. A saved file that you move into a connected folder here goes to the trash of Google Drive; one moved there on Google Drive stays at its place here too.
 
 ## What happens to the files
 
 - **Two places change the same file.** Both versions stay. The one of this sandbox gets a name like `notes (from this sandbox, 2026-12-22 20.30).txt`. A version of Google Drive that was replaced before anybody saw it comes back as `notes (from Google Drive, …).txt`; thebird marks that version "Keep forever" on Google Drive, because Google gives out no other old versions. Two files with one name in a folder get different names with `(other)`.
 - **The files of a sandbox are erased in this browser** by something other than its own programs, while the sign-in stays (another page of the same site deletes the sandbox, say). They come back from Google Drive, and nothing is deleted there.
+- **A sandbox export is restored** (`sandbox import`, "Import sandbox"). Restoring deletes nothing on Google Drive: what is only there comes back, what is only in the export is saved again, and a file that differs is kept twice, with the restored one under the `(from this sandbox, …)` name. Delete what you do not want afterwards. Exports do not hold the sync's own folder, `/workspace/.thebird-drive`.
 - **A file is deleted on Google Drive.** The copy here moves to `/workspace/.thebird-drive/trash` and stays there for 7 days, or until the browser storage is nearly full. What was never saved is not removed for full storage.
 - **A file or folder is deleted here.** It goes to the trash of Google Drive, where Google keeps it for 30 days. When another browser put a file into the folder, or changed one in it, at the same moment, the folder comes back.
 - **Names.** A name longer than 255 bytes, or `..`, is changed here only.

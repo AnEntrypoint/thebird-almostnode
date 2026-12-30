@@ -42,7 +42,7 @@ const GIT_INSIDE = /(^|\/)\.git\/(?!state\.tgz$|objects(\/pack(\/pack-[^/]*)?)?$
 
 const NOTED = /( \((?:from (?:this sandbox|Google Drive), \d{4}-\d\d-\d\d \d\d\.\d\d|other|moving)(?: \d+)?\))+(\.\w{1,12})?$/;
 const PASSING = new Set(['changed', 'missing', 'taken', 'busy']);
-const QUIET = new Set(['work', 'temporary', 'special', 'reproducible', 'ignored']);
+const QUIET = new Set(['work', 'temporary', 'special', 'reproducible', 'ignored', 'mounted']);
 
 const clock = () => performance.now();
 const fitting = (name, note = '') => {
@@ -104,7 +104,7 @@ const saved = async (file, body, each) => {
   }
 };
 
-export const createEngine = ({ root, google, store, changed, log, room, ...options }) => {
+export const createEngine = ({ root, google, store, changed, log, room, may = () => true, ...options }) => {
   const { pollMs, quietMs, mostMs, gitQuietMs, retryMs, fullMs, secondLookMs, least: worth, archiveDays, archive: mayArchive } = { ...DEFAULTS, ...options };
   const { items, settings, sending, buried, together } = store;
   const work = join(root, WORK);
@@ -289,7 +289,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     await saved(part, (await google.downloadRevision(item.id, id)).body).catch(cutOff);
     if (await hashOf(part) !== md5) throw problem('changed', 'the older version did not arrive whole');
     if (mime === GIT && existsSync(tree.full(parentOf(path)))) return keepBranches(path, part);
-    const copy = beside(path, `from Google Drive, ${stamp()}`, onDisk);
+    const copy = beside(outsideFolders(path), `from Google Drive, ${stamp()}`, onDisk);
     mkdirSync(tree.full(parentOf(copy)), { recursive: true });
     if (mime === LINK) symlinkSync(readFileSync(part, 'utf8'), tree.full(copy));
     else renameSync(part, tree.full(copy));
@@ -391,8 +391,14 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     settle(item, path, install(item, path, made, marks));
   };
 
+  const outsideFolders = (path) => {
+    if (tree.mounted(path)) throw problem('changed', 'a folder from your computer is there');
+    return path;
+  };
+
   const receive = async (item, path, marks, job) => {
     const part = await fill(item, job);
+    outsideFolders(path);
     if (item.mime === GIT) {
       const folder = tree.full(parentOf(path));
       await unpackGit(part, folder, marks && marks.tag);
@@ -516,7 +522,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
   const moveHere = async (item, path) => {
     const from = basePath(item);
     if (onDisk(path)) throw problem('changed', 'something else came to its place');
-    renameSync(tree.full(from), tree.full(path));
+    renameSync(tree.full(from), tree.full(outsideFolders(path)));
     rebase(from, path);
     await tree.rescan(...new Set([parentOf(from), parentOf(path)]));
     note('moved on Drive', path, { from });
@@ -748,7 +754,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
       known.set(path, settle(item, path, tree.refresh(path)));
     };
 
-    if (entries.size === 0 && known.size > 0 && ![...tree.left.values()].some((why) => why !== 'work')) {
+    if (entries.size === 0 && known.size > 0 && ![...tree.left.values()].some((why) => why !== 'work' && why !== 'mounted')) {
       note('bringing everything back', '');
       for (const item of known.values()) {
         items.set(item.id, loose(item));
@@ -797,6 +803,12 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
         } else drop(item.id);
         known.delete(path);
         if (item.folder) covered.push(path);
+        soonAgain();
+        continue;
+      }
+      if (there !== path && tree.mounted(there)) {
+        items.set(item.id, loose(item));
+        known.delete(path);
         soonAgain();
         continue;
       }
@@ -935,7 +947,7 @@ export const createEngine = ({ root, google, store, changed, log, room, ...optio
     clearTimeout(timer);
     store.save();
     if (state.stopped || leaving || !tree || tree.scanning || !top() || state.blocked === 'folder-gone') return changed();
-    if ([...busy.values()].some(({ alone }) => alone)) return changed();
+    if ([...busy.values()].some(({ alone }) => alone) || !may()) return changed();
     let next;
     try {
       const began = clock();

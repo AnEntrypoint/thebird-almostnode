@@ -3,6 +3,8 @@ import { posix } from 'gm-lib';
 
 export const { appendFileSync, closeSync, existsSync, flushFs, mkdirSync, mkdtempSync, onChange, openPaths, openSync, pendingWrites, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } = fs;
 
+export const inFolder = (path) => fs.listFolders().some((folder) => path === folder.path || path.startsWith(`${folder.path}/`));
+
 export const lstatSync = (path, options) => {
   const info = fs.lstatSync(path, options);
   return info && { ...info, blocks: Math.ceil(info.size / 512) };
