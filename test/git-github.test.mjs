@@ -70,6 +70,8 @@ test('git clone takes a repository through the REST API with exact commits, mode
   assert.equal(await sh('git remote -v'), 'origin\thttps://github.com/acme/demo (fetch)\norigin\thttps://github.com/acme/demo (push)\n');
   assert.match(await sh('git branch -a -vv'), /^\* main +[0-9a-f]{7} \[origin\/main\] signed one\n {2}remotes\/origin\/HEAD -> origin\/main\n {2}remotes\/origin\/main +[0-9a-f]{7} signed one\n$/);
   assert.ok(hub.requests.every((request) => !request.authed));
+  assert.match(await sh('cd .. && gh repo clone acme/demo other'), /^Cloning into 'other'\.\.\./);
+  assert.equal(await sh('cat other/src/b.js'), 'export const b = 2;\n');
 });
 
 test('committing in a clone needs an identity, a token supplies the account, and git push sends the same commit to GitHub', async () => {
