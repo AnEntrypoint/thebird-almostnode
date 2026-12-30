@@ -158,11 +158,11 @@ const mountSession = ({ box, primary, key }) => {
   const eventHub = embed ? null : attachEventHub(gmHost, gmTerminals);
   const hostTools = thebirdGmTools(gmHost);
   const gmTools = createGmHostTools(gmHost, hostTools);
-  const craftTool = hostTools.find((tool) => tool.name === 'thebird_craft');
+  const shellTools = new Map(hostTools.filter((tool) => tool.name === 'thebird_craft' || tool.name === 'thebird_browser').map((tool) => [tool.name, tool]));
   client.serve({
     request(payload) {
       if (payload.name === 'gm') return handleGmRequest(payload, gmHost, { signal: this.signal });
-      if (payload.name === 'craft') return craftTool.execute(payload.input);
+      if (payload.name === 'tool' && shellTools.has(payload.tool)) return shellTools.get(payload.tool).execute(payload.input);
       if (payload.name === 'desktop') return payload.op === 'offered' ? desktopOffered() : desktopCall(payload.op, payload.args, { signal: this.signal });
       throw new Error(`the page does not handle ${payload.name}`);
     },

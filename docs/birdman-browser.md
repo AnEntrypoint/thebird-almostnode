@@ -10,7 +10,7 @@ Birdman is the browser tooling, and `thebird_browser` is the agent tool for it: 
 | tabs {probe?} | Target.getTargets | each tab with owned: true when this agent opened it; probe attaches every tab and adds `actionable` (false with the error for a tab that cannot be driven, such as one whose session the browser no longer knows) |
 | find {match} | Target.getTargets, filtered | the tabs a match selects |
 | attach {match or target} | resolves a tab, returns its targetId and attaches it (Target.attachToTarget, Page.enable) | an attached tab's title, address, load and close events reach the `birdman` event source |
-| open {url, reuse?} | Target.createTarget (background) | reuses an owned tab at the same url unless reuse is false |
+| open {url, reuse?} | Target.createTarget (background), then waits for the new tab to leave about:blank and complete | reuses an owned tab at the same url unless reuse is false; answers the final url and title |
 | navigate | Page.navigate, then waits for the location to change and the document to complete | |
 | read / evaluate | Runtime.evaluate | read returns title, url, readyState and visible text, capped at 16 KiB |
 | click | the client's click: trusted Input events; on Firefox a page script. A hidden (background) tab is brought to the front first (`Page.bringToFront`), because a headed browser drops mouse input aimed at a hidden tab; the result carries `activated: true` when it did, and the click fails when the tab cannot be shown | confirms the element exists |
@@ -19,6 +19,8 @@ Birdman is the browser tooling, and `thebird_browser` is the agent tool for it: 
 | screenshot {path?, format?, quality?} | Page.captureScreenshot (viewport only, `captureBeyondViewport: false`) | written to /workspace/birdman/ (`.png`, or `.jpg` for jpeg; a relative `path` is taken inside it, an absolute one is used as given, `..` is refused) and answers `{path, bytes, width, height, format}`, `bytes` being exactly the decoded length of what was written (base64 padding excluded) and the size read from the image header. `format` is `png` (default) or `jpeg`; `quality` is an integer 0-100 and applies to jpeg only (anything else is refused). A capture whose longest edge exceeds 1600 px (a high-DPI display captures at device pixels) is taken again with a clip over the viewport and a scale that brings the longest edge to 1600, up to three captures in all; a backend that ignores the clip (Firefox) keeps its own size, which the result reports |
 | switch | Target.activateTarget | |
 | close {target} or close {target: "owned"} | Target.closeTarget | close owned closes exactly the tabs the agent opened |
+
+The `birdman` shell command makes the same calls for opencode and for a person in the Terminal: `birdman status`, `birdman open <url>`, `birdman read <target>` and the others it lists when run alone.
 
 ## Owned tabs
 

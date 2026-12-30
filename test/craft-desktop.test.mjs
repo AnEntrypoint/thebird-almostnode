@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCraftRouter, desktopOf, surfaceOf } from '../web/craft-desktop.js';
 import { craftCommand, useCraft } from '../web/craft-command.js';
+import { birdmanCommand, useBirdman } from '../web/birdman-command.js';
 
 test('a desktop is one that offers craft windows to the page it hosts', () => {
   const webxfce = { craftWindow: () => null };
@@ -62,4 +63,24 @@ test('the craft command turns its words into one craft tool call', async () => {
   assert.equal((await craftCommand(['run', 'wordcraft'])).exitCode, 2);
   assert.equal((await craftCommand(['run', 'wordcraft', 'file.new', '[1]'])).exitCode, 2);
   assert.deepEqual(await craftCommand(['open', 'nosuch']), { stdout: '', stderr: 'craft: no such app\n', exitCode: 1 });
+});
+
+test('the birdman command turns its words into one browser tool call', async () => {
+  const calls = [];
+  useBirdman(async (input) => {
+    calls.push(input);
+    return JSON.stringify(input.action === 'read' ? { error: 'no tab' } : { ok: true });
+  });
+  await birdmanCommand(['status']);
+  await birdmanCommand(['open', 'https://example.com/']);
+  await birdmanCommand(['type', 'T1', '#name', 'Ada Lovelace']);
+  await birdmanCommand(['screenshot', 'T1', 'tab.png'], { cwd: '/workspace/shots' });
+  assert.deepEqual(calls, [
+    { action: 'status' },
+    { action: 'open', url: 'https://example.com/' },
+    { action: 'type', target: 'T1', selector: '#name', text: 'Ada Lovelace' },
+    { action: 'screenshot', target: 'T1', path: '/workspace/shots/tab.png' },
+  ]);
+  assert.equal((await birdmanCommand(['read', 'T9'])).exitCode, 1);
+  for (const bad of [[], ['open'], ['nosuch'], ['constructor']]) assert.equal((await birdmanCommand(bad)).exitCode, 2);
 });
