@@ -13,18 +13,19 @@ import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
 import { configureOpencode, provideShell } from './opencode/host.js';
+import { hostDrive } from './drive/host.js';
 import { warmPython } from './python-in-page.js';
 import { resize, type } from './tty.js';
 import { addProcessSource, listProcesses, onProcesses, processesChanged, stopProcess } from './processes.js';
 
 const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
-const WORKSPACE_PACKAGE = { name: 'workspace', private: true, scripts: {} };
+const WORKSPACE_PACKAGE = `${JSON.stringify({ name: 'workspace', private: true, scripts: {} }, null, 2)}\n`;
 const seedWorkspace = (origin) => {
   mkdirSync('/tmp', { recursive: true });
   if (existsSync(`${WORKSPACE}/package.json`)) return;
   mkdirSync(WORKSPACE, { recursive: true });
-  writeFileSync(`${WORKSPACE}/package.json`, `${JSON.stringify(WORKSPACE_PACKAGE, null, 2)}\n`);
+  writeFileSync(`${WORKSPACE}/package.json`, WORKSPACE_PACKAGE);
 };
 const windowFromUrl = (search) => {
   const ms = Number(new URLSearchParams(search).get('commandTimeoutMs'));
@@ -183,6 +184,7 @@ try {
   }))().catch((error) => page.post.output(`bash: ${error.message}\n`));
   await flushFs();
   page.post.ready();
+  hostDrive({ root: WORKSPACE, seed: { path: `${WORKSPACE}/package.json`, text: WORKSPACE_PACKAGE } });
 } catch (err) {
   page.post.ready(err.message);
 }

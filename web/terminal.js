@@ -29,6 +29,7 @@ import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-event
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import { mountSettings, restoreGm, workerSettings } from './settings-panel.js';
+import { mountDrive } from './drive/panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
@@ -49,6 +50,7 @@ restoreGm();
 const settingsPanel = mountSettings(document);
 const filesUi = createFilesUi();
 mountCare(document, settingsPanel);
+mountDrive(document, { focusTerminal: () => [...document.querySelectorAll('.xterm-helper-textarea')].find((field) => field.offsetParent !== null)?.focus() });
 guardUnload(globalThis);
 work.onLongRun((run) => announceRun(run).catch((error) => console.warn('thebird: the notification was not shown:', error)));
 onGmStatus((status) => work.set('gm', status.state === 'running', 'gm'));
