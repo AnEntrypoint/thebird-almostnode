@@ -1,4 +1,5 @@
 import { flushFs, pendingWrites } from '../shims/fs.js';
+import { sandboxId } from '../shims/sandbox.js';
 import { baseHref } from '../thebird-base.js';
 import { driveChannel, driveDirectory } from './channel.js';
 import { createService } from './service.js';
@@ -39,8 +40,7 @@ export const hostDrive = ({ root, seed }) => {
     service = createService({ root, seed, store, log, fetch: (...how) => fetch(...how), estimate: () => navigator.storage.estimate(), online: () => navigator.onLine, publish: (status) => channel.postMessage({ status }) });
     globalThis.addEventListener('online', () => service.back());
     globalThis.addEventListener('offline', () => service.say());
-    const site = await siteClient();
-    if (site) service.heard({ site });
+    service.heard({ sandbox: sandboxId(), site: await siteClient() ?? undefined });
     channel.postMessage({ hello: true, status: service.status() });
     await service.start();
     await new Promise(() => {});
