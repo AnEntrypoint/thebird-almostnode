@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GRID, computeLayout, defaultState, describeLayout, planGrid, pxOf, reduceLayout } from '../web/tile-plan.js';
+import { GRID, computeLayout, defaultState, describeLayout, followTerminal, planGrid, pxOf, reduceLayout, stackLayout } from '../web/tile-plan.js';
 
 const tiles = (...ids) => ids.map((id) => ({ id }));
 const TERM = 'term:primary';
@@ -147,4 +147,23 @@ test('activate brings a tab of a group to the front and explains a tile in no gr
   assert.throws(() => reduceLayout(state, { action: 'activate', id: TERM }, SET), /activate brings one tab of a tab group to the front, and term:primary is in no tab group: it already shows in its own tile/);
   const withTerminal = reduceLayout(defaultState(), { action: 'tabs', ids: [TERM, 'panel:status'] }, SET);
   assert.throws(() => reduceLayout(withTerminal, { action: 'activate', id: 'panel:status' }, SET), /the terminal is always the active tab of its group/);
+});
+
+test('a new terminal tab takes the place of the terminal before it, ahead of the panels', () => {
+  const first = computeLayout(defaultState(), tiles('panel:observability', 'term:tab-2'));
+  assert.deepEqual(first.placed.map((tile) => [tile.id, tile.rect.x]), [['term:tab-2', 0], ['panel:observability', 12]]);
+  const placed = reduceLayout(defaultState(), { action: 'place', id: TERM, x: 4, y: 0, w: 20, h: 24 }, tiles(TERM));
+  const state = followTerminal({ ...placed, fullscreen: TERM }, tiles('term:tab-2'));
+  assert.deepEqual(state.rects['term:tab-2'], { x: 4, y: 0, w: 20, h: 24 });
+  assert.equal(state.fullscreen, 'term:tab-2');
+});
+
+test('a narrow screen shows the terminal at full size, or the one tile asked for full screen', () => {
+  const set = tiles('panel:observability', TERM);
+  const plain = stackLayout(defaultState(), set);
+  assert.deepEqual(plain.placed.map((tile) => [tile.id, tile.rect.w, tile.rect.h]), [[TERM, GRID, GRID]]);
+  assert.deepEqual(plain.unplaced, ['panel:observability']);
+  const full = stackLayout({ ...defaultState(), fullscreen: 'panel:observability' }, set);
+  assert.deepEqual(full.placed.map((tile) => tile.id), ['panel:observability']);
+  assert.equal(describeLayout(defaultState(), set, stackLayout).terminalVisible, true);
 });

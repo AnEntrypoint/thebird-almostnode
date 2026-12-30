@@ -66,6 +66,10 @@ jobs:
           test -s web/vendor/floosie/browser.js
       - run: npm ci
       - run: node scripts/build-pages.mjs
+        env:
+          THEBIRD_GOOGLE_CLIENT_ID: ${{ vars.THEBIRD_GOOGLE_CLIENT_ID }}
+          THEBIRD_GOOGLE_CLIENT_SECRET: ${{ secrets.THEBIRD_GOOGLE_CLIENT_SECRET }}
+          THEBIRD_GOOGLE_PICKER_CLIENT_ID: ${{ vars.THEBIRD_GOOGLE_PICKER_CLIENT_ID }}
       - name: Mirror the 13 craft web builds from their latest releases
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

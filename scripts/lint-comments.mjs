@@ -11,12 +11,12 @@ const owned = tracked.filter((file) => !isVendored(file));
 const vendored = tracked.filter(isVendored);
 const CODE = /\.(m?js|cjs)$/;
 const HTML = /\.html$/;
-const MARKDOWN = /\.md$/;
+const MARKUP = /\.(md|svg)$/;
 const YAML = /\.ya?ml$/;
 const C_SOURCE = /\.(c|h|cpp|hpp|css)$/;
 const ZIG = /\.zig$/;
 const DOTFILE_HASH = '.gitignore';
-const NO_COMMENT_SYNTAX = /\.(json|wasm|tsv)$|(^|\/)(LICENSE|NOTICE)$|(^|\/)fixtures\/.*\.txt$/;
+const NO_COMMENT_SYNTAX = /\.(json|webmanifest|wasm|png|tsv)$|(^|\/)(LICENSE|NOTICE)$|(^|\/)fixtures\/.*\.txt$/;
 const PROVENANCE = {
   'web/vendor/acorn.mjs': 'acorn',
   'web/vendor/isomorphic-git.mjs': 'isomorphic-git',
@@ -61,7 +61,7 @@ function htmlComments(text) {
   return found;
 }
 
-function markdownComments(text) {
+function markupComments(text) {
   return [...text.matchAll(/<!--[\s\S]*?-->/g)].map((match) => ({ start: match.index, value: match[0] }));
 }
 
@@ -81,7 +81,7 @@ function commentsOf(file) {
   const text = readFileSync(join(root, file), 'utf8');
   if (CODE.test(file)) return codeComments(text);
   if (HTML.test(file)) return htmlComments(text);
-  if (MARKDOWN.test(file)) return markdownComments(text);
+  if (MARKUP.test(file)) return markupComments(text);
   if (C_SOURCE.test(file)) return cComments(text);
   if (ZIG.test(file)) return zigComments(text);
   if (HOOK.test(file)) return hashComments(text).filter((entry) => !(entry.line === 1 && text.startsWith('#!')));
@@ -91,7 +91,7 @@ function commentsOf(file) {
 
 const HOOK = /(^|\/)git-hooks\/[^/.]+$/;
 
-const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKDOWN.test(file) || C_SOURCE.test(file) || ZIG.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
+const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKUP.test(file) || C_SOURCE.test(file) || ZIG.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
 
 const GENERATED_MANIFESTS = { 'web/vendor/floosie/': 'web/vendor/floosie/manifest.json', 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json', 'web/vendor/almostnode/': 'web/vendor/almostnode/manifest.json', 'web/vendor/sqlite/': 'web/vendor/sqlite/manifest.json' };
 const manifestOf = (file) => Object.entries(GENERATED_MANIFESTS).find(([prefix]) => file.startsWith(prefix))?.[1];

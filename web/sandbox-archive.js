@@ -1,6 +1,8 @@
 import { packTar, unpackTar } from './vendor/file-tools/file-tools.js';
 import { gunzip } from './npm-tar.js';
 import { gzip, memberName } from './shell-archive.js';
+import { whileRestoring } from './drive/restore.js';
+import { WORK } from './drive/tree.js';
 import { Buffer } from './shims/buffer.js';
 import { DEFAULT_SANDBOX, freddieMount, sandboxId } from './shims/sandbox.js';
 import { flushFs, hardLinksOf, holdsFolder, linkSync, listFolders, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, restoreMeta, rmSync, symlinkSync, writeFileSync } from './shims/fs.js';
@@ -9,6 +11,7 @@ import { posix } from 'gm-lib';
 const FORMAT = 'thebird-sandbox';
 const MANIFEST = 'thebird-sandbox.json';
 const INTERNAL = '/.thebird';
+const SYNC_STATE = `/workspace/${WORK}`;
 
 const refusal = (message) => new Error(`sandbox: ${message}`);
 
@@ -30,16 +33,20 @@ const directoryAt = async (names, create = false) => {
 
 const entry = (header, body) => ({ header: { uid: 1000, gid: 1000, uname: 'user', gname: 'user', size: body?.length ?? 0, ...header }, ...(body && { body }) });
 
+const unlessGone = (error) => {
+  if (error?.name !== 'NotFoundError') throw error;
+};
+
 const rawEntries = async (dir, prefix, out) => {
   for await (const [name, handle] of dir.entries()) {
     const path = `${prefix}/${name}`;
     if (handle.kind === 'directory') {
       out.push(entry({ name: `${path}/`, type: 'directory', mode: 0o755, mtime: new Date() }));
-      await rawEntries(handle, path, out);
+      await rawEntries(handle, path, out).catch(unlessGone);
       continue;
     }
-    const file = await handle.getFile();
-    out.push(entry({ name: path, type: 'file', mode: 0o644, mtime: new Date(file.lastModified) }, new Uint8Array(await file.arrayBuffer())));
+    const read = await handle.getFile().then(async (file) => ({ file, bytes: new Uint8Array(await file.arrayBuffer()) })).catch(unlessGone);
+    if (read) out.push(entry({ name: path, type: 'file', mode: 0o644, mtime: new Date(read.file.lastModified) }, read.bytes));
   }
 };
 
@@ -48,7 +55,7 @@ const isMount = (path, mounts) => mounts.has(path);
 const treeEntries = (directory, out, mounts, linked) => {
   for (const name of [...readdirSync(directory)].sort()) {
     const path = posix.join(directory, name);
-    if (path === INTERNAL || isMount(path, mounts)) continue;
+    if (path === INTERNAL || path === SYNC_STATE || isMount(path, mounts)) continue;
     const info = lstatSync(path);
     const member = `files${path}`;
     const common = { mode: info.mode & 0o7777, mtime: info.mtime };
@@ -142,7 +149,7 @@ const clearTree = (directory, mounts) => {
 
 const restoreTree = (members, mounts) => {
   const under = (path) => [...mounts].some((mount) => path === mount || path.startsWith(`${mount}/`));
-  const wanted = members.filter((member) => member.part === 'files').map((member) => ({ ...member, at: `/${member.path}` })).filter((member) => !under(member.at) && member.at !== INTERNAL && !member.at.startsWith(`${INTERNAL}/`));
+  const wanted = members.filter((member) => member.part === 'files').map((member) => ({ ...member, at: `/${member.path}` })).filter((member) => !under(member.at) && ![INTERNAL, SYNC_STATE].some((own) => member.at === own || member.at.startsWith(`${own}/`)));
   const times = [];
   for (const { at, header, data } of wanted) {
     if (header.type === 'symlink' || header.type === 'link') continue;
@@ -165,7 +172,10 @@ const restoreTree = (members, mounts) => {
 
 export const importSandbox = async (bytes) => {
   const { manifest, members } = await readSandbox(bytes);
-  await flushFs();
+  return whileRestoring(() => replaceSandbox(manifest, members));
+};
+
+const replaceSandbox = async (manifest, members) => {
   for (const part of ['opencode', 'freddie']) if (manifest.parts.includes(part)) await restoreRaw(part, members);
   const mounts = new Set(listFolders().map((folder) => folder.path));
   clearTree('/', mounts);

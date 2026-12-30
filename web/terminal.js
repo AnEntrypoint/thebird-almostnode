@@ -29,6 +29,7 @@ import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-event
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
 import { mountSettings, restoreGm, workerSettings } from './settings-panel.js';
+import { mountDrive } from './drive/panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
@@ -38,9 +39,28 @@ import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers, stopLocalServer } from './local-servers.js';
 import { withSandbox } from './shims/sandbox.js';
 import { createFilesUi } from './page-files.js';
+import { opencodeAhead, warmInBackground } from './idle-warm.js';
+import { onGmStatus } from 'gm-lib';
+import { guardUnload, work } from './page-work.js';
+import { announceRun, askNoticesOnce, keepStorageOnce, mountCare } from './page-care.js';
+import { shortcutFor, titled } from './shortcuts.js';
+import { mountKeyRow } from './key-row.js';
+import { mountProcessPanel } from './process-panel.js';
 restoreGm();
 const settingsPanel = mountSettings(document);
 const filesUi = createFilesUi();
+mountCare(document, settingsPanel);
+mountDrive(document, { focusTerminal: () => [...document.querySelectorAll('.xterm-helper-textarea')].find((field) => field.offsetParent !== null)?.focus() });
+guardUnload(globalThis);
+work.onLongRun((run) => announceRun(run).catch((error) => console.warn('thebird: the notification was not shown:', error)));
+onGmStatus((status) => work.set('gm', status.state === 'running', 'gm'));
+
+const tabBar = document.createElement('nav');
+tabBar.id = 'tabs';
+document.body.append(tabBar);
+const processPanel = mountProcessPanel(document, { tabBar });
+const AGENT_COMMAND = /^\s*(?:gm|opencode)(?:\s|$)/;
+const TERMINAL_TITLES = new Map();
 
 const params = new URLSearchParams(location.search);
 const embed = params.get('embed');
@@ -110,6 +130,11 @@ const mountSession = ({ box, primary, key }) => {
   const client = observed.client;
   client.serve({
     servers: (ports) => setSessionServers(key, ports),
+    processes: (list) => {
+      work.set(`jobs:${key}`, list.some((entry) => entry.kind !== 'server'));
+      processPanel.update(key, TERMINAL_TITLES.get(key) ?? 'terminal 1', list, (id) => client.stopProcess(id));
+    },
+    working: (source, on) => work.set(`${source}:${key}`, on, source === 'opencode' ? source : undefined),
     files: (changes) => {
       for (const { type, path } of changes) agentEvents.emit('files', type, path);
     },
@@ -142,11 +167,17 @@ const mountSession = ({ box, primary, key }) => {
     navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
   }
 
+  let busy = false;
+  let raw = false;
+  let takingOver = false;
+  const trackCommand = () => work.set(`command:${key}`, busy && !raw && !takingOver);
   const pty = createPtyAdapter({
     term,
     client,
-    onBusy: (busy) => {
-      if (busy) document.body.dataset.busy = 'true';
+    onBusy: (on) => {
+      busy = on;
+      trackCommand();
+      if (on) document.body.dataset.busy = 'true';
       else delete document.body.dataset.busy;
     },
   });
@@ -154,19 +185,20 @@ const mountSession = ({ box, primary, key }) => {
     globalThis.thebird = { term, pty, text: screenText };
     startThebirdState({ term, current: observed.current });
   }
-  client.serve({ output: (text) => pty.writeOutput(text) });
+  client.serve({ output: (text) => (raw ? pty.writeRaw(text) : pty.writeOutput(text)) });
   const files = filesUi.attach({ client, box, say: (text) => (takingOver || raw ? filesUi.toast(text) : pty.writeOutput(text)) });
   client.ready.then(() => {
+    client.resize(term.cols, term.rows);
     if (primary) document.body.dataset.engine = 'ready';
   }).catch(() => {
     if (primary) document.body.dataset.engine = 'failed';
   });
 
-  let takingOver = false;
   let lastGm = null;
   const wakes = createWakeQueue((line) => pty.runLine(line));
   client.serve({ takeover: async ({ gm, resume, initial }) => {
     takingOver = true;
+    trackCommand();
     if (primary) document.body.dataset.tui = 'gm';
     const queued = wakes.take(resume);
     let started = false;
@@ -190,17 +222,31 @@ const mountSession = ({ box, primary, key }) => {
     }
     if (!started) queued.settle(new Error('the gm session did not open in terminal tab ' + key + '; its terminal shows why'));
     takingOver = false;
+    trackCommand();
     if (primary) delete document.body.dataset.tui;
     return code;
   } });
-  let raw = false;
-  client.serve({ raw: (on) => {
+  let dragScrolls = false;
+  client.serve({ raw: (on, scrolls = false) => {
     raw = on;
+    dragScrolls = on && scrolls;
+    if (on) pty.suspend();
+    trackCommand();
   } });
-  term.onData((data) => {
+  const noteCommand = () => {
+    const { line } = pty.state();
+    if (!line.trim()) return;
+    keepStorageOnce();
+    if (AGENT_COMMAND.test(line)) askNoticesOnce();
+  };
+  term.onData((typed) => {
+    const data = keyRow ? keyRow.apply(typed) : typed;
     if (takingOver) feedGmTui(data);
     else if (raw) client.typed(data);
-    else pty.onData(data);
+    else {
+      if (data === '\r') noteCommand();
+      pty.onData(data);
+    }
   });
   term.onResize(({ cols, rows }) => {
     pty.resize(cols);
@@ -224,7 +270,8 @@ const mountSession = ({ box, primary, key }) => {
     const lineHeight = box.clientHeight / term.rows;
     touchScroll.lines += (touchScroll.y - y) / lineHeight;
     const whole = Math.trunc(touchScroll.lines);
-    if (whole) term.scrollLines(whole);
+    if (whole && dragScrolls) client.typed((whole > 0 ? '\x1b[B' : '\x1b[A').repeat(Math.abs(whole)));
+    else if (whole) term.scrollLines(whole);
     touchScroll.lines -= whole;
     touchScroll.y = y;
   }, { passive: false });
@@ -259,15 +306,17 @@ const mountSession = ({ box, primary, key }) => {
   return { term, fit, box, client, files, pty, screenText, engineBoot, inGm: () => takingOver, lastGm: () => lastGm, queued: (sessionId) => wakes.has(sessionId), resumeGm: (sessionId, text) => wakes.add(sessionId, text), runLine: (line) => pty.runLine(line) };
 };
 
+const keyRow = embed?.startsWith('panel:') ? null : mountKeyRow(document, {
+  send: (data) => tabs[activeTab]?.session.term.input(data),
+  modes: () => tabs[activeTab].session.term.modes,
+});
+
 const primaryBox = document.getElementById('terminal');
 const primarySession = mountSession({ box: primaryBox, primary: true, key: 'primary' });
 const panelHost = startPanelHost({ doc: document, fsOp: (payload) => primarySession.client.fsOp(payload) });
 for (const name of panelHost.lazy) tileLayout.provide('panel:' + name, () => panelHost.open(name));
 craftLoader.onOpen(() => tileLayout.act({ action: 'show', id: 'panel:craft' }));
 
-const tabBar = document.createElement('nav');
-tabBar.id = 'tabs';
-document.body.append(tabBar);
 const control = (id, text, title) => {
   const element = document.createElement('button');
   element.type = 'button';
@@ -276,12 +325,22 @@ const control = (id, text, title) => {
   element.title = title;
   return element;
 };
-const newTab = control('tab-new', '+', 'new terminal');
+const newTab = control('tab-new', '+', titled('new terminal', 'open'));
 const newSessionButton = control('tab-new-session', 'New session', 'start a fresh gm session in this terminal');
 const craftButton = control('craft-toggle', 'craft', 'show the craft apps panel');
 craftButton.addEventListener('click', () => tileLayout.act({ action: 'show', id: 'panel:craft' }));
-tabBar.append(newTab, newSessionButton, craftButton);
+const panelsButton = control('panels-toggle', 'panels', 'show the panels full screen');
+panelsButton.addEventListener('click', () => {
+  const panel = document.querySelector('.thebird-panel');
+  if (panel) tileLayout.act({ action: 'show', id: 'panel:' + panel.dataset.panel });
+});
+tabBar.prepend(newTab, newSessionButton, craftButton, panelsButton);
 filesUi.mountControls({ tabBar, settings: settingsPanel, control, active: () => tabs[activeTab].session });
+const driveToggle = document.getElementById('drive-toggle');
+const narrowScreen = matchMedia('(max-width: 700px)');
+const placeDriveToggle = () => (narrowScreen.matches ? tabBar : document.body).append(driveToggle);
+narrowScreen.addEventListener('change', placeDriveToggle);
+placeDriveToggle();
 
 const tabs = [];
 let activeTab = 0;
@@ -316,12 +375,16 @@ const attach = (session, box, key) => {
   const close = document.createElement('span');
   close.className = 'tab-close';
   close.textContent = '×';
-  close.title = 'close terminal ' + (index + 1);
+  close.title = titled('close terminal ' + (index + 1), 'close');
   button.append(close);
   button.addEventListener('click', (event) => {
-    if (event.target === close) closeTab(index);
-    else showTab(index);
+    if (event.target === close) askCloseTab(index);
+    else {
+      showTab(index);
+      tileLayout.reveal();
+    }
   });
+  TERMINAL_TITLES.set(key, 'terminal ' + (index + 1));
   box.dataset.tile = 'term:' + key;
   button.dataset.tileHandle = box.dataset.tile;
   tabBar.insertBefore(button, newTab);
@@ -347,6 +410,8 @@ const closeTab = (index) => {
   tab.closed = true;
   tab.session.client.close();
   forgetSession(tab.key);
+  work.drop(tab.key);
+  processPanel.forget(tab.key);
   desktop.unregister('term:' + tab.key);
   tab.button.remove();
   tab.box.remove();
@@ -356,7 +421,43 @@ const closeTab = (index) => {
   return true;
 };
 
-newTab.addEventListener('click', () => addTab());
+const askCloseTab = (index) => {
+  const tab = tabs[index];
+  if (tab && work.busy(tab.key) && !globalThis.confirm('This terminal is still working. Close it anyway?')) return false;
+  return closeTab(index);
+};
+
+const openTab = () => {
+  addTab();
+  tileLayout.reveal();
+};
+
+const stepTab = (from, step) => {
+  const open = tabs.map((tab, index) => (tab.closed ? null : index)).filter((index) => index !== null);
+  return open[(open.indexOf(from) + step + open.length) % open.length];
+};
+
+const SHORTCUT_ACTIONS = {
+  open: openTab,
+  close: () => askCloseTab(activeTab),
+  previous: () => showTab(stepTab(activeTab, -1)),
+  next: () => showTab(stepTab(activeTab, 1)),
+  go: (at) => {
+    const index = tabs.map((tab, position) => (tab.closed ? null : position)).filter((position) => position !== null)[at];
+    if (index !== undefined) showTab(index);
+  },
+};
+if (!embed) {
+  globalThis.addEventListener('keydown', (event) => {
+    const found = shortcutFor(event);
+    if (!found) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) SHORTCUT_ACTIONS[found.action](found.at);
+  }, { capture: true });
+}
+
+newTab.addEventListener('click', openTab);
 newSessionButton.addEventListener('click', () => {
   const tab = tabs[activeTab];
   rememberGm(tab.key, null);
@@ -428,4 +529,9 @@ primarySession.engineBoot.then(() => {
   document.body.dataset.boot = 'ready';
   document.body.dataset.done = 'true';
   primarySession.term.focus();
+  if (!embed) {
+    warmInBackground([['opencode', opencodeAhead], ['python', () => primarySession.client.warmPython()]]).then((done) => {
+      document.body.dataset.ahead = done.map(([name]) => name).join(' ');
+    });
+  }
 });

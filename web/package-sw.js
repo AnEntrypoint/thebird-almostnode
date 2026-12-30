@@ -12,10 +12,15 @@ const MIME = {
   wasm: 'application/wasm',
   svg: 'image/svg+xml',
   png: 'image/png',
+  webmanifest: 'application/manifest+json',
   txt: 'text/plain; charset=utf-8',
 };
 const NOT_PACKED = new Set([MANIFEST, 'thebird-package.tar.br']);
 const MANIFEST_ATTEMPTS = 3;
+const PRECACHE = 'thebird-site-precache';
+const DECODER = 'web/vendor/brotli/brotli_dec_wasm_bg.wasm';
+const PRECACHED = [DECODER, 'web/vendor/brotli/brotli_dec_wasm.js'];
+const PACKAGE_WAIT_MS = 3000;
 
 let loaded = null;
 const digest = async (bytes) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -49,30 +54,77 @@ async function fetchManifest() {
   }
 }
 
-async function loadPackage() {
-  const manifest = await fetchManifest();
-  if (!manifest) return null;
+const after = (ms, value) => new Promise((resolve) => setTimeout(resolve, ms, value));
+
+async function keptManifest() {
+  const kept = await (await caches.open(PRECACHE)).match(scoped(MANIFEST));
+  return kept ? kept.json() : null;
+}
+
+function currentManifest(kept) {
+  const fresh = fetchManifest();
+  return kept ? Promise.race([fresh.catch(() => kept), after(PACKAGE_WAIT_MS, kept)]) : fresh;
+}
+
+let served = null;
+
+async function openPackage(manifest) {
   const packageUrl = scoped(manifest.package.split('/').pop());
   const cacheName = `${CACHE_PREFIX}${manifest.packageSha256}`;
   const cache = await caches.open(cacheName);
-  let response = await cache.match(packageUrl);
-  if (!response) {
-    response = await fetch(packageUrl);
-    if (!response.ok) throw new Error(`package HTTP ${response.status}`);
-    await cache.put(packageUrl, response.clone());
+  const stored = await cache.match(packageUrl);
+  const response = stored ?? await fetch(packageUrl, { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`package HTTP ${response.status}`);
+  const packed = new Uint8Array(await response.clone().arrayBuffer());
+  if (await digest(packed) !== manifest.packageSha256) {
+    await cache.delete(packageUrl);
+    throw new Error('package sha256 does not match the manifest');
   }
-  const packed = new Uint8Array(await response.arrayBuffer());
-  if (await digest(packed) !== manifest.packageSha256) throw new Error('package sha256 does not match the manifest');
-  await init();
+  const decoder = await (await caches.open(PRECACHE)).match(scoped(DECODER));
+  await init(decoder && { module_or_path: decoder });
   const tar = decompress(packed);
   if (await digest(tar) !== manifest.tarSha256) throw new Error('package tar sha256 does not match the manifest');
+  const files = untar(tar, manifest.fileCount);
+  if (!stored) await cache.put(packageUrl, response);
+  await (await caches.open(PRECACHE)).put(scoped(MANIFEST), Response.json(manifest));
   for (const name of await caches.keys()) {
-    if (name.startsWith(CACHE_PREFIX) && name !== cacheName) await caches.delete(name);
+    if (name.startsWith(CACHE_PREFIX) && name !== cacheName && name !== PRECACHE) await caches.delete(name);
   }
-  return untar(tar, manifest.fileCount);
+  served = manifest.packageSha256;
+  return files;
+}
+
+async function loadPackage() {
+  const kept = await keptManifest();
+  const manifest = await currentManifest(kept);
+  if (!manifest) return null;
+  try {
+    return await openPackage(manifest);
+  } catch (error) {
+    if (!kept || kept.packageSha256 === manifest.packageSha256) throw error;
+    return openPackage(kept);
+  }
 }
 
 let readyFiles = null;
+let updating = null;
+
+async function update() {
+  const manifest = await fetchManifest();
+  if (!manifest || manifest.packageSha256 === served) return;
+  const files = await openPackage(manifest);
+  readyFiles = files;
+  loaded = Promise.resolve(files);
+}
+
+function newerPackage(event) {
+  if (!readyFiles) return null;
+  updating ??= update().catch((error) => console.warn(`thebird: the site was not updated: ${error.message}`)).finally(() => {
+    updating = null;
+  });
+  event.waitUntil(updating);
+  return Promise.race([updating, after(PACKAGE_WAIT_MS)]);
+}
 
 const packageFiles = () => {
   loaded ??= loadPackage().then((files) => {
@@ -87,8 +139,6 @@ const packageFiles = () => {
 
 const PACKAGE_DELAY_MS = 20000;
 let packageScheduled = false;
-
-const PACKAGE_WAIT_MS = 3000;
 
 const packageWhileLoading = () => {
   if (!loaded) return null;
@@ -114,9 +164,6 @@ const isolated = (response) => {
 };
 
 const mimeFor = (path) => MIME[path.split('.').pop()] ?? 'application/octet-stream';
-
-const PRECACHE = 'thebird-site-precache';
-const PRECACHED = ['web/vendor/brotli/brotli_dec_wasm_bg.wasm', 'web/vendor/brotli/brotli_dec_wasm.js'];
 
 const precache = async () => {
   const cache = await caches.open(PRECACHE);
@@ -166,6 +213,7 @@ self.addEventListener('fetch', (event) => {
   const file = path || 'index.html';
   if (NOT_PACKED.has(file)) return;
   event.respondWith((async () => {
+    if (event.request.mode === 'navigate') await newerPackage(event);
     const precached = await precachedResponse(event.request);
     if (precached) return isolated(precached);
     let files = readyFiles ?? await packageWhileLoading();

@@ -1,30 +1,19 @@
+import { KEY_TOKEN, ESCAPE_KEYS, cellWidth } from './keys.js';
+
 const HISTORY_KEY = 'thebird.history';
 const HISTORY_LIMIT = 500;
-const KEY_TOKEN = /\x1b\[[0-9;]*[ -/]*[@-~]|\x1bO[A-Za-z]|[\s\S]/gu;
-const ESCAPE_KEYS = {
-  '\x1b[A': 'up', '\x1bOA': 'up', '\x1b[B': 'down', '\x1bOB': 'down',
-  '\x1b[C': 'right', '\x1bOC': 'right', '\x1b[D': 'left', '\x1bOD': 'left',
-  '\x1b[H': 'home', '\x1bOH': 'home', '\x1b[1~': 'home', '\x1b[F': 'end', '\x1bOF': 'end', '\x1b[4~': 'end',
-  '\x1b[3~': 'delete',
-};
 const CONTROL_KEYS = {
   '\r': 'enter', '\n': 'enter', '\x7f': 'backspace', '\b': 'backspace', '\x03': 'interrupt', '\x04': 'eof',
   '\x01': 'home', '\x05': 'end', '\x02': 'left', '\x06': 'right', '\x10': 'up', '\x0e': 'down',
-  '\x0b': 'killEnd', '\x15': 'killHome', '\x17': 'killWord', '\x0c': 'clear', '\t': 'complete',
+  '\x0b': 'killEnd', '\x15': 'killHome', '\x17': 'killWord', '\x0c': 'clear', '\t': 'complete', '\x12': 'search',
 };
+const SEARCH_KEEPS = new Set(['search', 'backspace', 'enter', 'interrupt', 'cancel']);
+const LINE_START = /(?:\n|\x1b\[\?1049l|\r\x1b\[K)$/;
 const CLEAR_SCREEN = '\x1b[H\x1b[2J';
 const up = (rows) => (rows > 0 ? `\x1b[${rows}A` : '');
 const isSpace = (char) => /\s/.test(char);
 const PASTE_BREAKS = /\r\n|\r|\n|\t/g;
 const isPrintable = (char) => char >= ' ' && char !== '\x7f';
-const WIDE_RANGES = [[0x1100, 0x115f], [0x2e80, 0x303e], [0x3041, 0x33ff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xa000, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe4f], [0xff00, 0xff60], [0xffe0, 0xffe6], [0x1f300, 0x1f64f], [0x1f680, 0x1f6ff], [0x1f900, 0x1f9ff], [0x1fa70, 0x1faff], [0x20000, 0x3fffd]];
-const ZERO_WIDTH_RANGES = [[0x0300, 0x036f], [0x200b, 0x200f], [0xfe00, 0xfe0f], [0x20d0, 0x20ff]];
-const inRanges = (code, ranges) => ranges.some(([from, to]) => code >= from && code <= to);
-const cellWidth = (char) => {
-  const code = char.codePointAt(0);
-  if (code < 0x20 || code === 0x7f || inRanges(code, ZERO_WIDTH_RANGES)) return 0;
-  return inRanges(code, WIDE_RANGES) ? 2 : 1;
-};
 const commonPrefix = (words) => words.reduce((prefix, word) => {
   let end = 0;
   while (end < prefix.length && prefix[end] === word[end]) end++;
@@ -57,15 +46,17 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
   let busy = false;
   let idle = Promise.resolve();
   let turns = Promise.resolve();
+  let search = null;
 
   const advanceOver = (offset, codes) => codes.reduce((at, char) => {
     const width = cellWidth(char);
     return width === 2 && at % cols === cols - 1 ? at + 1 + width : at + width;
   }, offset);
-  const headWidth = () => (showPrompt ? advanceOver(0, Array.from(promptText)) : 0);
+  const headText = () => (search ? `(${search.failed ? 'failed ' : ''}reverse-i-search)\`${search.query}': ` : showPrompt ? promptText : '');
+  const headWidth = () => advanceOver(0, Array.from(headText()));
   const offsetOf = (count) => advanceOver(headWidth(), chars.slice(0, count));
   const endOffset = () => offsetOf(chars.length);
-  const inputActive = () => showPrompt || chars.length > 0;
+  const inputActive = () => showPrompt || search !== null || chars.length > 0;
   const cellAt = (index) => ({ row: Math.floor(index / cols), col: index % cols });
   const endCell = (index) => (index > 0 && index % cols === 0 ? { row: index / cols - 1, col: cols - 1 } : cellAt(index));
   const moveTo = (from, to) => {
@@ -85,8 +76,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
 
   const render = () => {
     let out = inputDrawn ? clearInput() : atLineStart ? '' : '\r\n';
-    const head = showPrompt ? promptText : '';
-    out += '\x1b[J' + head + chars.join('');
+    out += '\x1b[J' + headText() + chars.join('');
     const end = endCell(endOffset());
     const target = cellAt(offsetOf(cursor));
     out += moveTo(end, target);
@@ -104,19 +94,72 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
     const wasDrawn = inputDrawn;
     let out = clearInput();
     out += text;
-    if (text) atLineStart = text.endsWith('\n');
+    if (text) atLineStart = LINE_START.test(text);
     term.write(out);
     if (wasDrawn) refresh();
   };
 
+  const suspend = () => {
+    const out = clearInput();
+    if (out) term.write(out);
+  };
+
+  const writeRaw = (text) => {
+    if (!text) return;
+    atLineStart = LINE_START.test(text);
+    term.write(text);
+  };
+
+  const append = (list, command) => {
+    if (list.at(-1) !== command) list.push(command);
+    if (list.length > HISTORY_LIMIT) list.splice(0, list.length - HISTORY_LIMIT);
+    return list;
+  };
+
   const remember = (command) => {
-    if (!command.trim() || history.at(-1) === command) return;
-    history.push(command);
-    if (history.length > HISTORY_LIMIT) history.splice(0, history.length - HISTORY_LIMIT);
+    if (!command.trim()) return;
+    append(history, command);
     try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(append(loadHistory(), command)));
     } catch {}
   };
+
+  function findMatch(from) {
+    for (let at = Math.min(from, history.length - 1); at >= 0; at--) {
+      const found = history[at].indexOf(search.query);
+      if (found === -1 || (at < search.at && history[at] === chars.join(''))) continue;
+      search.at = at;
+      search.failed = false;
+      chars = Array.from(history[at]);
+      cursor = Array.from(history[at].slice(0, found)).length;
+      return;
+    }
+    search.failed = true;
+  }
+
+  function searchKey(name, token) {
+    if (name === 'search') {
+      if (search.query) findMatch(search.at - 1);
+    } else if (name === 'backspace') {
+      search.query = Array.from(search.query).slice(0, -1).join('');
+      search.at = history.length;
+      if (search.query) findMatch(history.length);
+      else replaceChars(search.saved.slice());
+    } else if (name === 'interrupt' || name === 'cancel') {
+      replaceChars(search.saved);
+      search = null;
+    } else if (name === 'enter') {
+      const inputWasDrawn = inputDrawn;
+      search = null;
+      if (inputWasDrawn) render();
+      submit();
+      return;
+    } else {
+      search.query += token;
+      findMatch(search.at);
+    }
+    render();
+  }
 
   async function execute(command) {
     if (!atLineStart) writeOutput('\n');
@@ -180,6 +223,7 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
       client.cancel();
       writeOutput('^C\n');
     } else {
+      client.cancel();
       writeOutput('^C\n');
       showPrompt = true;
       refresh();
@@ -233,6 +277,10 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
     enter: submit,
     interrupt,
     complete,
+    search() {
+      search = { query: '', at: history.length, saved: chars.slice(), failed: false };
+      render();
+    },
     clear() {
       term.write(CLEAR_SCREEN);
       inputDrawn = false;
@@ -289,8 +337,17 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
   return {
     onData(data) {
       for (const token of data.replace(/\r\n/g, '\r').match(KEY_TOKEN) ?? []) {
-        const name = ESCAPE_KEYS[token] ?? CONTROL_KEYS[token];
-        if (name) actions[name]();
+        const name = ESCAPE_KEYS[token] ?? CONTROL_KEYS[token] ?? (search && (token === '\x07' ? 'cancel' : token === '\x1b' ? 'accept' : undefined));
+        if (search) {
+          if (SEARCH_KEEPS.has(name) || (!name && token >= ' ')) {
+            searchKey(name, token);
+            continue;
+          }
+          search = null;
+          position = history.length;
+          render();
+        }
+        if (name) actions[name]?.();
         else if (token.startsWith('\x1b')) continue;
         else if (token >= ' ' && token !== '\x7f') {
           chars.splice(cursor, 0, token);
@@ -300,6 +357,8 @@ export function createPtyAdapter({ term, client, onBusy = () => {} }) {
       }
     },
     writeOutput,
+    writeRaw,
+    suspend,
     refreshPrompt,
     runLine(command) {
       turns = turns.then(() => {

@@ -7,6 +7,7 @@ import { JOB_PID_BASE, TOP_SCOPE } from './shell-jobs.js';
 import { SIGNAL_LISTING, signalLabel, signalNumber } from './shell-trap.js';
 import { parseScript, tokenize } from './shell-parse.js';
 import { statSync } from './shims/fs.js';
+import { createCarried, rcScript } from './shell-rc.js';
 import { posix } from 'gm-lib';
 
 const ENGINE_COMMANDS = new Set(['node', 'npm', 'npx', 'qjs']);
@@ -36,16 +37,20 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
   const reaped = new Map();
   let notices = [];
   let engine = null;
+  const jobListeners = new Set();
+  const jobsChanged = () => {
+    for (const listener of jobListeners) listener();
+  };
 
   const pageRunners = Object.fromEntries(BUILTIN_NAMES.filter((name) => !ENGINE_COMMANDS.has(name)).map((name) => [
     name,
-    (argv, context) => runBuiltin(name, argv, { cwd: context.cwd, signal: context.signal ?? abort.signal, timeoutMs: commandTimeoutMs, stdin: context.stdin, exec: context.exec, env: context.env }),
+    (argv, context) => runBuiltin(name, argv, { cwd: context.cwd, signal: context.signal ?? abort.signal, timeoutMs: commandTimeoutMs, stdin: context.stdin, piped: context.piped, exec: context.exec, env: context.env }),
   ]));
-  engine = createEngine({ cwd, builtins: pageRunners, extraNames: BUILTIN_NAMES, env: { COLUMNS: String(columns), LINES: String(rows) }, jobs: { start: (spec) => startJob(spec), control: (name, scope, operands) => jobControl(name, scope, operands) } });
+  engine = createEngine({ cwd, builtins: pageRunners, extraNames: BUILTIN_NAMES, env: { COLUMNS: String(columns), LINES: String(rows) }, jobs: { start: (spec) => startJob(spec), control: (name, scope, operands) => jobControl(name, scope, operands) }, carried: terminal ? createCarried((text) => engine.statements(text)) : null });
   await engine.ready();
 
 
-  const runLine = async (executor, command, last, controller = abort, run) => {
+  const runLine = async (executor, command, last, controller = abort, run, attached = true) => {
     let timedOut = false;
     const timer = commandTimeoutMs ? setTimeout(() => {
       timedOut = true;
@@ -53,7 +58,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
     }, Math.min(commandTimeoutMs, 2147483647)) : null;
     let result;
     try {
-      result = await executor.exec(command, { signal: controller.signal, status: last, run, env: { COLUMNS: String(columns), LINES: String(rows), ...(terminal && { THEBIRD_TERMINAL: '1' }) } });
+      result = await executor.exec(command, { signal: controller.signal, status: last, run, env: { COLUMNS: String(columns), LINES: String(rows), ...(terminal && { THEBIRD_TERMINAL: attached ? '1' : '' }) } });
     } finally {
       clearTimeout(timer);
     }
@@ -84,7 +89,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
     const own = new AbortController();
     const run = createRun(own.signal);
     const job = { finished: false, killed: false, children: 0 };
-    const finished = executor.ready().then(() => runLine(executor, line, 0, own, run));
+    const finished = executor.ready().then(() => runLine(executor, line, 0, own, run, false));
     const done = finished.then(async (result) => {
       job.finished = true;
       if (!job.killed) return result;
@@ -118,6 +123,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
     const job = { id, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
     jobs.set(id, job);
     if (scope === TOP_SCOPE) notices.push(`[${id}] started\n`);
+    queueMicrotask(jobsChanged);
     const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env });
     job.run = spawned.run;
     job.settle = spawned.settle;
@@ -145,7 +151,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
       job.state = 'done';
       job.exitCode = 1;
       job.output = String(error?.message ?? error);
-    });
+    }).finally(jobsChanged);
     return job;
   };
 
@@ -204,6 +210,11 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
       if (ids.length === 0) return { stdout: '', stderr: 'kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]\n', exitCode: 2 };
       let stderr = '';
       for (const operand of ids) {
+        const port = /^:(\d+)$/.exec(operand)?.[1];
+        if (port) {
+          if (!engine.stop(Number(port))) stderr += `bash: kill: (${operand}) - nothing listens on port ${port}\n`;
+          continue;
+        }
         const job = findJob(operand, scope);
         if (!job) {
           stderr += /^%/.test(operand) ? `bash: kill: ${operand}: no such job\n` : /^\d+$/.test(operand) ? `bash: kill: (${operand}) - No such process\n` : `bash: kill: ${operand}: arguments must be process or job IDs\n`;
@@ -341,6 +352,27 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
       });
     },
     runOne: (command, options) => inCall(() => runStep(command, options)),
+    async loadRc() {
+      const { script, errors } = rcScript((text) => engine.statements(text));
+      if (!script) return { ...empty, output: errors };
+      call += 1;
+      const result = await inCall(() => runStep(script, { whole: true }));
+      status = 0;
+      return { ...result, output: errors + result.output };
+    },
+    jobList: () => [...jobs.values()].filter((job) => job.state === 'running').map((job) => ({
+      id: job.id,
+      pid: job.pid,
+      command: job.command,
+      stop: () => {
+        job.signal = 15;
+        job.kill();
+      },
+    })),
+    onJobs(listener) {
+      jobListeners.add(listener);
+      return () => jobListeners.delete(listener);
+    },
     async cancel() {
       heredocs.reset();
       quotePending = null;

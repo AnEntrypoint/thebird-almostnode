@@ -11,7 +11,7 @@ The page posts messages to its embedding window (parent or opener, and a Broadca
   - `term:<key>`, kind `terminal`.
 - `interface.removed` { id }.
 - `window.opened` / `window.focused` / `window.closed` { id }: after the page handled an open, focus or close command (from the desktop or from the agent tool).
-- `notify` { notification: { title, body, level, at } }: sent when a server starts listening, a craft build fails or has a newer build ready, and when the agent calls `thebird_desktop notify`.
+- `notify` { notification: { title, body, level, at } }: sent when a server starts listening, a craft build fails or has a newer build ready, when an agent run of 30 seconds or more ends while the tab is hidden, and when the agent calls `thebird_desktop notify`.
 
 ## desktop to thebird (commands)
 

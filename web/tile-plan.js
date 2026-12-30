@@ -25,6 +25,31 @@ const kindOf = (id) => id.split(':')[0];
 
 const nameOf = (id) => id.split(':').slice(1).join(':') || id;
 
+const isTerminal = (id) => kindOf(id) === 'term';
+
+export const followTerminal = (state, tiles) => {
+  const shown = tiles.filter((tile) => isTerminal(tile.id));
+  if (shown.length !== 1) return state;
+  const [{ id }] = shown;
+  const rename = (key) => (key && isTerminal(key) ? id : key);
+  const entries = Object.entries(state.rects).sort(([a], [b]) => (a === id) - (b === id));
+  return {
+    ...state,
+    order: [...new Set(state.order.map(rename))],
+    rects: Object.fromEntries(entries.map(([key, rect]) => [rename(key), rect])),
+    tabs: state.tabs.map((group) => ({ members: [...new Set(group.members.map(rename))], active: rename(group.active) })),
+    fullscreen: rename(state.fullscreen),
+  };
+};
+
+export const stackLayout = (state, tiles) => {
+  const present = tiles.map((tile) => tile.id).filter((id) => !state.hidden.includes(id));
+  const full = present.includes(state.fullscreen) ? state.fullscreen : null;
+  const shown = full ?? present.find(isTerminal) ?? present[0];
+  const placed = shown ? [{ id: shown, members: [shown], leader: shown, rect: { x: 0, y: 0, w: GRID, h: GRID } }] : [];
+  return { placed, unplaced: present.filter((id) => id !== shown), fullscreen: full };
+};
+
 export const orderTiles = (ids, order) => {
   const known = order.filter((id) => ids.includes(id));
   return [...known, ...ids.filter((id) => !known.includes(id))];
@@ -82,7 +107,8 @@ export const computeLayout = (state, tiles) => {
     items.push({ key: group.members[0], leader: group.members[0], members, active: activeOf(group, members) });
   }
   for (const id of present) if (!grouped.has(id) && !hidden.has(id)) items.push({ key: id, leader: id, members: [id], active: id });
-  const ordered = orderTiles(items.map((item) => item.key), state.order).map((key) => items.find((item) => item.key === key));
+  const terminalsFirst = items.map((item) => item.key).sort((a, b) => isTerminal(b) - isTerminal(a));
+  const ordered = orderTiles(terminalsFirst, state.order).map((key) => items.find((item) => item.key === key));
 
   const occupied = [];
   const placed = [];
@@ -137,8 +163,8 @@ const validate = (next, tiles) => {
   return next;
 };
 
-export const describeLayout = (state, tiles) => {
-  const layout = computeLayout(state, tiles);
+export const describeLayout = (state, tiles, plan = computeLayout) => {
+  const layout = plan(state, tiles);
   return {
     fullscreen: layout.fullscreen,
     tiles: layout.placed.map(({ id, members, rect }) => ({ id, members, ...rect })),

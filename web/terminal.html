@@ -1,8 +1,11 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>thebird</title>
-<link rel="icon" href="data:,">
+<meta name="theme-color" content="#0b1118">
+<link rel="manifest" href="web/app.webmanifest">
+<link rel="icon" type="image/svg+xml" href="web/icons/icon.svg">
+<link rel="apple-touch-icon" href="web/icons/apple-touch-icon.png">
 <link rel="stylesheet" href="web/vendor/xterm/xterm.css">
 <style>
 html, body { margin: 0; height: 100%; background: #000000; overflow: hidden }
@@ -18,7 +21,8 @@ html[data-embed="term"] .thebird-panel { display: none !important }
 html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 #tile-area { position: fixed; left: 8px; top: 44px; right: 8px; bottom: 44px; pointer-events: none }
 [data-tile-handle], .thebird-panel > header { user-select: none; -webkit-user-select: none; cursor: grab }
-#panels { position: fixed; z-index: 4; right: 12px; bottom: 76px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 130px); overflow-y: auto; width: min(24rem, calc(100vw - 24px)) }
+#panels { position: fixed; z-index: 4; right: 12px; bottom: 76px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 130px); overflow-y: auto; width: min(24rem, calc(100vw - 24px)); pointer-events: none }
+#panels > * { pointer-events: auto }
 #panels:empty { display: none }
 .thebird-panel { display: flex; flex-direction: column; height: 240px; min-height: 36px; resize: none; border: 1px solid #31515a; border-radius: 10px; background: #0b1118; overflow: hidden; flex: none }
 .thebird-panel[hidden] { display: none }
@@ -37,7 +41,15 @@ html[data-embed] #tile-area { left: 0; top: 0; right: 0; bottom: 0 }
 #freddie-owner span { flex: 1 }
 #freddie-owner button { padding: .4rem .7rem; border: 1px solid #31515a; border-radius: 6px; background: #183c40; color: #edf5f7; font: inherit; cursor: pointer; white-space: nowrap }
 #freddie-owner button:disabled { opacity: .6; cursor: progress }
-@media (max-width: 700px) { #terminal, .term-box { inset: 0; top: 40px } }
+#panels-toggle { display: none }
+@media (max-width: 700px) {
+  #terminal, .term-box { inset: 0; top: 40px }
+  html #tabs { right: 84px }
+  html:not([data-embed]) #panels-toggle { display: inline-block }
+  html #settings-toggle { top: 8px; bottom: auto; right: 6px }
+  html #tile-area { left: 0; top: 40px; right: 0 }
+  html:not([data-embed]) #tile-area { bottom: calc(var(--key-row, 0px) + var(--keyboard, 0px)) }
+}
 </style>
 <div id="terminal"></div>
 <script>

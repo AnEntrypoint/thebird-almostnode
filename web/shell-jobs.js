@@ -10,14 +10,14 @@ const literalText = (word) => (word?.type === 'Word' && word.parts.length === 1 
 const lastJobPid = (part) => part?.type === 'ParameterExpansion' && part.parameter === '!' && part.operation === null;
 const command = (name, args) => ({ type: 'Pipeline', commands: [{ type: 'SimpleCommand', name: literal(name), args, assignments: [], redirections: [] }], negated: false, timed: false, timePosix: false });
 
-const functionSources = (node, found) => {
+export const functionSources = (node, found) => {
   if (Array.isArray(node)) {
     for (const item of node) functionSources(item, found);
     return found;
   }
   if (node === null || typeof node !== 'object') return found;
   const only = node.type === 'Statement' && node.pipelines?.length === 1 && node.pipelines[0].commands?.length === 1 ? node.pipelines[0].commands[0] : null;
-  if (only?.type === 'FunctionDef' && typeof node.sourceText === 'string') found.push(node.sourceText);
+  if (only?.type === 'FunctionDef' && typeof node.sourceText === 'string') found.push([only.name, node.sourceText]);
   for (const value of Object.values(node)) functionSources(value, found);
   return found;
 };
@@ -55,7 +55,7 @@ export const jobControl = (interactive) => {
     transform({ ast }) {
       execs += 1;
       const scope = interactive && execs === 1 ? TOP_SCOPE : `exec-${++scopes}`;
-      rewrite(ast, scope, functionSources(ast, []));
+      rewrite(ast, scope, functionSources(ast, []).map(([, text]) => text));
       return { ast };
     },
   };

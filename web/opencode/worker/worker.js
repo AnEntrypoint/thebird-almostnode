@@ -1,3 +1,4 @@
+import { cachedAssets } from '../assets.js';
 import { serveFetch } from '../tui/serve.js';
 import { answered, attach, post, syncOverRequests } from './bridge.js';
 import { createFetch } from './net.js';
@@ -12,9 +13,23 @@ const boot = ({ user, env: { OPENCODE_PAGE_RAW, ...env }, cwd, wasmUrl, director
   process.user = user;
   process.directory = cwd;
   Object.assign(process.env, env);
-  globalThis.fetch = createFetch(globalThis.fetch.bind(globalThis));
+  globalThis.fetch = createFetch(cachedAssets(globalThis.fetch.bind(globalThis)));
   server = import('./app.js').then(async (app) => ({ app, ...(await app.createServer({ wasmUrl, directory, content: process.env.OPENCODE_CONFIG_CONTENT, settingsFile, preferred })) }));
   server.then(() => post({ type: 'ready' }), (error) => post({ type: 'failed', message: error.message }));
+  server.then(({ client }) => reportWorking(client)).catch((error) => console.warn('[opencode] running sessions are not reported:', error));
+};
+
+const reportWorking = async (client) => {
+  const running = new Set();
+  let reported = false;
+  for await (const { type, data } of client.event.subscribe({})) {
+    if (!type.startsWith('session.execution.')) continue;
+    if (type === 'session.execution.started') running.add(data.sessionID);
+    else running.delete(data.sessionID);
+    if (reported === running.size > 0) continue;
+    reported = running.size > 0;
+    post({ type: 'working', on: reported });
+  }
 };
 
 const run = async ({ rid, argv, env: { OPENCODE_PAGE_RAW, ...env }, cwd, tty, cols, raw }) => {

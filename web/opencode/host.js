@@ -1,23 +1,48 @@
 import { posix } from 'gm-lib';
-import { flushFs, mkdirSync, statSync, writeFileSync } from '../shims/fs.js';
+import { flushFs, mkdirSync, peersApplied, statSync, writeFileSync } from '../shims/fs.js';
 import { sandboxId } from '../shims/sandbox.js';
+import { createSharing } from './shared.js';
 import { page } from '../page-link.js';
+import { desktopOffered } from '../freefall.js';
+import { SHELL_NOTE_PATH, shellNote } from '../shell-notes.js';
+import { LIVE_VARIABLE } from '../shell-live.js';
 import { createFiles } from './files.js';
 import { createProcesses, RIPGREP } from './processes.js';
 import { asset, unpacked } from './assets.js';
 import { openScreen, screened } from './screen.js';
 import { OPENCODE_SETTINGS_FILE, PROVIDERS } from '../providers.js';
+import { claimTty } from '../tty.js';
 
 const RELEVANT = /^(HOME|PATH|SHELL|USER|LANG|TMPDIR|XDG_\w+|OPENCODE_\w+|(AWS|GOOGLE|AZURE|CLOUDFLARE)_\w+|\w*(KEY|TOKEN|SECRET|URL|ENDPOINT|REGION|PROJECT|LOCATION)\w*)$/;
 const USER = { uid: 1000, gid: 1000, name: 'user' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const PREFERRED = PROVIDERS.map(({ id, model }) => ({ providerID: id, modelID: model }));
-const running = { server: null, typed: null, resize: null };
+const running = { server: null };
 let configured = {};
 export const configureOpencode = (config) => {
   configured = config ?? {};
 };
+let offered;
+let shell;
+let sharing;
+
+export const provideShell = (engine) => {
+  shell = engine;
+};
+
+const runTool = async (line, { cwd, env = {}, stdin, signal }) => {
+  const { THEBIRD_TERMINAL, [LIVE_VARIABLE]: live, ...own } = env;
+  const engine = shell.fork({ cwd, env: own });
+  await engine.ready();
+  try {
+    return await engine.exec(line, { stdin, signal });
+  } finally {
+    await flushFs();
+  }
+};
+
+const shared = () => (sharing ??= createSharing({ name: `thebird-opencode:${sandboxId()}`, local: serverFor, settled: peersApplied }));
 
 const serveFiles = (post) => {
   const files = createFiles();
@@ -76,14 +101,13 @@ const serveFiles = (post) => {
 
 const boot = (key, { env, cwd }) => {
   const runs = new Map();
-  const screens = new Set();
+  const screens = new Map();
   let worker;
-  let exec;
   let next = 0;
   let failure;
 
   const post = (message, transfer) => worker.postMessage(message, transfer);
-  const processes = createProcesses(() => exec, post);
+  const processes = createProcesses(() => runTool, post);
   const files = serveFiles(post);
 
   const stop = (message) => {
@@ -93,7 +117,8 @@ const boot = (key, { env, cwd }) => {
     files.close();
     processes.stop();
     for (const run of runs.values()) run.end(1, message);
-    for (const screen of screens) screen.fail(message);
+    for (const fail of screens.values()) fail(message);
+    page.post.working('opencode', false);
   };
 
   const ready = unpacked(asset('worker.gzip')).then((script) => new Promise((resolve, reject) => {
@@ -113,6 +138,7 @@ const boot = (key, { env, cwd }) => {
       } else if (type === 'out') runs.get(rid)?.write(data.stream, data.text);
       else if (type === 'pull') runs.get(rid)?.pull();
       else if (type === 'exit') runs.get(rid)?.end(data.code);
+      else if (type === 'working') page.post.working('opencode', data.on);
       else processes[type]?.(data);
     };
     post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: files.syncUrl, settingsFile: OPENCODE_SETTINGS_FILE, preferred: PREFERRED });
@@ -121,7 +147,6 @@ const boot = (key, { env, cwd }) => {
 
   const run = async (invocation) => {
     const rid = ++next;
-    exec = invocation.exec;
     let settle;
     const ended = new Promise((resolve) => (settle = resolve));
     const abort = () => post({ type: 'abort', rid });
@@ -150,28 +175,30 @@ const boot = (key, { env, cwd }) => {
     return ended;
   };
 
-  const screen = (invocation) => {
-    exec = invocation.exec;
+  const connect = (port, cwd, fail) => {
     const sid = (next += 1);
-    const channel = new MessageChannel();
-    const opened = openScreen(invocation, { user: USER, port: channel.port2, serveFiles, createProcesses });
-    screens.add(opened);
-    ready.then(() => screens.has(opened) && post({ type: 'serve', sid, cwd: invocation.cwd, port: channel.port1 }, [channel.port1]), (error) => opened.fail(failure ?? error.message));
-    return opened.ended.finally(() => {
-      screens.delete(opened);
-      if (!failure) post({ type: 'unserve', sid });
-    });
+    screens.set(sid, fail);
+    ready.then(() => screens.has(sid) && post({ type: 'serve', sid, cwd, port }, [port]), (error) => fail(failure ?? error.message));
+    return () => {
+      if (screens.delete(sid) && !failure) post({ type: 'unserve', sid });
+    };
   };
 
-  const server = { key, run, screen, busy: () => runs.size > 0 || screens.size > 0 };
+  const server = { key, run, connect, busy: () => runs.size > 0 || screens.size > 0 };
   server.stop = () => stop('opencode restarted');
   return server;
 };
 
 const serverFor = (invocation) => {
-  const key = JSON.stringify([configured, ...Object.keys(invocation.env).filter((name) => RELEVANT.test(name)).sort().map((name) => [name, invocation.env[name]])]);
-  if (running.server && running.server.key !== key && !running.server.busy()) running.server.stop();
-  running.server ??= boot(key, invocation);
+  const names = Object.keys(invocation.env).filter((name) => RELEVANT.test(name)).sort();
+  const fingerprint = (chosen) => JSON.stringify([configured, ...chosen.map((name) => [name, invocation.env[name]])]);
+  const key = fingerprint(names);
+  const settings = fingerprint(names.filter((name) => name !== 'PATH'));
+  if (running.server && running.server.key !== key) {
+    if (!running.server.busy()) running.server.stop();
+    else if (running.server.settings !== settings) invocation.write?.(1, 'opencode: it is already running with other settings, which apply here too until it is closed everywhere\n');
+  }
+  running.server ??= Object.assign(boot(key, invocation), { settings });
   return running.server;
 };
 
@@ -199,35 +226,36 @@ const keyboard = () => {
   };
 };
 
-export const type = (text) => running.typed?.type(text);
-export const resize = (cols, rows) => running.resize?.(cols, rows);
-
-export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
+export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...env }, stdin, signal, exec }) => {
   mkdirSync('/tmp', { recursive: true });
   mkdirSync('/opt/thebird', { recursive: true });
   writeFileSync(RIPGREP, '');
   writeFileSync(OPENCODE_SETTINGS_FILE, `${JSON.stringify(configured, null, 2)}\n`);
+  offered ??= desktopOffered();
+  writeFileSync(SHELL_NOTE_PATH, shellNote(await offered));
   await flushFs();
   const opencodeEnv = { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP };
   const screen = screened(argv, stdin, env);
   const directory = screen && posix.resolve(cwd, screen.directory ?? '.');
   if (screen && statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     const shown = { argv: screen.words, cwd: directory, env: opencodeEnv, exec, signal, output: (text) => page.post.output(text) };
-    page.post.raw(true);
+    let release;
     try {
-      const opened = serverFor(shown).screen({ ...shown, listen: ({ type: typed, resize: resized }) => {
-        running.typed = { type: typed };
-        running.resize = resized;
-      } });
-      return { stdout: '', ...(await opened) };
+      const link = await shared().link();
+      const channel = new MessageChannel();
+      const listen = (handlers) => {
+        release = claimTty(handlers);
+      };
+      const opened = openScreen({ ...shown, listen }, { user: USER, port: channel.port2, serveFiles, createProcesses });
+      const disconnect = link.connect(channel.port1, shown, opened.fail);
+      return { stdout: '', ...(await opened.ended.finally(disconnect)) };
     } finally {
-      running.typed = null;
-      running.resize = null;
-      page.post.raw(false);
+      release?.();
     }
   }
   const terminal = interactive(argv, stdin, env);
   const collected = ['', ''];
+  const streamed = env.THEBIRD_TERMINAL === '1' ? { all: [0, 1], out: [0] }[live] ?? [] : [];
   const keys = terminal ? keyboard() : null;
   let piped = stdin ? encoder.encode(stdin) : null;
   const invocation = {
@@ -236,11 +264,11 @@ export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
     env: opencodeEnv,
     exec,
     signal,
-    tty: { stdin: terminal, stdout: terminal },
+    tty: { stdin: terminal, stdout: terminal || streamed.length === 2 },
     cols: Number(env.COLUMNS) || 80,
     raw: terminal,
     write: (stream, text) => {
-      if (terminal) page.post.output(text);
+      if (terminal || streamed.includes(stream)) page.post.output(text);
       else collected[stream] += text;
     },
     read: async () => {
@@ -250,17 +278,11 @@ export const runOpencode = async (argv, { cwd, env, stdin, signal, exec }) => {
       return chunk;
     },
   };
-  if (terminal) {
-    running.typed = keys;
-    page.post.raw(true);
-  }
+  const release = terminal ? claimTty(keys) : null;
   try {
-    const exitCode = await serverFor(invocation).run(invocation);
+    const exitCode = await (await shared().link()).run(invocation);
     return { stdout: collected[0], stderr: collected[1], exitCode };
   } finally {
-    if (terminal) {
-      running.typed = null;
-      page.post.raw(false);
-    }
+    release?.();
   }
 };

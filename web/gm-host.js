@@ -3,10 +3,11 @@ import { thebirdGmTools } from './gm-host-tools.js';
 import { CAPABILITY_SHAPES } from './capability-shapes.js';
 import { agentEvents, sourceDefinitions } from './agent-events.js';
 import { desktop } from './desktop-bridge.js';
+import { gmNote } from './shell-notes.js';
 
 const PAGE_OPTIONS = { surface: 'all', auditor: true };
 const TICK_LOCK = 'thebird-event-hub';
-const environmentPrompt = () => `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}`;
+const environmentPrompt = (desktopOffered) => `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}\n\n${gmNote(desktopOffered)}`;
 
 export const pageSystemPrompt = () => systemPromptFor({ ...pageHostDefaults(), ...PAGE_OPTIONS, environmentPrompt: environmentPrompt() });
 
@@ -16,7 +17,7 @@ export const createGmHost = ({ client, ask, localState, desktop: computer }) => 
   localState,
   ...(computer && { desktop: computer }),
   ...PAGE_OPTIONS,
-  environmentPrompt: environmentPrompt(),
+  environmentPrompt: environmentPrompt(Boolean(computer)),
   extraTools: (host) => thebirdGmTools(host),
   bashStart: (command) => client.toolStart(command),
   bashWait: (id) => client.toolWait(id),

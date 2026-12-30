@@ -10,6 +10,7 @@ import { Npm } from '@opencode/util/npm';
 import { Effect } from 'effect';
 import { PromiseSdk } from 'opencode-sdk-promise';
 import { openStorage } from './storage.js';
+import { SHELL_NOTE_PATH } from '../../shell-notes.js';
 
 export { main } from './cli.js';
 
@@ -17,7 +18,7 @@ const WEB_ONLY = ['opencode', 'opencode-go'].map((resource) => ({ action: 'provi
 
 const withoutZen = (content = '{}') => {
   const own = JSON.parse(content);
-  return JSON.stringify({ ...own, policies: [...(own.policies ?? []), ...WEB_ONLY] });
+  return JSON.stringify({ ...own, instructions: [...(own.instructions ?? []), SHELL_NOTE_PATH], policies: [...(own.policies ?? []), ...WEB_ONLY] });
 };
 
 const preferredModels = (preferred) => ({
