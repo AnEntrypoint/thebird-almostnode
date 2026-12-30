@@ -22,17 +22,30 @@ const loadOpenTui = async (url) => {
   attachNative(instance, table);
 };
 
+const HIGHLIGHTER_LOAD_MS = 5000;
+let highlighterLoaded = Promise.resolve();
+let leaving;
+
 const leaveChildWorkersToDieWithThisOne = () => {
   const Child = globalThis.Worker;
   if (!Child) return;
   globalThis.Worker = class extends Child {
+    constructor(url, options) {
+      super(url, options);
+      highlighterLoaded = new Promise((resolve) => {
+        this.addEventListener('message', ({ data }) => data?.type === 'INIT_RESPONSE' && resolve());
+        this.addEventListener('error', resolve);
+      });
+    }
     terminate() {}
   };
 };
 
 const leave = (result) => {
-  post({ type: 'exit', ...result });
-  self.close();
+  leaving ??= Promise.race([highlighterLoaded, new Promise((resolve) => setTimeout(resolve, HIGHLIGHTER_LOAD_MS))]).then(() => {
+    post({ type: 'exit', ...result });
+    self.close();
+  });
 };
 
 const boot = async ({ user, env, cwd, syncUrl, wasmUrl, port, cols, rows, words }) => {
