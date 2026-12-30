@@ -171,6 +171,7 @@ export const mountDrive = (doc = document, { focusTerminal = () => {} } = {}) =>
         await act('disconnect');
         sure.hidden = true;
       }), ' ', button('Keep it', () => (sure.hidden = true)));
+    sure.scrollIntoView({ block: 'nearest' });
   };
   const left = make('p', {});
   const documents = make('p', {});
