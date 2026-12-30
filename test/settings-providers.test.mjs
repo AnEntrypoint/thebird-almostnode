@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyGm, providerFields, restoreGm, workerSettings } from '../web/settings-panel.js';
+import { applyGm, providerFields, providerPresets, restoreGm, workerSettings } from '../web/settings-panel.js';
 
 const memoryStorage = () => {
   const held = new Map();
@@ -68,4 +68,13 @@ test('the GitHub token and the opencode default model reach the worker, and the 
   assert.equal(JSON.stringify(opencode).includes('made-up'), false);
   applyGm({ githubToken: '' });
   assert.equal('GITHUB_TOKEN' in workerSettings().env, false);
+}));
+
+test('the presets offered to the desktop carry an address and the remembered or default model, never a key', withStorage(() => {
+  save('synthetic', 'made-up-synthetic');
+  save('openrouter', 'made-up-router', { model: 'mine/model' });
+  const offered = Object.fromEntries(providerPresets().map((preset) => [preset.id, preset]));
+  assert.deepEqual(offered.synthetic, { id: 'synthetic', name: 'Synthetic', baseUrl: 'https://api.synthetic.new/openai/v1', model: 'syn:large:vision' });
+  assert.equal(offered.openrouter.model, 'mine/model');
+  assert.ok(!JSON.stringify(providerPresets()).includes('made-up'));
 }));
