@@ -134,3 +134,36 @@ test('a folder is refused where the sandbox already has files', async () => {
   fs.writeFileSync('/workspace/taken/x', 'x');
   await assert.rejects(fs.attachFolder('/workspace/taken', disk), /already there/);
 });
+
+test('a change of case alone keeps the file on a computer whose disk ignores case', async () => {
+  const caseless = (dir) => ({
+    ...dir,
+    getDirectoryHandle: async (name, options) => caseless(await dir.getDirectoryHandle(name.toLowerCase(), options)),
+    getFileHandle: (name, options) => dir.getFileHandle(name.toLowerCase(), options),
+    removeEntry: (name, options) => dir.removeEntry(name.toLowerCase(), options),
+  });
+  const mac = fakeDirectory();
+  await put(mac, 'notes.txt', 'kept\n');
+  await fs.attachFolder('/workspace/mac', caseless(mac));
+  fs.renameSync('/workspace/mac/notes.txt', '/workspace/mac/Notes.txt');
+  await fs.flushFs();
+  assert.equal(await read(mac, 'notes.txt'), 'kept\n');
+  await fs.detachFolder('/workspace/mac');
+});
+
+test('a directory made on the computer is not replaced by a file the sandbox writes at its name', async () => {
+  const { diskDirectory } = await import('./support/disk-directory.mjs');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const folder = mkdtempSync(`${tmpdir()}/thebird-folder-`);
+  const theirs = diskDirectory(folder);
+  await fs.attachFolder('/workspace/pc', theirs);
+  await put(theirs, 'thing/inside.txt', 'theirs\n');
+  fs.writeFileSync('/workspace/pc/thing', 'ours\n');
+  await fs.flushFs();
+  assert.equal(await read(theirs, 'thing/inside.txt'), 'theirs\n');
+  assert.match(fs.takeWriteFailures().join(), /\/workspace\/pc\/thing:/);
+  fs.unlinkSync('/workspace/pc/thing');
+  await fs.detachFolder('/workspace/pc');
+  rmSync(folder, { recursive: true });
+});

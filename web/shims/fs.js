@@ -408,6 +408,7 @@ export function appendFileSync(path, data, options) {
   const encoding = typeof options === 'string' ? options : options?.encoding;
   const previous = files.get(target) ?? Buffer.alloc(0);
   const next = Buffer.concat([previous, bytesFrom(data, encoding)]);
+  if (dirs.has(target)) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
   ensureParent(target, 'open');
   const fresh = !files.has(target);
   if (fresh) touchParent(target);
@@ -619,11 +620,23 @@ export function unlinkSync(path) {
   mark(target, 'delete');
 }
 
+function refuseRename(source, target) {
+  const refuse = (code, message) => { throw fail(code, 'rename', source, message); };
+  if (!dirs.has(source)) return dirs.has(target) ? refuse('EISDIR', 'illegal operation on a directory') : undefined;
+  if (files.has(target) || links.has(target)) return refuse('ENOTDIR', 'not a directory');
+  if (target.startsWith(`${source}/`)) return refuse('EINVAL', 'invalid argument');
+  if (dirs.has(target) && readdirSync(target).length) return refuse('ENOTEMPTY', 'directory not empty');
+  return undefined;
+}
+
 export function renameSync(from, to) {
   const source = resolvePath(from, false);
   const target = resolvePath(to, false);
   if (holdsFolder(source)) throw busy('rename', source);
   if (holdsFolder(target)) throw busy('rename', target);
+  const held = links.has(source) || files.has(source) || dirs.has(source);
+  if (held && source === target) return;
+  if (held) refuseRename(source, target);
   if (links.has(source)) {
     ensureParent(target, 'rename');
     replaceAttrs(source, target);
@@ -661,6 +674,7 @@ export function renameSync(from, to) {
   }
   const prefix = source + '/';
   const moved = [...files.keys()].filter((file) => file.startsWith(prefix));
+  const stamps = [...moved, ...[...dirs].filter((dir) => dir.startsWith(prefix))].map((path) => [target + path.slice(source.length), ctimes.get(path) ?? meta.get(path)?.mtimeMs]);
   for (const file of moved) {
     const next = target + file.slice(source.length);
     files.set(next, files.get(file));
@@ -692,6 +706,7 @@ export function renameSync(from, to) {
   dirs.add(target);
   for (const file of files.keys()) if (file === target || file.startsWith(target + '/')) mark(file, 'write');
   for (const dir of dirs) if (dir === target || dir.startsWith(target + '/')) mark(dir, 'write');
+  for (const [path, stamp] of stamps) ctimes.set(path, stamp);
 }
 
 function cameFrom(source, target) {
@@ -702,6 +717,7 @@ function cameFrom(source, target) {
 export function openSync(path, flags = 'r') {
   const target = resolvePath(path);
   if (flags.startsWith('r') && !files.has(target)) throw fail('ENOENT', 'open', target, 'no such file or directory');
+  if (dirs.has(target)) throw fail('EISDIR', 'open', target, 'illegal operation on a directory');
   if (!files.has(target)) {
     ensureParent(target, 'open');
     touchParent(target);
@@ -812,6 +828,20 @@ async function parentHandle(base, parts) {
   return dir;
 }
 
+const madeIn = (folder, kind, name) => folder[kind](name, { create: true });
+
+const entryOf = (folder, kind, name) => madeIn(folder, kind, name).catch(async (error) => {
+  if (error.name !== 'TypeMismatchError') throw error;
+  await folder.removeEntry(name, { recursive: true });
+  return madeIn(folder, kind, name);
+});
+
+function saveOrder(pending) {
+  const written = new Set(pending.filter(([path, op]) => op !== 'delete' && folderOf(path)).map(([path]) => path.toLowerCase()));
+  const rank = ([path, op]) => (op !== 'delete' ? 1 : written.has(path.toLowerCase()) ? 0 : 2);
+  return pending.sort((a, b) => rank(a) - rank(b));
+}
+
 async function writeOne(path, op) {
   const { under, parts, base } = diskPlace(path);
   if (!parts.length) return;
@@ -821,15 +851,16 @@ async function writeOne(path, op) {
     under?.folder.stamps.delete(path);
     return;
   }
+  const open = under ? madeIn : entryOf;
   if (dirs.has(path)) {
     let dir = base;
-    for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
+    for (const part of parts) dir = await open(dir, 'getDirectoryHandle', part);
     return;
   }
   if (!files.has(path)) return;
   let dir = base;
-  for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
-  const handle = await dir.getFileHandle(parts.at(-1), { create: true });
+  for (const part of parts.slice(0, -1)) dir = await open(dir, 'getDirectoryHandle', part);
+  const handle = await open(dir, 'getFileHandle', parts.at(-1));
   const writable = await handle.createWritable();
   await writable.write(files.get(path));
   await writable.close();
@@ -1245,16 +1276,16 @@ async function flushNow() {
   renamed.clear();
   const times = [...timed].filter((path) => dirs.has(path)).map((path) => ({ path, op: 'write', dir: true, mtimeMs: meta.get(path).mtimeMs }));
   timed.clear();
-  for (const path of swapped) await clearOtherKind(path);
-  for (const [path, op] of pending) {
-    try {
-      await writeOne(path, op);
-    } catch (error) {
-      if (!folderOf(path)) throw error;
-      writeFailures.push(`${path}: ${error.message}`);
-      dirty.set(path, op);
-    }
+  for (const path of swapped) await clearOtherKind(path).catch(() => {});
+  const failed = [];
+  for (const [path, op] of saveOrder(pending)) await writeOne(path, op).catch((error) => failed.push([path, op, error]));
+  for (const [path, op, error] of failed) {
+    if (!dirty.has(path)) dirty.set(path, op);
+    if (swapped.includes(path)) replaced.add(path);
+    if (folderOf(path)) writeFailures.push(`${path}: ${error.message}`);
   }
   if (changes.length || times.length) peers?.postMessage([...changes, ...times]);
   for (const listener of flushListeners) listener(changes);
+  const broken = failed.find(([path]) => !folderOf(path));
+  if (broken) throw broken[2];
 }
