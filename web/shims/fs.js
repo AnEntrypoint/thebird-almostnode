@@ -441,6 +441,24 @@ export function setAttrSync(path, follow, attr, value) {
   return 0;
 }
 
+export const hardLinksOf = (path) => hardMembers(norm(path));
+
+export function restoreMeta(entries) {
+  for (const { path, mode, mtimeMs } of entries) {
+    const target = norm(path);
+    if (!files.has(target) && !dirs.has(target)) continue;
+    const next = { ...(attrs.get(target) ?? {}), mtimeMs };
+    if (mode !== undefined) next.mode = mode & 0o7777;
+    meta.set(target, { mtimeMs });
+    if (dirs.has(target)) {
+      timed.add(target);
+      mark(target, 'write');
+    }
+    attrs.set(target, next);
+  }
+  saveAttrs();
+}
+
 export function linkSync(existing, path) {
   const source = resolvePath(existing, false);
   if (dirs.has(source)) throw fail('EPERM', 'link', norm(existing), 'operation not permitted');
