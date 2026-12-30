@@ -1,0 +1,109 @@
+name: refresh-vendored
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-vendored
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      changed: ${{ steps.refresh.outputs.changed }}
+      title: ${{ steps.refresh.outputs.title }}
+      body: ${{ steps.refresh.outputs.body }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: AnEntrypoint/freddie
+          ref: main
+          path: freddie
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm install -g pnpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: freddie
+      - run: npm ci
+      - name: Take the newest gm-lib and Freddie
+        id: refresh
+        env:
+          FREDDIE_REPO: ${{ github.workspace }}/freddie
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/refresh-vendored.mjs
+      - name: Save the change set
+        if: steps.refresh.outputs.changed == 'true'
+        run: |
+          git add package.json package-lock.json web/vendor/freddie
+          git diff --cached --binary > "$RUNNER_TEMP/vendored.patch"
+      - if: steps.refresh.outputs.changed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vendored-patch
+          path: ${{ runner.temp }}/vendored.patch
+
+  test:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    uses: ./.github/workflows/test.yml
+    with:
+      patch: vendored-patch
+
+  browser:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    uses: ./.github/workflows/browser.yml
+    with:
+      patch: vendored-patch
+
+  pull-request:
+    needs: [refresh, test, browser]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: ./.github/actions/apply-patch
+        with:
+          artifact: vendored-patch
+      - name: Open or update the refresh pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ needs.refresh.outputs.title }}
+          CHANGES: ${{ needs.refresh.outputs.body }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          branch=chore/refresh-vendored
+          git add package.json package-lock.json web/vendor/freddie
+          git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || true
+          old=$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)
+          if [ -n "$old" ] && git diff --cached --quiet "$old" -- package.json package-lock.json web/vendor/freddie; then
+            seen=$(gh pr list --head "$branch" --state all --json headRefOid -q "[.[] | select(.headRefOid == \"$old\")] | length")
+            if [ "$seen" != 0 ]; then echo "these changes already have a pull request"; exit 0; fi
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -C "$branch"
+            git commit -m "$TITLE"
+            git push --force-with-lease="$branch:$old" origin "$branch"
+          fi
+          body=$(printf '%s\n\nThe test and browser workflows passed on these changes before this pull request was opened or updated: %s\n\nGitHub holds this pull request\047s own workflow runs until someone with write access selects "Approve workflows to run".' "$CHANGES" "$RUN_URL")
+          open=$(gh pr list --head "$branch" --state open --json number -q length)
+          if [ "$open" = 0 ]; then
+            gh pr create --base main --head "$branch" --title "$TITLE" --body "$body"
+          else
+            gh pr edit "$branch" --title "$TITLE" --body "$body"
+          fi

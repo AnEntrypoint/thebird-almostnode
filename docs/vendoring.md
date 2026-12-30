@@ -20,6 +20,17 @@ Kinds:
 
 Manifest key order is `generator`, the kind's head, the `key` entry, `assets`, the kind's tail. Output is byte-identical to the previous per-row scripts.
 
+## Keeping gm-lib and Freddie current
+
+The `refresh-vendored` workflow runs daily and from the Actions tab. `scripts/refresh-vendored.mjs` moves the `gm-lib` pin in `package.json` and `package-lock.json` to the head of gm-lib's default branch when the files it ships differ, and rebuilds `web/vendor/freddie/` when gm-lib moved or Freddie changed under `framework/`, `packages/` or `apps/` (the test of `scripts/freddie-freshness.mjs`, which also stops a Pages deploy of a stale host). It moves thebird's pin only; `scripts/pin-gm-lib.mjs` still moves Freddie's and web-xfce's.
+
+When something changed, the workflow runs the `test` and `browser` workflows on exactly those files, and only when both pass does it push `chore/refresh-vendored` and open or update its pull request. A failure leaves a failed run and no pull request. The same changes are never proposed twice, so closing the pull request rejects them until something newer appears.
+
+Two limits come from GitHub:
+
+- The pull request is opened with the workflow's own token, so GitHub holds its `test` and `browser` runs until someone with write access selects "Approve workflows to run".
+- Creating it needs "Allow GitHub Actions to create and approve pull requests" in the repository's Actions settings. Without it the last job fails after pushing the branch.
+
 ## Verify rule
 
 `--verify` recomputes the sha256 of the main file and every asset and compares it with the manifest. The `npm` kind also checks that the manifest assets match the row and that every recorded package matches `scripts/engine-pin/package-lock.json`.
