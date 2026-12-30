@@ -11,7 +11,7 @@ const lower = async () => {
   await flushFs();
 };
 
-export const whileRestoring = (work) => navigator.locks.request(lock(), async () => {
+const flagged = async (work) => {
   mkdirSync('/.thebird', { recursive: true });
   writeFileSync(FLAG, '');
   await flushFs();
@@ -20,7 +20,9 @@ export const whileRestoring = (work) => navigator.locks.request(lock(), async ()
   } finally {
     await lower();
   }
-});
+};
+
+export const whileRestoring = (work) => (globalThis.navigator.locks ? navigator.locks.request(lock(), () => flagged(work)) : work());
 
 export const forgetAbandoned = async () => {
   if (restoring()) await navigator.locks.request(lock(), { ifAvailable: true }, (free) => free && lower());
