@@ -37,7 +37,8 @@ html[data-embed] #drive-toggle, html[data-embed] #drive-panel { display: none !i
 #drive-panel [data-level="error"] dt::before { background: #ff7a7e; }
 #drive-panel dd { margin: 0; min-width: 0; }
 #drive-panel ul { margin: 0; padding: 0; list-style: none; }
-#drive-panel li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; padding: 4px 0; border-top: 1px solid #2a2a2a; }
+#drive-panel li { padding: 4px 0; border-top: 1px solid #2a2a2a; }
+#drive-panel ul li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; }
 #drive-panel ul li > :first-child { flex: 1 1 12em; min-width: 0; }
 #drive-panel ul li small { color: #999; }
 #drive-panel progress { flex: 1 0 100%; height: 5px; }
