@@ -33,7 +33,7 @@ export const setAmbientEnv = (next) => {
 
 const qjsSource = (code) => `try { const result = eval(${JSON.stringify(code)}); if (result !== undefined) console.log(String(result)); } catch (error) { console.error(String(error.name) + ': ' + String(error.message)); process.exit(1); }`;
 
-export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, unset = [], jobs = noJobs, interactive = true } = {}) => {
+export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [], vfs = new WorkspaceFS(), env = {}, unset = [], jobs = noJobs, interactive = true, carried = null } = {}) => {
   const state = { cwd, env: { ...env }, unset: new Set(unset), status: 0 };
   const servers = new Set();
 
@@ -49,7 +49,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   const result = (value) => ({ stdout: value.stdout ?? '', stderr: value.stderr ?? '', exitCode: value.exitCode ?? 0, ...(value.stdoutKind ? { stdoutKind: value.stdoutKind } : {}) });
   const builtinCommand = (name, run) => defineCommand(name, async (args, ctx) => {
     try {
-      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, env: envObject(ctx), signal: run.children, exec: ctx.exec });
+      const output = await builtins[name](args, { cwd: ctx.cwd, stdin: ctx.stdin, piped: ctx.stdinProvided, env: envObject(ctx), signal: run.children, exec: ctx.exec });
       if (typeof output?.exitCode === 'number') return result(output);
       return result({ stdout: String(output ?? '') && !String(output).endsWith('\n') ? `${output}\n` : String(output ?? '') });
     } catch (error) {
@@ -94,6 +94,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
           else if (seen[name] === value) delete seen[name];
         }
         state.env = seen;
+        if (args.length > 1) carried?.keep(args[1]);
         return result({ exitCode: Number(args[0]) || 0 });
       }),
       defineCommand('which', async (args, ctx) => {
@@ -139,12 +140,24 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     ];
   };
 
+  const carriedFunctions = () => {
+    let execs = 0;
+    return {
+      name: 'thebird-carried-functions',
+      transform({ ast }) {
+        execs += 1;
+        if (execs === 1) carried.collect(ast, state.cwd);
+        return { ast };
+      },
+    };
+  };
+
   const build = (run) => {
     const frames = [];
     const bash = new Bash({
       fs: writeGate(new WorkspaceAdapter(vfs, () => self.commands(), [STATE_COMMAND, LIST_COMMAND, PATH_COMMAND, EXIT_ENV_COMMAND, BACKGROUND_COMMAND, ...Object.values(JOB_COMMANDS)]), run),
       cwd,
-      env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color' },
+      env: { HOME: '/workspace', USER: 'user', PATH: BASE_PATH, SHELL: '/bin/bash', NODE_ENV: 'development', TERM: 'xterm-256color', EDITOR: 'nano', PAGER: 'less' },
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
@@ -158,6 +171,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     bash.registerTransformPlugin(trapFunctions(frames));
     bash.registerTransformPlugin(liveOutput(interactive));
     bash.registerTransformPlugin(jobControl(interactive));
+    if (carried) bash.registerTransformPlugin(carriedFunctions());
     return bash;
   };
 
@@ -181,7 +195,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       let response;
       run.inherited = Object.fromEntries(Object.entries(ambient).filter(([name]) => !state.unset.has(name)));
       try {
-        response = await Promise.race([build(run).exec(`${prefix}${withHashShim(line)}\n${STATE_COMMAND} $?`, {
+        response = await Promise.race([build(run).exec(`${carried?.prelude() ?? ''}${prefix}${withHashShim(line)}\n${STATE_COMMAND} $?${carried ? ' "$(declare -F)"' : ''}`, {
           cwd: state.cwd,
           env: { ...run.inherited, ...state.env, ...env, PATH: pathFor(state.cwd) },
           signal: run.signal,
@@ -201,7 +215,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }
     },
     cwd: () => state.cwd,
-    fork: (at = {}) => createEngine({ cwd: at.cwd ?? state.cwd, builtins, extraNames, vfs, env: at.env ?? state.env, unset: state.unset, jobs, interactive: false }),
+    fork: (at = {}) => createEngine({ cwd: at.cwd ?? state.cwd, builtins, extraNames, vfs, env: at.env ?? state.env, unset: state.unset, jobs, interactive: false, carried: carried && { prelude: carried.prelude, collect() {}, keep() {} } }),
     setCwd(next) {
       state.cwd = next;
     },

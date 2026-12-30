@@ -11,13 +11,14 @@ import { createProcesses, RIPGREP } from './processes.js';
 import { asset, unpacked } from './assets.js';
 import { openScreen, screened } from './screen.js';
 import { OPENCODE_SETTINGS_FILE, PROVIDERS } from '../providers.js';
+import { claimTty } from '../tty.js';
 
 const RELEVANT = /^(HOME|PATH|SHELL|USER|LANG|TMPDIR|XDG_\w+|OPENCODE_\w+|(AWS|GOOGLE|AZURE|CLOUDFLARE)_\w+|\w*(KEY|TOKEN|SECRET|URL|ENDPOINT|REGION|PROJECT|LOCATION)\w*)$/;
 const USER = { uid: 1000, gid: 1000, name: 'user' };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const PREFERRED = PROVIDERS.map(({ id, model }) => ({ providerID: id, modelID: model }));
-const running = { server: null, typed: null, resize: null };
+const running = { server: null };
 let configured = {};
 export const configureOpencode = (config) => {
   configured = config ?? {};
@@ -117,6 +118,7 @@ const boot = (key, { env, cwd }) => {
     processes.stop();
     for (const run of runs.values()) run.end(1, message);
     for (const fail of screens.values()) fail(message);
+    page.post.working('opencode', false);
   };
 
   const ready = unpacked(asset('worker.gzip')).then((script) => new Promise((resolve, reject) => {
@@ -136,6 +138,7 @@ const boot = (key, { env, cwd }) => {
       } else if (type === 'out') runs.get(rid)?.write(data.stream, data.text);
       else if (type === 'pull') runs.get(rid)?.pull();
       else if (type === 'exit') runs.get(rid)?.end(data.code);
+      else if (type === 'working') page.post.working('opencode', data.on);
       else processes[type]?.(data);
     };
     post({ type: 'boot', user: USER, env, cwd, wasmUrl: asset('sqlite3.wasm'), directory: `/thebird-opencode/${sandboxId()}`, syncUrl: files.syncUrl, settingsFile: OPENCODE_SETTINGS_FILE, preferred: PREFERRED });
@@ -223,9 +226,6 @@ const keyboard = () => {
   };
 };
 
-export const type = (text) => running.typed?.type(text);
-export const resize = (cols, rows) => running.resize?.(cols, rows);
-
 export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...env }, stdin, signal, exec }) => {
   mkdirSync('/tmp', { recursive: true });
   mkdirSync('/opt/thebird', { recursive: true });
@@ -239,21 +239,18 @@ export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...
   const directory = screen && posix.resolve(cwd, screen.directory ?? '.');
   if (screen && statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {
     const shown = { argv: screen.words, cwd: directory, env: opencodeEnv, exec, signal, output: (text) => page.post.output(text) };
-    page.post.raw(true);
+    let release;
     try {
       const link = await shared().link();
       const channel = new MessageChannel();
-      const listen = ({ type: typed, resize: resized }) => {
-        running.typed = { type: typed };
-        running.resize = resized;
+      const listen = (handlers) => {
+        release = claimTty(handlers);
       };
       const opened = openScreen({ ...shown, listen }, { user: USER, port: channel.port2, serveFiles, createProcesses });
       const disconnect = link.connect(channel.port1, shown, opened.fail);
       return { stdout: '', ...(await opened.ended.finally(disconnect)) };
     } finally {
-      running.typed = null;
-      running.resize = null;
-      page.post.raw(false);
+      release?.();
     }
   }
   const terminal = interactive(argv, stdin, env);
@@ -281,17 +278,11 @@ export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...
       return chunk;
     },
   };
-  if (terminal) {
-    running.typed = keys;
-    page.post.raw(true);
-  }
+  const release = terminal ? claimTty(keys) : null;
   try {
     const exitCode = await (await shared().link()).run(invocation);
     return { stdout: collected[0], stderr: collected[1], exitCode };
   } finally {
-    if (terminal) {
-      running.typed = null;
-      page.post.raw(false);
-    }
+    release?.();
   }
 };

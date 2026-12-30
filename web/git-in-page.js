@@ -1,6 +1,6 @@
 import { nativeFs } from './git-native.js';
 import * as github from './git-github.js';
-import { existsSync, statSync } from './shims/fs.js';
+import { existsSync, readFileSync, statSync, writeFileSync } from './shims/fs.js';
 import { posix } from 'gm-lib';
 
 const PROGRAM = new URL('./git-program.js', import.meta.url).href;
@@ -92,6 +92,30 @@ export function globalOptions(given, start) {
   return { argv: given.slice(at), cwd, config };
 }
 
+const EDITED_COMMIT_FLAGS = /^(?:-[aq]+|--all|--quiet)$/;
+const outputOf = (result) => (typeof result === 'string' ? result : result.stdout);
+const refused = (stderr, stdout = '') => ({ stdout, stderr, exitCode: 1 });
+const staged = (line, all) => !line.startsWith('??') && (line[0] !== ' ' || (all && line[1] !== ' '));
+
+async function commitThroughEditor(given, start, host) {
+  const { env, exec, signal } = host;
+  const { argv, cwd } = globalOptions(given, start);
+  const globals = given.slice(0, given.length - argv.length);
+  const flags = argv.slice(1);
+  const run = async (...args) => outputOf(await gitBuiltin([...globals, ...args], start, { env, signal }));
+  const all = flags.some((flag) => flag === '--all' || /^-q*a/.test(flag));
+  const changes = (await run('status', '--short')).split('\n').filter((line) => line && staged(line, all));
+  if (!changes.length) return refused('', `${await run('status')}\n`);
+  const file = `${repositoryDirFor('commit', cwd, existsSync)}/.git/COMMIT_EDITMSG`;
+  writeFileSync(file, ['', "# Write the commit message. Lines that start with '#' are left out,", '# and an empty message cancels the commit.', '#', '# Changes to be committed:', ...changes.map((line) => `#\t${line}`), ''].join('\n'));
+  const editor = env.GIT_EDITOR || env.VISUAL || env.EDITOR || 'nano';
+  const edited = await exec(`${editor} '${file.replace(/'/g, `'\\''`)}'`, { cwd, env });
+  if (edited.exitCode !== 0) return refused(`${edited.stderr}error: there was a problem with the editor '${editor}'\n`);
+  const message = readFileSync(file, 'utf8').split('\n').filter((line) => !line.startsWith('#')).join('\n').trim();
+  if (!message) return refused('Aborting commit due to empty commit message.\n');
+  return gitBuiltin([...globals, 'commit', ...flags, '-m', message], start, { env, signal });
+}
+
 async function execute(tool, entry, args, host) {
   const code = programFor(await loadSources(), entry, args);
   const runner = new AsyncFunction('native', 'github', 'host', 'print', code);
@@ -115,6 +139,7 @@ async function execute(tool, entry, args, host) {
 
 export async function gitBuiltin(given, start = DIR, host = {}) {
   const { argv, cwd, config } = globalOptions(given, start);
+  if (argv[0] === 'commit' && host.env?.THEBIRD_TERMINAL === '1' && host.exec && argv.slice(1).every((arg) => EDITED_COMMIT_FLAGS.test(arg))) return commitThroughEditor(given, start, host);
   return execute('git', 'gitMain', [argv, repositoryDirFor(argv[0], cwd, existsSync), cwd, config], host);
 }
 

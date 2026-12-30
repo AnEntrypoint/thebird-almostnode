@@ -8,11 +8,14 @@ import { desktopCommand } from './desktop-command.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
 import { downloadCommand, folderCommand, sandboxCommand, uploadCommand } from './shell-files.js';
+import { nanoCommand } from './editor.js';
+import { pagerCommand } from './pager.js';
+import { psCommand } from './processes.js';
 
-export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc', 'upload', 'download', 'folder', 'sandbox'];
+export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc', 'upload', 'download', 'folder', 'sandbox', 'nano', 'editor', 'less', 'more', 'ps'];
 
 const RUNNERS = {
-  git: ({ argv, cwd, env, signal }) => gitBuiltin(argv, cwd, { env, signal }),
+  git: ({ argv, cwd, env, exec, signal }) => gitBuiltin(argv, cwd, { env, exec, signal }),
   gh: ({ argv, cwd, env, signal }) => ghBuiltin(argv, cwd, { env, signal }),
   sqlite3: ({ argv, cwd, stdin, signal }) => sqliteBuiltin(argv, { cwd, stdin, signal }),
   python3: ({ argv, signal, stdin, cwd, exec, env }) => pythonBuiltin(argv, signal, stdin, cwd, { exec, env }),
@@ -32,6 +35,11 @@ const RUNNERS = {
   download: ({ argv, cwd, signal }) => downloadCommand(argv, { cwd, signal }),
   folder: ({ argv, cwd, signal }) => folderCommand(argv, { cwd, signal }),
   sandbox: ({ argv, cwd, signal }) => sandboxCommand(argv, { cwd, signal }),
+  nano: ({ argv, cwd, env, stdin, signal }) => nanoCommand(argv, { cwd, env, stdin, signal }),
+  editor: ({ argv, cwd, env, stdin, signal }) => nanoCommand(argv, { cwd, env, stdin, signal, name: 'editor' }),
+  less: ({ argv, cwd, env, stdin, piped, signal }) => pagerCommand(argv, { cwd, env, stdin, piped, signal }),
+  more: ({ argv, cwd, env, stdin, piped, signal }) => pagerCommand(argv, { cwd, env, stdin, piped, signal, name: 'more' }),
+  ps: ({ argv }) => psCommand(argv),
 };
 
-export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin, exec, env } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin, exec, env });
+export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin, piped, exec, env } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin, piped, exec, env });

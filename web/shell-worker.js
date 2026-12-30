@@ -12,8 +12,10 @@ import { page } from './page-link.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
-import { configureOpencode, provideShell, resize, type } from './opencode/host.js';
+import { configureOpencode, provideShell } from './opencode/host.js';
 import { warmPython } from './python-in-page.js';
+import { resize, type } from './tty.js';
+import { addProcessSource, listProcesses, onProcesses, processesChanged, stopProcess } from './processes.js';
 
 const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
@@ -116,7 +118,15 @@ try {
       const shell = await toolReady();
       await syncFolders();
       toolJobCount += 1;
-      toolJobs.set(toolJobCount, shell.spawn(command));
+      const job = shell.spawn(command);
+      job.command = command;
+      toolJobs.set(toolJobCount, job);
+      const ended = () => {
+        job.ended = true;
+        processesChanged();
+      };
+      job.done.then(ended, ended);
+      processesChanged();
       return toolJobCount;
     },
     async toolWait(id) {
@@ -141,6 +151,7 @@ try {
     cancel: () => shell.cancel(),
     warmPython: () => warmPython(),
     typed: (text) => type(text),
+    stopProcess: (key) => stopProcess(key),
     cancelTool: () => toolShell?.cancel(),
     resize: (cols, rows) => {
       shell.resize({ cols, rows });
@@ -155,8 +166,21 @@ try {
     hasServer: (port) => shell.engine.servers().includes(port),
   });
   Object.assign(page.table, { stopServer: (port) => shell.engine.stop(port) });
-  subscribeLocalServers(() => page.post.servers(shell.engine.servers()));
+  addProcessSource(() => shell.jobList().map((job) => ({ key: `job:${job.id}`, pid: job.pid, kind: `job %${job.id}`, command: job.command, stop: job.stop })));
+  addProcessSource(() => [...toolJobs].filter(([, job]) => !job.ended).map(([id, job]) => ({ key: `agent:${id}`, kind: 'agent', command: job.command, stop: () => job.kill() })));
+  addProcessSource(() => shell.engine.servers().map((port) => ({ key: `port:${port}`, kind: 'server', command: `localhost:${port}`, stop: () => shell.engine.stop(port) })));
+  const publish = () => page.post.processes(listProcesses().map(({ key, kind, command, pid }) => ({ key, kind, command, pid })));
+  shell.onJobs(publish);
+  onProcesses(publish);
+  subscribeLocalServers(() => {
+    page.post.servers(shell.engine.servers());
+    publish();
+  });
   page.post.servers(shell.engine.servers());
+  serial(flushed(async () => {
+    const { output } = await shell.loadRc();
+    if (output) page.post.output(output);
+  }))().catch((error) => page.post.output(`bash: ${error.message}\n`));
   await flushFs();
   page.post.ready();
 } catch (err) {
