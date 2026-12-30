@@ -30,13 +30,18 @@ const leaveChildWorkersToDieWithThisOne = () => {
   };
 };
 
+const leave = (result) => {
+  post({ type: 'exit', ...result });
+  self.close();
+};
+
 const boot = async ({ user, env, cwd, syncUrl, wasmUrl, port, cols, rows, words }) => {
   if (syncUrl) syncOverRequests(syncUrl);
   process.user = user;
   process.directory = cwd;
   Object.assign(process.env, env, { OTUI_USE_CONSOLE: 'false' });
   process.exit = (code) => {
-    post({ type: 'exit', code: code ?? 0 });
+    leave({ code: code ?? 0 });
     throw new Error('opencode has closed');
   };
   const fetchAssets = cachedAssets(globalThis.fetch.bind(globalThis));
@@ -54,10 +59,10 @@ self.addEventListener('message', ({ data }) => {
   if (answered(data)) return;
   if (data.type === 'boot') {
     boot(data).then(
-      () => post({ type: 'exit', code: 0 }),
+      () => leave({ code: 0 }),
       (error) => {
         console.error('[opencode-tui]', error);
-        post({ type: 'exit', code: 1, message: error.message });
+        leave({ code: 1, message: error.message });
       },
     );
   } else if (data.type === 'keys') tty?.type(data.data);

@@ -37,14 +37,17 @@ export const openScreen = ({ argv, cwd, env, exec, signal, output, listen }, { u
   const end = (exitCode, message, restore) => {
     if (over) return;
     over = true;
-    worker?.terminate();
     files.close();
     processes.stop();
     signal?.removeEventListener('abort', abort);
     if (restore) output(RESTORE);
     settle({ exitCode, stderr: message ? `opencode: ${message}\n` : '' });
   };
-  const abort = () => end(130, undefined, true);
+  const stop = (exitCode, message) => {
+    if (!over) worker?.terminate();
+    end(exitCode, message, true);
+  };
+  const abort = () => stop(130);
 
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
@@ -59,7 +62,7 @@ export const openScreen = ({ argv, cwd, env, exec, signal, output, listen }, { u
   unpacked(asset('tui.gzip')).then((script) => {
     if (over) return;
     worker = new Worker(script, { type: 'module', name: asset('tui.gzip') });
-    worker.onerror = (event) => end(1, event.message || 'the opencode interface could not be loaded', true);
+    worker.onerror = (event) => stop(1, event.message || 'the opencode interface could not be loaded');
     worker.onmessage = async ({ data }) => {
       if (await files.take(data)) return;
       if (data.type === 'out') output(typeof data.data === 'string' ? data.data : decoder.decode(data.data, { stream: true }));
@@ -68,7 +71,7 @@ export const openScreen = ({ argv, cwd, env, exec, signal, output, listen }, { u
     };
     post({ type: 'boot', user, env, cwd, syncUrl: files.syncUrl, wasmUrl: asset('opentui.gzip'), port, words: argv, ...size }, [port]);
     URL.revokeObjectURL(script);
-  }).catch((error) => end(1, error.message, true));
+  }).catch((error) => stop(1, error.message));
 
-  return { ended, fail: (message) => end(1, message, true) };
+  return { ended, fail: (message) => stop(1, message) };
 };
