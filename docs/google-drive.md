@@ -40,7 +40,7 @@ Requests go from the browser to Google directly. The sign-in stays in this brows
 ## How it works
 
 - Each sandbox (`?sandbox=`) signs in and syncs on its own, to `thebird/<sandbox name>` in Drive. One tab of a sandbox does the saving; when it is closed another open tab takes over.
-- Saving runs while thebird is open in a tab.
+- Saving runs while thebird is open in a tab. A change made on Google Drive arrives here within seconds.
 - Every file in `/workspace` (the home folder) is saved a moment after it changes. Git repositories are saved whole, with their history.
 - Not saved: what git ignores, folders that a program makes again such as `node_modules` or a Python environment, files outside `/workspace`, and Freddie's sessions. A file that was saved before it was ignored stays on Google Drive.
 
