@@ -1,8 +1,9 @@
 import { object } from 'gm-lib';
-import { GRID, computeLayout, defaultState, describeLayout, pxOf as tilePx, reduceLayout } from './tile-plan.js';
+import { GRID, computeLayout, defaultState, describeLayout, followTerminal, pxOf as tilePx, reduceLayout, stackLayout } from './tile-plan.js';
 
 const STATE_KEY = 'thebird.layout';
 const GAP = 8;
+const NARROW = '(max-width: 700px)';
 
 const kindOf = (id) => id.split(':')[0];
 const nameOf = (id) => (kindOf(id) === 'term' ? 'terminal' : id.split(':').slice(1).join(':') || id);
@@ -32,6 +33,9 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
   let placed = [];
   let unplaced = [];
   const providers = new Map();
+
+  const narrow = () => globalThis.matchMedia?.(NARROW).matches ?? false;
+  const planner = () => (narrow() ? stackLayout : computeLayout);
 
   const save = () => storage.setItem(STATE_KEY, JSON.stringify(state));
 
@@ -117,9 +121,10 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
   const reflow = () => {
     scheduled = false;
     const els = elements();
+    state = followTerminal(state, tilesOf(els));
     followUserEnlarge(els);
     syncExpandedAttributes(els);
-    const layout = computeLayout(state, tilesOf(els));
+    const layout = planner()(state, tilesOf(els));
     placed = layout.placed;
     unplaced = layout.unplaced;
     apply(els);
@@ -143,7 +148,8 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
   const toggleFullscreen = (id) => setFullscreen(state.fullscreen === id ? null : id);
 
   const describe = () => {
-    const d = describeLayout(state, tilesOf(elements()));
+    const tiles = tilesOf(elements());
+    const d = describeLayout(followTerminal(state, tiles), tiles, planner());
     const area = areaPx();
     return {
       ...d,
@@ -178,6 +184,10 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
       reflow();
       return api;
     },
+    reveal() {
+      if (state.fullscreen && kindOf(state.fullscreen) !== 'term') setFullscreen(null);
+      else schedule();
+    },
     provide(id, ensure) {
       providers.set(id, ensure);
       return () => providers.delete(id);
@@ -185,8 +195,10 @@ export const createTileLayout = (doc = globalThis.document, storage = globalThis
     act(input = {}) {
       if (input.action === 'show') providers.get(input.id)?.();
       const els = elements();
+      state = followTerminal(state, tilesOf(els));
       syncExpandedAttributes(els);
       state = reduceLayout(state, input, tilesOf(els));
+      if (narrow() && input.action === 'show' && kindOf(input.id) === 'panel') state = { ...state, fullscreen: input.id };
       if (input.action && input.action !== 'get') save();
       reflow();
       return describe();
