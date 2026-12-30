@@ -3,7 +3,6 @@ import { page } from './page-link.js';
 import { zipEntries } from './shell-archive.js';
 import { exportSandbox, importSandbox } from './sandbox-archive.js';
 import { Buffer } from './shims/buffer.js';
-import { sandboxId } from './shims/sandbox.js';
 import { attachFolder, detachFolder, existsSync, flushFs, folderHandle, listFolders, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, syncFolders, writeFileSync } from './shims/fs.js';
 
 const WORKSPACE = '/workspace';
