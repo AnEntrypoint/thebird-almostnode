@@ -404,11 +404,14 @@ const handlers = {
   },
   async install({ names }) {
     const py = await pythonRuntime();
-    const pinned = names.find((name) => bundledNames.has(normalizeName(name)));
-    if (pinned) throw new Error(`pip install: ${pinned} is part of the Pyodide package set, so it cannot be installed in-page`);
+    const bundled = names.filter((name) => bundledNames.has(normalizeName(name)));
+    const wanted = names.filter((name) => !bundled.includes(name));
+    const satisfied = bundled.map((name) => `Requirement already satisfied: ${name} (part of Pyodide, loaded when a script imports it)\n`).join('');
+    if (wanted.length === 0) return { stdout: satisfied, stderr: '', error: null };
     await ensureMicropip(py);
-    const list = JSON.stringify(names);
-    return capture(() => py.runPythonAsync(`import micropip, importlib.metadata\nawait micropip.install(${list})\nfor name in ${list}:\n    print('installed', name, importlib.metadata.version(name))`));
+    const list = JSON.stringify(wanted);
+    const installed = await capture(() => py.runPythonAsync(`import micropip, importlib.metadata\nawait micropip.install(${list})\nfor name in ${list}:\n    print('installed', name, importlib.metadata.version(name))`));
+    return { ...installed, stdout: satisfied + installed.stdout };
   },
 };
 

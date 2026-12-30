@@ -40,6 +40,39 @@ const launched = (name, args) => {
   return at >= 0 ? [at] : [];
 };
 
+const ATTACHED = { xargs: { valued: 'nIPLdsEa', command: true }, paste: { valued: 'd', stdin: true } };
+
+const literal = (value) => ({ type: 'Word', parts: [{ type: 'Literal', value }] });
+
+const separated = ({ valued, command, stdin }, args) => {
+  const out = [];
+  let operands = 0;
+  for (let at = 0; at < args.length; at++) {
+    const text = wordText(args[at]);
+    if (text === null || !/^-[^-]/.test(text)) {
+      if (command) return [...out, ...args.slice(at)];
+      operands++;
+      out.push(args[at]);
+      continue;
+    }
+    for (let letter = 1; letter < text.length; letter++) {
+      const flag = text[letter];
+      const rest = text.slice(letter + 1);
+      if (command && flag === 'i') {
+        out.push(literal('-I'), literal(rest || '{}'));
+        break;
+      }
+      out.push(literal(`-${flag}`));
+      if (!valued.includes(flag)) continue;
+      if (rest) out.push(literal(rest));
+      else if (args[at + 1]) out.push(args[++at]);
+      break;
+    }
+  }
+  if (stdin && !operands) out.push(literal('-'));
+  return out;
+};
+
 const rewrite = (node) => {
   if (Array.isArray(node)) {
     for (const item of node) rewrite(item);
@@ -48,6 +81,8 @@ const rewrite = (node) => {
   if (node === null || typeof node !== 'object') return;
   for (const value of Object.values(node)) rewrite(value);
   if (node.type !== 'SimpleCommand') return;
+  const attached = ATTACHED[wordText(node.name)];
+  if (attached) node.args = separated(attached, node.args ?? []);
   if (literalSlash(node.name)) {
     node.args = [node.name, ...node.args];
     node.name = pathWord();

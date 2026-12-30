@@ -5,6 +5,7 @@ import { link } from './rpc.js';
 
 const WORKSPACE = '/workspace';
 const SKIPPED = /^\/workspace\/\.(thebird|git)(\/|$)/;
+const PIP_HARMLESS = new Set(['-q', '--quiet', '-U', '--upgrade', '--user', '--no-cache-dir', '--disable-pip-version-check', '--break-system-packages']);
 const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const CANCELLED = 'cancelled';
 const PIP_USAGE = 'usage: pip install <package>...\n       pip --version\n       pip --help';
@@ -225,8 +226,10 @@ export async function pipBuiltin(argv, signal) {
   if (verb === '--help' || verb === '-h' || verb === 'help') return PIP_USAGE;
   if (verb === '--version' || verb === '-V') return `pip ${finish(await request('version', {}, signal)).trim()} (micropip, in-page)`;
   if (verb !== 'install') throw new UsageError(`unknown command '${verb}'\n${PIP_USAGE}`);
-  if (names.length === 0) throw new UsageError(`install needs at least one package name\n${PIP_USAGE}`);
-  const bad = names.find((name) => !PACKAGE_NAME.test(name));
+  const packages = names.filter((name) => !PIP_HARMLESS.has(name));
+  if (packages.length === 0) throw new UsageError(`install needs at least one package name\n${PIP_USAGE}`);
+  const bad = packages.find((name) => !PACKAGE_NAME.test(name));
   if (bad) throw new UsageError(`${bad} is not a package name (version specifiers and URLs are not supported)`);
-  return finish(await request('install', { names }, signal));
+  const report = finish(await request('install', { names: packages }, signal));
+  return names.some((name) => name === '-q' || name === '--quiet') ? '' : report;
 }
