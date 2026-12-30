@@ -33,10 +33,12 @@ siteTest('a file written in the shell is still there after a reload', async ({ p
 });
 
 siteTest('opencode opens its full-screen interface and leaves again', async ({ page, enter, see, prompt }) => {
-  await enter('opencode');
-  await see('Ask anything');
-  await page.keyboard.press('Control+d');
-  await prompt();
+  for (let round = 0; round < 8; round += 1) {
+    await enter('clear; opencode');
+    await see('Ask anything');
+    await page.keyboard.press('Control+d');
+    await prompt();
+  }
   await enter('echo back-$((2+3))');
   await see('back-5');
 });
