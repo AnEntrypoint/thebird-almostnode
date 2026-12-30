@@ -13,6 +13,11 @@ Object.defineProperty(globalThis.navigator, 'storage', { value: { getDirectory: 
 const fs = await import('../web/shims/fs.js');
 const { createShell } = await import('../web/bash-shell.js');
 
+const { saveFolder } = await import('../web/shims/folder-store.js');
+const asleep = fakeDirectory();
+let permission = 'prompt';
+asleep.queryPermission = async () => permission;
+await saveFolder(fs.MOUNT, '/workspace/asleep', asleep);
 await fs.hydrate();
 fs.mkdirSync('/workspace', { recursive: true });
 
@@ -43,6 +48,20 @@ const names = async (dir) => {
 const disk = fakeDirectory();
 await put(disk, 'readme.txt', 'from disk\n');
 await put(disk, 'src/run.sh', '#!/bin/sh\necho ran\n');
+
+test('a folder that needs permission again after a reload is held until folder reconnect is allowed', async () => {
+  const { folderCommand } = await import('../web/shell-files.js');
+  await put(asleep, 'waiting.txt', 'still here\n');
+  assert.deepEqual(fs.listFolders(), [{ path: '/workspace/asleep', connected: false, reason: 'needs permission' }]);
+  assert.match((await folderCommand([], {})).stdout, /not connected: needs permission \(folder reconnect asleep\)/);
+  const refused = await folderCommand(['reconnect', 'asleep'], {}, { ui: { askFolderPermission: async () => 'denied' } });
+  assert.equal(refused.exitCode, 1);
+  permission = 'granted';
+  const allowed = await folderCommand(['reconnect', 'asleep'], {}, { ui: { askFolderPermission: async () => 'granted' } });
+  assert.equal(allowed.exitCode, 0, allowed.stderr);
+  assert.equal(fs.readFileSync('/workspace/asleep/waiting.txt', 'utf8'), 'still here\n');
+  await fs.detachFolder('/workspace/asleep');
+});
 
 test('a connected folder is read in, its changes are written back and outside changes are picked up', async () => {
   const connected = await fs.attachFolder('/workspace/site', disk);

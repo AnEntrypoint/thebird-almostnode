@@ -37,8 +37,10 @@ import { installEmbeddedBirdman } from './birdman-frame.js';
 import { rearmBirdmanEvents } from './birdman-browser.js';
 import { controlSession, forgetSession, setSessionServers, stopLocalServer } from './local-servers.js';
 import { withSandbox } from './shims/sandbox.js';
+import { createFilesUi } from './page-files.js';
 restoreGm();
-mountSettings(document);
+const settingsPanel = mountSettings(document);
+const filesUi = createFilesUi();
 
 const params = new URLSearchParams(location.search);
 const embed = params.get('embed');
@@ -153,6 +155,7 @@ const mountSession = ({ box, primary, key }) => {
     startThebirdState({ term, current: observed.current });
   }
   client.serve({ output: (text) => pty.writeOutput(text) });
+  const files = filesUi.attach({ client, box, say: (text) => (takingOver || raw ? filesUi.toast(text) : pty.writeOutput(text)) });
   client.ready.then(() => {
     if (primary) document.body.dataset.engine = 'ready';
   }).catch(() => {
@@ -253,7 +256,7 @@ const mountSession = ({ box, primary, key }) => {
     await pty.whenIdle();
   })();
 
-  return { term, fit, box, client, pty, screenText, engineBoot, inGm: () => takingOver, lastGm: () => lastGm, queued: (sessionId) => wakes.has(sessionId), resumeGm: (sessionId, text) => wakes.add(sessionId, text), runLine: (line) => pty.runLine(line) };
+  return { term, fit, box, client, files, pty, screenText, engineBoot, inGm: () => takingOver, lastGm: () => lastGm, queued: (sessionId) => wakes.has(sessionId), resumeGm: (sessionId, text) => wakes.add(sessionId, text), runLine: (line) => pty.runLine(line) };
 };
 
 const primaryBox = document.getElementById('terminal');
@@ -278,6 +281,7 @@ const newSessionButton = control('tab-new-session', 'New session', 'start a fres
 const craftButton = control('craft-toggle', 'craft', 'show the craft apps panel');
 craftButton.addEventListener('click', () => tileLayout.act({ action: 'show', id: 'panel:craft' }));
 tabBar.append(newTab, newSessionButton, craftButton);
+filesUi.mountControls({ tabBar, settings: settingsPanel, control, active: () => tabs[activeTab].session });
 
 const tabs = [];
 let activeTab = 0;

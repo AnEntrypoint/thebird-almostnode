@@ -7,8 +7,9 @@ import { runOpencode } from './opencode/host.js';
 import { desktopCommand } from './desktop-command.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
+import { downloadCommand, folderCommand, sandboxCommand, uploadCommand } from './shell-files.js';
 
-export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc'];
+export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc', 'upload', 'download', 'folder', 'sandbox'];
 
 const RUNNERS = {
   git: ({ argv, cwd, env, signal }) => gitBuiltin(argv, cwd, { env, signal }),
@@ -27,6 +28,10 @@ const RUNNERS = {
   id: ({ argv }) => idCommand(argv),
   mktemp: ({ argv, cwd }) => mktempCommand(argv, cwd),
   nproc: () => nprocCommand(),
+  upload: ({ argv, cwd, signal }) => uploadCommand(argv, { cwd, signal }),
+  download: ({ argv, cwd, signal }) => downloadCommand(argv, { cwd, signal }),
+  folder: ({ argv, cwd, signal }) => folderCommand(argv, { cwd, signal }),
+  sandbox: ({ argv, cwd, signal }) => sandboxCommand(argv, { cwd, signal }),
 };
 
 export const runBuiltin = (name, argv, { cwd, signal, timeoutMs, stdin, exec, env } = {}) => RUNNERS[name]({ argv, cwd, signal, timeoutMs, stdin, exec, env });
