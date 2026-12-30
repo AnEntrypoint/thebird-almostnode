@@ -1,27 +1,26 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, statSync, unlinkSync, writeFileSync } from './shims/fs.js';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmdirSync, setAttrSync, statSync, symlinkSync, unlinkSync, writeFileSync } from './shims/fs.js';
+
+const described = (info) => ({ kind: info.isDirectory() ? 2 : info.isSymbolicLink() ? 3 : 1, mode: info.mode, size: info.size, mtimeMs: info.mtimeMs });
+
+const attempt = (work) => {
+  try {
+    work();
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export const nativeFs = {
   stat(path) {
-    if (!existsSync(path)) return null;
-    const info = statSync(path);
-    return { kind: info.isDirectory() ? 2 : 1, mode: info.mode, size: info.size, mtimeMs: info.mtimeMs };
+    return existsSync(path) ? described(statSync(path)) : null;
   },
-  mkdir(path) {
-    try {
-      mkdirSync(path);
-      return true;
-    } catch {
-      return false;
-    }
+  lstat(path) {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    return info ? described(info) : null;
   },
-  unlink(path) {
-    try {
-      unlinkSync(path);
-      return true;
-    } catch {
-      return false;
-    }
-  },
+  mkdir: (path) => attempt(() => mkdirSync(path)),
+  unlink: (path) => attempt(() => unlinkSync(path)),
   readdir(path) {
     try {
       return readdirSync(path);
@@ -29,14 +28,7 @@ export const nativeFs = {
       return undefined;
     }
   },
-  rmdir(path) {
-    try {
-      rmdirSync(path);
-      return true;
-    } catch {
-      return false;
-    }
-  },
+  rmdir: (path) => attempt(() => rmdirSync(path)),
   readFile(path) {
     try {
       return new Uint8Array(readFileSync(path)).buffer;
@@ -44,12 +36,8 @@ export const nativeFs = {
       return undefined;
     }
   },
-  writeFile(path, buffer) {
-    try {
-      writeFileSync(path, new Uint8Array(buffer));
-      return true;
-    } catch {
-      return false;
-    }
-  },
+  writeFile: (path, buffer) => attempt(() => writeFileSync(path, new Uint8Array(buffer))),
+  readlink: (path) => readlinkSync(path),
+  symlink: (target, path) => attempt(() => symlinkSync(target, path)),
+  chmod: (path, mode) => setAttrSync(path, true, 'mode', mode),
 };

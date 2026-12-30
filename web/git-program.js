@@ -3,12 +3,13 @@ function fail(code, message) {
 }
 
 function makeFsp(native) {
-    const statOf = (path) => {
-        const info = native.stat(path);
+    const statOf = (path, follow = true) => {
+        const info = follow ? native.stat(path) : native.lstat(path);
         if (!info) return null;
         const isDir = info.kind === 2;
+        const isLink = info.kind === 3;
         return {
-            type: isDir ? 'dir' : 'file',
+            type: isDir ? 'dir' : isLink ? 'symlink' : 'file',
             mode: info.mode,
             size: info.size,
             ino: 0,
@@ -19,13 +20,13 @@ function makeFsp(native) {
             uid: 0,
             gid: 0,
             dev: 0,
-            isFile: () => !isDir,
+            isFile: () => !isDir && !isLink,
             isDirectory: () => isDir,
-            isSymbolicLink: () => false,
+            isSymbolicLink: () => isLink,
         };
     };
-    const required = (path, op) => {
-        const info = statOf(path);
+    const required = (path, op, follow) => {
+        const info = statOf(path, follow);
         if (!info) throw fail('ENOENT', `ENOENT: no such file or directory, ${op} '${path}'`);
         return info;
     };
@@ -49,7 +50,7 @@ function makeFsp(native) {
         makeDir(path);
     };
     const remove = (path, options) => {
-        const info = statOf(path);
+        const info = statOf(path, false);
         if (!info) {
             if (options?.force) return;
             throw fail('ENOENT', `ENOENT: no such file or directory, rm '${path}'`);
@@ -71,13 +72,14 @@ function makeFsp(native) {
             const view = new Uint8Array(bytes);
             return encoding ? new TextDecoder().decode(view) : view;
         },
-        writeFile: async (path, data) => {
+        writeFile: async (path, data, options) => {
             const view = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
             if (!statOf(parentOf(path))) throw fail('ENOENT', `ENOENT: no such file or directory, open '${path}'`);
             if (!native.writeFile(path, view.slice().buffer)) throw fail('EISDIR', `EISDIR: illegal operation on a directory, open '${path}'`);
+            if (options?.mode & 0o111) native.chmod(path, 0o755);
         },
         unlink: async (path) => {
-            required(path, 'unlink');
+            required(path, 'unlink', false);
             if (!native.unlink(path)) throw fail('EISDIR', `EISDIR: illegal operation on a directory, unlink '${path}'`);
         },
         readdir: async (path) => {
@@ -92,12 +94,13 @@ function makeFsp(native) {
         },
         rm: async (path, options) => remove(path, options),
         stat: async (path) => required(path, 'stat'),
-        lstat: async (path) => required(path, 'lstat'),
+        lstat: async (path) => required(path, 'lstat', false),
         readlink: async (path) => {
-            throw fail('EINVAL', `EINVAL: invalid argument, readlink '${path}'`);
+            if (!required(path, 'readlink', false).isSymbolicLink()) throw fail('EINVAL', `EINVAL: invalid argument, readlink '${path}'`);
+            return native.readlink(path);
         },
         symlink: async (target, path) => {
-            throw fail('EPERM', `EPERM: symlinks are not supported, symlink '${path}'`);
+            if (!native.symlink(target, path)) throw fail('EEXIST', `EEXIST: file already exists, symlink '${path}'`);
         },
     };
 }
@@ -154,7 +157,7 @@ const UNTRACKED_FLAGS = { '-u': 'all', '-uall': 'all', '-unormal': 'normal', '-u
 const STAGED_WORDS = { A: 'new file', M: 'modified', D: 'deleted' };
 const UNSTAGED_WORDS = { M: 'modified', D: 'deleted' };
 
-function longStatus(branch, born, rows) {
+function longStatus(branch, born, rows, upstream) {
     const staged = [];
     const unstaged = [];
     const untracked = [];
@@ -166,7 +169,8 @@ function longStatus(branch, born, rows) {
         if (STAGED_WORDS[line[0]]) staged.push(`\t${`${STAGED_WORDS[line[0]]}:`.padEnd(12)}${path}`);
         if (UNSTAGED_WORDS[line[1]]) unstaged.push(`\t${`${UNSTAGED_WORDS[line[1]]}:`.padEnd(12)}${path}`);
     }
-    const out = [branch ? `On branch ${branch}` : 'HEAD detached'];
+    const tracking = trackingLines(upstream);
+    const out = [branch ? `On branch ${branch}` : 'HEAD detached', ...tracking];
     if (!born) out.push('', 'No commits yet');
     const sections = [
         ['Changes to be committed:', born ? '(use "git restore --staged <file>..." to unstage)' : '(use "git rm --cached <file>..." to unstage)', staged],
@@ -176,7 +180,7 @@ function longStatus(branch, born, rows) {
     for (const [title, hint, lines] of sections) {
         if (lines.length) out.push('', title, `  ${hint}`, ...lines);
     }
-    if (!staged.length && !unstaged.length && !untracked.length) out.push(born ? 'nothing to commit, working tree clean' : 'nothing to commit (create/copy files and use "git add" to track)');
+    if (!staged.length && !unstaged.length && !untracked.length) out.push(...(tracking.length ? [''] : []), born ? 'nothing to commit, working tree clean' : 'nothing to commit (create/copy files and use "git add" to track)');
     else if (!staged.length) out.push('', unstaged.length ? 'no changes added to commit (use "git add" and/or "git commit -a")' : 'nothing added to commit but untracked files present (use "git add" to track)');
     return out.join('\n');
 }
@@ -197,12 +201,15 @@ async function gitStatus(dir, args) {
     }
     const branch = await isomorphic.currentBranch(io(dir));
     const rows = collapseUntracked(await statusRows(dir), untracked);
+    const upstream = await upstreamOf(dir, branch);
     if (!short) {
         const born = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).then(() => true, () => false);
-        return longStatus(branch, born, rows);
+        return longStatus(branch, born, rows, upstream);
     }
     const lines = untrackedLast(rows.map(shortStatus).filter(Boolean));
-    return [...(withBranch ? [`## ${branch ?? 'HEAD (no branch)'}`] : []), ...lines].join('\n');
+    const relation = upstream && trackingText(upstream);
+    const header = `## ${branch ?? 'HEAD (no branch)'}${upstream ? `...${upstream.name}` : ''}${relation ? ` [${relation}]` : ''}`;
+    return [...(withBranch ? [header] : []), ...lines].join('\n');
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -241,6 +248,7 @@ async function loadRefLabels(dir) {
         const oid = await isomorphic.resolveRef({ ...io(dir), ref: branch }).catch(() => null);
         if (oid) add(oid, branch);
     }
+    for (const ref of await remoteRefs(dir)) add(ref.oid, ref.name);
     for (const tag of await isomorphic.listTags(io(dir))) {
         const oid = await isomorphic.resolveRef({ ...io(dir), ref: tag }).catch(() => null);
         if (oid) add(oid, `tag: ${tag}`);
@@ -302,7 +310,7 @@ async function gitLog(dir, args) {
     if (decorate) format = decoratedOf(format);
     let commits;
     try {
-        commits = await logOf(dir, all ? await isomorphic.listBranches(io(dir)) : starts, graph ? undefined : depth);
+        commits = await logOf(dir, all ? [...(await isomorphic.listBranches(io(dir))), ...(await remoteRefs(dir)).map((ref) => ref.name)] : starts, graph ? undefined : depth);
     } catch (err) {
         const unborn = err.code === 'NotFoundError' && !starts.length && !all ? await isomorphic.currentBranch(io(dir)).catch(() => undefined) : undefined;
         if (unborn) throw new Error(`fatal: your current branch '${unborn}' does not have any commits yet`);
@@ -421,7 +429,7 @@ let overrides = {};
 async function authorOf(dir) {
     const [name, email] = await Promise.all(['user.name', 'user.email'].map(async (path) => overrides[path] ?? (await isomorphic.getConfig({ ...io(dir), path }))));
     if (name && email) return { name, email };
-    if (!name && !email) return GIT_AUTHOR;
+    if (!name && !email) return (await cloneIdentity(dir)) ?? GIT_AUTHOR;
     const missing = name ? 'user.email' : 'user.name';
     throw new Error(`Author identity unknown: ${missing} is not set. Run git config ${missing} <value> in this repository; with neither user.name nor user.email set, the in-page default author is used`);
 }
@@ -580,10 +588,15 @@ async function indexFiles(dir) {
     return files;
 }
 
+async function worktreeBytes(path) {
+    const info = await fsp.lstat(path);
+    return info.isSymbolicLink() ? new TextEncoder().encode(await fsp.readlink(path)) : fsp.readFile(path);
+}
+
 async function worktreeFiles(dir, index) {
     const files = new Map();
     for (const [path, entry] of index) {
-        const bytes = await fsp.readFile(`${dir}/${path}`).catch(() => null);
+        const bytes = await worktreeBytes(`${dir}/${path}`).catch(() => null);
         if (bytes !== null) files.set(path, { ...entry, oid: (await isomorphic.hashBlob({ object: bytes })).oid, bytes });
     }
     return files;
@@ -753,20 +766,29 @@ async function gitInit(dir, args) {
     return quiet ? '' : `Initialized empty Git repository in ${target}/.git/`;
 }
 
-async function gitBranches(dir, verbose) {
+async function gitBranches(dir, { verbose, local, remotes }) {
     const current = await isomorphic.currentBranch(io(dir));
-    const names = await isomorphic.listBranches(io(dir));
-    const width = Math.max(0, ...names.map((name) => name.length));
+    const listed = [
+        ...(local ? (await isomorphic.listBranches(io(dir))).map((name) => ({ name, label: name, mark: name === current ? '*' : ' ' })) : []),
+        ...(remotes ? (await remoteRefs(dir)).map((ref) => ({ ...ref, label: local ? `remotes/${ref.name}` : ref.name, mark: ' ', remote: true })) : []),
+    ];
+    const width = Math.max(0, ...listed.map((item) => item.label.length));
     const rows = [];
-    for (const name of names) {
-        const mark = name === current ? '*' : ' ';
-        if (!verbose) {
-            rows.push(`${mark} ${name}`);
+    for (const { name, label, mark, points, remote } of listed) {
+        if (points) {
+            rows.push(`${mark} ${label} -> ${points}`);
             continue;
         }
-        const oid = await isomorphic.resolveRef({ ...io(dir), ref: name });
+        if (!verbose) {
+            rows.push(`${mark} ${label}`);
+            continue;
+        }
+        const oid = await revision(dir, name);
         const { commit } = await isomorphic.readCommit({ ...io(dir), oid });
-        rows.push(`${mark} ${name.padEnd(width)} ${oid.slice(0, 7)} ${commit.message.split('\n')[0]}`);
+        const upstream = remote ? null : await upstreamOf(dir, name);
+        const relation = upstream && trackingText(upstream);
+        const note = !upstream ? '' : verbose > 1 ? `[${upstream.name}${relation ? `: ${relation}` : ''}] ` : relation ? `[${relation}] ` : '';
+        rows.push(`${mark} ${label.padEnd(width)} ${oid.slice(0, 7)} ${note}${commit.message.split('\n')[0]}`);
     }
     return rows.join('\n');
 }
@@ -830,8 +852,10 @@ async function gitBranch(dir, args) {
     const [flag, ...names] = args;
     const listing = listingFlags(args);
     if (listing) {
-        if (listing.some((item) => REMOTES.has(item)) && !listing.some((item) => item === '-a' || item === '--all')) return '';
-        return gitBranches(dir, listing.some((item) => BRANCH_VERBOSE.has(item)));
+        const all = listing.some((item) => item === '-a' || item === '--all');
+        const remotes = all || listing.some((item) => REMOTES.has(item));
+        const verbose = listing.includes('-vv') || listing.filter((item) => item === '-v').length > 1 ? 2 : Number(listing.some((item) => BRANCH_VERBOSE.has(item)));
+        return gitBranches(dir, { verbose, local: all || !remotes, remotes });
     }
     if (flag === '--show-current' && names.length === 0) return (await isomorphic.currentBranch(io(dir))) ?? '';
     if (flag === '-d' || flag === '--delete' || flag === '-D') return gitDeleteBranches(dir, names, flag === '-D');
@@ -866,7 +890,8 @@ async function gitMerge(dir, args) {
     if (!(await statusRows(dir)).every(cleanRow)) throw new Error('your local changes would be overwritten by merge; commit them first (git merge in the in-page shell needs a clean working tree and index)');
     const before = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' });
     const theirs = await revision(dir, names[0]);
-    const author = await authorOf(dir);
+    for (const oid of [before, theirs, ...(await isomorphic.findMergeBase({ ...io(dir), oids: [before, theirs] }).catch(() => []))]) await ensureCommit(dir, oid);
+    const { note, ...author } = await authorOf(dir);
     let result;
     try {
         result = await isomorphic.merge({ ...io(dir), ours: current, theirs, fastForward, fastForwardOnly, author, committer: author, message: message ?? `Merge branch '${names[0]}'` });
@@ -921,7 +946,10 @@ async function writeWorktree(dir, path, entry) {
     const { blob } = await isomorphic.readBlob({ ...io(dir), oid: entry.oid });
     const target = `${dir}/${path}`;
     await fsp.mkdir(target.slice(0, target.lastIndexOf('/')), { recursive: true });
-    await fsp.writeFile(target, blob);
+    const found = await fsp.lstat(target).catch(() => null);
+    if (found && (found.isSymbolicLink() || entry.mode === 0o120000 || Boolean(found.mode & 0o111) !== Boolean(entry.mode & 0o111))) await fsp.rm(target);
+    if (entry.mode === 0o120000) await fsp.symlink(new TextDecoder().decode(blob), target);
+    else await fsp.writeFile(target, blob, { mode: entry.mode });
 }
 
 async function restorePaths(dir, cwd, specs, { source, staged, worktree }) {
@@ -1000,6 +1028,19 @@ async function gitReset(dir, given, cwd) {
     return quiet ? '' : unstage(dir, [], true);
 }
 
+async function createBranch(dir, name, start) {
+    const tracked = start === undefined ? null : await trackingRemoteOf(dir, start);
+    await isomorphic.branch({ ...io(dir), ref: name, ...(start === undefined ? {} : { object: await revision(dir, start) }) });
+    return tracked ? setUpstream(dir, name, tracked.remote, tracked.branch) : '';
+}
+
+async function trackRemoteBranch(dir, name) {
+    const found = await remoteBranchFor(dir, name);
+    if (!found) return null;
+    await isomorphic.branch({ ...io(dir), ref: name, object: found.oid });
+    return setUpstream(dir, name, found.remote, name);
+}
+
 async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b', cwd = dir) {
     const args = given.filter((arg) => !QUIET.has(arg));
     const quiet = args.length < given.length;
@@ -1015,15 +1056,22 @@ async function gitCheckout(dir, given, verb = 'checkout', createFlag = '-b', cwd
     }
     const create = args[0] === createFlag;
     const name = create ? args[1] : args[0];
-    if (!name || name.startsWith('-') || args.length !== (create ? 2 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name>, and -q${verb === 'checkout' ? ', or [<revision>] -- <path>...' : ''}; other flags are not supported in the in-page shell`);
+    const start = create ? args[2] : undefined;
+    if (!name || name.startsWith('-') || args.length > (create ? 3 : 1)) throw new Error(`${verb} takes one branch name, or ${createFlag} <name> [<start>], and -q${verb === 'checkout' ? ', or [<revision>] -- <path>...' : ''}; other flags are not supported in the in-page shell`);
     const branches = await isomorphic.listBranches(io(dir));
-    if (!create && !branches.includes(name)) throw new Error(verb === 'switch' ? `invalid reference: ${name}` : `pathspec '${name}' did not match any file(s) known to git`);
     if (create && branches.includes(name)) throw new Error(`a branch named '${name}' already exists`);
     if (!create && (await isomorphic.currentBranch(io(dir))) === name) return quiet ? '' : `Already on '${name}'`;
-    if (create) await isomorphic.branch({ ...io(dir), ref: name });
+    let tracking = '';
+    if (create) tracking = await createBranch(dir, name, start);
+    else if (!branches.includes(name)) {
+        tracking = await trackRemoteBranch(dir, name);
+        if (tracking === null) throw new Error(verb === 'switch' ? `invalid reference: ${name}` : `pathspec '${name}' did not match any file(s) known to git`);
+    }
+    await ensureCommit(dir, await refOid(dir, `refs/heads/${name}`));
     await isomorphic.checkout({ ...io(dir), ref: name });
     if (quiet) return '';
-    return create ? `Switched to a new branch '${name}'` : `Switched to branch '${name}'`;
+    const switched = create || tracking ? `Switched to a new branch '${name}'` : `Switched to branch '${name}'`;
+    return tracking ? `${tracking}\n${switched}` : switched;
 }
 
 const commitArgs = (args) => {
@@ -1053,14 +1101,17 @@ const isBinary = (bytes) => bytes.subarray(0, 8000).includes(0);
 
 async function commitStats(dir, rows) {
     const headOid = await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null);
+    const removed = new Map([...(await treeFiles(dir, headOid))].map(([path, entry]) => [path, entry.mode]));
     const stats = { files: 0, insertions: 0, deletions: 0, modes: [] };
     for (const [path, head, , stage] of rows) {
         if (head === 1 ? stage === 1 : stage === 0) continue;
         stats.files++;
         const before = head === 1 ? (await isomorphic.readBlob({ ...io(dir), oid: headOid, filepath: path })).blob : null;
-        const after = stage === 0 ? null : await fsp.readFile(`${dir}/${path}`);
-        if (before === null) stats.modes.push({ path, line: ` create mode ${(await fsp.stat(`${dir}/${path}`)).mode & 0o111 ? '100755' : '100644'} ${path}` });
-        if (after === null) stats.modes.push({ path, line: ` delete mode 100644 ${path}` });
+        const after = stage === 0 ? null : await worktreeBytes(`${dir}/${path}`);
+        if (before === null) {
+            stats.modes.push({ path, line: ` create mode ${modeText((await fsp.lstat(`${dir}/${path}`)).mode)} ${path}` });
+        }
+        if (after === null) stats.modes.push({ path, line: ` delete mode ${modeText(removed.get(path))} ${path}` });
         if ((before && isBinary(before)) || (after && isBinary(after))) continue;
         const [was, now] = [before, after].map((bytes) => (bytes === null ? '' : new TextDecoder().decode(bytes)));
         if (before === null || after === null) {
@@ -1086,17 +1137,23 @@ async function gitCommit(dir, args) {
     if (!message) throw new Error('commit needs -m <message>');
     if (all) await stageRows(dir, await statusRows(dir), () => true, true);
     const rows = await statusRows(dir);
-    const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows });
-    if (!gateResult.ok) {
-        const failed = gateResult.checks.filter((item) => !item.ok).map((item) => `  ${item.name}: ${item.rule}. ${item.detail}`);
-        throw new Error(['commit refused by the in-page commit gate, which every commit made in this shell must pass. Failed checks:', ...failed, 'Nothing was committed; fix these and run git commit again.'].join('\n'));
+    if (String(await isomorphic.getConfig({ ...io(dir), path: 'thebird.gate' })) !== 'false') {
+        const gateResult = await gate.runCommitGate({ lib: isomorphic, fs: { promises: fsp }, dir, rows });
+        if (!gateResult.ok) {
+            const failed = gateResult.checks.filter((item) => !item.ok).map((item) => `  ${item.name}: ${item.rule}. ${item.detail}`);
+            throw new Error(['commit refused by the in-page commit gate, which every commit made in this shell must pass. Failed checks:', ...failed, 'Nothing was committed; fix these and run git commit again.'].join('\n'));
+        }
+    } else if (!rows.some(([, head, , stage]) => (head === 1 ? stage !== 1 : stage !== 0))) {
+        const branch = await isomorphic.currentBranch(io(dir));
+        return { output: longStatus(branch, true, rows, await upstreamOf(dir, branch)), exitCode: 1 };
     }
-    const author = await authorOf(dir);
+    const { note, ...author } = await authorOf(dir);
     const stats = quiet ? null : await commitStats(dir, rows);
     const root = (await isomorphic.resolveRef({ ...io(dir), ref: 'HEAD' }).catch(() => null)) === null;
     const oid = await isomorphic.commit({ ...io(dir), message, author });
-    if (quiet) return '';
-    return commitSummary(await isomorphic.currentBranch(io(dir)), root, oid, message, stats);
+    if (quiet) return note ?? '';
+    const summary = commitSummary(await isomorphic.currentBranch(io(dir)), root, oid, message, stats);
+    return note ? `${note}\n${summary}` : summary;
 }
 
 const unknownRevision = (spec) => new Error(`ambiguous argument '${spec}': unknown revision or path not in the working tree`);
@@ -1106,14 +1163,19 @@ async function revision(dir, spec) {
     const name = base || 'HEAD';
     let oid = await isomorphic.resolveRef({ ...io(dir), ref: name }).catch(() => null);
     if (!oid && /^[0-9a-f]{4,40}$/.test(name)) oid = await isomorphic.expandOid({ ...io(dir), oid: name }).catch(() => null);
+    if (!oid && /^[0-9a-f]{40}$/.test(name) && (await ensureCommitObject(dir, name))) oid = name;
     if (!oid) throw unknownRevision(spec);
+    const parentsOf = async (id) => {
+        await ensureCommitObject(dir, id);
+        return (await isomorphic.readCommit({ ...io(dir), oid: id })).commit.parent;
+    };
     for (const [, op, digits] of steps.matchAll(/([~^])(\d*)/g)) {
         const count = digits === '' ? 1 : Number(digits);
         if (op === '^') {
             if (count === 0) continue;
-            oid = (await isomorphic.readCommit({ ...io(dir), oid })).commit.parent[count - 1];
+            oid = (await parentsOf(oid))[count - 1];
         } else {
-            for (let step = 0; step < count && oid; step++) oid = (await isomorphic.readCommit({ ...io(dir), oid })).commit.parent[0];
+            for (let step = 0; step < count && oid; step++) oid = (await parentsOf(oid))[0];
         }
         if (!oid) throw unknownRevision(spec);
     }
@@ -1123,6 +1185,7 @@ async function revision(dir, spec) {
 async function treeFiles(dir, oid) {
     const files = new Map();
     if (!oid) return files;
+    await ensureCommit(dir, oid);
     await isomorphic.walk({
         ...io(dir),
         trees: [isomorphic.TREE({ ref: oid })],
@@ -1159,7 +1222,7 @@ async function changesBetween(dir, before, after, matches = () => true) {
     return changes;
 }
 
-const modeText = (mode) => (mode & 0o111 ? '100755' : '100644');
+const modeText = (mode) => ((mode & 0o170000) === 0o120000 ? '120000' : mode & 0o111 ? '100755' : '100644');
 
 const patchOf = (changes) => changes.map(({ path, was, now, binary, lines }) => [
     `diff --git a/${path} b/${path}`,
@@ -1225,6 +1288,7 @@ async function gitShow(dir, args) {
         const colon = spec.indexOf(':');
         if (colon >= 0) {
             const oid = await revision(dir, spec.slice(0, colon) || 'HEAD');
+            await ensureCommit(dir, oid);
             const filepath = spec.slice(colon + 1).replace(/^\.?\//, '');
             const { blob } = await isomorphic.readBlob({ ...io(dir), oid, filepath }).catch(() => {
                 throw new Error(`path '${filepath}' does not exist in '${spec.slice(0, colon) || 'HEAD'}'`);
@@ -1266,8 +1330,13 @@ async function gitMain(argv, dir, cwd = dir, config = {}) {
         'symbolic-ref': () => gitSymbolicRef(dir, rest),
         checkout: () => gitCheckout(dir, rest, 'checkout', '-b', cwd),
         switch: () => gitCheckout(dir, rest, 'switch', '-c'),
+        clone: () => gitClone(cwd, rest),
+        fetch: () => gitFetch(dir, rest),
+        pull: () => gitPull(dir, rest),
+        push: () => gitPush(dir, rest),
+        remote: () => gitRemote(dir, rest),
     };
     const task = tasks[sub];
-    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, and local branch, checkout, switch and merge; push, fetch and pull are not supported in the in-page shell`);
+    if (!task) throw new Error(`git ${sub ?? ''}: the in-page shell supports init, status, log, show, ls-files, rev-parse, symbolic-ref HEAD, diff, add, commit, config, reset, restore --staged, rm --cached, branch, checkout, switch, merge, and with GitHub repositories clone, fetch, pull, push and remote`);
     return task();
 }

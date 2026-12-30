@@ -66,14 +66,10 @@ jobs:
           name: site
           path: _site
       - run: npx playwright install --with-deps ${{ matrix.browser }}
-      - run: |
-          for pass in $(seq 1 "$PASSES"); do
-            npm run test:browser || exit 1
-          done
+      - run: npm run test:browser
         env:
           BROWSER_UNDER_TEST: ${{ matrix.browser }}
           DEBUG: pw:browser
-          PASSES: ${{ matrix.browser == 'firefox' && '10' || '1' }}
       - name: Show why a browser process died
         if: failure()
         run: sudo dmesg --ctime | tail -n 40

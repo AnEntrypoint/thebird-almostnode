@@ -1,15 +1,16 @@
 import { nativeFs } from './git-native.js';
+import * as github from './git-github.js';
 import { existsSync, statSync } from './shims/fs.js';
 import { posix } from 'gm-lib';
 
 const PROGRAM = new URL('./git-program.js', import.meta.url).href;
+const REMOTE = new URL('./git-remote-program.js', import.meta.url).href;
 const ISOMORPHIC = new URL('./vendor/isomorphic-git.mjs', import.meta.url).href;
 const ACORN = new URL('./vendor/acorn.mjs', import.meta.url).href;
 const GATE = new URL('./commit-gate.js', import.meta.url).href;
 const BUFFER = new URL('./shims/buffer.js', import.meta.url).href;
 const DIR = '/workspace';
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-const REMOTE_VERBS = new Set(['clone', 'fetch', 'pull', 'push']);
 
 let sources = null;
 
@@ -20,8 +21,8 @@ const textOf = async (url) => {
 };
 
 const loadSources = () => {
-  sources ??= Promise.all([PROGRAM, ISOMORPHIC, ACORN, GATE, BUFFER].map(textOf))
-    .then(([program, isomorphic, acorn, gate, buffer]) => ({ program, isomorphic, acorn, gate, buffer }), (err) => {
+  sources ??= Promise.all([PROGRAM, REMOTE, ISOMORPHIC, ACORN, GATE, BUFFER].map(textOf))
+    .then(([program, remote, isomorphic, acorn, gate, buffer]) => ({ program, remote, isomorphic, acorn, gate, buffer }), (err) => {
       sources = null;
       throw err;
     });
@@ -40,16 +41,15 @@ const namespaceFactory = (text) => {
   return `(function () {\n${text.slice(0, match.index)}\nreturn { ${exported.join(', ')} };\n})()`;
 };
 
-const programFor = ({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd = dir, config = {}) => [
-  'const native = globalThis.__thebirdFs;',
-  'delete globalThis.__thebirdFs;',
+const programFor = ({ program, remote, isomorphic, acorn, gate, buffer }, entry, args) => [
   `globalThis.Buffer = (function () {\n${moduleBody(buffer)}\nreturn Buffer;\n})();`,
   program,
+  remote,
   'const fsp = makeFsp(native);',
   `const isomorphic = ${namespaceFactory(isomorphic)}.default;`,
   `const acornModule = ${namespaceFactory(acorn)};`,
   `const gate = (function (parse, fsp) {\n${moduleBody(gate)}\nreturn { runCommitGate, NOT_COVERED };\n})(acornModule.parse, fsp);`,
-  `let result;\ntry {\n  result = await gitMain(${JSON.stringify(argv)}, ${JSON.stringify(dir)}, ${JSON.stringify(cwd)}, ${JSON.stringify(config)});\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}\nconsole.log(typeof result === 'object' ? result.output : result);\nreturn typeof result === 'object' ? result.exitCode : 0;`,
+  `let result;\ntry {\n  result = await ${entry}(${args.map((arg) => JSON.stringify(arg)).join(', ')});\n} catch (err) {\n  throw new Error(String(err?.message ?? err));\n}\nif (typeof result !== 'object') {\n  print(result);\n  return { exitCode: 0, stderr: '' };\n}\nprint(result.output);\nreturn { exitCode: result.exitCode, stderr: result.stderr ?? '' };`,
 ].join('\n');
 
 const failureText = (output) => output.split('\n')
@@ -60,7 +60,7 @@ const failureText = (output) => output.split('\n')
 const parentOf = (dir) => dir.slice(0, dir.lastIndexOf('/')) || '/';
 
 export function repositoryDirFor(verb, cwd, exists) {
-  if (verb === 'init') return cwd;
+  if (verb === 'init' || verb === 'clone') return cwd;
   for (let dir = cwd; ; dir = parentOf(dir)) {
     if (exists(`${dir === '/' ? '' : dir}/.git`)) return dir;
     if (dir === '/') return cwd;
@@ -92,26 +92,30 @@ export function globalOptions(given, start) {
   return { argv: given.slice(at), cwd, config };
 }
 
-export async function gitBuiltin(given, start = DIR) {
-  const { argv, cwd, config } = globalOptions(given, start);
-  const [sub] = argv;
-  if (REMOTE_VERBS.has(sub)) throw new Error(`git ${sub}: remote access is refused in the in-page shell before any request is made`);
-  const dir = repositoryDirFor(sub, cwd, existsSync);
-  const { program, isomorphic, acorn, gate, buffer } = await loadSources();
-  const runner = new AsyncFunction('native', 'parent', `${programFor({ program, isomorphic, acorn, gate, buffer }, argv, dir, cwd, config).replace('const native = globalThis.__thebirdFs;\ndelete globalThis.__thebirdFs;\n', '')}`);
+async function execute(tool, entry, args, host) {
+  const code = programFor(await loadSources(), entry, args);
+  const runner = new AsyncFunction('native', 'github', 'host', 'print', code);
   let out = '';
-  const capture = console.log;
-  console.log = (...parts) => { out += parts.map(String).join(' ') + '\n'; };
-  let exitCode;
+  const print = (text) => {
+    out += `${text}\n`;
+  };
+  let result;
   try {
-    exitCode = await runner(nativeFs, null);
+    result = await runner(nativeFs, github, { env: host.env ?? {}, signal: host.signal }, print);
   } catch (err) {
+    if (host.signal?.aborted) return { stdout: out, stderr: 'cancelled\n', exitCode: 130 };
     const text = failureText(String(err?.message ?? err));
     if (text.startsWith('fatal: ')) return { stdout: out, stderr: `${text}\n`, exitCode: 128 };
-    throw new Error(text.startsWith('git') ? text : `git: ${text}`);
-  } finally {
-    console.log = capture;
+    if (text.startsWith('error: ')) return { stdout: out, stderr: `${text}\n`, exitCode: 1 };
+    throw new Error(text.startsWith(tool) ? text : `${tool}: ${text}`);
   }
   const text = out.replace(/\n+$/, '');
-  return exitCode === 0 ? text : { stdout: text ? `${text}\n` : '', stderr: '', exitCode };
+  return result.exitCode === 0 && !result.stderr ? text : { stdout: text ? `${text}\n` : '', stderr: result.stderr, exitCode: result.exitCode };
 }
+
+export async function gitBuiltin(given, start = DIR, host = {}) {
+  const { argv, cwd, config } = globalOptions(given, start);
+  return execute('git', 'gitMain', [argv, repositoryDirFor(argv[0], cwd, existsSync), cwd, config], host);
+}
+
+export const ghBuiltin = (argv, cwd = DIR, host = {}) => execute('gh', 'ghMain', [argv, repositoryDirFor('gh', cwd, existsSync), cwd], host);

@@ -22,6 +22,14 @@ const loadOpenTui = async (url) => {
   attachNative(instance, table);
 };
 
+const leaveChildWorkersToDieWithThisOne = () => {
+  const Child = globalThis.Worker;
+  if (!Child) return;
+  globalThis.Worker = class extends Child {
+    terminate() {}
+  };
+};
+
 const boot = async ({ user, env, cwd, syncUrl, wasmUrl, port, cols, rows, words }) => {
   if (syncUrl) syncOverRequests(syncUrl);
   process.user = user;
@@ -34,6 +42,7 @@ const boot = async ({ user, env, cwd, syncUrl, wasmUrl, port, cols, rows, words 
   globalThis.fetch = remoteFetch(port, createFetch(globalThis.fetch.bind(globalThis)));
   tty = openTty({ cols, rows, output: (data) => post({ type: 'out', data }) });
   process.env.OTUI_TREE_SITTER_WORKER_PATH = await unpacked(new URL('parser.gzip', self.name).href);
+  leaveChildWorkersToDieWithThisOne();
   await loadOpenTui(wasmUrl);
   const app = await import('./app.js');
   await app.open({ words, url: ORIGIN, environment: env });
