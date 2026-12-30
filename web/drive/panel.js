@@ -275,10 +275,6 @@ export const mountDrive = (doc = document, { focusTerminal = () => {} } = {}) =>
       asked.get(data.reply)(data);
       asked.delete(data.reply);
     }
-    if (data.picked && data.state === driveChannel()) {
-      channel.postMessage({ taken: data.state });
-      act('pick', { ids: data.picked });
-    }
   };
 
   function hide() {

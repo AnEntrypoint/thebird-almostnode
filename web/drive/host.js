@@ -20,6 +20,10 @@ export const hostDrive = ({ root, seed }) => {
     if (!service) return;
     if (data.facts) service.heard(data.facts);
     if (data.ask) channel.postMessage({ status: service.status() });
+    if (data.picked && data.state === driveChannel()) {
+      channel.postMessage({ taken: data.state });
+      service.act('pick', { ids: data.picked }).catch((error) => channel.postMessage({ failed: error.message }));
+    }
     if (data.id === undefined) return;
     try {
       channel.postMessage({ reply: data.id, result: await service.act(data.do, data.options) });
