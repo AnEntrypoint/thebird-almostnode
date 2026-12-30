@@ -165,6 +165,7 @@ const fsStat = (info, path) => ({
   mode: info.isFile() && path.includes('/node_modules/.bin/') ? info.mode | 0o111 : info.mode & 0o7777,
   size: info.size,
   mtime: info.mtime,
+  identity: fs.identityOf(path, !info.isSymbolicLink()),
 });
 
 const NULL = '/dev/null';

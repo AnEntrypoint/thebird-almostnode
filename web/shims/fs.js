@@ -443,6 +443,12 @@ export function setAttrSync(path, follow, attr, value) {
 
 export const hardLinksOf = (path) => hardMembers(norm(path));
 
+export function identityOf(path, follow) {
+  const target = resolvePath(path, follow);
+  const hard = attrs.get(target)?.hard;
+  return hard === undefined ? target : `hard:${hard}`;
+}
+
 export function restoreMeta(entries) {
   for (const { path, mode, mtimeMs } of entries) {
     const target = norm(path);
