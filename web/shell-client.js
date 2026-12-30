@@ -50,7 +50,7 @@ const takeHeldWorker = (target) => {
   return held?.target === target ? held : null;
 };
 
-export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {}) {
+export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settings } = {}) {
   let peer = null;
   let stopRelay = null;
   let runId = null;
@@ -133,10 +133,15 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
 
   spawn();
 
+  const publish = () => {
+    if (settings) peer.post.settings(settings());
+  };
+
   const own = {
     ready,
     serve: (handlers) => Object.assign(table, handlers),
     run(command) {
+      publish();
       const running = peer.run(command, gmConfig());
       runId = running.id;
       running.then(() => runId === running.id && settleRun(), () => {});
@@ -147,10 +152,15 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs } = {})
       if (runId !== null && grace === null) grace = setTimeout(replaceWorker, CANCEL_GRACE_MS);
     },
     tool(command) {
+      publish();
       const running = peer.tool(command);
       toolId = running.id;
       running.then(() => toolId === running.id && (toolId = null), () => toolId === running.id && (toolId = null));
       return running;
+    },
+    toolStart(...args) {
+      publish();
+      return peer.toolStart(...args);
     },
     cancelTool() {
       peer.post.cancelTool();

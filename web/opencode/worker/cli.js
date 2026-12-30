@@ -13,7 +13,7 @@ const HELP = `opencode ${VERSION}, running in this page
   opencode session list|delete ID
   opencode auth login|list|logout [provider]
 
-Keys come from the environment (${KEYS}, ...) or auth login.
+Keys come from the page's Settings, the environment (${KEYS}, ...) or auth login.
 opencode's Zen and Go models refuse web pages. Sessions are kept by the browser and survive reloads.`;
 const CHAT_HELP = `/new  /sessions  /resume N  /models  /model provider/model  /agent NAME  /exit
 !command runs it in the shell; Esc or Ctrl-C stops an answer; Ctrl-D leaves`;
