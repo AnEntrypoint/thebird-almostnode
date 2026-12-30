@@ -76,13 +76,51 @@ function sha1(bytes) {
   return out;
 }
 
-const algorithms = { sha256, sha1 };
+const MD5_SHIFTS = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]].flatMap((four) => [0, 1, 2, 3].flatMap(() => four));
+const MD5_SINES = Uint32Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32));
 
-export function createHash(name) {
+function md5(bytes) {
+  const total = Math.ceil((bytes.byteLength + 9) / 64) * 64;
+  const data = new Uint8Array(total);
+  data.set(bytes);
+  data[bytes.byteLength] = 0x80;
+  const view = new DataView(data.buffer);
+  view.setUint32(total - 8, (bytes.byteLength * 8) >>> 0, true);
+  view.setUint32(total - 4, Math.floor(bytes.byteLength / 0x20000000), true);
+  const h = Uint32Array.from([0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]);
+  const words = new Uint32Array(data.buffer);
+  for (let off = 0; off < words.length; off += 16) {
+    let a = h[0] | 0;
+    let b = h[1] | 0;
+    let c = h[2] | 0;
+    let d = h[3] | 0;
+    for (let i = 0; i < 64; i++) {
+      let f;
+      let g;
+      if (i < 16) { f = (b & c) | (~b & d); g = i; }
+      else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) & 15; }
+      else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) & 15; }
+      else { f = c ^ (b | ~d); g = (7 * i) & 15; }
+      const sum = (a + f + MD5_SINES[i] + words[off + g]) | 0;
+      a = d; d = c; c = b; b = (b + rotl(sum, MD5_SHIFTS[i])) | 0;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+  }
+  const out = new Uint8Array(16);
+  const outView = new DataView(out.buffer);
+  h.forEach((word, i) => outView.setUint32(i * 4, word, true));
+  return out;
+}
+
+const algorithms = { sha256, sha1, md5 };
+
+export function createHash(name, chunks = []) {
   const compute = algorithms[String(name).toLowerCase()];
   if (!compute) throw new Error('unsupported hash in the browser shim: ' + name);
-  const chunks = [];
   return {
+    copy() {
+      return createHash(name, [...chunks]);
+    },
     update(data, encoding) {
       chunks.push(typeof data === 'string' ? Buffer.from(data, encoding) : Buffer.from(data));
       return this;
