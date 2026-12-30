@@ -72,6 +72,25 @@ test('a file that became a directory, and the reverse, is saved to disk', async 
   assert.equal(again.readFileSync('/workspace/folder', 'utf8'), 'flat');
 });
 
+test('a file removed while it is being saved does not fail the save', async (context) => {
+  const disk = emptyDisk(context);
+  let fs = null;
+  const removing = (folder) => ({
+    ...folder,
+    getDirectoryHandle: async (...args) => removing(await folder.getDirectoryHandle(...args)),
+    getFileHandle: async (name, options) => {
+      if (name === 'brief' && fs.existsSync('/workspace/deep/er/brief')) fs.rmSync('/workspace/deep/er/brief');
+      return folder.getFileHandle(name, options);
+    },
+  });
+  fs = await openWindow(removing(disk));
+  fs.mkdirSync('/workspace/deep/er', { recursive: true });
+  fs.writeFileSync('/workspace/deep/er/brief', 'brief');
+  await fs.flushFs();
+  await fs.flushFs();
+  assert.deepEqual((await openWindow(disk)).readdirSync('/workspace/deep/er'), []);
+});
+
 test('a write that fails stays pending while the other writes and the deletions go through', async (context) => {
   const disk = emptyDisk(context);
   let full = false;

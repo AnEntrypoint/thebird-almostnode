@@ -858,11 +858,12 @@ async function writeOne(path, op) {
     return;
   }
   if (!files.has(path)) return;
+  const bytes = files.get(path);
   let dir = base;
   for (const part of parts.slice(0, -1)) dir = await open(dir, 'getDirectoryHandle', part);
   const handle = await open(dir, 'getFileHandle', parts.at(-1));
   const writable = await handle.createWritable();
-  await writable.write(files.get(path));
+  await writable.write(bytes);
   await writable.close();
   if (under) under.folder.stamps.set(path, stampOf(await handle.getFile()));
 }
