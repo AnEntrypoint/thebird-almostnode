@@ -202,3 +202,22 @@ test('a folder connected from the computer is not saved to Google Drive, and not
   assert.equal(saved()['site/private.txt'], undefined);
   assert.equal(saved()['site/made-here.txt'], undefined);
 });
+
+test('a saved folder holding a connected folder, trashed on Google Drive, leaves the computer folder where it is', async (t) => {
+  const drive = createFakeDrive();
+  const one = await connected(t, drive, { watchMs: 50 });
+  mkdirSync(`${one.root}/proj`);
+  writeFileSync(`${one.root}/proj/a.txt`, 'a');
+  await until(() => drive.tree('thebird/default')['proj/a.txt'] === 'a', () => one.status().line);
+  const computer = memoryDirectory();
+  const own = await (await computer.getFileHandle('private.txt', { create: true })).createWritable();
+  await own.write('private');
+  await own.close();
+  await attachFolder(`${one.root}/proj/ext`, computer);
+  t.after(() => detachFolder(`${one.root}/proj/ext`));
+  drive.trash('thebird/default/proj');
+  await until(() => one.status().problems.length > 0, () => one.status().line);
+  assert.equal(one.read('proj/ext/private.txt'), 'private');
+  assert.equal(one.read('proj/a.txt'), 'a');
+  assert.equal((await (await computer.getFileHandle('private.txt')).getFile()).size, 7);
+});
