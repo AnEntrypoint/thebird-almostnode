@@ -10,7 +10,7 @@ import { contentType } from '../../src/web-host.js';
 
 const playwright = createRequire(import.meta.url)('playwright');
 const root = resolve(import.meta.dirname, '..', '..');
-const SITE = resolve(process.env.SITE_DIR ?? join(root, '_site'));
+export const SITE = resolve(process.env.SITE_DIR ?? join(root, '_site'));
 const RESULTS = resolve(process.env.TEST_RESULTS_DIR ?? join(root, 'test-results'));
 const BROWSER = process.env.BROWSER_UNDER_TEST ?? 'chromium';
 const BASE = '/thebird/';

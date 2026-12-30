@@ -1,6 +1,6 @@
 # Browser tests
 
-`test/browser/` boots the built site in a real browser and checks what a visitor does first: the shell runs commands, a file is still there after a reload, `opencode` opens its full-screen interface and leaves it, `gm` opens its terminal interface and answers, and the in-page Freddie host starts and answers. `npm test` does not include them.
+`test/browser/` boots the built site in a real browser and checks what a visitor does first: the shell runs commands, a file is still there after a reload, `opencode` opens its full-screen interface and leaves it, `gm` opens its terminal interface and answers, and the in-page Freddie host starts and answers. It also checks that no script of the built site needs syntax newer than ES2025, so a browser without the newest syntax can still load it. `npm test` does not include them.
 
 ```sh
 node scripts/build-pages.mjs
