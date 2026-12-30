@@ -15,7 +15,7 @@ const made = join(root, '.thebird', 'opencode-build');
 const out = join(root, 'web', 'vendor', 'opencode');
 const LOCKED = ['package.json', 'package-lock.json'];
 const SCREEN = ['opencode-tui.mjs', 'opentui.mjs', 'opentui-wasm'];
-const IMPORTED = ['opencode/assets.js'];
+const IMPORTED = ['opencode/assets.js', 'shell-notes.js'];
 const FIRST_START = /^(worker|tui|parser|opentui)\.gzip$|^sqlite3\.wasm$|^grammars\/(tree-sitter\.wasm$|assets\/markdown)/;
 
 const SHIMS = {

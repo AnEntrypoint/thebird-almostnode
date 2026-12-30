@@ -2,6 +2,8 @@ import { posix } from 'gm-lib';
 import { flushFs, mkdirSync, statSync, writeFileSync } from '../shims/fs.js';
 import { sandboxId } from '../shims/sandbox.js';
 import { page } from '../page-link.js';
+import { desktopOffered } from '../freefall.js';
+import { SHELL_NOTE_PATH, shellNote } from '../shell-notes.js';
 import { LIVE_VARIABLE } from '../shell-live.js';
 import { createFiles } from './files.js';
 import { createProcesses, RIPGREP } from './processes.js';
@@ -19,6 +21,7 @@ let configured = {};
 export const configureOpencode = (config) => {
   configured = config ?? {};
 };
+let offered;
 
 const serveFiles = (post) => {
   const files = createFiles();
@@ -208,6 +211,8 @@ export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...
   mkdirSync('/opt/thebird', { recursive: true });
   writeFileSync(RIPGREP, '');
   writeFileSync(OPENCODE_SETTINGS_FILE, `${JSON.stringify(configured, null, 2)}\n`);
+  offered ??= desktopOffered();
+  writeFileSync(SHELL_NOTE_PATH, shellNote(await offered));
   await flushFs();
   const opencodeEnv = { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP };
   const screen = screened(argv, stdin, env);

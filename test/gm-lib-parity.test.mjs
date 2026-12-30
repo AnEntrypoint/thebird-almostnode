@@ -4,17 +4,19 @@ import { createHash } from 'node:crypto';
 import { createGmHostTools, pageHostDefaults, systemPromptFor, THEBIRD_GM_SYSTEM_PROMPT } from 'gm-lib/browser';
 import { thebirdGmTools } from '../web/gm-host-tools.js';
 import { CAPABILITY_SHAPES } from '../web/capability-shapes.js';
+import { gmNote } from '../web/shell-notes.js';
 import { pageSystemPrompt } from '../web/gm-host.js';
 
 const hash = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 test('the page prompt is gm-lib\'s prompt with the audit discipline on, for the browser host', () => {
   const prompt = pageSystemPrompt();
-  assert.equal(prompt, systemPromptFor({ ...pageHostDefaults(), surface: 'all', auditor: true, environmentPrompt: `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}` }));
+  assert.equal(prompt, systemPromptFor({ ...pageHostDefaults(), surface: 'all', auditor: true, environmentPrompt: `${pageHostDefaults().environmentPrompt}\n\n${CAPABILITY_SHAPES}\n\n${gmNote()}` }));
   assert.ok(prompt.includes(CAPABILITY_SHAPES));
   assert.match(prompt, /# Audit discipline/);
-  assert.equal(prompt.length, 20033);
-  assert.equal(hash(prompt), '6bc3ec1bfa4c4d6a');
+  const base = prompt.replace(`\n\n${gmNote()}`, '');
+  assert.equal(base.length, 20033);
+  assert.equal(hash(base), '6bc3ec1bfa4c4d6a');
   assert.notEqual(prompt, THEBIRD_GM_SYSTEM_PROMPT);
 });
 
