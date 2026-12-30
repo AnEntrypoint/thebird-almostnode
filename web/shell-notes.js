@@ -9,10 +9,13 @@ export const SHELL_LIMITS = [
 
 const USE = 'observe writes a screenshot to /workspace/.gm/desktop.jpg (open that file to look), act \'click 40 60\' acts, run_task <task> lets Freefall\'s own model do a task; `desktop` alone lists the rest';
 
+const PAGE_NOTE = `The \`desktop\` command operates this web desktop's own windows through Freefall: ${USE}. The user sees it work and can stop it with Esc twice; sends, deletes and payments ask them first.`;
+
 export const desktopNote = (offered) => {
+  if (offered === 'page') return PAGE_NOTE;
   if (offered === false) return 'The `desktop` command, which operates the user\'s computer through Freefall, is not available in this page: it needs the thebird host on that computer, started with --desktop.';
-  const where = offered ? '' : ' It works only when the page is served by the thebird host started with --desktop; elsewhere it says so.';
-  return `The \`desktop\` command operates the user's computer through Freefall: ${USE}.${where}`;
+  if (offered) return `The \`desktop\` command operates the user's computer through Freefall: ${USE}.`;
+  return `The \`desktop\` command operates a desktop through Freefall, either this web desktop's own windows when the page is open inside it, or the user's computer when the thebird host was started with --desktop: ${USE}. Elsewhere it says it is not available.`;
 };
 
 export const gmNote = (offered) => `${SHELL_LIMITS[1]} ${desktopNote(offered)}`;

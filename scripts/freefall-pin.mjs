@@ -1,16 +1,9 @@
-export const FREEFALL = {
-  repo: 'https://github.com/walidboulanouar/freefall',
-  version: '0.4.0',
-  commit: '07f946267b24154658c5506bef07ae13e83a074e',
-  downloads: {
-    darwin: { file: 'Freefall-macOS.dmg', sha256: '6e0674909f2c698e92bc8d3563ace351c9b1e1f875da97dfa17dee6c0ec05586' },
-    win32: { file: 'Freefall-windows-x64.msi', sha256: '39972f71f2ed870af9b9c4f12fdcd9abbec37e97490f968da7843c863069cb99' },
-  },
-};
+import { BRAIN_EDITS, FREEFALL } from '../web/freefall-pin.js';
+
+export { FREEFALL };
 
 const LINUX = 'clients/linux/src/lib.rs';
 const RUNNER = 'clients/core/src/runner.rs';
-const BRAIN = 'src/freefall/server/session.py';
 
 export const EDITS = [
   {
@@ -101,17 +94,5 @@ pub const STAY_USAGE: &str = "       [--stay]  stay connected and answer the bra
     find: 'Some(BrainEvent::Error(e)) if REFUSED_REQUEST.contains(&e.code.as_str()) =>',
     replace: 'Some(BrainEvent::Error(e)) if !stay && REFUSED_REQUEST.contains(&e.code.as_str()) =>',
   },
-  {
-    file: BRAIN,
-    find: `                f = self.ring.newest()
-                return dict(
-                    jpeg=f.b64(),
-                    seq=f.seq,`,
-    replace: `                f = self.ring.newest()
-                table = await self.elements.wait_for(f.seq, f.width, f.height) if self.takes_tables else None
-                return dict(
-                    jpeg=f.b64(),
-                    elements=table.lines() if table else [],
-                    seq=f.seq,`,
-  },
+  ...BRAIN_EDITS,
 ];

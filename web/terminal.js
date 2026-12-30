@@ -24,11 +24,13 @@ import { link } from './rpc.js';
 import { createPtyAdapter } from './pty-adapter.js';
 import { assertNoHostRefusal, createGmHostTools, createPageAsk, feedGmTui, gmSettings, handleGmRequest, resizeGmTui, runGmTui, THEBIRD_GM_CAPABILITIES } from 'gm-lib/browser';
 import { attachEventHub, createGmHost, pageSystemPrompt, startEventHub } from './gm-host.js';
-import { desktopCall, desktopOffered } from './freefall.js';
+import { desktopCall, desktopOffered, useDesktop } from './freefall.js';
+import { createFreefallSeat, seatedInDesktop } from './freefall-seat.js';
+import { createFreefallBrain } from './freefall-brain.js';
 import { agentEvents, createWakeQueue, terminalRunReporter } from './agent-events.js';
 import { thebirdGmTools } from './gm-host-tools.js';
 import { localThebirdSnapshot, observeRuns, startThebirdState } from './thebird-state.js';
-import { mountSettings, restoreGm, workerSettings } from './settings-panel.js';
+import { mountSettings, onGmChange, restoreGm, workerSettings } from './settings-panel.js';
 import { mountDrive } from './drive/panel.js';
 import { startPanelHost } from './panel-host.js';
 import { tileLayout } from './tile-layout.js';
@@ -95,7 +97,13 @@ const gmTerminals = {
   },
 };
 
-const computer = (await desktopOffered()) ? desktopCall : undefined;
+const freefall = seatedInDesktop() ? createFreefallSeat({ brain: (events) => createFreefallBrain({ ...events, model: () => ({ ...globalThis.THEBIRD_GM }) }) }) : null;
+if (freefall) {
+  useDesktop(freefall);
+  onGmChange(() => freefall.configure());
+}
+const offered = await desktopOffered();
+const computer = offered ? desktopCall : undefined;
 
 const mountSession = ({ box, primary, key }) => {
   const term = new Terminal({
@@ -143,6 +151,7 @@ const mountSession = ({ box, primary, key }) => {
   const gmHost = createGmHost({
     client,
     desktop: computer,
+    offered,
     ask: createPageAsk(),
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
@@ -151,19 +160,20 @@ const mountSession = ({ box, primary, key }) => {
   client.serve({
     request(payload) {
       if (payload.name === 'gm') return handleGmRequest(payload, gmHost, { signal: this.signal });
+      if (payload.name === 'desktop') return payload.op === 'offered' ? desktopOffered() : desktopCall(payload.op, payload.args, { signal: this.signal });
       throw new Error(`the page does not handle ${payload.name}`);
     },
   });
   if (primary) {
     globalThis.THEBIRD_GM_CAPABILITIES = THEBIRD_GM_CAPABILITIES;
-    globalThis.THEBIRD_GM_SYSTEM_PROMPT = pageSystemPrompt();
+    globalThis.THEBIRD_GM_SYSTEM_PROMPT = pageSystemPrompt(offered);
     globalThis.THEBIRD_GM_TOOLS = gmTools;
     globalThis.THEBIRD_GM_HOST = gmHost;
     globalThis.THEBIRD_FREDDIE = createFreddieBridge(gmHost);
     globalThis.THEBIRD_EVENT_HUB = eventHub;
     document.body.dataset.gmTools = 'wired';
     document.body.dataset.gmPrompt = 'normal-computer';
-    document.body.dataset.gmRefusals = assertNoHostRefusal(pageSystemPrompt()).length ? 'present' : 'none';
+    document.body.dataset.gmRefusals = assertNoHostRefusal(pageSystemPrompt(offered)).length ? 'present' : 'none';
     navigator.serviceWorker?.addEventListener('message', ({ ports: [port] }) => port && link(port, { bridge: (request) => client.bridge(request) }));
   }
 

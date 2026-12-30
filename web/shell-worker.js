@@ -9,6 +9,7 @@ import { baseHref } from './thebird-base.js';
 import { createFsOps, posix } from 'gm-lib';
 import * as shimFs from './shims/fs.js';
 import { page } from './page-link.js';
+import { useDesktop } from './freefall.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
@@ -18,6 +19,10 @@ import { warmPython } from './python-in-page.js';
 import { resize, type } from './tty.js';
 import { addProcessSource, listProcesses, onProcesses, processesChanged, stopProcess } from './processes.js';
 
+useDesktop({
+  offered: () => page.request({ name: 'desktop', op: 'offered' }),
+  call: (op, args, { signal } = {}) => page.request({ name: 'desktop', op, args }, signal),
+});
 const fsOp = withFreshReads(withFolderReads(createFsOps(shimFs), refreshFolderPath), refreshFromDisk);
 const WORKSPACE = '/workspace';
 const WORKSPACE_PACKAGE = `${JSON.stringify({ name: 'workspace', private: true, scripts: {} }, null, 2)}\n`;
