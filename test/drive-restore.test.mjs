@@ -13,7 +13,13 @@ const { whileRestoring } = await import('../web/drive/restore.js');
 
 test('restoring an export deletes nothing on Google Drive, neither while it runs nor after', async (t) => {
   const drive = createFakeDrive();
-  const one = await connected(t, drive, { home: '', watchMs: 50 });
+  const straight = drive.fetch;
+  let slow = 0;
+  drive.fetch = async (url, ...how) => {
+    if (slow && String(url).includes('/upload/')) await wait(slow);
+    return straight(url, ...how);
+  };
+  const one = await connected(t, drive, { home: '', watchMs: 20 });
   const saved = () => drive.tree('thebird/default');
   writeFileSync('/workspace/a.txt', 'first');
   writeFileSync('/workspace/gone.txt', 'gone');
@@ -27,9 +33,13 @@ test('restoring an export deletes nothing on Google Drive, neither while it runs
   rmSync('/workspace/gone.txt');
   await until(() => saved()['a.txt'] === 'second' && saved()['later.txt'] === 'later' && !('gone.txt' in saved()), () => JSON.stringify(saved()));
 
+  slow = 1500;
+  writeFileSync('/workspace/slow.txt', 'slow');
+  await until(() => one.service.engine.busy.size > 0, () => one.status().line);
   await importSandbox(exported.bytes);
   await until(() => existsSync('/workspace/later.txt') && saved()['gone.txt'] === 'gone' && Object.keys(saved()).some((name) => name.startsWith('a (from this sandbox')), () => JSON.stringify(saved()));
   await one.says(/^Everything is saved/);
+  slow = 0;
   const after = saved();
   assert.deepEqual([after['a.txt'], after['later.txt'], after['gone.txt']], ['second', 'later', 'gone']);
   const [copy] = Object.keys(after).filter((name) => name.startsWith('a (from this sandbox'));

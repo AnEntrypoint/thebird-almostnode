@@ -134,6 +134,7 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
 
   let rejoining = null;
   const rejoin = () => (rejoining ??= (async () => {
+    await closing;
     if (settings.get('rejoin') && settings.get('account') && !restoring()) await open(settings.get('rejoin'));
   })().catch((error) => {
     if (error.kind === 'signed-out') google.leave();
@@ -143,9 +144,13 @@ export const createService = ({ root, store, fetch, estimate, seed, online = () 
     say();
   }));
 
-  const startOver = async () => {
+  let closing = null;
+  const startOver = () => {
     settings.set('rejoin', settings.get('root').id);
-    await engine.close();
+    closing = engine.close().finally(() => {
+      closing = null;
+    });
+    return closing;
   };
 
   let returning = null;
