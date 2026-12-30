@@ -4,6 +4,9 @@ import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from '.
 import { freddieMount, sandboxId } from './shims/sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
 
+Symbol.dispose ??= Symbol.for('Symbol.dispose');
+Symbol.asyncDispose ??= Symbol.for('Symbol.asyncDispose');
+
 const HOST_URL = new URL('./vendor/freddie/host.js', import.meta.url).href;
 const TUNNEL = 'freddie-tunnel';
 const INTERNAL_BASE = 'http://freddie.internal';

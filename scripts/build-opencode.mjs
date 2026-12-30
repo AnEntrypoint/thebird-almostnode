@@ -93,6 +93,8 @@ const bundle = async () => {
     format: 'esm',
     platform: 'browser',
     conditions: ['workerd', 'browser'],
+    supported: { using: false },
+    banner: { js: 'Symbol.dispose??=Symbol.for("Symbol.dispose");Symbol.asyncDispose??=Symbol.for("Symbol.asyncDispose");' },
     inject: [join(shims, 'globals.js')],
     define: { global: 'globalThis', 'import.meta.url': 'self.name', __dirname: '"/opt/thebird/opencode"', __filename: '"/opt/thebird/opencode/worker.js"' },
     minify: true,
