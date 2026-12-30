@@ -40,7 +40,12 @@ const pagesServer = () => createServer(async (req, res) => {
 
 const noInternet = () => {
   const server = createServer((req, res) => res.writeHead(403).end('browser tests run without the internet'));
-  server.on('connect', (req, socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'));
+  server.on('connect', (req, socket) => {
+    socket.on('error', (error) => {
+      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;
+    });
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
   return server;
 };
 
