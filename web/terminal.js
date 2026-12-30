@@ -156,10 +156,13 @@ const mountSession = ({ box, primary, key }) => {
     localState: () => localThebirdSnapshot({ term, current: observed.current }),
   });
   const eventHub = embed ? null : attachEventHub(gmHost, gmTerminals);
-  const gmTools = createGmHostTools(gmHost, thebirdGmTools(gmHost));
+  const hostTools = thebirdGmTools(gmHost);
+  const gmTools = createGmHostTools(gmHost, hostTools);
+  const craftTool = hostTools.find((tool) => tool.name === 'thebird_craft');
   client.serve({
     request(payload) {
       if (payload.name === 'gm') return handleGmRequest(payload, gmHost, { signal: this.signal });
+      if (payload.name === 'craft') return craftTool.execute(payload.input);
       if (payload.name === 'desktop') return payload.op === 'offered' ? desktopOffered() : desktopCall(payload.op, payload.args, { signal: this.signal });
       throw new Error(`the page does not handle ${payload.name}`);
     },

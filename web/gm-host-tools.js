@@ -8,6 +8,7 @@ import { tileLayout } from './tile-layout.js';
 import { craftLoader } from './craft-loader.js';
 import { createBirdmanTool } from './birdman-browser.js';
 import { createCraftControl } from './craft-control.js';
+import { createCraftRouter } from './craft-desktop.js';
 import { desktop } from './desktop-bridge.js';
 
 const THEBIRD_MCP = endpoint('mcp/thebird');
@@ -87,6 +88,11 @@ const readingTools = (host, viaNode) => {
 
 const surfaces = new WeakMap();
 
+const craftControlFor = (host) => {
+  const fsOp = host?.fsOp ? (payload) => host.fsOp(payload) : null;
+  return createCraftRouter({ fsOp, panel: createCraftControl({ fsOp, show: () => tileLayout.act({ action: 'show', id: 'panel:craft' }) }) });
+};
+
 const buildGmTools = (host) => {
   const reach = thebirdReach();
   const viaNode = (name, input, fallback) => reach.tool(name, '', {}, fallback).execute(input ?? {});
@@ -94,7 +100,7 @@ const buildGmTools = (host) => {
     ...readingTools(host, viaNode),
     tileLayout.tool(),
     createBirdmanTool({ fsOp: host?.fsOp ?? null }),
-    craftLoader.tool(globalThis.document ? createCraftControl({ fsOp: host?.fsOp ? (payload) => host.fsOp(payload) : null, show: () => tileLayout.act({ action: 'show', id: 'panel:craft' }) }) : null),
+    craftLoader.tool(globalThis.document ? craftControlFor(host) : null),
     desktop.tool(),
   ];
 };

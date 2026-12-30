@@ -911,3 +911,81 @@ test('when no encoder can run, the GIF is kept as a .gif with a clear message an
   assert.equal(page.files.has('/workspace/film.mp4'), false);
   assert.match(answer.note, /no video encoder could run.*saved as a \.gif/);
 });
+
+const desktopSurface = (page) => {
+  const state = { captures: [], opened: [], focused: 0, push: null };
+  page.frame.setAttribute('src', 'http://site/craft-live/gridcraft/1/index.html?control&host=parent');
+  state.surface = {
+    frame: () => page.frame,
+    open: async () => page.frame,
+    focus: () => state.focused++,
+    capture: (push) => {
+      state.push = push;
+      state.captures.push('on');
+      return () => {
+        state.push = null;
+        state.captures.push('off');
+      };
+    },
+    openFile: async (path) => state.opened.push(path),
+  };
+  return state;
+};
+
+test('each app gets a workspace file in the shape its own open command declares', async () => {
+  const page = fakePage('gridcraft');
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40 });
+  await control.mount('gridcraft', 'http://site/craft-live/gridcraft/1/index.html');
+  page.files.set('/workspace/in.bin', Buffer.from('abc'));
+  const data = Buffer.from('abc').toString('base64');
+  const run = [];
+  let listed = [];
+  Object.assign(page.win.gridcraft, { commands: async () => listed, execute: async (id, params) => (id.startsWith('file.') || id === 'open') && run.push([id, params]) && {} });
+  const cases = [
+    ['file.open', [{ id: 'file.open', params: '{path} | {name, base64}, plus {password}' }], 'file.open', { name: 'in.bin', base64: data }],
+    ['file.open', [{ id: 'file.open', params: '{path | data (base64) + name (tells the format)}' }], 'file.open', { name: 'in.bin', data }],
+    ['open', [{ id: 'open', params: '{path} | {data: base64, name} -> {index}' }], 'open', { name: 'in.bin', data }],
+    ['file.open', [{ id: 'file.open', params: '{path}' }, { id: 'file.openBytes', params: '{name, data: base64}' }], 'file.openBytes', { name: 'in.bin', data }],
+    ['file.open', [{ id: 'file.open', params: '{path?, params?}' }, { id: 'file.newFromTemplate', params: '{path} or {name, dataBase64}: open a template' }], 'file.newFromTemplate', { name: 'in.bin', dataBase64: data }],
+  ];
+  for (const [id, commands, ran, sent] of cases) {
+    listed = commands;
+    run.length = 0;
+    await control.execute({ app: 'gridcraft', id, params: { path: '/workspace/in.bin' } });
+    assert.deepEqual(run, [[ran, sent]]);
+  }
+});
+
+test('in a desktop window a save is captured only while the agent runs a command', async () => {
+  const page = fakePage('gridcraft');
+  const desk = desktopSurface(page);
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, surface: desk.surface });
+  assert.equal((await control.mount('gridcraft', 'http://site/unused')).window, 'desktop');
+  assert.equal(page.frame.getAttribute('src'), 'http://site/craft-live/gridcraft/1/index.html?control&host=parent');
+  page.win.Blob = Blob;
+  Object.assign(page.win.gridcraft, {
+    execute: async (id) => {
+      if (id === 'file.save') desk.push('Book1.xlsx', new Uint8Array([1, 2, 3]));
+      return null;
+    },
+  });
+  const saved = await control.execute({ app: 'gridcraft', id: 'file.save', params: { path: '/workspace/book.xlsx' } });
+  assert.deepEqual(saved.savedTo, [{ path: '/workspace/book.xlsx', bytes: 3 }]);
+  assert.deepEqual(desk.captures, ['on', 'off']);
+  assert.equal(page.win.__thebirdCapturing, false);
+  const anchor = new page.win.HTMLAnchorElement();
+  anchor.download = 'mine.xlsx';
+  anchor.href = page.win.URL.createObjectURL(new Blob(['x']));
+  anchor.click();
+  assert.equal(anchor.clicked, true);
+});
+
+test('in a desktop window a path-only open is handed to the desktop', async () => {
+  const page = fakePage('gridcraft');
+  const desk = desktopSurface(page);
+  const control = createCraftControl({ doc: page.doc, fsOp: page.fsOp, probeMs: 40, captureMs: 40, surface: desk.surface });
+  Object.assign(page.win.gridcraft, { commands: async () => [{ id: 'file.import', params: '{paths: [string]}' }], execute: async () => ({}) });
+  const reply = await control.execute({ app: 'gridcraft', id: 'file.import', params: { paths: ['/workspace/a.png', '/workspace/b.png'] } });
+  assert.equal(reply.via, 'desktop');
+  assert.deepEqual(desk.opened, ['/workspace/a.png', '/workspace/b.png']);
+});

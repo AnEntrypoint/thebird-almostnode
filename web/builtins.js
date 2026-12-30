@@ -5,6 +5,7 @@ import { gmBuiltin } from './gm-in-page.js';
 import { playwriterBuiltin } from './playwriter-in-page.js';
 import { runOpencode } from './opencode/host.js';
 import { desktopCommand } from './desktop-command.js';
+import { craftCommand } from './craft-command.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
 import { downloadCommand, folderCommand, sandboxCommand, uploadCommand } from './shell-files.js';
@@ -12,7 +13,7 @@ import { nanoCommand } from './editor.js';
 import { pagerCommand } from './pager.js';
 import { psCommand } from './processes.js';
 
-export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'playwriter', 'uname', 'id', 'mktemp', 'nproc', 'upload', 'download', 'folder', 'sandbox', 'nano', 'editor', 'less', 'more', 'ps'];
+export const BUILTIN_NAMES = ['git', 'gh', 'sqlite3', 'python3', 'python', 'pip', 'qjs', 'node', 'npm', 'npx', 'curl', 'wget', 'gm', 'opencode', 'desktop', 'craft', 'playwriter', 'uname', 'id', 'mktemp', 'nproc', 'upload', 'download', 'folder', 'sandbox', 'nano', 'editor', 'less', 'more', 'ps'];
 
 const RUNNERS = {
   git: ({ argv, cwd, env, exec, signal }) => gitBuiltin(argv, cwd, { env, exec, signal }),
@@ -25,6 +26,7 @@ const RUNNERS = {
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
   gm: ({ argv, signal, stdin }) => gmBuiltin(argv, { signal, stdin }),
   desktop: ({ argv, cwd, signal }) => desktopCommand(argv, { cwd, signal }),
+  craft: ({ argv, cwd, signal }) => craftCommand(argv, { cwd, signal }),
   opencode: ({ argv, cwd, env, stdin, signal, exec }) => runOpencode(argv, { cwd, env, stdin, signal, exec }),
   playwriter: ({ argv, signal }) => playwriterBuiltin(argv, { signal }),
   uname: ({ argv }) => unameCommand(argv),
