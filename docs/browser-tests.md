@@ -19,3 +19,5 @@ npm run test:browser
 ## Browsers
 
 The `browser` workflow builds the site once and runs the tests in Chromium, Firefox and WebKit on every push to `main` and every pull request; a failure uploads `browser-failures-<browser>`. The browser versions are those of the Playwright version pinned in `package.json`.
+
+WebKit, like Safari, ignores `Cross-Origin-Embedder-Policy: credentialless`, so the page is not cross-origin isolated there and has no `SharedArrayBuffer`. The first test expects that in WebKit and isolation elsewhere; everything else it checks is the same in all three.

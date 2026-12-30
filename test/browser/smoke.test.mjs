@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { startProviderServer } from 'gm-lib/testing';
-import { siteTest } from './harness.mjs';
+import { BROWSER, siteTest } from './harness.mjs';
 
 const REPLY = 'stand-in says hello 4711';
 
@@ -15,7 +15,7 @@ const standIn = async (use) => {
 };
 
 siteTest('the shell starts from a static host and runs commands', async ({ page, enter, see }) => {
-  assert.equal(await page.evaluate(() => crossOriginIsolated), true);
+  assert.equal(await page.evaluate(() => crossOriginIsolated), BROWSER !== 'webkit');
   await enter(`printf 'b\\na\\n' | sort | paste -sd, - && node -e "console.log('n=' + 6 * 7)"`);
   await see('a,b');
   await see('n=42');
