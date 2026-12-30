@@ -1,6 +1,7 @@
 import { Buffer } from './buffer.js';
 import { posix } from 'gm-lib';
 import { workspaceMount } from './sandbox.js';
+import { forgetFolder, saveFolder, savedFolders } from './folder-store.js';
 
 export const MOUNT = workspaceMount();
 const LINKS_FILE = '/.thebird/links.json';
@@ -18,6 +19,10 @@ let revision = 0;
 const fds = new Map();
 let nextFd = 3;
 let root = null;
+const folders = new Map();
+const waiting = new Map();
+const replaced = new Set();
+const writeFailures = [];
 
 function fail(code, syscall, path, message) {
   const err = new Error(`${code}: ${message}, ${syscall} '${path}'`);
@@ -47,6 +52,7 @@ function resolvePath(path, followLast = true, depth = 0) {
 }
 
 function mark(path, op) {
+  if (op === 'write' && dirty.get(path) === 'delete') replaced.add(path);
   dirty.set(path, op);
   revisions.set(path, ++revision);
 }
@@ -215,13 +221,31 @@ function bytesFrom(data, encoding) {
   return Buffer.from(data);
 }
 
+function folderOf(path) {
+  for (const [at, folder] of folders) if (path === at || path.startsWith(at + '/')) return { at, folder };
+  return null;
+}
+
+export function holdsFolder(path) {
+  const target = norm(path);
+  const prefix = target === '/' ? '/' : target + '/';
+  return [...folders.keys()].some((at) => at === target || at.startsWith(prefix));
+}
+
+const busy = (syscall, path) => fail('EBUSY', syscall, path, 'a folder from your computer is connected here; run `folder close` first');
+
+function plainMode(path) {
+  const bytes = files.get(path);
+  return bytes[0] === 0x23 && bytes[1] === 0x21 && folderOf(path) ? 0o755 : 0o644;
+}
+
 function statOf(path) {
   if (files.has(path)) {
     const info = meta.get(path) ?? { mtimeMs: Date.now() };
     const attr = attrs.get(path) ?? {};
     return {
       size: files.get(path).byteLength,
-      mode: 0o100000 | (attr.mode ?? 0o644),
+      mode: 0o100000 | (attr.mode ?? plainMode(path)),
       ino: 0,
       nlink: hardMembers(path).length,
       dev: 0,
@@ -467,6 +491,7 @@ export function rmSync(path, options) {
     return;
   }
   const target = node;
+  if (holdsFolder(target)) throw busy('rm', target);
   if (!existsSync(target)) {
     if (options?.force) return;
     throw fail('ENOENT', 'rm', target, 'no such file or directory');
@@ -518,6 +543,8 @@ export function unlinkSync(path) {
 export function renameSync(from, to) {
   const source = resolvePath(from, false);
   const target = resolvePath(to, false);
+  if (holdsFolder(source)) throw busy('rename', source);
+  if (holdsFolder(target)) throw busy('rename', target);
   if (links.has(source)) {
     ensureParent(target, 'rename');
     replaceAttrs(source, target);
@@ -670,29 +697,215 @@ export function watch() {
   return { close() {}, on() { return this; }, once() { return this; } };
 }
 
+const unlessMissing = (error) => {
+  if (error?.name === 'NotFoundError' || error?.name === 'TypeMismatchError') return null;
+  throw error;
+};
+
+const stampOf = (file) => `${file.size}:${file.lastModified}`;
+
+function diskPlace(path) {
+  const under = folderOf(path);
+  const parts = (under ? path.slice(under.at.length) : path).split('/').filter(Boolean);
+  return { under, parts, base: under ? under.folder.handle : root };
+}
+
+async function parentHandle(base, parts) {
+  let dir = base;
+  for (const part of parts.slice(0, -1)) {
+    if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(unlessMissing);
+  }
+  return dir;
+}
+
 async function writeOne(path, op) {
-  const parts = path.split('/').filter(Boolean);
+  const { under, parts, base } = diskPlace(path);
+  if (!parts.length) return;
   if (op === 'delete') {
-    let dir = root;
-    for (const part of parts.slice(0, -1)) {
-      if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
-    }
-    if (dir) await dir.removeEntry(parts.at(-1), { recursive: true }).catch(() => {});
+    const dir = await parentHandle(base, parts);
+    if (dir) await dir.removeEntry(parts.at(-1), { recursive: true }).catch(unlessMissing);
+    under?.folder.stamps.delete(path);
     return;
   }
   if (dirs.has(path)) {
-    let dir = root;
+    let dir = base;
     for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
     return;
   }
   if (!files.has(path)) return;
-  let dir = root;
+  let dir = base;
   for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
   const handle = await dir.getFileHandle(parts.at(-1), { create: true });
   const writable = await handle.createWritable();
   await writable.write(files.get(path));
   await writable.close();
+  if (under) under.folder.stamps.set(path, stampOf(await handle.getFile()));
 }
+
+async function clearOtherKind(path) {
+  const { parts, base } = diskPlace(path);
+  const dir = parts.length ? await parentHandle(base, parts) : null;
+  if (!dir) return;
+  const name = parts.at(-1);
+  try {
+    await (dirs.has(path) ? dir.getDirectoryHandle(name) : dir.getFileHandle(name));
+  } catch (error) {
+    if (error?.name === 'TypeMismatchError') await dir.removeEntry(name, { recursive: true });
+  }
+}
+
+function dropPath(path) {
+  const prefix = path + '/';
+  for (const file of [...files.keys()]) if (file === path || file.startsWith(prefix)) {
+    files.delete(file);
+    meta.delete(file);
+    revisions.set(file, ++revision);
+  }
+  for (const dir of [...dirs]) if (dir === path || dir.startsWith(prefix)) {
+    dirs.delete(dir);
+    meta.delete(dir);
+    timed.delete(dir);
+    revisions.set(dir, ++revision);
+  }
+}
+
+const sameBytes = (left, right) => left.byteLength === right.byteLength && left.every((byte, at) => byte === right[at]);
+
+async function scanFolder(at, folder) {
+  const seen = new Set([at]);
+  const skipped = [];
+  const walk = async (handle, prefix) => {
+    for await (const [name, entry] of handle.entries()) {
+      const full = `${prefix}/${name}`;
+      seen.add(full);
+      if (dirty.has(full)) {
+        if (dirty.get(full) !== 'delete' && entry.kind === 'directory') await walk(entry, full);
+        continue;
+      }
+      if (entry.kind === 'directory') {
+        if (files.has(full)) dropPath(full);
+        if (!dirs.has(full)) {
+          dirs.add(full);
+          meta.set(full, { mtimeMs: Date.now() });
+          revisions.set(full, ++revision);
+        }
+        await walk(entry, full);
+        continue;
+      }
+      try {
+        const file = await entry.getFile();
+        if (folder.stamps.get(full) === stampOf(file) && files.has(full)) continue;
+        const bytes = Buffer.from(await file.arrayBuffer());
+        folder.stamps.set(full, stampOf(file));
+        const held = files.get(full);
+        if (held && sameBytes(held, bytes)) continue;
+        if (dirs.has(full)) dropPath(full);
+        files.set(full, bytes);
+        meta.set(full, { mtimeMs: file.lastModified });
+        revisions.set(full, ++revision);
+      } catch (error) {
+        skipped.push(`${full}: ${error.message}`);
+      }
+    }
+  };
+  await walk(folder.handle, at);
+  const gone = (path) => path.startsWith(at + '/') && !seen.has(path) && !dirty.has(path);
+  for (const file of [...files.keys()]) if (gone(file)) dropPath(file);
+  for (const dir of [...dirs].sort((a, b) => b.length - a.length)) if (gone(dir) && !childrenOf(dir).length) dropPath(dir);
+  return skipped;
+}
+
+const permissionOf = async (handle) => (handle.queryPermission ? handle.queryPermission({ mode: 'readwrite' }) : 'granted');
+
+const occupied = (path) => files.has(path) || links.has(path) || (dirs.has(path) && childrenOf(path).length > 0);
+
+async function connect(at, handle) {
+  const folder = { handle, stamps: new Map() };
+  mkdirSync(posix.dirname(at), { recursive: true });
+  folders.set(at, folder);
+  dirs.add(at);
+  meta.set(at, { mtimeMs: Date.now() });
+  touchParent(at);
+  try {
+    const skipped = await scanFolder(at, folder);
+    waiting.delete(at);
+    return skipped;
+  } catch (error) {
+    folders.delete(at);
+    dropPath(at);
+    throw error;
+  }
+}
+
+async function restoreFolders() {
+  for (const { path, handle } of await savedFolders(MOUNT)) {
+    if (folders.has(path)) continue;
+    const hold = (reason) => waiting.set(path, { handle, reason });
+    if ((await permissionOf(handle)) !== 'granted') hold('needs permission');
+    else if (occupied(path)) hold('something in the sandbox is in the way');
+    else await connect(path, handle).catch((error) => hold(error.message));
+  }
+}
+
+function release(at) {
+  waiting.delete(at);
+  if (!folders.delete(at)) return;
+  dropPath(at);
+  for (const path of [...dirty.keys()]) if (path === at || path.startsWith(at + '/')) dirty.delete(path);
+  forgetAttrs(at);
+  removeLinks(at);
+  touchParent(at);
+}
+
+async function followSavedFolders() {
+  const saved = new Set((await savedFolders(MOUNT)).map((entry) => entry.path));
+  for (const at of [...folders.keys(), ...waiting.keys()]) if (!saved.has(at)) release(at);
+  await restoreFolders();
+}
+
+const announceFolders = () => peers?.postMessage([{ op: 'folders' }]);
+
+export function listFolders() {
+  const connected = [...folders.keys()].map((path) => ({ path, connected: true }));
+  const held = [...waiting].map(([path, { reason }]) => ({ path, connected: false, reason }));
+  return [...connected, ...held].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+export const folderHandle = (path) => folders.get(path)?.handle ?? waiting.get(path)?.handle ?? null;
+
+export async function attachFolder(path, handle) {
+  await hydrate();
+  await flushFs();
+  const at = norm(path);
+  if (holdsFolder(at) || folderOf(at)) throw busy('mount', at);
+  if (occupied(at)) throw fail('EEXIST', 'mount', at, 'something is already there in the sandbox; move it or choose another name');
+  if (dirs.has(at)) {
+    rmSync(at, { recursive: true });
+    await flushFs();
+  }
+  const skipped = await connect(at, handle);
+  await saveFolder(MOUNT, at, handle);
+  announceFolders();
+  return { path: at, files: [...files.keys()].filter((file) => file.startsWith(at + '/')).length, skipped };
+}
+
+export async function detachFolder(path) {
+  await hydrate();
+  await flushFs();
+  const at = norm(path);
+  if (!folders.has(at) && !waiting.has(at)) throw fail('ENOENT', 'umount', at, 'no folder is connected here');
+  release(at);
+  await forgetFolder(MOUNT, at);
+  await flushFs();
+  announceFolders();
+}
+
+export async function syncFolders() {
+  await hydrate();
+  for (const [at, folder] of folders) await scanFolder(at, folder);
+}
+
+export const takeWriteFailures = () => writeFailures.splice(0);
 
 let hydration = null;
 
@@ -711,6 +924,9 @@ async function loadTree() {
   attrs.clear();
   meta.clear();
   dirty.clear();
+  folders.clear();
+  waiting.clear();
+  replaced.clear();
   async function walk(handle, prefix) {
     for await (const [name, entry] of handle.entries()) {
       const full = prefix + '/' + name;
@@ -728,6 +944,7 @@ async function loadTree() {
   await walk(root, '');
   deriveDirTimes(Date.now());
   loadSidecars();
+  await restoreFolders();
   peers ??= openPeers();
 }
 
@@ -791,6 +1008,7 @@ function dropTree(path) {
 
 async function applyPeerChanges(changes) {
   for (const { path, op, dir, mtimeMs } of changes) {
+    if (op === 'folders') await followSavedFolders();
     if (typeof path !== 'string' || dirty.has(path)) continue;
     if (op === 'delete') dropTree(path);
     else if (dir) {
@@ -805,11 +1023,9 @@ export async function refreshFromDisk(path) {
   await hydrate();
   const target = resolvePath(path, false);
   if (dirty.has(target)) return;
-  const parts = target.split('/').filter(Boolean);
-  let dir = root;
-  for (const part of parts.slice(0, -1)) {
-    if (dir !== null) dir = await dir.getDirectoryHandle(part).catch(() => null);
-  }
+  const { under, parts, base } = diskPlace(target);
+  if (!parts.length) return;
+  const dir = await parentHandle(base, parts).catch(() => null);
   const file = dir === null ? null : await dir.getFileHandle(parts.at(-1)).then((handle) => handle.getFile()).catch(() => null);
   if (file === null) {
     if (files.delete(target)) {
@@ -819,8 +1035,9 @@ export async function refreshFromDisk(path) {
     return;
   }
   const bytes = Buffer.from(await file.arrayBuffer());
+  under?.folder.stamps.set(target, stampOf(file));
   const held = files.get(target);
-  if (held && held.byteLength === bytes.byteLength && held.every((byte, at) => byte === bytes[at])) return;
+  if (held && sameBytes(held, bytes)) return;
   holdDirs(posix.dirname(target), file.lastModified);
   files.set(target, bytes);
   meta.set(target, { mtimeMs: file.lastModified });
@@ -836,11 +1053,22 @@ export function onFlush(listener) {
 
 export async function flushFs() {
   const pending = [...dirty];
+  const swapped = [...replaced];
   dirty.clear();
+  replaced.clear();
   const changes = pending.map(([path, op]) => ({ path, op, dir: dirs.has(path) }));
   const times = [...timed].filter((path) => dirs.has(path)).map((path) => ({ path, op: 'write', dir: true, mtimeMs: meta.get(path).mtimeMs }));
   timed.clear();
-  for (const [path, op] of pending) await writeOne(path, op);
+  for (const path of swapped) await clearOtherKind(path);
+  for (const [path, op] of pending) {
+    try {
+      await writeOne(path, op);
+    } catch (error) {
+      if (!folderOf(path)) throw error;
+      writeFailures.push(`${path}: ${error.message}`);
+      dirty.set(path, op);
+    }
+  }
   if (changes.length || times.length) peers?.postMessage([...changes, ...times]);
   for (const listener of flushListeners) listener(changes);
 }

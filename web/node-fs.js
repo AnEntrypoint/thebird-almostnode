@@ -175,6 +175,21 @@ const stubOf = (name) => `#!/bin/bash\n# Built-in command: ${name}\n`;
 const directoryStat = { isFile: false, isDirectory: true, isSymbolicLink: false, mode: 0o755, size: 0, mtime: new Date(0) };
 const commandStat = (name) => ({ isFile: true, isDirectory: false, isSymbolicLink: false, mode: 0o755, size: stubOf(name).length, mtime: new Date(0) });
 
+const busyMessage = (operand) => `rm: cannot remove '${operand}': Device or resource busy: a folder from your computer is connected there (folder close disconnects it)\n`;
+
+export const keepFolders = (name, execute) => {
+  if (name !== 'rm') return execute;
+  return async (args, ctx) => {
+    const end = args.indexOf('--');
+    const operand = (arg, at) => (end !== -1 && at > end) || (at !== end && !arg.startsWith('-'));
+    const busy = args.filter((arg, at) => operand(arg, at) && fs.holdsFolder(ctx.fs.resolvePath(ctx.cwd, arg)));
+    if (!busy.length) return execute(args, ctx);
+    const rest = args.filter((arg) => !busy.includes(arg));
+    const result = args.some((arg, at) => operand(arg, at) && !busy.includes(arg)) ? await execute(rest, ctx) : { stdout: '', stderr: '', exitCode: 0 };
+    return { ...result, stderr: result.stderr + busy.map(busyMessage).join(''), exitCode: 1 };
+  };
+};
+
 export class WorkspaceAdapter extends VirtualFSAdapter {
   constructor(vfs, commands = () => [], internal = []) {
     super(vfs);
@@ -243,6 +258,11 @@ export class WorkspaceAdapter extends VirtualFSAdapter {
 
   async appendFile(path, content, options) {
     if (path !== NULL) fs.appendFileSync(path, bytesOf(encodedContent(content, options)));
+  }
+
+  async rm(path, options) {
+    if (fs.holdsFolder(path)) fs.rmSync(path);
+    return super.rm(path, options);
   }
 
   async chmod(path, mode) {

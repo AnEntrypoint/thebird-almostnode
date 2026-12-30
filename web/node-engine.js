@@ -1,6 +1,6 @@
 import { Bash, defineCommand } from './vendor/engine-deps/deps.js';
 import { getServer, getAllServers, setServerCloseCallback, setServerListenCallback } from './engine/index.js';
-import { WorkspaceAdapter, WorkspaceFS } from './node-fs.js';
+import { WorkspaceAdapter, WorkspaceFS, keepFolders } from './node-fs.js';
 import { runNode } from './node-run.js';
 import { runDate } from './shell-date.js';
 import { runNpm, runNpx } from './node-npm.js';
@@ -143,7 +143,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       customCommands: commandsFor(run),
       executionLimits: LIMITS,
     });
-    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
+    wrapCommands(bash, [shellOptions((script, options) => bash.exec(script, options)), envExports, catViews, keepFolders, lsModes, odFormats, highBytes, versionProbe(), abortGate(run)]);
     const exec = bash.exec.bind(bash);
     bash.exec = withExitTraps(frames, (script, options) => exec(script, { rawScript: true, ...options }));
     bash.registerCommand(defineCommand(PATH_COMMAND, pathCommand(bash.commands)));
