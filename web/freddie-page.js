@@ -3,6 +3,7 @@ import { thebirdGmTools } from './gm-host-tools.js';
 import { askFreddieStore, FreddieBusyError, openFreddieStore, USE_HERE } from './freddie/store.js';
 import { freddieMount, sandboxId } from './shims/sandbox.js';
 import { applyGm, onGmChange } from './settings-panel.js';
+import { CHAT_PROTOCOL } from './providers.js';
 
 Symbol.dispose ??= Symbol.for('Symbol.dispose');
 Symbol.asyncDispose ??= Symbol.for('Symbol.asyncDispose');
@@ -26,6 +27,14 @@ const watchers = new Set();
 const retaken = new WeakSet();
 let owner = { state: 'none' };
 const demand = { used: false, waiting: 0 };
+
+export const followProtocol = (routes) => {
+  const route = routes.route.bind(routes);
+  routes.route = (name) => {
+    const found = route(name);
+    return found && { ...found, protocol: globalThis.THEBIRD_GM?.protocol || CHAT_PROTOCOL };
+  };
+};
 
 const idle = (work) => (globalThis.requestIdleCallback ? globalThis.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0));
 
@@ -83,6 +92,7 @@ const boot = (gmHost, ui, takeover, using) => {
   const opening = ui ? openFreddieStore(undefined, { takeover, use: using, moved: owner.state === 'moved' }) : Promise.resolve();
   const booting = Promise.all([import(HOST_URL), opening]).then(async ([{ start }, store]) => {
     const freddie = await start({ host: gmHost, tools: freddiePageTools(gmHost), ui, gm: () => globalThis.THEBIRD_GM ?? {}, gmSync: { write: applyGm, subscribe: onGmChange }, store });
+    followProtocol(freddie.ctx.get('agentEngine').routes);
     store?.lease.answer({ takeover: () => handOver(ui, booting, store, freddie, wanted() ? 'moved' : 'yielded'), yield: () => !wanted() && handOver(ui, booting, store, freddie, 'yielded') });
     return freddie;
   });
