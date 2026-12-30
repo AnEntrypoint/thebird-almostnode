@@ -90,7 +90,7 @@
   ],
   "bundle": {
     "name": "host.js",
-    "bytes": 1129903,
-    "sha256": "5a3d78a9a04f9555ef906cc890d048abbfd432527fd59080a36db4f0bd00ac86"
+    "bytes": 1130822,
+    "sha256": "380569d37f3ec7d796c99cbeb477f7b82a61d29ab0048edf19fa864970c52170"
   }
 }
