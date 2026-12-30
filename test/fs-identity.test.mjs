@@ -38,6 +38,26 @@ test('a renamed file or directory keeps its identity and its mtime, and the old 
   assert.deepEqual(again.readdirSync('/workspace'), ['new', 'two']);
 });
 
+test('a rename over a file or over a link leaves one thing at that place, also after a reload', async () => {
+  const opfs = fakeDirectory();
+  const fs = await openWindow(opfs);
+  fs.mkdirSync('/workspace', { recursive: true });
+  fs.writeFileSync('/workspace/file', 'kept');
+  fs.writeFileSync('/workspace/other', 'other');
+  fs.symlinkSync('other', '/workspace/link');
+  fs.symlinkSync('nowhere', '/workspace/made');
+  await fs.flushFs();
+  fs.renameSync('/workspace/made', '/workspace/file');
+  fs.writeFileSync('/workspace/part', 'whole');
+  fs.renameSync('/workspace/part', '/workspace/link');
+  await fs.flushFs();
+  const again = await openWindow(opfs);
+  assert.equal(again.lstatSync('/workspace/file').isSymbolicLink(), true);
+  assert.equal(again.lstatSync('/workspace/link').isSymbolicLink(), false);
+  assert.equal(again.readFileSync('/workspace/link', 'utf8'), 'whole');
+  assert.equal(again.readFileSync('/workspace/other', 'utf8'), 'other');
+});
+
 test('every change moves the change time on, also a write that restores size and mtime, and is told to listeners', async () => {
   const fs = await openWindow(fakeDirectory());
   fs.mkdirSync('/workspace', { recursive: true });

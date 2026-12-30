@@ -631,6 +631,7 @@ export function renameSync(from, to) {
     const info = meta.get(source);
     links.delete(source);
     meta.delete(source);
+    if (files.delete(target)) mark(target, 'delete');
     moveInos(source, target);
     links.set(target, value);
     meta.set(target, info ?? { mtimeMs: Date.now() });
@@ -644,7 +645,7 @@ export function renameSync(from, to) {
   if (!existsSync(source)) throw fail('ENOENT', 'rename', source, 'no such file or directory');
   ensureParent(target, 'rename');
   replaceAttrs(source, target);
-  links.delete(target);
+  if (links.delete(target)) saveLinks();
   touchParent(source);
   touchParent(target);
   moveInos(source, target);
