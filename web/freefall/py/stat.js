@@ -1,0 +1,18 @@
+export const S_IFMT = (mode) => mode & 0o170000;
+export const S_IMODE = (mode) => mode & 0o7777;
+export const S_ISREG = (mode) => S_IFMT(mode) === 0o100000;
+export const S_ISDIR = (mode) => S_IFMT(mode) === 0o040000;
+export const S_ISLNK = (mode) => S_IFMT(mode) === 0o120000;
+export const S_ISSOCK = (mode) => S_IFMT(mode) === 0o140000;
+export const S_IRWXU = 0o700;
+export const S_IRUSR = 0o400;
+export const S_IWUSR = 0o200;
+export const S_IXUSR = 0o100;
+export const S_IRWXG = 0o070;
+export const S_IRGRP = 0o040;
+export const S_IWGRP = 0o020;
+export const S_IXGRP = 0o010;
+export const S_IRWXO = 0o007;
+export const S_IROTH = 0o004;
+export const S_IWOTH = 0o002;
+export const S_IXOTH = 0o001;

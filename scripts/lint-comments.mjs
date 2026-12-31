@@ -15,6 +15,7 @@ const MARKUP = /\.(md|svg)$/;
 const YAML = /\.ya?ml$/;
 const C_SOURCE = /\.(c|h|cpp|hpp|css)$/;
 const ZIG = /\.zig$/;
+const PYTHON = /\.py$/;
 const DOTFILE_HASH = '.gitignore';
 const NO_COMMENT_SYNTAX = /\.(json|webmanifest|wasm|png|tsv)$|(^|\/)(LICENSE|NOTICE)$|(^|\/)fixtures\/.*\.txt$/;
 const PROVENANCE = {
@@ -75,6 +76,11 @@ function zigComments(text) {
   return [...text.matchAll(pattern)].filter((match) => match[0].startsWith('//')).map((match) => ({ start: match.index, value: match[0] }));
 }
 
+function pythonComments(text) {
+  const pattern = /"""(?:\\[\s\S]|[^\\])*?"""|'''(?:\\[\s\S]|[^\\])*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*/g;
+  return [...text.matchAll(pattern)].filter((match) => match[0].startsWith('#') && !(match.index === 0 && match[0].startsWith('#!'))).map((match) => ({ start: match.index, value: match[0] }));
+}
+
 const hashComments = (text) => text.split('\n').flatMap((line, index) => (/^\s*#/.test(line) ? [{ start: index, value: line, line: index + 1 }] : []));
 
 function commentsOf(file) {
@@ -84,6 +90,7 @@ function commentsOf(file) {
   if (MARKUP.test(file)) return markupComments(text);
   if (C_SOURCE.test(file)) return cComments(text);
   if (ZIG.test(file)) return zigComments(text);
+  if (PYTHON.test(file)) return pythonComments(text);
   if (HOOK.test(file)) return hashComments(text).filter((entry) => !(entry.line === 1 && text.startsWith('#!')));
   if (basename(file) === DOTFILE_HASH || YAML.test(file)) return hashComments(text);
   return [];
@@ -91,7 +98,7 @@ function commentsOf(file) {
 
 const HOOK = /(^|\/)git-hooks\/[^/.]+$/;
 
-const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKUP.test(file) || C_SOURCE.test(file) || ZIG.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
+const classified = (file) => HOOK.test(file) || CODE.test(file) || HTML.test(file) || MARKUP.test(file) || C_SOURCE.test(file) || ZIG.test(file) || PYTHON.test(file) || YAML.test(file) || basename(file) === DOTFILE_HASH || NO_COMMENT_SYNTAX.test(file);
 
 const GENERATED_MANIFESTS = { 'web/vendor/floosie/': 'web/vendor/floosie/manifest.json', 'web/vendor/birdman/': 'web/vendor/birdman/manifest.json', 'web/vendor/almostnode/': 'web/vendor/almostnode/manifest.json', 'web/vendor/sqlite/': 'web/vendor/sqlite/manifest.json' };
 const manifestOf = (file) => Object.entries(GENERATED_MANIFESTS).find(([prefix]) => file.startsWith(prefix))?.[1];

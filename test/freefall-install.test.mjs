@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +28,7 @@ test('the Linux client looks only unless one program is named, and never drives 
 
 test('what is installed is pinned by commit and checksum', () => {
   assert.match(FREEFALL.commit, /^[0-9a-f]{40}$/);
+  assert.equal(JSON.parse(readFileSync(new URL('../web/freefall/app/PIN.json', import.meta.url), 'utf8')).commit, FREEFALL.commit);
   for (const { sha256 } of Object.values(FREEFALL.downloads)) assert.match(sha256, /^[0-9a-f]{64}$/);
   assert.match(manualSteps('darwin'), new RegExp(`shasum -a 256 Freefall-macOS\\.dmg\n     it must print ${FREEFALL.downloads.darwin.sha256}`));
   assert.match(manualSteps('win32'), new RegExp(FREEFALL.downloads.win32.sha256));
@@ -49,8 +51,8 @@ test('a finished install is reused, and only links the script made are replaced'
   const home = folder(t);
   const env = { PATH: '' };
   const dir = join(dataDir(env, home), installName());
-  for (const part of [join('venv', 'bin'), 'bin']) mkdirSync(join(dir, part), { recursive: true });
-  for (const file of [join('venv', 'bin', 'freefall'), join('bin', 'freefall-linux')]) writeFileSync(join(dir, file), '');
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(join(dir, 'bin', 'freefall-linux'), '');
   writeFileSync(join(dir, 'installed.json'), '{"pipewire":false}');
   mkdirSync(join(home, '.local', 'bin'), { recursive: true });
   writeFileSync(join(home, '.local', 'bin', 'freefall'), 'mine');
@@ -62,4 +64,7 @@ test('a finished install is reused, and only links the script made are replaced'
   assert.match(said.join('\n'), /kept .*freefall: it is not a link this script made/);
   assert.match(said.join('\n'), /is installed in/);
   assert.ok(existsSync(made.client));
+  const refused = spawnSync(made.brain, ['fly'], { encoding: 'utf8' });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /unknown argument fly/);
 });

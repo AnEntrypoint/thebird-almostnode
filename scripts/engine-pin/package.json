@@ -5,10 +5,12 @@
   "dependencies": {
     "diff": "8.0.4",
     "fflate": "0.8.4",
+    "jpeg-js": "0.4.4",
     "just-bash": "3.6.5",
     "modern-tar": "0.7.7",
     "pako": "2.2.0",
     "readable-stream": "4.7.0",
+    "smol-toml": "1.9.1",
     "sql.js": "1.17.0"
   },
   "overrides": {

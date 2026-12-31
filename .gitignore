@@ -13,3 +13,4 @@ test-results/
 web/vendor/npm-cli/
 web/vendor/opencode/
 web/drive/client.json
+__pycache__/
