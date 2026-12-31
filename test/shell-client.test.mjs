@@ -8,6 +8,7 @@ class FakeWorker {
     this.url = url;
     this.terminated = false;
     this.mode = FakeWorker.next.shift() ?? 'healthy';
+    this.posted = [];
     workers.push(this);
     queueMicrotask(() => this.send({ m: 'ready', a: [] }));
   }
@@ -20,7 +21,8 @@ class FakeWorker {
     if (!this.terminated) this.onmessage?.({ data, ports: [] });
   }
 
-  postMessage({ i, m }) {
+  postMessage({ i, m, a }) {
+    this.posted.push([m, ...(a ?? [])]);
     if (this.terminated || this.mode === 'wedged') return;
     if (m === 'hasServer') return queueMicrotask(() => this.send({ i, ok: true, r: false }));
     if (m === 'run' && this.mode === 'busy') return;
@@ -83,5 +85,23 @@ test('a first Ctrl+C keeps a shell that still answers, and a second one restarts
   client.cancel();
   assert.equal((await running).exitCode, 130);
   assert.equal(worker.terminated, true);
+  client.close();
+});
+
+test('a stopped tool command still replaces a wedged worker after a later command has finished', { timeout: 10000 }, async () => {
+  const client = shellClient({ url: 'http://page/web/shell-worker.js' });
+  const worker = workers.at(-1);
+  await client.ready;
+  const posted = () => new Promise((resolve) => setImmediate(resolve));
+  worker.mode = 'busy';
+  const stuck = client.tool('node spin.js', 'one');
+  await posted();
+  worker.mode = 'healthy';
+  await client.tool('echo hi', 'two');
+  worker.mode = 'wedged';
+  client.cancelTool('one');
+  assert.match((await stuck).output, /the shell was restarted/);
+  assert.equal(worker.terminated, true);
+  assert.deepEqual(worker.posted.filter(([m]) => m === 'tool'), [['tool', 'node spin.js', 'one'], ['tool', 'echo hi', 'two']]);
   client.close();
 });

@@ -1,4 +1,5 @@
 import { page } from './page-link.js';
+import { attended } from './tty.js';
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from './shims/fs.js';
 
 const USAGE = 'usage: gm | gm -c | gm -p <prompt> | gm ask <prompt> | gm sessions | gm panel list|new <name>|rm <name> | gm --version | gm --help | gm check';
@@ -34,7 +35,7 @@ const panelCommand = ([action, name]) => {
   return `created ${dir}/index.html\n`;
 };
 
-export async function gmBuiltin(argv, { signal, stdin } = {}) {
+export async function gmBuiltin(argv, { signal, stdin, env } = {}) {
   const [command, ...rest] = argv;
   if (command === '--version' || command === '-v' || command === 'version') return 'gm (in-page engine)';
   if (command === '--help' || command === '-h' || command === 'help') return HELP;
@@ -49,6 +50,7 @@ export async function gmBuiltin(argv, { signal, stdin } = {}) {
     return askPage({ action: 'prompt', prompt, resume, trace: argv.includes('--trace') }, signal);
   }
   if (argv.length === 0 || argv.every((arg) => arg === '-c' || arg === '--continue' || arg === '--resume' || arg === '-r' || !arg.startsWith('-'))) {
+    if (!attended(env)) throw new Error('gm: an interactive gm session waits for a person typing at a thebird terminal, and this shell has none; run `gm -p "your prompt"` to get one answer');
     const resume = argv.includes('-c') || argv.includes('--continue') ? 'latest' : flagValue(argv, ['--resume', '-r']);
     const initial = argv.filter((arg) => !arg.startsWith('-') && arg !== resume).join(' ').trim();
     const code = await page.takeover({ gm: configOf(), resume, initial });

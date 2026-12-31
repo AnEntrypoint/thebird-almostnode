@@ -82,6 +82,8 @@ try {
   };
   const toolJobs = new Map();
   let toolJobCount = 0;
+  let toolStops = 0;
+  const stoppedKeys = new Set();
   let queue = Promise.resolve();
   const serial = (work) => (...args) => {
     const turn = queue.then(() => work(...args));
@@ -117,10 +119,14 @@ try {
     sandboxImport: serial(flushed((bytes) => importSandbox(bytes))),
     complete: serial(flushed((prefix, { command = false } = {}) => (command ? shell.commands().filter((name) => name.startsWith(prefix)) : completions(prefix, shell.cwd())))),
     cwd: serial(flushed(() => shell.cwd())),
-    async tool(command) {
+    async tool(command, key) {
       page.post.stage(this.id, 'received', Math.round(performance.now()));
+      const stopsBefore = toolStops;
       await syncFolders();
-      const result = await (await toolReady()).run(command);
+      const shell = await toolReady();
+      if (toolStops !== stopsBefore || stoppedKeys.delete(key)) return { ok: false, exitCode: 130, signal: null, output: 'cancelled\n' };
+      const result = await shell.run(command, { key });
+      stoppedKeys.delete(key);
       await flushFs();
       page.post.stage(this.id, 'flushed', Math.round(performance.now()));
       return withWarnings(result);
@@ -163,7 +169,11 @@ try {
     warmPython: () => warmPython(),
     typed: (text) => type(text),
     stopProcess: (key) => stopProcess(key),
-    cancelTool: () => toolShell?.cancel(),
+    cancelTool: (key) => {
+      if (key === undefined) toolStops += 1;
+      else stoppedKeys.add(key);
+      return toolShell?.cancel(key);
+    },
     resize: (cols, rows) => {
       shell.resize({ cols, rows });
       resize(cols, rows);

@@ -10,7 +10,7 @@ import { birdmanCommand } from './birdman-command.js';
 import { dfCommand } from './shell-df.js';
 import { sqliteBuiltin } from './sqlite-in-page.js';
 import { idCommand, mktempCommand, nprocCommand, unameCommand } from './system-commands.js';
-import { downloadCommand, folderCommand, sandboxCommand, uploadCommand } from './shell-files.js';
+import { dialogs, downloadCommand, folderCommand, sandboxCommand, uploadCommand } from './shell-files.js';
 import { nanoCommand } from './editor.js';
 import { pagerCommand } from './pager.js';
 import { psCommand } from './processes.js';
@@ -26,7 +26,7 @@ const RUNNERS = {
   pip: ({ argv, signal }) => pipBuiltin(argv, signal),
   curl: ({ argv, cwd, signal }) => curlBuiltin('curl', argv, cwd, signal),
   wget: ({ argv, cwd, signal }) => curlBuiltin('wget', argv, cwd, signal),
-  gm: ({ argv, signal, stdin }) => gmBuiltin(argv, { signal, stdin }),
+  gm: ({ argv, signal, stdin, env }) => gmBuiltin(argv, { signal, stdin, env }),
   desktop: ({ argv, cwd, signal }) => desktopCommand(argv, { cwd, signal }),
   craft: ({ argv, cwd, signal }) => craftCommand(argv, { cwd, signal }),
   birdman: ({ argv, cwd, signal }) => birdmanCommand(argv, { cwd, signal }),
@@ -37,10 +37,10 @@ const RUNNERS = {
   id: ({ argv }) => idCommand(argv),
   mktemp: ({ argv, cwd }) => mktempCommand(argv, cwd),
   nproc: () => nprocCommand(),
-  upload: ({ argv, cwd, signal }) => uploadCommand(argv, { cwd, signal }),
+  upload: ({ argv, cwd, env, signal }) => uploadCommand(argv, { cwd, signal }, dialogs(env)),
   download: ({ argv, cwd, signal }) => downloadCommand(argv, { cwd, signal }),
-  folder: ({ argv, cwd, signal }) => folderCommand(argv, { cwd, signal }),
-  sandbox: ({ argv, cwd, signal }) => sandboxCommand(argv, { cwd, signal }),
+  folder: ({ argv, cwd, env, signal }) => folderCommand(argv, { cwd, signal }, dialogs(env)),
+  sandbox: ({ argv, cwd, env, signal }) => sandboxCommand(argv, { cwd, signal }, dialogs(env)),
   nano: ({ argv, cwd, env, stdin, signal }) => nanoCommand(argv, { cwd, env, stdin, signal }),
   editor: ({ argv, cwd, env, stdin, signal }) => nanoCommand(argv, { cwd, env, stdin, signal, name: 'editor' }),
   less: ({ argv, cwd, env, stdin, piped, signal }) => pagerCommand(argv, { cwd, env, stdin, piped, signal }),

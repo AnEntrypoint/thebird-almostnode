@@ -28,14 +28,12 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
   let quotePending = null;
   let jobCount = 0;
   let call = 0;
-  let abort = new AbortController();
-  let running = false;
-  let stops = [];
+  const live = new Set();
+  let latest = null;
   let columns = 80;
   let rows = 24;
   const jobs = new Map();
   const reaped = new Map();
-  let notices = [];
   let engine = null;
   const jobListeners = new Set();
   const jobsChanged = () => {
@@ -44,13 +42,13 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
 
   const pageRunners = Object.fromEntries(BUILTIN_NAMES.filter((name) => !ENGINE_COMMANDS.has(name)).map((name) => [
     name,
-    (argv, context) => runBuiltin(name, argv, { cwd: context.cwd, signal: context.signal ?? abort.signal, timeoutMs: commandTimeoutMs, stdin: context.stdin, piped: context.piped, exec: context.exec, env: context.env }),
+    (argv, context) => runBuiltin(name, argv, { cwd: context.cwd, signal: context.signal ?? latest?.abort.signal, timeoutMs: commandTimeoutMs, stdin: context.stdin, piped: context.piped, exec: context.exec, env: context.env }),
   ]));
   engine = createEngine({ cwd, builtins: pageRunners, extraNames: BUILTIN_NAMES, env: { COLUMNS: String(columns), LINES: String(rows) }, jobs: { start: (spec) => startJob(spec), control: (name, scope, operands) => jobControl(name, scope, operands) }, carried: terminal ? createCarried((text) => engine.statements(text)) : null });
   await engine.ready();
 
 
-  const runLine = async (executor, command, last, controller = abort, run, attached = true) => {
+  const runLine = async (executor, command, last, controller, run, attached = true) => {
     let timedOut = false;
     const timer = commandTimeoutMs ? setTimeout(() => {
       timedOut = true;
@@ -69,13 +67,13 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
     return { exitCode: 130, output: text.includes('cancelled') ? text : then('cancelled') };
   };
 
-  const runForeground = async (command) => {
-    const run = createRun(abort.signal);
-    notices = [];
-    const result = await runLine(engine, command, status, abort, run);
-    if (run.aborted) stops.push({ children: run.cancelled, settle: async () => run.settle() });
+  const runForeground = async (command, record) => {
+    const run = createRun(record.abort.signal);
+    run.owner = record;
+    const result = await runLine(engine, command, status, record.abort, run);
+    if (run.aborted) record.stops.push({ children: run.cancelled, settle: async () => run.settle() });
     status = result.exitCode;
-    return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: notices.join('') + result.output };
+    return { ok: result.exitCode === 0, exitCode: result.exitCode, signal: null, output: record.notices.splice(0).join('') + result.output };
   };
 
   const noun = (count) => `${count} running ${count === 1 ? 'command' : 'commands'}`;
@@ -117,14 +115,16 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
   };
 
   const startJob = ({ scope, text, definitions, cwd: where, env, parent }) => {
-    if (abort.signal.aborted || parent?.aborted) return null;
+    const owner = parent ? parent.owner : latest;
+    if (owner?.abort.signal.aborted || parent?.aborted) return null;
     jobCount += 1;
     const id = jobCount;
-    const job = { id, pid: JOB_PID_BASE + id, scope, command: text, call, state: 'running', exitCode: null, output: '', signal: null, children: [] };
+    const job = { id, pid: JOB_PID_BASE + id, scope, command: text, call: owner?.number, state: 'running', exitCode: null, output: '', signal: null, children: [] };
     jobs.set(id, job);
-    if (scope === TOP_SCOPE) notices.push(`[${id}] started\n`);
+    if (scope === TOP_SCOPE) owner?.notices.push(`[${id}] started\n`);
     queueMicrotask(jobsChanged);
     const spawned = spawnLine([...definitions, text].join('\n'), { cwd: where, env });
+    spawned.run.owner = owner;
     job.run = spawned.run;
     job.settle = spawned.settle;
     job.kill = () => {
@@ -265,7 +265,7 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
     engine.setCwd(next);
   };
 
-  const runText = async (text) => {
+  const runText = async (text, record) => {
     const words = text.trim().split(/\s+/);
     if (words[0] === 'cd' && words.length <= 2 && !needsExpansion(words[1] ?? '') && splitSegments(text).length === 1) {
       try {
@@ -277,10 +277,10 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
         return { ok: false, exitCode: 1, signal: null, output: `${error.message}\n` };
       }
     }
-    return await runForeground(text);
+    return await runForeground(text, record);
   };
 
-  const runStep = async (command, { whole = false } = {}) => {
+  const runStep = async (command, record, { whole = false } = {}) => {
     const step = whole ? { status: 'none' } : heredocs.feed(command);
     if (step.status === 'open') return { ...empty };
     let text = command;
@@ -295,14 +295,14 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
       }
       quotePending = null;
     }
-    const result = await runText(text);
-    const interrupted = abort.signal.aborted && result.ok !== false;
+    const result = await runText(text, record);
+    const interrupted = record.abort.signal.aborted && result.ok !== false;
     const outcome = interrupted ? { ...result, ok: false, exitCode: 130, output: `${result.output ?? ''}cancelled\n` } : result;
     const late = drainJobs();
     return late === '' ? outcome : { ...outcome, output: (outcome.output ?? '') + late };
   };
 
-  const withStopNote = async (result) => {
+  const withStopNote = async (result, stops) => {
     const outcomes = await Promise.all(stops.map((stop) => stop.settle()));
     const unconfirmed = outcomes.flatMap((outcome) => outcome.running);
     const note = stopNote({ children: stops.reduce((sum, stop) => sum + stop.children, 0), settled: unconfirmed.length === 0, running: unconfirmed }, 'call');
@@ -310,27 +310,35 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
     return { ...result, output: `${output}${output === '' || output.endsWith('\n') ? '' : '\n'}${note}` };
   };
 
-  const inCall = async (work) => {
-    const own = !running;
-    if (own) {
-      running = true;
-      abort = new AbortController();
-      stops = [];
-    }
+  const inCall = async (work, key) => {
+    call += 1;
+    const record = { key, number: call, abort: new AbortController(), stops: [], notices: [] };
+    latest = record;
+    live.add(record);
     try {
-      const result = await work();
-      return own && abort.signal.aborted ? await withStopNote(result) : result;
+      const result = await work(record);
+      return record.abort.signal.aborted ? await withStopNote(result, record.stops) : result;
     } finally {
-      if (own) running = false;
+      live.delete(record);
+    }
+  };
+
+  const halt = (record) => {
+    record.abort.abort();
+    for (const job of jobs.values()) {
+      if (job.call !== record.number || job.state !== 'running') continue;
+      job.delivered = true;
+      const sent = job.kill();
+      if (sent.killed) record.stops.push({ children: sent.children, settle: async () => ({ running: (await job.settle()).unconfirmed }) });
+      job.done.then(() => jobs.delete(job.id));
     }
   };
 
   return {
     async run(command, options = {}) {
-      call += 1;
-      return inCall(async () => {
+      return inCall(async (record) => {
         const lines = command.endsWith('\n') ? command.slice(0, -1).split('\n') : command.split('\n');
-        if (lines.length === 1) return runStep(command, options);
+        if (lines.length === 1) return runStep(command, record, options);
         let whole = engine.statements(command) !== null;
         if (!whole) {
           try {
@@ -340,23 +348,26 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
             whole = false;
           }
         }
-        if (whole) return runStep(command, { ...options, whole: true });
+        if (whole) return runStep(command, record, { ...options, whole: true });
         let output = '';
         let last = { ...empty };
         for (const line of lines) {
-          if (abort.signal.aborted) break;
-          last = await runStep(line, options);
+          if (record.abort.signal.aborted) break;
+          last = await runStep(line, record, options);
           output += last.output ?? '';
         }
         return { ...last, output };
+      }, options.key).finally(() => {
+        if (terminal) return;
+        heredocs.reset();
+        quotePending = null;
       });
     },
-    runOne: (command, options) => inCall(() => runStep(command, options)),
+    runOne: (command, options = {}) => inCall((record) => runStep(command, record, options), options.key),
     async loadRc() {
       const { script, errors } = rcScript((text) => engine.statements(text));
       if (!script) return { ...empty, output: errors };
-      call += 1;
-      const result = await inCall(() => runStep(script, { whole: true }));
+      const result = await inCall((record) => runStep(script, record, { whole: true }));
       status = 0;
       return { ...result, output: errors + result.output };
     },
@@ -373,18 +384,10 @@ export const createShell = async ({ cwd = '/workspace', commandTimeoutMs, termin
       jobListeners.add(listener);
       return () => jobListeners.delete(listener);
     },
-    async cancel() {
+    async cancel(key) {
       heredocs.reset();
       quotePending = null;
-      if (!running) return;
-      abort.abort();
-      for (const job of jobs.values()) {
-        if (job.call !== call || job.state !== 'running') continue;
-        job.delivered = true;
-        const sent = job.kill();
-        if (sent.killed) stops.push({ children: sent.children, settle: async () => ({ running: (await job.settle()).unconfirmed }) });
-        job.done.then(() => jobs.delete(job.id));
-      }
+      for (const record of live) if (key === undefined || record.key === key) halt(record);
     },
     spawn: spawnLine,
     resize({ cols, rows: nextRows }) {

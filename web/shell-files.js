@@ -1,14 +1,24 @@
 import { posix } from 'gm-lib';
 import { page } from './page-link.js';
+import { attended } from './tty.js';
 import { zipEntries } from './shell-archive.js';
 import { exportSandbox, importSandbox } from './sandbox-archive.js';
 import { Buffer } from './shims/buffer.js';
 import { attachFolder, detachFolder, existsSync, flushFs, folderHandle, listFolders, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, syncFolders, writeFileSync } from './shims/fs.js';
 
 const WORKSPACE = '/workspace';
+const NO_PERSON = 'this opens a dialog that a person at a thebird terminal has to answer, and this shell has none. Ask the user to run the command in the thebird Terminal themselves (or to drag the files onto it).';
 const NO_PICKER = 'this browser cannot open a folder from your computer: that needs the File System Access API, which Chrome and Edge have. Drag files or folders onto the terminal, or use `upload` (`upload -d` for a folder), instead.';
 const FOLDER_USAGE = 'usage: folder [list]              the folders connected from your computer\n       folder open [NAME]          choose a folder on your computer; it appears at /workspace/NAME\n       folder close NAME           disconnect it; the files stay on your computer\n       folder reconnect NAME       ask for permission again after a reload\n       folder sync                 read changes made outside the page now (every command does this)\n';
 const SANDBOX_USAGE = 'usage: sandbox export [--with-opencode] [FILE]    save every file of this sandbox as one .tar.gz (a download without FILE)\n       sandbox import --yes [FILE]               replace this sandbox with such an export (asks for the file without FILE)\nSettings and API keys are never exported. --with-opencode adds opencode\'s history, which holds keys saved by `opencode auth login`.\n';
+
+const nobody = async () => {
+  throw new Error(NO_PERSON);
+};
+const alreadyAllowed = async ({ handle }) => (!handle.queryPermission || (await handle.queryPermission({ mode: 'readwrite' })) === 'granted' ? 'granted' : nobody());
+const UNATTENDED = { pickFiles: nobody, pickFolder: nobody, askFolderPermission: alreadyAllowed, saveFile: (file) => page.saveFile(file) };
+
+export const dialogs = (env) => ({ ui: attended(env) ? page : UNATTENDED });
 
 const done = (stdout = '', stderr = '', exitCode = 0) => ({ stdout, stderr, exitCode });
 const usage = (text, code = 2) => (code ? done('', text, code) : done(text));

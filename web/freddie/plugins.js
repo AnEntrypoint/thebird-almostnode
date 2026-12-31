@@ -187,21 +187,26 @@ export class ThebirdShell extends ShellExecutor {
     await this.ensureHome(spec);
     const problem = await this.workdirProblem(spec);
     if (problem !== undefined) return { exitCode: 1, signal: null, timedOut: false, aborted: false, timeoutMs: spec.timeoutMs, stdout: { text: '', truncated: false }, stderr: { text: `${problem}\n`, truncated: false } };
-    const cancel = () => thebirdHost.cancelBash?.();
-    spec.signal?.addEventListener('abort', cancel, { once: true });
+    if (spec.signal?.aborted) return { exitCode: 130, signal: null, timedOut: false, aborted: true, timeoutMs: spec.timeoutMs, stdout: { text: '', truncated: false }, stderr: { text: '', truncated: false } };
     let timer;
     let timedOut = false;
+    let cancel;
+    const key = crypto.randomUUID();
     try {
-      const running = Promise.resolve(thebirdHost.bash(this.script(spec)));
+      const running = Promise.resolve(thebirdHost.bash(this.script(spec), { key }));
       running.catch(() => {});
-      const expiry = spec.timeoutMs > 0 ? new Promise((resolve) => {
-        timer = setTimeout(() => {
-          timedOut = true;
-          cancel();
+      const stopped = new Promise((resolve) => {
+        cancel = () => {
+          thebirdHost.cancelBash?.(key);
           resolve(Promise.race([running.catch(() => ({})), new Promise((settle) => setTimeout(settle, LATE_RESULT_MS))]));
-        }, Math.min(spec.timeoutMs, MAX_TIMER_MS));
-      }) : null;
-      const result = (await (expiry ? Promise.race([running, expiry]) : running)) ?? {};
+        };
+      });
+      spec.signal?.addEventListener('abort', cancel, { once: true });
+      if (spec.timeoutMs > 0) timer = setTimeout(() => {
+        timedOut = true;
+        cancel();
+      }, Math.min(spec.timeoutMs, MAX_TIMER_MS));
+      const result = (await Promise.race([running, stopped])) ?? {};
       const text = String(result.output ?? '');
       const clipped = text.length > spec.stdoutMaxBytes;
       return {

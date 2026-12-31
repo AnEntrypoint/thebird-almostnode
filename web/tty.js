@@ -18,7 +18,9 @@ export const claimTty = ({ type: typed, resize: resized = () => {} }, { scrolls 
   };
 };
 
-export const hasTty = (env = {}) => env.THEBIRD_TERMINAL === '1' && holder === null;
+export const attended = (env = {}) => env.THEBIRD_TERMINAL === '1';
+
+export const hasTty = (env = {}) => attended(env) && holder === null;
 
 export const ttySize = (env = {}) => ({ cols: Number(env.COLUMNS) || 80, rows: Number(env.LINES) || 24 });
 
