@@ -49,7 +49,7 @@ const KINDS = {
     async produce(name, row) {
       const work = mkdtempSync(join(tmpdir(), `thebird-${name}-vendor-`));
       try {
-        for (const file of ['package.json', 'package-lock.json', 'zlib-shim.js', 'rs-process.js', 'rs-buffer.js', row.entry]) cpSync(join(pinDir, file), join(work, file));
+        for (const file of ['package.json', 'package-lock.json', 'zlib-shim.js', 'rs-process.js', 'rs-buffer.js', row.entry, ...(row.inject ?? [])]) cpSync(join(pinDir, file), join(work, file));
         execFileSync(npm, ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: work, stdio: 'inherit' });
         const contents = await bundle({
           absWorkingDir: work,
@@ -59,6 +59,7 @@ const KINDS = {
           sourcemap: false,
           alias: { 'node:zlib': join(work, 'zlib-shim.js') },
           plugins: row.resolve ? [engineResolve(work)] : [],
+          inject: (row.inject ?? []).map((file) => join(work, file)),
           logLevel: 'error',
         });
         const assets = Object.fromEntries((row.assets ?? []).map(({ from, name: asset }) => [asset, readFileSync(join(work, from))]));
@@ -84,6 +85,7 @@ export const ROWS = {
   floosie: { source: 'git', repo: 'AnEntrypoint/floosie', env: 'FLOOSIE_REPO', entry: 'src/browser.ts', file: 'browser.js', key: 'browser' },
   'engine-deps': { source: 'npm', entry: 'deps-entry.js', file: 'deps.js', key: 'bundle', bytes: true, resolve: true, packages: ['just-bash', 'readable-stream', 'pako'] },
   'file-tools': { source: 'npm', entry: 'file-tools-entry.js', file: 'file-tools.js', key: 'bundle', bytes: true, packages: ['fflate', 'modern-tar', 'diff'] },
+  'freefall-deps': { source: 'npm', entry: 'freefall-deps-entry.js', file: 'freefall-deps.js', key: 'bundle', bytes: true, inject: ['buffer-lite.js'], packages: ['jpeg-js', 'smol-toml', 'fflate'] },
   sqlite: {
     source: 'npm',
     entry: 'sqlite-entry.js',

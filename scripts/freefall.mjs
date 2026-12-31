@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -56,19 +56,17 @@ const answers = (command, args) => spawnSync(command, args, { encoding: 'utf8' }
 const has = (command, args = ['--version']) => answers(command, args).status === 0;
 
 const tools = (env) => {
-  const uv = has('uv');
   const cargo = answers('cargo', ['--version']).stdout?.match(/^cargo (\d+)\.(\d+)/);
   const missing = [
     !has('git') && 'git (sudo apt install git)',
     !has('cc') && 'a C compiler (sudo apt install build-essential)',
     !(cargo && (Number(cargo[1]) > 1 || Number(cargo[2]) >= 85)) && 'Rust 1.85 or newer (https://rustup.rs)',
-    !uv && !has('python3', ['-c', 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 11))']) && 'Python 3.11 or newer with venv (sudo apt install python3 python3-venv), or uv (https://docs.astral.sh/uv/)',
   ].filter(Boolean);
   if (missing.length) throw new Error(`Freefall cannot be installed until this computer has:\n  - ${missing.join('\n  - ')}`);
   const pipewire = has('pkg-config', ['--exists', 'libpipewire-0.3']) && has('clang');
   const wayland = Boolean(env.WAYLAND_DISPLAY) || env.XDG_SESSION_TYPE === 'wayland';
   if (wayland && !pipewire) throw new Error('Freefall needs PipeWire to see a Wayland screen. Install its build files, then run this again: sudo apt install libpipewire-0.3-dev libclang-dev clang pkg-config');
-  return { uv, pipewire, wayland };
+  return { pipewire, wayland };
 };
 
 const link = (path, target, owned, log) => {
@@ -84,25 +82,37 @@ const link = (path, target, owned, log) => {
   symlinkSync(target, path);
 };
 
+const quoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+export const launcher = (script, node = process.execPath) => `#!/bin/sh
+NO_PROXY="\${NO_PROXY:-\$no_proxy},localhost,127.0.0.1,::1"
+no_proxy="$NO_PROXY"
+NODE_USE_ENV_PROXY=1
+export NO_PROXY no_proxy NODE_USE_ENV_PROXY
+exec ${quoted(node)} ${quoted(script)} "$@"
+`;
+
 export const install = ({ env = process.env, home = homedir(), log = console.log } = {}) => {
   const owned = dataDir(env, home);
   const dir = join(owned, installName());
   const stamp = join(dir, 'installed.json');
   const source = join(dir, 'src');
-  const made = { dir, brain: join(dir, 'venv', 'bin', 'freefall'), client: join(dir, 'bin', 'freefall-linux') };
+  const made = { dir, brain: join(dir, 'bin', 'freefall'), client: join(dir, 'bin', 'freefall-linux') };
   const wayland = Boolean(env.WAYLAND_DISPLAY) || env.XDG_SESSION_TYPE === 'wayland';
   const before = existsSync(stamp) ? JSON.parse(readFileSync(stamp, 'utf8')) : null;
   const links = () => {
+    writeFileSync(made.brain, launcher(join(projectRoot, 'bin', 'thebird-freefall.js')));
+    chmodSync(made.brain, 0o755);
     link(join(home, '.local', 'bin', 'freefall'), made.brain, owned, log);
     link(join(home, '.local', 'bin', 'freefall-linux'), made.client, owned, log);
     if (!(env.PATH ?? '').split(delimiter).includes(join(home, '.local', 'bin'))) log(`add ${join(home, '.local', 'bin')} to your PATH so gm can start Freefall by itself`);
   };
-  if (before && (before.pipewire || !wayland) && existsSync(made.brain) && existsSync(made.client)) {
+  if (before && (before.pipewire || !wayland) && existsSync(made.client)) {
     links();
     log(`Freefall ${FREEFALL.version} (${FREEFALL.commit.slice(0, 12)}) is installed in ${dir}`);
     return made;
   }
-  const { uv, pipewire } = tools(env);
+  const { pipewire } = tools(env);
   const run = (command, args, options) => execFileSync(command, args, { stdio: ['ignore', 'inherit', 'inherit'], ...options });
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(source, { recursive: true });
@@ -113,14 +123,6 @@ export const install = ({ env = process.env, home = homedir(), log = console.log
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' }).trim();
   if (head !== FREEFALL.commit) throw new Error(`fetched ${head}, not the pinned commit ${FREEFALL.commit}`);
   applyEdits(source);
-  log('installing the brain (Python, every package checked against its hash)');
-  const venv = join(dir, 'venv');
-  const python = join(venv, 'bin', 'python');
-  if (uv) run('uv', ['venv', '-q', '--python', '>=3.11', venv]);
-  else run('python3', ['-m', 'venv', venv]);
-  const pip = (args) => (uv ? run('uv', ['pip', 'install', '-q', '--python', python, ...args]) : run(python, ['-m', 'pip', 'install', '-q', ...args]));
-  pip(['--require-hashes', '-r', join(source, 'scripts', 'brain-lock.txt')]);
-  pip(['--no-deps', '--no-build-isolation', source]);
   log(`building the Linux client (Rust, a few minutes)${pipewire ? '' : ', without Wayland capture'}`);
   const target = join(dir, 'target');
   run('cargo', ['build', '--release', '--locked', '--manifest-path', join(source, 'clients', 'Cargo.toml'), '-p', 'freefall-linux', '--target-dir', target, ...(pipewire ? ['--features', 'freefall-linux/pipewire'] : [])]);
@@ -165,7 +167,7 @@ const runFreefall = async ({ made, port, app, yes, children }) => {
     const logFile = join(homedir(), '.gm', `freefall-${port}.log`);
     mkdirSync(dirname(logFile), { recursive: true });
     const output = openSync(logFile, 'w', 0o600);
-    const brain = spawn(made.brain, freefallArgs({ port, planner: plan?.spec }), { env: { ...(plan && ROOM), ...env, ...plan?.env, FREEFALL_OWNER_TOKEN: token }, stdio: ['ignore', output, output] });
+    const brain = spawn(made.brain, freefallArgs({ port, planner: plan?.spec }), { env: { NODE_USE_ENV_PROXY: '1', ...(plan && ROOM), ...env, ...plan?.env, FREEFALL_OWNER_TOKEN: token }, stdio: ['ignore', output, output] });
     closeSync(output);
     children.push(brain);
     while ((await probeFreefall({ port })) === 'absent') {

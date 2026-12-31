@@ -35,11 +35,14 @@
     "vendor:engine-deps": "node scripts/vendor.mjs engine-deps",
     "vendor:sqlite": "node scripts/vendor.mjs sqlite",
     "vendor:file-tools": "node scripts/vendor.mjs file-tools",
+    "vendor:freefall-deps": "node scripts/vendor.mjs freefall-deps",
+    "vendor:freefall-brain": "node scripts/freefall/regenerate.mjs",
     "vendor:verify": "node scripts/vendor.mjs --verify",
     "vendor:freddie": "node scripts/vendor-freddie.mjs",
     "vendor:freddie-fresh": "node scripts/freddie-freshness.mjs web/vendor/freddie/manifest.json",
     "witness:birdman-events": "node scripts/witness-birdman-events.mjs",
     "test": "node --test --test-force-exit test/*.test.mjs",
+    "test:freefall-upstream": "node scripts/freefall/upstream-tests.mjs",
     "test:browser": "node --test --test-force-exit --test-concurrency=1 test/browser/*.test.mjs"
   },
   "repository": "https://github.com/AnEntrypoint/thebird.git",
@@ -48,6 +51,7 @@
     "playwright": "1.63.0"
   },
   "dependencies": {
-    "gm-lib": "github:AnEntrypoint/gm-lib#a6984256568a872ffda038eda3e9eca67480a263"
+    "gm-lib": "github:AnEntrypoint/gm-lib#a6984256568a872ffda038eda3e9eca67480a263",
+    "ws": "8.23.4"
   }
 }

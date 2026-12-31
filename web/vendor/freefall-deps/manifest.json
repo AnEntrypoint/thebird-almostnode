@@ -1,0 +1,31 @@
+{
+  "generator": "scripts/vendor-freefall-deps.mjs",
+  "builder": {
+    "esbuild": "0.28.2"
+  },
+  "bundle": {
+    "name": "freefall-deps.js",
+    "bytes": 39418,
+    "sha256": "40485f35147bbae717861c0603e8d52f1e7455cda6cb87cf18ce61b86dd18d59"
+  },
+  "packages": [
+    {
+      "name": "jpeg-js",
+      "version": "0.4.4",
+      "integrity": "sha512-WZzeDOEtTOBK4Mdsar0IqEU5sMr3vSV2RqkAIzUEV2BHnUfKGyswWFPFwK5EeDo93K3FohSHbLAjj0s1Wzd+dg==",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "smol-toml",
+      "version": "1.9.1",
+      "integrity": "sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ==",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "fflate",
+      "version": "0.8.4",
+      "integrity": "sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==",
+      "license": "MIT"
+    }
+  ]
+}

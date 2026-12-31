@@ -1,4 +1,4 @@
-import { BRAIN_EDITS, FREEFALL } from '../web/freefall-pin.js';
+import { FREEFALL } from '../web/freefall-pin.js';
 
 export { FREEFALL };
 
@@ -94,5 +94,4 @@ pub const STAY_USAGE: &str = "       [--stay]  stay connected and answer the bra
     find: 'Some(BrainEvent::Error(e)) if REFUSED_REQUEST.contains(&e.code.as_str()) =>',
     replace: 'Some(BrainEvent::Error(e)) if !stay && REFUSED_REQUEST.contains(&e.code.as_str()) =>',
   },
-  ...BRAIN_EDITS,
 ];

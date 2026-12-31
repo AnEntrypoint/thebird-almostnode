@@ -9,7 +9,7 @@ Agents in the page can see and operate a desktop through [Freefall](https://gith
 
 Open thebird inside web-xfce. gm, Freddie and the `desktop` command then see and drive the web desktop's windows.
 
-Freefall's brain is the upstream Python program at the commit in `web/freefall-pin.js`, run in the page by Pyodide in its own worker. Pyodide and the source come from jsDelivr on first use; the page applies the edit listed in the pin, which adds the numbered elements to `observe` answers. The web desktop is its client: it draws the screenshot, lists the elements, performs the pointer and keyboard input and shows Freefall's questions to you. The two talk over `postMessage` (`web/freefall-seat.js`).
+Freefall's brain is a JavaScript translation of the upstream Python program at the commit in `web/freefall-pin.js`, run in the page by its own worker. It comes with the page: nothing is downloaded when it starts, no Python is involved and there is no build step. `web/freefall/app/` holds the translated modules, `web/freefall/py/` the part of Python's behaviour they rely on, and `web/freefall/override/` what is written by hand for thebird. The translation makes one change to upstream, which adds the numbered elements to `observe` answers. The web desktop is its client: it draws the screenshot, lists the elements, performs the pointer and keyboard input and shows Freefall's questions to you. The two talk over `postMessage` (`web/freefall-seat.js`).
 
 The brain uses the model, key and address in the page's Settings, both to plan and to check each step, so the model has to accept pictures. The provider `fake:demo` is Freefall's offline demo: it follows one fixed script and runs in Dry run only.
 
@@ -37,13 +37,24 @@ Stop Freefall at any time by pressing Esc twice or with `freefall-linux stop`. F
 
 ### Install
 
-`scripts/freefall-pin.mjs` names the version, the commit and the checksums of the release files. On Linux the script fetches that commit, applies the edits listed in the same file, installs the brain into a virtual environment from Freefall's own lock file (every package checked against its hash) and builds the Linux client with cargo. It all goes into `~/.local/share/thebird-freefall/`, with `freefall` and `freefall-linux` linked from `~/.local/bin`.
+`scripts/freefall-pin.mjs` names the version, the commit and the checksums of the release files. On Linux the script fetches that commit, applies the edits listed in the same file and builds the Linux client with cargo into `~/.local/share/thebird-freefall/`. The brain is not installed: `freefall` is a launcher for `bin/thebird-freefall.js` in this checkout, run by the Node.js that ran the script. `freefall` and `freefall-linux` are linked from `~/.local/bin`. That `freefall` has the `serve` command only; upstream's other commands, such as `doctor`, `run` and `mcp`, are not there.
 
-It needs git, a C compiler, Rust 1.85 or newer and Python 3.11 or newer with venv (or uv), and it says which are missing. A Wayland session also needs `libpipewire-0.3-dev libclang-dev clang pkg-config`. Background mode needs the accessibility bus (`at-spi2-core`), which desktop sessions have.
+It needs git, a C compiler and Rust 1.85 or newer besides Node.js 24, and it says which are missing. Python is not needed. A Wayland session also needs `libpipewire-0.3-dev libclang-dev clang pkg-config`. Background mode needs the accessibility bus (`at-spi2-core`), which desktop sessions have.
 
-The edits are needed because the released Linux client stays connected to the brain only while it runs a task of its own, so `desktop observe` and `act` could never reach it. They add a `--stay` flag to the client and add the numbered elements to `observe` answers. Freefall's official AppImage has neither.
+The edits are needed because the released Linux client stays connected to the brain only while it runs a task of its own, so `desktop observe` and `act` could never reach it. They add a `--stay` flag to the client. Freefall's official AppImage has neither that flag nor the numbered elements in `observe` answers.
 
 On macOS and Windows the script installs nothing: it prints which file to download and the checksum it must have. On macOS, open the Freefall app before using the desktop. The Windows preview connects only while it runs a task typed into it, so `observe` and `act` cannot use it yet.
+
+## Where the translation differs from upstream
+
+`npm run test:freefall-upstream` runs Freefall's own tests against the translation (it needs `python3`). Upstream's commands beyond `serve`, its Windows and macOS code and some of its test helpers are not translated, so those tests do not run.
+
+- JavaScript has one number type, so a whole float such as `10.0` is not told apart from `10`: messages drop the `.0`, and an element table accepts a frame written `[10.0, 10]` that upstream refuses.
+- Live voice and remote pointing connections are WebSockets and ignore `HTTP_PROXY` and `HTTPS_PROXY`.
+
+## Moving to a newer Freefall
+
+Change the commit and version in `web/freefall-pin.js`, then run `npm run vendor:freefall-brain`. It needs git and Python 3 on the developer's computer only: it fetches that commit and rewrites `web/freefall/app/` from it. Python the translator does not know stops it with the module and line, and `npm test` fails while the translated code and the pin differ.
 
 ## In the page, either way
 

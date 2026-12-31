@@ -31,7 +31,7 @@ const writeDriveClient = (out, { THEBIRD_GOOGLE_CLIENT_ID: id, THEBIRD_GOOGLE_CL
 
 export async function buildPages(out = join(root, '_site')) {
   if (!existsSync(join(root, 'web', 'vendor', 'floosie', 'browser.js'))) await vendor('floosie');
-  for (const name of ['engine-deps', 'sqlite', 'file-tools']) verify(name);
+  for (const name of ['engine-deps', 'sqlite', 'file-tools', 'freefall-deps']) verify(name);
   execFileSync(process.execPath, [join(root, 'scripts', 'build-opencode.mjs')], { stdio: 'inherit' });
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
