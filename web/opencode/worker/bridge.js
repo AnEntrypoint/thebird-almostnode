@@ -1,5 +1,4 @@
 const HEADER = 8;
-const WAIT_MS = 600_000;
 const FIRST_REPLY = 1 << 18;
 const OVERSIZE = 2;
 
@@ -44,7 +43,7 @@ const overMemory = (op, args, body) => {
     const shared = new SharedArrayBuffer(HEADER + size);
     const state = new Int32Array(shared, 0, 2);
     port.postMessage({ ...message, shared });
-    if (Atomics.wait(state, 0, 0, WAIT_MS) === 'timed-out') throw unanswered(op, args);
+    Atomics.wait(state, 0, 0);
     const length = Atomics.load(state, 1);
     if (Atomics.load(state, 0) !== OVERSIZE) return new Uint8Array(shared, HEADER, length).slice();
     message = { type: 'fs-held' };

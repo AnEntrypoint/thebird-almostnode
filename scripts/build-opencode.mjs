@@ -86,6 +86,22 @@ const page = {
   },
 };
 
+const MODEL_DEADLINE = /^var ((?:DEFAULT_TIMEOUT|LONG_HEADER_TIMEOUT|DEFAULT_CHUNK_TIMEOUT)_MS\d*) = \d+;$/gm;
+const noModelDeadlines = {
+  name: 'no-model-deadlines',
+  setup(bundle) {
+    let patched = 0;
+    bundle.onLoad({ filter: /[\\/]@opencode[\\/]core[\\/]dist[\\/]chunks[\\/][^\\/]+\.js$/ }, ({ path }) => {
+      const text = readFileSync(path, 'utf8');
+      if (!text.includes('var longHeaderFamilies')) return undefined;
+      const found = text.match(MODEL_DEADLINE)?.length ?? 0;
+      patched += found;
+      return { contents: text.replace(MODEL_DEADLINE, 'var $1 = false;'), loader: 'js' };
+    });
+    bundle.onEnd(() => (patched === 3 ? undefined : { errors: [{ text: `expected to turn off opencode's three model deadlines, turned off ${patched}` }] }));
+  },
+};
+
 const listed = (directory) => {
   const names = readdirSync(directory, { recursive: true }).map((name) => name.split(sep).join('/')).filter((name) => statSync(join(directory, name)).isFile()).sort();
   return { version: hashOf(names.map((name) => join(directory, name))).slice(0, 16), first: names.filter((name) => FIRST_START.test(name)) };
@@ -110,7 +126,7 @@ const bundle = async () => {
     logLevel: 'warning',
     plugins: [page],
   };
-  await build({ ...shared, entryPoints: [join(source, 'worker.js')], outfile: join(built, 'worker.js') });
+  await build({ ...shared, plugins: [noModelDeadlines, page], entryPoints: [join(source, 'worker.js')], outfile: join(built, 'worker.js') });
   await bundleScreen({ made, out: built, shared });
   rmSync(join(built, 'tui.js'));
   writeFileSync(join(built, 'worker.gzip'), gzipSync(readFileSync(join(built, 'worker.js')), { level: 9 }));
