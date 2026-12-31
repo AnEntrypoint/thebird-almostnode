@@ -54,7 +54,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
   let peer = null;
   let stopRelay = null;
   let runId = null;
-  let grace = null;
+  let interrupted = null;
   let toolId = null;
   let toolWatch = null;
   let markReady;
@@ -80,8 +80,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
 
   const settleRun = () => {
     runId = null;
-    clearTimeout(grace);
-    grace = null;
+    interrupted = null;
   };
 
   const spawn = () => {
@@ -120,12 +119,12 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
 
   const answers = () => Promise.race([peer.hasServer(0).then(() => true, () => true), after(PING_MS, false)]);
 
-  const watchTool = async (id) => {
-    while (toolId === id) {
+  const restartOnceSilent = async (pending) => {
+    while (pending()) {
       await after(CANCEL_GRACE_MS);
-      if (toolId !== id) return;
+      if (!pending()) return;
       if (!(await answers())) {
-        if (toolId === id) replaceWorker();
+        if (pending()) replaceWorker();
         return;
       }
     }
@@ -149,7 +148,10 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
     },
     cancel() {
       peer.post.cancel();
-      if (runId !== null && grace === null) grace = setTimeout(replaceWorker, CANCEL_GRACE_MS);
+      if (runId === null) return;
+      if (interrupted === runId) return replaceWorker();
+      const id = (interrupted = runId);
+      restartOnceSilent(() => runId === id);
     },
     tool(command) {
       publish();
@@ -165,13 +167,15 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
     cancelTool() {
       peer.post.cancelTool();
       if (toolId === null || toolWatch !== null) return;
-      toolWatch = watchTool(toolId).finally(() => {
+      const id = toolId;
+      toolWatch = restartOnceSilent(() => toolId === id).finally(() => {
         toolWatch = null;
       });
     },
     resize: (cols, rows) => peer.post.resize(cols, rows),
     close() {
-      clearTimeout(grace);
+      settleRun();
+      toolId = null;
       stopRelay?.();
       peer.close();
     },

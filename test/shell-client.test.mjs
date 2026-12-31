@@ -23,6 +23,7 @@ class FakeWorker {
   postMessage({ i, m }) {
     if (this.terminated || this.mode === 'wedged') return;
     if (m === 'hasServer') return queueMicrotask(() => this.send({ i, ok: true, r: false }));
+    if (m === 'run' && this.mode === 'busy') return;
     if (m === 'run') return queueMicrotask(() => this.send({ i, ok: true, r: { ok: true, exitCode: 0, signal: null, output: '' } }));
     if (m === 'tool' && this.mode === 'healthy') return queueMicrotask(() => this.send({ i, ok: true, r: { ok: true, exitCode: 0, signal: null, output: 'done\n' } }));
     if (m === 'tool' && this.mode === 'slow') setTimeout(() => this.send({ i, ok: true, r: { ok: false, exitCode: 124, signal: null, output: 'stopped late\n' } }), 2600);
@@ -67,5 +68,20 @@ test('a tool command that is still answering keeps its worker and returns its ow
   assert.deepEqual(await running, { ok: false, exitCode: 124, signal: null, output: 'stopped late\n' });
   assert.equal(worker.terminated, false);
   assert.equal(workers.at(-1), worker);
+  client.close();
+});
+
+test('a first Ctrl+C keeps a shell that still answers, and a second one restarts it', { timeout: 10000 }, async () => {
+  FakeWorker.next = ['busy'];
+  const client = shellClient({ url: 'http://page/web/shell-worker.js' });
+  const worker = workers.at(-1);
+  await client.ready;
+  const running = client.run('slow-to-stop');
+  client.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  assert.equal(worker.terminated, false);
+  client.cancel();
+  assert.equal((await running).exitCode, 130);
+  assert.equal(worker.terminated, true);
   client.close();
 });
