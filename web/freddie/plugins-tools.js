@@ -14,6 +14,24 @@ const bytesOf = (base64) => Uint8Array.from(atob(base64), (char) => char.charCod
 
 const ANSWER = { oneOf: [{ type: 'string' }, { type: 'object', properties: { text: { type: 'string' }, pictures: { type: 'array', items: { type: 'object' } } }, required: ['text', 'pictures'] }] };
 
+const STOP_GRACE_MS = 3500;
+
+const stoppable = (name, work, signal) => {
+  let timer;
+  let stop;
+  const stopped = new Promise((_, reject) => {
+    stop = () => {
+      timer = setTimeout(() => reject(new Error(`${name}: stopped before it finished; what it started may still be running`)), STOP_GRACE_MS);
+    };
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([work, stopped]).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  });
+};
+
 const contentOf = (answer) => (typeof answer === 'string' ? [{ type: 'text', text: answer }] : [{ type: 'text', text: answer.text }, ...answer.pictures.map((attachment) => ({ type: 'image', attachment }))]);
 
 export const freddieTool = (tool, attachments) => ({
@@ -25,7 +43,7 @@ export const freddieTool = (tool, attachments) => ({
   async execute(args, exec) {
     const problems = schemaProblems(tool.inputSchema, args);
     if (problems.length > 0) throw new Error(`${tool.name} arguments are invalid: ${problems.map(({ field, reason }) => `field "${field}" ${reason}`).join('; ')}`);
-    const value = await tool.execute(args, { signal: exec.signal, executionId: exec.id });
+    const value = await stoppable(tool.name, tool.execute(args, { signal: exec.signal, executionId: exec.id }), exec.signal);
     if (value?.isError === true) throw new Error(textOf(value));
     const pictures = await Promise.all(picturesOf(value).map((block) => attachments.saveImage({ data: bytesOf(block.data), mediaType: block.mediaType })));
     return pictures.length > 0 ? { text: textOf(value), pictures } : textOf(value);

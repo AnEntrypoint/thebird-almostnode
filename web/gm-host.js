@@ -19,6 +19,8 @@ export const createGmHost = ({ client, ask, localState, desktop: computer, offer
   ...PAGE_OPTIONS,
   environmentPrompt: environmentPrompt(offered),
   extraTools: (host) => thebirdGmTools(host),
+  bash: (command, { key } = {}) => client.tool(command, key),
+  cancelBash: (key) => client.cancelTool(key),
   bashStart: (command) => client.toolStart(command),
   bashWait: (id) => client.toolWait(id),
   bashKill: (id) => client.toolKill(id),

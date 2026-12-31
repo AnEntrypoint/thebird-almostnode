@@ -55,7 +55,8 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
   let stopRelay = null;
   let runId = null;
   let interrupted = null;
-  let toolId = null;
+  const toolCalls = new Map();
+  const unheeded = new Set();
   let toolWatch = null;
   let markReady;
   let markFailed;
@@ -109,9 +110,9 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
   const replaceWorker = () => {
     const settle = {};
     if (runId !== null) settle[runId] = RUN_CANCELLED;
-    if (toolId !== null) settle[toolId] = TOOL_RESTARTED;
+    for (const id of toolCalls.keys()) settle[id] = TOOL_RESTARTED;
     settleRun();
-    toolId = null;
+    toolCalls.clear();
     peer.close(new Error('the shell restarted'), settle);
     spawn();
     peer.run('(exit 130)').catch(() => {});
@@ -153,29 +154,31 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
       const id = (interrupted = runId);
       restartOnceSilent(() => runId === id);
     },
-    tool(command) {
+    tool(command, key) {
       publish();
-      const running = peer.tool(command);
-      toolId = running.id;
-      running.then(() => toolId === running.id && (toolId = null), () => toolId === running.id && (toolId = null));
+      const running = peer.tool(command, key);
+      toolCalls.set(running.id, key);
+      const ended = () => toolCalls.delete(running.id);
+      running.then(ended, ended);
       return running;
     },
     toolStart(...args) {
       publish();
       return peer.toolStart(...args);
     },
-    cancelTool() {
-      peer.post.cancelTool();
-      if (toolId === null || toolWatch !== null) return;
-      const id = toolId;
-      toolWatch = restartOnceSilent(() => toolId === id).finally(() => {
+    cancelTool(key) {
+      peer.post.cancelTool(key);
+      for (const [id, owner] of toolCalls) if (key === undefined || owner === key) unheeded.add(id);
+      if (unheeded.size === 0 || toolWatch !== null) return;
+      toolWatch = restartOnceSilent(() => [...unheeded].some((id) => toolCalls.has(id))).finally(() => {
+        unheeded.clear();
         toolWatch = null;
       });
     },
     resize: (cols, rows) => peer.post.resize(cols, rows),
     close() {
       settleRun();
-      toolId = null;
+      toolCalls.clear();
       stopRelay?.();
       peer.close();
     },
