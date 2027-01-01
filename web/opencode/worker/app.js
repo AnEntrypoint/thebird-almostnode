@@ -14,11 +14,9 @@ import { SHELL_NOTE_PATH } from '../../shell-notes.js';
 
 export { main } from './cli.js';
 
-const WEB_ONLY = ['opencode', 'opencode-go'].map((resource) => ({ action: 'provider.use', resource, effect: 'deny' }));
-
-const withoutZen = (content = '{}') => {
+const withShellNote = (content = '{}') => {
   const own = JSON.parse(content);
-  return JSON.stringify({ ...own, instructions: [...(own.instructions ?? []), SHELL_NOTE_PATH], policies: [...(own.policies ?? []), ...WEB_ONLY] });
+  return JSON.stringify({ ...own, instructions: [...(own.instructions ?? []), SHELL_NOTE_PATH] });
 };
 
 const preferredModels = (preferred) => ({
@@ -26,7 +24,7 @@ const preferredModels = (preferred) => ({
   setup: async (context) => {
     await context.model.transform((models) => {
       for (const { providerID, modelID } of preferred) {
-        if (models.get(providerID, modelID)) models.update(providerID, modelID, (model) => {
+        if (models.list(providerID).length) models.update(providerID, modelID, (model) => {
           model.time.released = Date.now();
         });
       }
@@ -37,7 +35,7 @@ const preferredModels = (preferred) => ({
 export const createServer = async ({ wasmUrl, directory, content, settingsFile, preferred }) => {
   const storage = await openStorage(wasmUrl, directory);
   const { sdk, host } = await PromiseSdk.createWithHost(
-    { app: { name: 'thebird' }, config: { content: withoutZen(content), file: settingsFile }, plugins: [preferredModels(preferred)], events: { persist: true }, fs: { filewatcher: false }, models: { fetch: false }, database: { path: ':memory:' }, log: { level: 'warn', emit: ({ level, message, cause }) => console.warn(`[opencode] ${level}: ${message}`, cause ?? '') } },
+    { app: { name: 'thebird' }, config: { content: withShellNote(content), file: settingsFile }, plugins: [preferredModels(preferred)], events: { persist: true }, fs: { filewatcher: false }, models: { fetch: true }, database: { path: ':memory:' }, log: { level: 'warn', emit: ({ level, message, cause }) => console.warn(`[opencode] ${level}: ${message}`, cause ?? '') } },
     {
       overrides: [
         Database.node.replace(Database.configuredClient(sqliteLayer({ storage }))),

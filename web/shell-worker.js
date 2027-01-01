@@ -15,7 +15,7 @@ import { useBirdman } from './birdman-command.js';
 import { subscribeLocalServers } from './local-servers.js';
 import { runCodeOnEngine } from './gm-code-runner.js';
 import { changesOf } from './agent-events.js';
-import { configureOpencode, provideShell } from './opencode/host.js';
+import { configureOpencode, provideShell, serveOpencode } from './opencode/host.js';
 import { hostDrive } from './drive/host.js';
 import { warmPython } from './python-in-page.js';
 import { resize, type } from './tty.js';
@@ -106,7 +106,14 @@ try {
     await syncFolders();
     return shell.run(command, { onOutput: (stdout, stderr) => page.post.output(stdout + stderr) });
   });
+  const serveGui = serial(flushed(async (port) => {
+    await shell.engine.exec(':');
+    await serveOpencode(port, { cwd: shell.cwd(), env: shell.engine.environment(), fail: (message) => page.post.opencodeFailed(message) });
+  }));
   Object.assign(page.table, {
+    opencodeServe() {
+      return serveGui(this.ports[0]);
+    },
     settings: ({ env, opencode }) => {
       setAmbientEnv(env);
       configureOpencode(opencode);

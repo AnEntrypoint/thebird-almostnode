@@ -1,0 +1,8 @@
+{
+  "package": "@opencode/cli-linux-x64",
+  "version": "2.6.7",
+  "license": "MIT",
+  "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz",
+  "integrity": "sha512-4pfpm0qmYurFPWJe30ev/hw6BTub0mgdLkBgqukTsQxwOh/DIF0erJsB0mSbT6VSMJS8i/ZyHlMOQVAvSfbvRA==",
+  "binary": "package/bin/opencode"
+}

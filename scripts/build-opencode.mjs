@@ -6,6 +6,7 @@ import { dirname, join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { bundleScreen } from './opencode-tui.mjs';
+import { bundleGui, PIN as GUI_PIN } from './opencode-gui.mjs';
 
 const root = join(import.meta.dirname, '..');
 const source = join(root, 'web', 'opencode', 'worker');
@@ -15,7 +16,8 @@ const made = join(root, '.thebird', 'opencode-build');
 const out = join(root, 'web', 'vendor', 'opencode');
 const LOCKED = ['package.json', 'package-lock.json'];
 const SCREEN = ['opencode-tui.mjs', 'opentui.mjs', 'opentui-wasm'];
-const IMPORTED = ['opencode/assets.js', 'shell-notes.js'];
+const PAGE_GUI = [join(import.meta.dirname, 'opencode-gui.mjs'), GUI_PIN];
+const IMPORTED = ['opencode/assets.js', 'shell-notes.js', 'vendor/birdman/client.js'];
 const FIRST_START = /^(worker|tui|parser|opentui)\.gzip$|^sqlite3\.wasm$|^grammars\/(tree-sitter\.wasm$|assets\/markdown)/;
 
 const SHIMS = {
@@ -46,7 +48,7 @@ const ABSENT = /^(redis|@npmcli\/arborist|bun:.*|bun)$/;
 
 const hashOf = (files) => files.reduce((hash, file) => hash.update(file).update(readFileSync(file)), createHash('sha256')).digest('hex');
 const under = (path) => (statSync(path).isFile() ? [path] : readdirSync(path, { recursive: true }).map((name) => join(path, name)).filter((file) => statSync(file).isFile()).sort());
-const sources = () => [import.meta.filename, ...LOCKED.map((name) => join(pin, name)), ...SCREEN.flatMap((name) => under(join(import.meta.dirname, name))), ...under(source), ...under(join(root, 'web', 'opencode', 'tui')), ...IMPORTED.map((name) => join(root, 'web', ...name.split('/')))];
+const sources = () => [import.meta.filename, ...PAGE_GUI, ...LOCKED.map((name) => join(pin, name)), ...SCREEN.flatMap((name) => under(join(import.meta.dirname, name))), ...under(source), ...under(join(root, 'web', 'opencode', 'tui')), ...IMPORTED.map((name) => join(root, 'web', ...name.split('/')))];
 const stamped = (file, value) => existsSync(file) && readFileSync(file, 'utf8') === value;
 
 const install = () => {
@@ -132,6 +134,7 @@ const bundle = async () => {
   writeFileSync(join(built, 'worker.gzip'), gzipSync(readFileSync(join(built, 'worker.js')), { level: 9 }));
   rmSync(join(built, 'worker.js'));
   copyFileSync(join(made, 'node_modules', '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm'), join(built, 'sqlite3.wasm'));
+  bundleGui(built);
   writeFileSync(join(built, 'files.json'), `${JSON.stringify(listed(built))}\n`);
   return built;
 };
@@ -140,7 +143,7 @@ const whole = () => hashOf(sources());
 const stamp = join(made, 'built');
 
 install();
-if (!existsSync(join(out, 'worker.gzip')) || !stamped(stamp, whole())) {
+if (!existsSync(join(out, 'worker.gzip')) || !existsSync(join(out, 'gui', 'index.html')) || !stamped(stamp, whole())) {
   const built = await bundle();
   rmSync(out, { recursive: true, force: true });
   mkdirSync(dirname(out), { recursive: true });

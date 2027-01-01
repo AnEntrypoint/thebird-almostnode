@@ -9,6 +9,7 @@ import { LIVE_VARIABLE } from '../shell-live.js';
 import { createFiles } from './files.js';
 import { createProcesses, RIPGREP } from './processes.js';
 import { asset, unpacked } from './assets.js';
+import { relayBirdman } from './birdman-relay.js';
 import { openScreen, screened } from './screen.js';
 import { OPENCODE_SETTINGS_FILE, PROVIDERS } from '../providers.js';
 import { claimTty } from '../tty.js';
@@ -103,6 +104,7 @@ const boot = (key, { env, cwd }) => {
   const runs = new Map();
   const screens = new Map();
   let worker;
+  let relayed;
   let next = 0;
   let failure;
 
@@ -113,6 +115,7 @@ const boot = (key, { env, cwd }) => {
   const stop = (message) => {
     failure = message;
     if (running.server === server) running.server = null;
+    relayed?.();
     worker?.terminate();
     files.close();
     processes.stop();
@@ -123,6 +126,7 @@ const boot = (key, { env, cwd }) => {
 
   const ready = unpacked(asset('worker.gzip')).then((script) => new Promise((resolve, reject) => {
     worker = new Worker(script, { type: 'module', name: asset('worker.gzip') });
+    relayed = relayBirdman(worker);
     worker.onerror = (event) => {
       const message = event.message || 'the opencode worker could not be loaded';
       reject(new Error(message));
@@ -226,7 +230,7 @@ const keyboard = () => {
   };
 };
 
-export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...env }, stdin, signal, exec }) => {
+const prepared = async (env) => {
   mkdirSync('/tmp', { recursive: true });
   mkdirSync('/opt/thebird', { recursive: true });
   writeFileSync(RIPGREP, '');
@@ -234,7 +238,16 @@ export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...
   offered ??= desktopOffered();
   writeFileSync(SHELL_NOTE_PATH, shellNote(await offered));
   await flushFs();
-  const opencodeEnv = { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP };
+  return { ...env, HOME: env.HOME ?? '/workspace', TERM: env.TERM ?? 'xterm-256color', OPENCODE_RIPGREP_PATH: RIPGREP };
+};
+
+export const serveOpencode = async (port, { cwd, env, fail }) => {
+  const invocation = { argv: [], cwd, env: await prepared(env), tty: {}, cols: 80, raw: false, write: (stream, text) => console.warn(text) };
+  return (await shared().link()).connect(port, invocation, fail);
+};
+
+export const runOpencode = async (argv, { cwd, env: { [LIVE_VARIABLE]: live, ...env }, stdin, signal, exec }) => {
+  const opencodeEnv = await prepared(env);
   const screen = screened(argv, stdin, env);
   const directory = screen && posix.resolve(cwd, screen.directory ?? '.');
   if (screen && statSync(directory, { throwIfNoEntry: false })?.isDirectory()) {

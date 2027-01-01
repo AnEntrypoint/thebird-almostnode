@@ -176,6 +176,7 @@ export function shellClient({ url = DEFAULT_WORKER_URL, commandTimeoutMs, settin
       });
     },
     resize: (cols, rows) => peer.post.resize(cols, rows),
+    transfer: (name, port) => ready.then(() => peer.port.postMessage({ m: name, a: [] }, [port])),
     close() {
       settleRun();
       toolCalls.clear();

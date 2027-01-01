@@ -7,10 +7,12 @@ const POLL_INTERVAL_MS = 100;
 const ACTIVATE_TIMEOUT_MS = 3000;
 const FRAME_TIMEOUT_MS = 1000;
 const DELIVERY_TIMEOUT_MS = 1000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const ERROR_SERVER = -32000;
 const ERROR_METHOD_NOT_FOUND = -32601;
 export const NOT_ACTIVE = -32010;
 export const NOT_INSTALLED = -32011;
+export const TIMED_OUT = -32012;
 
 export class BirdmanError extends Error {
   constructor({ code, message }) {
@@ -20,11 +22,31 @@ export class BirdmanError extends Error {
   }
 }
 
+let sequence = 0;
 const failure = (message) => new BirdmanError({ code: ERROR_SERVER, message });
 const noElement = (selector) => failure(`No element matches ${selector}`);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isMissingMethod = (error) => error.code === ERROR_METHOD_NOT_FOUND;
-const matches = (value, pattern) => (pattern instanceof RegExp ? pattern.test(value) : String(value).includes(pattern));
+const BODILESS_STATUS = new Set([101, 103, 204, 205, 304]);
+const CHUNK = 0x8000;
+const toBase64 = (bytes) => {
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += CHUNK) binary += String.fromCharCode(...bytes.subarray(at, at + CHUNK));
+  return btoa(binary);
+};
+const fromBase64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+const unlessAborted = (signal, promise) =>
+  new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+const requestTimeoutOf = (timeoutMs) => {
+  if (timeoutMs === undefined || timeoutMs === Infinity || (typeof timeoutMs === 'number' && timeoutMs > 0 && timeoutMs <= MAX_TIMER_MS)) return timeoutMs;
+  throw new RangeError(`A request timeout must be a number of milliseconds above 0 and at most ${MAX_TIMER_MS}, or Infinity; got ${String(timeoutMs)}`);
+};
+const matches = (value, pattern) => (pattern instanceof RegExp ? String(value).search(pattern) !== -1 : String(value).includes(pattern));
 
 export const matchesTarget = (target, { title, url } = {}) =>
   (title === undefined || matches(target.title, title)) && (url === undefined || matches(target.url, url));
@@ -123,8 +145,8 @@ export class BirdmanSession {
     this.sessionId = sessionId;
   }
 
-  send(method, params) {
-    return this.client.send(method, params, this.sessionId);
+  send(method, params, options) {
+    return this.client.send(method, params, this.sessionId, options);
   }
 
   on(method, listener) {
@@ -136,7 +158,7 @@ export class BirdmanSession {
   }
 
   evaluate(expression, ...args) {
-    const source = typeof expression === 'function' ? `(${expression})(${args.map((arg) => JSON.stringify(arg)).join(', ')})` : expression;
+    const source = typeof expression === 'function' ? `(${expression})(${args.map((arg) => JSON.stringify(arg) ?? 'undefined').join(', ')})` : expression;
     return this.send('Runtime.evaluate', { expression: source, returnByValue: true, awaitPromise: true }).then(({ result, exceptionDetails }) => {
       if (exceptionDetails) throw failure(exceptionDetails.exception?.description ?? exceptionDetails.text);
       return result.value;
@@ -166,6 +188,7 @@ export class BirdmanSession {
   }
 
   async type(selector, text) {
+    if (text.includes('\n')) await this.#foreground();
     if (!(await this.evaluate(pageSelectText, selector))) throw noElement(selector);
     const inserted = await this.#insertLines(text.split('\n'));
     if (!inserted) await this.evaluate(pageSetText, selector, text);
@@ -232,17 +255,20 @@ export class BirdmanSession {
 }
 
 export class Birdman {
-  #sequence = 0;
   #pending = new Map();
+  #abandoned = new Set();
+  #requestTimeoutMs;
   #messageListeners = new Set();
   #stateListeners = new Set();
   #transports = new Set();
   #installed = false;
-  #targetOrigin = pageWindow.location.origin === 'null' ? '*' : pageWindow.location.origin;
+  #targetOrigin = pageWindow.origin === 'null' ? '*' : pageWindow.origin;
+  #tag = Math.random().toString(36).slice(2, 8);
 
   ready = false;
 
-  constructor() {
+  constructor({ requestTimeoutMs } = {}) {
+    this.#requestTimeoutMs = requestTimeoutOf(requestTimeoutMs);
     pageWindow.addEventListener('message', this.#receive);
   }
 
@@ -269,9 +295,11 @@ export class Birdman {
   };
 
   #route(message) {
+    if (this.#abandoned.delete(message.id)) return;
     const pending = this.#pending.get(message.id);
     if (pending) {
       this.#pending.delete(message.id);
+      clearTimeout(pending.timer);
       if (message.error) pending.reject(new BirdmanError(message.error));
       else pending.resolve(message.result);
       return;
@@ -283,7 +311,11 @@ export class Birdman {
   #failPending(reason) {
     const pending = [...this.#pending.values()];
     this.#pending.clear();
-    for (const { reject } of pending) reject(failure(reason));
+    this.#abandoned.clear();
+    for (const { reject, timer } of pending) {
+      clearTimeout(timer);
+      reject(failure(reason));
+    }
   }
 
   #unreachable() {
@@ -325,11 +357,23 @@ export class Birdman {
     });
   }
 
-  send(method, params = {}, sessionId) {
+  send(method, params = {}, sessionId, { timeoutMs = this.#requestTimeoutMs } = {}) {
     if (!this.ready) return Promise.reject(failure('Birdman is not connected'));
-    const id = `birdman-${(this.#sequence += 1)}`;
+    let limit;
+    try {
+      limit = requestTimeoutOf(timeoutMs);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const id = `birdman-${this.#tag}-${(sequence += 1)}`;
     return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
+      const expire = () => {
+        this.#pending.delete(id);
+        this.#abandoned.add(id);
+        reject(new BirdmanError({ code: TIMED_OUT, message: `${method} got no answer within ${limit} ms` }));
+      };
+      const timer = Number.isFinite(limit) ? setTimeout(expire, limit) : undefined;
+      this.#pending.set(id, { resolve, reject, timer });
       this.#post('message', { id, method, params, sessionId });
     });
   }
@@ -395,6 +439,46 @@ export class Birdman {
     return transport;
   }
 
+  async fetch(input, init = {}) {
+    const request = new Request(input, init);
+    const headers = new Headers(request.headers);
+    for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const { signal } = request;
+    signal.throwIfAborted();
+    const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    const cancel = () => this.send('Birdman.fetchCancel', { requestId }).catch(() => {});
+    const settle = () => signal.removeEventListener('abort', cancel);
+    signal.addEventListener('abort', cancel, { once: true });
+    const head = await unlessAborted(
+      signal,
+      this.send('Birdman.fetch', { requestId, url: request.url, method: request.method, headers: [...headers], body: bytes.length ? toBase64(bytes) : undefined }),
+    ).catch((error) => {
+      settle();
+      throw error;
+    });
+    const { status, statusText } = head;
+    const bodiless = BODILESS_STATUS.has(status);
+    if (bodiless) {
+      settle();
+      cancel();
+    }
+    const body = bodiless
+      ? null
+      : new ReadableStream({
+          pull: async (controller) => {
+            const chunk = await unlessAborted(signal, this.send('Birdman.fetchRead', { requestId }));
+            if (!chunk.done) return controller.enqueue(fromBase64(chunk.data));
+            settle();
+            controller.close();
+          },
+          cancel: () => {
+            settle();
+            return cancel();
+          },
+        });
+    return new Response(body, { status, statusText, headers: head.headers });
+  }
   dispose() {
     pageWindow.removeEventListener('message', this.#receive);
     this.#failPending('Birdman client disposed');
@@ -402,6 +486,12 @@ export class Birdman {
   }
 }
 
-export async function connect({ timeoutMs } = {}) {
-  return new Birdman().whenReady(timeoutMs);
+export async function connect({ timeoutMs, requestTimeoutMs } = {}) {
+  const birdman = new Birdman({ requestTimeoutMs });
+  try {
+    return await birdman.whenReady(timeoutMs);
+  } catch (error) {
+    birdman.dispose();
+    throw error;
+  }
 }

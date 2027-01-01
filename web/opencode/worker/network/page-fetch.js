@@ -12,10 +12,8 @@ const SIMPLE_TYPE = /^(application\/x-www-form-urlencoded|multipart\/form-data|t
 
 const simple = ([name, value]) => SIMPLE.has(name) && (name !== 'content-type' || SIMPLE_TYPE.test(value));
 
-const RELAY = 'run `npx --yes github:AnEntrypoint/thebird-almostnode --pair` on your computer and open the link it prints';
 const CLAUDE_SIGN_IN = 'no web page may sign in with a Claude account (an API key in ANTHROPIC_API_KEY works)';
 const NEVER = new Map([
-  ['opencode.ai', 'opencode Zen and Go let no web page call their models'],
   ['platform.claude.com', CLAUDE_SIGN_IN],
   ['console.anthropic.com', CLAUDE_SIGN_IN],
   ['chatgpt.com', 'no web page may use a ChatGPT account (an API key in OPENAI_API_KEY works)'],
@@ -26,9 +24,9 @@ const never = (url, method) => (BODILESS.has(method) ? undefined : NEVER.get(new
 export const refusal = (url, method = 'GET') => {
   const { host, hostname } = new URL(url);
   if (hostname === 'localhost') return `thebird: no program on your computer answered at ${host}, or it does not allow this page (CORS): let it accept the origin ${location.origin} (Ollama: OLLAMA_ORIGINS, LM Studio: Enable CORS).`;
-  if (never(url, method)) return `thebird: ${never(url, method)}. For a full network, ${RELAY}.`;
+  if (never(url, method)) return `thebird: ${never(url, method)}.`;
   const key = hostname === 'api.openai.com' && !BODILESS.has(method) ? ' It also hides its refusal of a wrong key from web pages: check the key.' : '';
-  return `thebird: the browser may not reach ${host}: the site does not allow pages of other origins (CORS), or it did not answer.${key} ${hostname.endsWith('.debian.org') ? 'Get the program from conda-forge: conda install -y <name>. Otherwise, name' : 'Name'} a Wisp server in the settings, or ${RELAY}.`;
+  return `thebird: the browser may not reach ${host}: the site does not allow pages of other origins (CORS), or it did not answer.${key} ${hostname.endsWith('.debian.org') ? ' Get the program from conda-forge: conda install -y <name>.' : ''}`;
 };
 
 const refused = ({ url, method }) => {
