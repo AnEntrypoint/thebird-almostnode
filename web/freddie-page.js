@@ -224,7 +224,7 @@ export const createFreddieBridge = (gmHost) => {
     watchFreddieOwner((state, detail) => state === 'moved' && tunnel.drop(detail.message));
     globalThis.parent.postMessage({ ns: TUNNEL, kind: 'ready' }, '*');
     postFreddieOwner(globalThis.parent);
-    idle(() => start({ warm: true }).catch(() => {}));
+    if (globalThis.THEBIRD_EMBED !== 'term') idle(() => start({ warm: true }).catch(() => {}));
   }
   return { start: () => startPageFreddie(gmHost), startUi: () => start(), takeover };
 };

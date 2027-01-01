@@ -32,6 +32,25 @@ siteTest('a file written in the shell is still there after a reload', async ({ p
   await see('persisted-1234');
 });
 
+siteTest('a framed bare terminal does not ask for Freddie, which the page beside it holds', async ({ page }) => {
+  const frame = async (name, search) => {
+    await page.evaluate(([id, src]) => {
+      const element = document.createElement('iframe');
+      element.name = id;
+      element.src = new URL(src, document.baseURI).href;
+      element.style.cssText = 'position:fixed;inset:0;width:100%;height:100%';
+      document.body.append(element);
+    }, [name, search]);
+    await page.frameLocator(`iframe[name="${name}"]`).locator('body[data-boot="ready"]').waitFor({ state: 'attached', timeout: 60000 });
+    return page.frame(name);
+  };
+  await frame('holder', '?sandbox=default');
+  await page.waitForFunction(() => navigator.locks.query().then(({ held }) => held.some((lock) => lock.name.includes('freddie'))), null, { timeout: 60000, polling: 200 });
+  const bare = await frame('bare', '?embed=term&sandbox=default');
+  await page.waitForTimeout(8000);
+  assert.equal(await bare.locator('#freddie-owner').count(), 0);
+});
+
 siteTest('opencode opens its full-screen interface and leaves again', async ({ page, enter, see, prompt }) => {
   for (let round = 0; round < 8; round += 1) {
     await enter('clear; opencode');
