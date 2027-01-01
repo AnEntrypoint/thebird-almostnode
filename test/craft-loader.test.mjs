@@ -285,3 +285,80 @@ test('open asks the control to recover a dead frame, and wait reports ready only
   assert.equal(mounts.length, 2);
   assert.equal(mounts[1][2], undefined);
 });
+
+const memoryStorage = () => ({ data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = v; } });
+
+test('a build the browser dropped from its cache is downloaded again, not reported as cached', async () => {
+  const s = site(); s.put('gridcraft', '1.0.0');
+  const cache = memoryCache();
+  const storage = memoryStorage();
+  await loaderFor(s, cache, storage).load('gridcraft');
+  cache.entries.clear();
+  const loader = loaderFor(s, cache, storage);
+  const opened = await loader.open('gridcraft');
+  assert.equal(opened.url, BASE + 'craft-live/gridcraft/1.0.0/index.html');
+  assert.ok(cache.entries.has(opened.url));
+  assert.ok(cache.entries.has(BASE + 'craft-live/gridcraft/1.0.0/app.wasm'));
+  assert.ok(!loader.status('gridcraft').steps.some((x) => x.step === 'cache-hit'));
+});
+
+test('a running build that is gone gives way to the latest one', async () => {
+  const s = site(); s.put('gridcraft', '1.0.0');
+  const cache = memoryCache();
+  const storage = memoryStorage();
+  await loaderFor(s, cache, storage).load('gridcraft');
+  s.put('gridcraft', '1.1.0');
+  cache.entries.clear();
+  const opened = await loaderFor(s, cache, storage).open('gridcraft');
+  assert.equal(opened.version, '1.1.0');
+  assert.equal(opened.switchOffered, null);
+  assert.ok(cache.entries.has(opened.url));
+});
+
+test('a file missing from a cached build is fetched alone', async () => {
+  const s = site(); s.put('gridcraft', '1.0.0');
+  const cache = memoryCache();
+  const loader = loaderFor(s, cache);
+  await loader.load('gridcraft');
+  cache.entries.delete(BASE + 'craft-live/gridcraft/1.0.0/app.wasm');
+  const before = s.requests.length;
+  await loader.load('gridcraft');
+  assert.deepEqual(s.requests.slice(before), [BASE + 'craft/gridcraft/manifest.json', BASE + 'craft/gridcraft/1.0.0/app.wasm.br']);
+  assert.ok(cache.entries.has(BASE + 'craft-live/gridcraft/1.0.0/app.wasm'));
+});
+
+test('the tool does not mount a build the cache no longer holds', async () => {
+  const s = site(); s.put('gridcraft', '1.0.0');
+  const cache = memoryCache();
+  const loader = loaderFor(s, cache);
+  await loader.load('gridcraft');
+  cache.entries.clear();
+  const mounts = [];
+  const tool = loader.tool({ mount: async (app, url) => (mounts.push(cache.entries.has(url)), { url }), ready: async () => ({ ready: true }) });
+  await tool.execute({ action: 'open', app: 'gridcraft' });
+  const waited = JSON.parse(await tool.execute({ action: 'wait', app: 'gridcraft', seconds: 10 }));
+  assert.equal(waited.control.ready, true);
+  assert.ok(mounts.length);
+  assert.ok(mounts.every(Boolean), 'mounted a url that is not cached');
+});
+
+test('two pages sharing one record keep each other’s apps', async () => {
+  const s = site(); s.put('gridcraft', '1.0.0'); s.put('wordcraft', '1.0.0');
+  const cache = memoryCache();
+  const storage = memoryStorage();
+  const first = loaderFor(s, cache, storage);
+  const second = loaderFor(s, cache, storage);
+  await first.load('gridcraft');
+  await second.load('wordcraft');
+  assert.deepEqual(Object.keys(JSON.parse(storage.data['thebird.craft'])).sort(), ['gridcraft', 'wordcraft']);
+});
+
+test('downloading a build asks the browser to keep the storage, reusing one does not', async () => {
+  const s = site(); s.put('gridcraft', '1.0.0');
+  const cache = memoryCache();
+  let asked = 0;
+  const loader = createCraftLoader({ base: BASE, fetchFn: s.fetchFn, openCache: () => cache.open(), storage: memoryStorage(), decode: async (bytes) => brotliDecompressSync(bytes), keep: () => (asked += 1) });
+  await loader.load('gridcraft');
+  await loader.load('gridcraft');
+  assert.equal(asked, 1);
+});

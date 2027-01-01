@@ -1,5 +1,6 @@
 import init, { decompress } from './vendor/brotli/brotli_dec_wasm.js';
 import { desktop } from './desktop-bridge.js';
+import { keepStorageOnce } from './page-care.js';
 import { agentEvents } from './agent-events.js';
 
 export const CRAFT_CACHE = 'thebird-craft-v1';
@@ -35,16 +36,18 @@ export const createCraftLoader = ({
   base = pageBase(),
   stallMs = STALL_MS,
   events = agentEvents,
+  keep = keepStorageOnce,
 } = {}) => {
   const at = (path) => new URL(path, base).href;
   const live = (app, version, file = 'index.html') => new URL(LIVE + app + '/' + version + '/' + file, base).href;
-  let state = (() => {
+  const recorded = () => {
     try {
       return JSON.parse(storage?.getItem(STATE_KEY)) ?? {};
     } catch {
       return {};
     }
-  })();
+  };
+  const state = recorded();
   const runs = new Map();
   const listeners = new Set();
   const openers = new Set();
@@ -56,7 +59,13 @@ export const createCraftLoader = ({
     return runs.get(app);
   };
   const entry = (app) => (state[app] ??= { active: null, pending: null, installed: [] });
-  const save = () => storage?.setItem(STATE_KEY, JSON.stringify(state));
+  const refresh = (app) => {
+    const saved = recorded()[app];
+    if (saved) state[app] = saved;
+  };
+  const save = (app) => storage?.setItem(STATE_KEY, JSON.stringify({ ...recorded(), [app]: state[app] }));
+  const heldUrls = async () => new Set((await (await openCache()).keys()).map((request) => request.url));
+  const cached = async (app, version) => Boolean(version) && (await (await openCache()).match(live(app, version))) !== undefined;
   const step = (app, name, detail = '') => {
     const r = run(app);
     r.steps.push({ at: now(), step: name, detail });
@@ -156,12 +165,12 @@ export const createCraftLoader = ({
     }
   };
 
-  const install = async (app, manifest) => {
+  const install = async (app, manifest, files) => {
     const cache = await openCache();
-    const total = manifest.files.length;
+    const total = files.length;
     const r = run(app);
     for (let index = 0; index < total; index++) {
-      const file = manifest.files[index];
+      const file = files[index];
       r.progress = { done: index, total, file: file.path, bytes: 0, size: null };
       emit();
       const stored = await download(app, at('craft/' + app + '/' + manifest.version + '/' + file.storedPath), file);
@@ -173,7 +182,7 @@ export const createCraftLoader = ({
       step(app, 'verify', file.path + ' sha256 ok');
     }
     r.progress = { done: total, total, file: null };
-    step(app, 'cached', manifest.version + ': all ' + total + ' files stored and verified');
+    step(app, 'cached', manifest.version + ': all ' + manifest.files.length + ' files stored and verified');
   };
 
   const forgetVersion = async (app, version) => {
@@ -187,21 +196,28 @@ export const createCraftLoader = ({
 
   const doLoad = async (app) => {
     const r = run(app);
-    const s = entry(app);
     r.phase = 'loading';
     r.error = null;
     r.progress = null;
     emit();
     try {
       const manifest = await resolveLatest(app);
-      if (s.installed.includes(manifest.version)) {
-        step(app, 'cache-hit', manifest.version + ' is already cached; no download');
+      const before = await heldUrls();
+      const wanted = entry(app).installed.includes(manifest.version) ? manifest.files.filter((file) => !before.has(live(app, manifest.version, file.path))) : manifest.files;
+      if (wanted.length) {
+        await install(app, manifest, wanted);
+        keep();
       } else {
-        await install(app, manifest);
-        s.installed = [...s.installed, manifest.version];
+        step(app, 'cache-hit', manifest.version + ' is already cached; no download');
       }
-      if (!s.active) {
+      const held = await heldUrls();
+      const kept = (version) => Boolean(version) && held.has(live(app, version));
+      refresh(app);
+      const s = entry(app);
+      s.installed = [...new Set([...s.installed.filter(kept), manifest.version])];
+      if (!kept(s.active)) {
         s.active = manifest.version;
+        s.pending = null;
         step(app, 'activate', manifest.version + ' is now the running build');
       } else if (s.active !== manifest.version) {
         s.pending = manifest.version;
@@ -209,9 +225,9 @@ export const createCraftLoader = ({
       } else {
         s.pending = null;
       }
-      save();
+      save(app);
       r.phase = 'ready';
-      events.emit('craft', 'loaded', app, { version: s.active });
+      events.emit('craft', 'loaded', app, { version: entry(app).active });
     } catch (error) {
       r.phase = 'failed';
       r.error = String(error.message ?? error);
@@ -238,8 +254,9 @@ export const createCraftLoader = ({
       });
       return r.promise;
     },
-    started(app) {
-      if (!entry(app).active && run(app).phase !== 'failed') api.load(app).catch(() => {});
+    async started(app) {
+      refresh(app);
+      if (run(app).phase !== 'failed' && !(await cached(app, entry(app).active))) api.load(app).catch(() => {});
       return api.status(app);
     },
     async settled(app, ms) {
@@ -250,23 +267,25 @@ export const createCraftLoader = ({
       return api.status(app);
     },
     async open(app) {
-      const s = entry(app);
-      if (!s.active) await api.load(app);
+      refresh(app);
+      if (!(await cached(app, entry(app).active))) await api.load(app);
       const current = entry(app);
-      if (!current.active) throw new Error(app + ' has no cached build: ' + (run(app).error ?? 'load it first'));
+      if (!(await cached(app, current.active))) throw new Error(app + ' has no cached build: ' + (run(app).error ?? 'load it first'));
       const url = live(app, current.active);
       desktop.register('craft:' + app, { kind: 'craft', title: app, url, version: current.active });
       for (const fn of openers) fn(app);
       return { app, url, version: current.active, latest: run(app).latest, switchOffered: current.pending };
     },
     async switch(app) {
+      refresh(app);
+      if (entry(app).pending && !(await cached(app, entry(app).pending))) await api.load(app);
       const s = entry(app);
       if (!s.pending) throw new Error(app + ' has no newer build waiting to switch to');
       const old = s.active;
       s.active = s.pending;
       s.pending = null;
       s.installed = s.installed.filter((version) => version !== old);
-      save();
+      save(app);
       step(app, 'switch', old + ' → ' + s.active);
       await forgetVersion(app, old);
       emit();
@@ -298,20 +317,21 @@ export const createCraftLoader = ({
               const s = api.status(app);
               return { app, phase: s.phase, active: s.active, latest: s.latest, progress: s.progress, error: s.error, recent: s.steps.slice(-3).map((x) => x.step + ': ' + x.detail) };
             };
-            const opened = async (app) => (entry(app).active && control ? { ...brief(app), control: await control.mount(app, live(app, entry(app).active), { recover: true }) } : brief(app));
             if (input.action === 'list') return JSON.stringify({ apps: await api.apps(), state: Object.keys(state).map((app) => api.status(app)) });
             if (input.action === 'status') return JSON.stringify(api.status(input.app));
             if (input.action === 'load') return JSON.stringify(await api.load(input.app));
             if (input.action === 'open') {
-              api.started(input.app);
-              return JSON.stringify({ ...(await opened(input.app)), next: entry(input.app).active ? 'call wait until control is ready, then commands or execute' : 'loading in the background; call wait {app} to follow it, or carry on' });
+              await api.started(input.app);
+              const there = await cached(input.app, entry(input.app).active);
+              const answer = there && control ? { ...brief(input.app), control: await control.mount(input.app, live(input.app, entry(input.app).active), { recover: true }) } : brief(input.app);
+              return JSON.stringify({ ...answer, next: there ? 'call wait until control is ready, then commands or execute' : 'loading in the background; call wait {app} to follow it, or carry on' });
             }
             if (input.action === 'wait') {
               const ms = (input.seconds ?? 30) * 1000;
               const startedAt = Date.now();
-              api.started(input.app);
+              await api.started(input.app);
               await api.settled(input.app, ms);
-              if (!entry(input.app).active || !control) return JSON.stringify(brief(input.app));
+              if (!control || !(await cached(input.app, entry(input.app).active))) return JSON.stringify(brief(input.app));
               await control.mount(input.app, live(input.app, entry(input.app).active));
               return JSON.stringify({ ...brief(input.app), control: await control.ready(input.app, Math.max(0, ms - (Date.now() - startedAt))) });
             }
