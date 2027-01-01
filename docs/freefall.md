@@ -13,6 +13,8 @@ Freefall's brain is a JavaScript translation of the upstream Python program at t
 
 The brain uses the model, key and address in the page's Settings, both to plan and to check each step, so the model has to accept pictures. The provider `fake:demo` is Freefall's offline demo: it follows one fixed script and runs in Dry run only.
 
+In the page a task may take 25 planning turns and 30 minutes, and each reply has room for 8000 tokens, because a model that reasons before it answers spends that budget too. A reply with no text is asked for again, up to three tries in all.
+
 What agents may do is chosen in the desktop's Freefall window: Dry run (nothing is pressed), Act (the default) or Drive (asked for before it starts). Freefall asks you before it sends, deletes, pays or runs a line in a terminal. Esc twice stops it.
 
 ## On your computer
