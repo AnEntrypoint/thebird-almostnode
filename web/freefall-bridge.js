@@ -25,6 +25,29 @@ http.$set('client', (baseUrl = '') => {
   return client;
 });
 
+const TRIES = 3;
+const sse = http.sse_json;
+const spoke = (event) => [...(event.get?.('choices') ?? [])].some((choice) => choice.get('delta')?.get('content') || choice.get('finish_reason') === 'length');
+http.$set('sse_json', (...args) =>
+  $aio.agen(
+    (function* () {
+      for (let attempt = 1; ; attempt += 1) {
+        const stream = $aio.aiter(sse(...args));
+        let chat = false;
+        let said = false;
+        for (;;) {
+          const next = yield* $aio.anext(stream);
+          if (next.done) break;
+          chat ||= Boolean(next.value.get?.('choices'));
+          said ||= spoke(next.value);
+          yield $aio.item(next.value);
+        }
+        if (!chat || said || attempt === TRIES) return;
+      }
+    })(),
+  ),
+);
+
 const vendorOf = (base, protocol) => {
   const host = hostOf(base);
   if (host === 'openrouter.ai') return 'openrouter';
@@ -32,6 +55,8 @@ const vendorOf = (base, protocol) => {
   if (host === 'api.openai.com') return 'openai';
   return 'openai-compatible';
 };
+
+const ROOM = { max_tokens: 8000, max_turns: 25, max_seconds: 1800 };
 
 const load = (overrides) => load_config($.kw({ overrides: $.dictOf(...Object.entries(overrides)) }));
 
@@ -43,7 +68,7 @@ const configOf = (model) => {
   const vendor = vendorOf(base, model.protocol);
   if (model.apiKey) os.environ.set(KEY_ENV[vendor], model.apiKey);
   else os.environ.pop(KEY_ENV[vendor], null);
-  const config = load({ provider: `${vendor}:${name}`, decider: `structured:${vendor}:${name}` });
+  const config = load({ provider: `${vendor}:${name}`, decider: `structured:${vendor}:${name}`, ...ROOM });
   config.base_urls.set(vendor, base);
   return config;
 };
