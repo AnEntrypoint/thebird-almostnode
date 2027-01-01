@@ -184,6 +184,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
   };
 
   const pathFor = (dir) => `${dir}/node_modules/.bin:${BASE_PATH}`;
+  const inherited = () => Object.fromEntries(Object.entries(ambient).filter(([name]) => !state.unset.has(name)));
 
   self = {
     vfs,
@@ -193,7 +194,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
     async exec(line, { signal, env = {}, stdin, status = state.status, run = createRun(signal) } = {}) {
       const prefix = status === 0 ? '' : `(exit ${status})\n`;
       let response;
-      run.inherited = Object.fromEntries(Object.entries(ambient).filter(([name]) => !state.unset.has(name)));
+      run.inherited = inherited();
       try {
         response = await Promise.race([build(run).exec(`${carried?.prelude() ?? ''}${prefix}${withHashShim(line)}\n${STATE_COMMAND} $?${carried ? ' "$(declare -F)"' : ''}`, {
           cwd: state.cwd,
@@ -215,6 +216,7 @@ export const createEngine = ({ cwd = '/workspace', builtins = {}, extraNames = [
       }
     },
     cwd: () => state.cwd,
+    environment: () => ({ ...inherited(), ...state.env, PATH: pathFor(state.cwd) }),
     fork: (at = {}) => createEngine({ cwd: at.cwd ?? state.cwd, builtins, extraNames, vfs, env: at.env ?? state.env, unset: state.unset, jobs, interactive: false, carried: carried && { prelude: carried.prelude, collect() {}, keep() {} } }),
     setCwd(next) {
       state.cwd = next;

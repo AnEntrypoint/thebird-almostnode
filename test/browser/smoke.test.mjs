@@ -43,6 +43,23 @@ siteTest('opencode opens its full-screen interface and leaves again', async ({ p
   await see('back-5');
 });
 
+if (BROWSER === 'chromium') {
+  siteTest("opencode's web interface answers from the server the terminal uses", ({ page, enter, see }) => standIn(async (gm) => {
+    await page.evaluate((settings) => localStorage.setItem('thebird.gm', JSON.stringify(settings)), gm);
+    const web = await page.context().newPage();
+    await web.goto(new URL('web/opencode/gui.html', page.url()).href);
+    const shows = (wanted) => web.waitForFunction((text) => document.body.innerText.includes(text), wanted, { timeout: 90000, polling: 200 });
+    await shows(gm.model);
+    await web.keyboard.type('say hello from the web interface');
+    await web.keyboard.press('Enter');
+    await shows(REPLY);
+    await page.bringToFront();
+    await enter('clear; opencode session list');
+    await see('ses_');
+    await web.close();
+  }));
+}
+
 siteTest('gm opens its terminal interface and answers', ({ page, enter, see, until, prompt }) => standIn(async (gm) => {
   await page.evaluate((settings) => {
     globalThis.THEBIRD_GM = settings;

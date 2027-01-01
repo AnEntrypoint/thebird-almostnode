@@ -1,11 +1,13 @@
+import { throughBirdman } from './birdman-fetch.js';
 import { createPageFetch } from './network/page-fetch.js';
-import { KEYED, ZEN } from './words.js';
+import { KEYED } from './words.js';
 
 const SIGN_IN = new Set(['platform.claude.com', 'console.anthropic.com', 'chatgpt.com']);
+const REFUSES_PAGES = new Set(['opencode.ai']);
+const READS = new Set(['GET', 'HEAD']);
 
 const explain = ({ hostname, host }, refused) => {
   if (hostname === 'localhost') return refused;
-  if (hostname === 'opencode.ai') return `thebird: ${ZEN}`;
   if (SIGN_IN.has(hostname)) return `thebird: no web page may sign in with an account at ${host}: use an API key. ${KEYED}.`;
   const key = hostname === 'api.openai.com' ? ' OpenAI also hides its refusal of a wrong key from web pages: check the key.' : '';
   return `thebird: the page may not reach ${host}: it does not allow web pages (CORS), or it did not answer.${key} ${KEYED}.`;
@@ -18,6 +20,7 @@ export const createFetch = (native) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (!/^https?:$/.test(url.protocol) || url.origin === self.location.origin) return native(request);
+    if (REFUSES_PAGES.has(url.hostname) && !READS.has(request.method)) return throughBirdman(request, init?.headers);
     const body = request.body ? new Uint8Array(await request.arrayBuffer()) : undefined;
     const reply = await page.fetch.call({ signal: request.signal }, { url: request.url, method: request.method, headers: [...request.headers], body });
     const chunks = reply.stream === null ? null : new ReadableStream({

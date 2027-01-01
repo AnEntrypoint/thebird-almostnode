@@ -2,7 +2,7 @@ import { modelRef, parse, Usage } from './args.js';
 import { styles } from './render.js';
 import { createInput, createPrompt } from './terminal.js';
 import { runShell, runTurn } from './turn.js';
-import { KEYS, NO_MODEL, ZEN } from './words.js';
+import { KEYS, NO_MODEL } from './words.js';
 
 export const VERSION = '2.6.7';
 const HELP = `opencode ${VERSION}, running in this page
@@ -14,7 +14,7 @@ const HELP = `opencode ${VERSION}, running in this page
   opencode auth login|list|logout [provider]
 
 Keys come from the page's Settings, the environment (${KEYS}, ...) or auth login.
-opencode's Zen and Go models refuse web pages. Sessions are kept by the browser and survive reloads.`;
+opencode's free models need no key; they need the Birdman extension. Sessions are kept by the browser and survive reloads.`;
 const CHAT_HELP = `/new  /sessions  /resume N  /models  /model provider/model  /agent NAME  /exit
 !command runs it in the shell; Esc or Ctrl-C stops an answer; Ctrl-D leaves`;
 
@@ -44,22 +44,12 @@ export const main = async (io, { client, ready }) => {
 
   const listModels = async (provider) => (await client.model.list({ location })).data.filter((model) => !provider || model.providerID === provider);
 
-  const unreachable = (providerID) => providerID.startsWith('opencode');
-
-  const named = (text) => {
-    const model = modelRef(text);
-    if (unreachable(model.providerID)) throw new Usage(ZEN);
-    return model;
-  };
-
   const preferred = async () => (await client.model.default({ location })).data;
 
   const chooseModel = async (session) => {
-    if (flags.model) return named(flags.model);
-    if (session?.model && !unreachable(session.model.providerID)) return undefined;
-    const found = await preferred();
-    if (!found) throw new Usage(NO_MODEL);
-    return session?.model ? { providerID: found.providerID, id: found.id } : undefined;
+    if (flags.model) return modelRef(flags.model);
+    if (!session?.model && !(await preferred())) throw new Usage(NO_MODEL);
+    return undefined;
   };
 
   const latest = async () => (await client.session.list({ directory: io.cwd, order: 'desc', limit: 50, parentID: null })).data.sort((left, right) => right.time.updated - left.time.updated);
@@ -101,7 +91,6 @@ export const main = async (io, { client, ready }) => {
   };
 
   const models = async () => {
-    if (args[0] && unreachable(args[0])) return fail(ZEN);
     const found = await listModels(args[0]);
     if (!found.length) return fail(NO_MODEL);
     out(found.map((model) => `${model.providerID}/${model.id}`).sort().join('\n') + '\n');
@@ -145,7 +134,6 @@ export const main = async (io, { client, ready }) => {
     const wanted = name ?? (io.tty.stdin ? (await prompt.ask('provider (openrouter, anthropic, openai, synthetic, ...): '))?.trim() : undefined);
     const integration = integrations.find((each) => each.id === wanted || each.name?.toLowerCase() === wanted?.toLowerCase());
     if (!integration) return fail(`unknown provider ${wanted ?? ''}`);
-    if (unreachable(integration.id)) return fail(ZEN);
     if (!integration.methods.some((method) => method.type === 'key')) return fail(`${integration.id} takes no API key here; browser sign-ins are not possible in a web page`);
     const key = io.tty.stdin ? await prompt.ask('API key: ', { secret: true }) : await input.rest();
     if (!key?.trim()) return fail('no key given');
@@ -168,7 +156,7 @@ export const main = async (io, { client, ready }) => {
     const current = async () => (session ??= await openSession({ resume: false, id: undefined }));
     const describe = async () => {
       const info = session && (await client.session.get({ sessionID: session.id }));
-      const model = info?.model ?? (flags.model ? named(flags.model) : await preferred());
+      const model = info?.model ?? (flags.model ? modelRef(flags.model) : await preferred());
       return model ? `${model.providerID}/${model.id}` : 'no model yet';
     };
     const shown = await describe();
@@ -218,8 +206,8 @@ export const main = async (io, { client, ready }) => {
         }
       } else if (name === 'models') out(`${(await listModels(rest || undefined)).map((model) => `${model.providerID}/${model.id}`).sort().join('\n')}\n`);
       else if (name === 'model') {
-        if (rest && session) await client.session.switchModel({ sessionID: session.id, model: named(rest) });
-        else if (rest) session = await client.session.create({ location, model: named(rest) });
+        if (rest && session) await client.session.switchModel({ sessionID: session.id, model: modelRef(rest) });
+        else if (rest) session = await client.session.create({ location, model: modelRef(rest) });
         out(style.dim(`model ${await describe()}\n`));
       } else if (name === 'agent') {
         if (rest) await client.session.switchAgent({ sessionID: (await current()).id, agent: rest });
